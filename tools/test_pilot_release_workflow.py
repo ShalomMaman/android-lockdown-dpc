@@ -37,26 +37,60 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("BEGIN PRIVATE KEY", self.workflow)
 
     def test_artifact_is_published_before_metadata_is_merged(self):
+        ci = self.workflow.index('gh run watch "$run_id"')
         publish = self.workflow.index("gh release edit")
         merge = self.workflow.index("gh pr merge")
         public_readback = self.workflow.index("Verify the active public metadata")
+        self.assertLess(ci, publish)
         self.assertLess(publish, merge)
         self.assertLess(merge, public_readback)
+        self.assertIn("if: steps.merge.outputs.merged == 'true'", self.workflow[public_readback:])
 
     def test_generated_metadata_receives_an_explicit_ci_run(self):
-        self.assertIn("gh workflow run android-ci.yml", self.workflow)
-        self.assertIn("gh run watch", self.workflow)
+        ci_step = self.workflow.split("Run Android CI on the generated metadata commit", 1)[1]
+        ci_step = ci_step.split("Publish the release before activating its channel metadata", 1)[0]
+        self.assertIn('gh workflow run android-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$METADATA_BRANCH"', ci_step)
+        self.assertIn("--event workflow_dispatch", ci_step)
+        self.assertIn(r'.headSha == \"$METADATA_SHA\"', ci_step)
+        self.assertRegex(ci_step, r'gh run watch "\$run_id" [^\n]+ --exit-status')
         android_ci = ANDROID_CI.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", android_ci)
+        self.assertRegex(android_ci, r"(?m)^jobs:\n  verify:\n    runs-on:")
 
-    def test_metadata_merge_uses_auto_merge_and_waits_for_completion(self):
+    def test_metadata_merge_reads_back_merged_or_armed_state(self):
         merge = self.workflow.index("Merge the verified metadata pull request")
         readback = self.workflow.index("Verify the active public metadata")
         merge_step = self.workflow[merge:readback]
         self.assertIn('--auto', merge_step)
+        self.assertIn('--match-head-commit "$METADATA_SHA"', merge_step)
         self.assertIn('repos/$GITHUB_REPOSITORY/pulls/$pr_number', merge_step)
-        self.assertIn('if [[ "$merged" == "true" ]]', merge_step)
-        self.assertIn('Timed out waiting', merge_step)
+        self.assertIn('[.merged, .state, (.auto_merge != null), .head.sha]', merge_step)
+        self.assertRegex(merge_step, r'if \[\[ "\$head_sha" != "\$METADATA_SHA" \]\]; then\n[^\n]+\n\s+exit 1')
+        self.assertRegex(merge_step, r'if \[\[ "\$state" != "open" \]\]; then\n[^\n]+\n\s+exit 1')
+        self.assertRegex(merge_step, r'if \[\[ "\$auto_merge" != "true" \]\]; then\n[^\n]+\n\s+exit 1')
+        self.assertIn('echo "merged=true" >> "$GITHUB_OUTPUT"', merge_step)
+        pending = merge_step.index('echo "merged=false" >> "$GITHUB_OUTPUT"')
+        self.assertLess(merge_step.index('if [[ "$auto_merge" != "true" ]]'), pending)
+        self.assertIn("exit 0", merge_step[pending:])
+
+    def test_metadata_merge_wait_allows_thirty_minutes_and_fits_job_timeout(self):
+        merge = self.workflow.index("Merge the verified metadata pull request")
+        readback = self.workflow.index("Verify the active public metadata")
+        merge_step = self.workflow[merge:readback]
+        wait = re.search(r"(?m)^\s*merge_wait_seconds=(\d+)$", merge_step)
+        self.assertIsNotNone(wait)
+        self.assertGreaterEqual(int(wait[1]), 30 * 60)
+        self.assertIn('deadline=$((SECONDS + merge_wait_seconds))', merge_step)
+        self.assertIn('if (( SECONDS >= deadline )); then', merge_step)
+        self.assertIn('sleep "$poll_interval_seconds"', merge_step)
+
+        ci = self.workflow.index("Run Android CI on the generated metadata commit")
+        job_minutes, ci_minutes, merge_minutes = (
+            int(re.search(r"timeout-minutes: (\d+)", step)[1])
+            for step in (self.workflow[:ci], self.workflow[ci:merge], merge_step)
+        )
+        self.assertGreater(merge_minutes * 60, int(wait[1]))
+        self.assertGreater(job_minutes, ci_minutes + merge_minutes)
 
     def test_ephemeral_keys_have_unconditional_cleanup(self):
         cleanup = self.workflow.index("Remove ephemeral key material")

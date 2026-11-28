@@ -88,9 +88,11 @@ enter release notes, and run it. The workflow then:
    that bot-created commit;
 9. publishes the immutable GitHub Release;
 10. only after the APK is public, requests protected Auto-merge for the verified
-    metadata Pull Request and waits until GitHub confirms it was merged;
-11. reads `latest.json` back from public `main` and requires byte-for-byte
-    equality with the verified envelope.
+    metadata Pull Request and checks its state for up to 30 minutes;
+11. if GitHub confirms the merge, reads `latest.json` back from public `main`
+    and requires byte-for-byte equality with the verified envelope. If the Pull
+    Request is still open with Auto-merge enabled, the run succeeds and reports
+    that channel activation is pending.
 
 The workflow never overwrites a tag, release, asset, output file, or metadata
 branch. A release therefore has one identity and one auditable artifact set.
@@ -106,8 +108,11 @@ before retrying the same version. If it stops after publishing the release but
 before Auto-merge activates the metadata, the release is a safe orphan: inspect
 the generated metadata Pull Request, confirm its recorded Android CI run passed,
 and enable or complete its protected merge. Do not recreate or overwrite the
-tag. The workflow polls the Pull Request after requesting Auto-merge and refuses
-to verify the public channel until the merge is confirmed.
+tag. The dispatched Android CI run verifies the metadata commit before release
+publication. GitHub can still require the Pull Request's own `verify` check for
+the protected merge. If the run reports pending channel activation, inspect the
+linked Pull Request for remaining requirements and check `latest.json` on
+`main` after it merges.
 
 If a bad build ever reaches a device, Android and the replay floor prevent a
 downgrade. Fix it with a new, higher `versionCode` and roll forward.
