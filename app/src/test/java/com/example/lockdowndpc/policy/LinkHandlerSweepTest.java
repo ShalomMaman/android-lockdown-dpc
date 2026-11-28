@@ -297,15 +297,33 @@ public class LinkHandlerSweepTest {
                 LinkHandlerSweep.owned(Set.of(SELF, MI_BROWSER, "com.whatsapp", "android"), keep));
     }
 
-    /** End-of-pass routes: a late recovery supersedes the early codes, other errors stay. */
+    /** An early route failure stays a failure for this pass even if the routes recover later. */
     @Test
-    public void lateRecoveryClearsEarlierRouteCodes() {
-        List<String> errors = new ArrayList<>(List.of(
+    public void earlyRouteFailureStaysFailedAfterLateRecovery() {
+        List<String> early = List.of(
                 "link-filter-target-unverified:http:" + ROLE_HOLDER,
-                "link-filter-target-unverified:https:" + ROLE_HOLDER,
-                "home-filter:something"));
+                "link-filter-target-unverified:https:" + ROLE_HOLDER);
+        List<String> errors = new ArrayList<>(early);
         assertTrue(LinkHandlerSweep.settleRoutes(BLOCKED, BLOCKED, BLOCKED, null, errors));
-        assertEquals(List.of("home-filter:something"), errors);
+        assertEquals(early, errors);
+
+        // A route still failing at the end is reported once, not twice.
+        assertFalse(LinkHandlerSweep.settleRoutes(
+                new ComponentName(ROLE_HOLDER, "Browser"), BLOCKED, BLOCKED, null, errors));
+        assertEquals(early, errors);
+    }
+
+    /** An unreadable browser inventory fails the end-of-pass check instead of being skipped. */
+    @Test
+    public void unreadableBrowserInventoryFailsTheEndOfPassCheck() {
+        device.system(ROLE_HOLDER).handlers(ROLE_HOLDER, SELF).holder(ROLE_HOLDER);
+        device.inventoryFails = true;
+
+        sweep(keep);
+        assertTrue("the winner is still contained", device.hidden.contains(ROLE_HOLDER));
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.verifyContained(device, keep, owned(), errors);
+        assertEquals(List.of("link-handler-inventory:IllegalStateException"), errors);
     }
 
     /** Chrome shown: both schemes in Chrome, or both on the blocked page after a fallback, verify. */
@@ -419,6 +437,7 @@ public class LinkHandlerSweepTest {
         final Set<String> refuseSuspend = new LinkedHashSet<>();
         final List<String> records = new ArrayList<>();
         boolean nothingResolves;
+        boolean inventoryFails;
 
         FakeDevice system(String packageName) {
             systemPackages.add(packageName);
@@ -447,6 +466,7 @@ public class LinkHandlerSweepTest {
 
         @Override
         public Set<String> catchAllHandlers() {
+            if (inventoryFails) throw new IllegalStateException("inventory");
             Set<String> visible = new LinkedHashSet<>(catchAll);
             visible.removeAll(hidden);
             return visible;
@@ -454,6 +474,7 @@ public class LinkHandlerSweepTest {
 
         @Override
         public Set<String> browserApps() {
+            if (inventoryFails) throw new IllegalStateException("inventory");
             Set<String> visible = new LinkedHashSet<>(browserApps);
             visible.removeAll(hidden);
             return visible;

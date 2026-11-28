@@ -161,7 +161,14 @@ final class LinkHandlerSweep {
 
     /** Contains every eligible browser: owned packages, the winners and browser apps. */
     static void sweep(Gateway gateway, Keep keep, Set<String> owned) {
-        Evidence evidence = Evidence.read(gateway);
+        Evidence evidence;
+        try {
+            evidence = Evidence.read(gateway);
+        } catch (RuntimeException exception) {
+            // The end-of-pass check reads it again and fails the pass if it still cannot.
+            Log.w(TAG, "Browser inventory failed: " + exception.getClass().getSimpleName());
+            evidence = Evidence.winnersOnly(gateway);
+        }
         for (String packageName : owned) {
             contain(gateway, keep, packageName, true, true);
         }
@@ -218,7 +225,7 @@ final class LinkHandlerSweep {
             evidence = Evidence.read(gateway);
         } catch (RuntimeException exception) {
             errors.add(INVENTORY_FAILED + ":" + exception.getClass().getSimpleName());
-            evidence = Evidence.EMPTY;
+            evidence = Evidence.winnersOnly(gateway);
         }
         Set<String> candidates = new LinkedHashSet<>(owned);
         candidates.addAll(evidence.candidates());
@@ -242,8 +249,8 @@ final class LinkHandlerSweep {
      * The end-of-pass route decision. Both schemes must resolve to the same
      * accepted target: the blocked-link page, or Chrome while its exemption
      * shows it (a Chrome routing that fell back to the blocked page is accepted).
-     * Earlier route codes of this pass are superseded by this one, so a pass
-     * whose routes recovered later is not failed by a stale code.
+     * Earlier route codes of this pass stay: steps after an early failure may
+     * have skipped work, so the pass stays failed and the next one verifies.
      *
      * @param chrome Chrome's link activity while its exemption shows it, else {@code null}
      * @return whether the routes are verified
@@ -252,18 +259,21 @@ final class LinkHandlerSweep {
             ComponentName http, ComponentName https, ComponentName blocked, ComponentName chrome,
             List<String> errors
     ) {
-        errors.removeIf(error -> error.startsWith(UNVERIFIED + ":"));
         ComponentName expected = chrome != null && (chrome.equals(http) || chrome.equals(https)) ? chrome : blocked;
         boolean verified = true;
         if (!expected.equals(http)) {
-            errors.add(unverifiedCode("http", http == null ? null : http.getPackageName()));
+            addOnce(errors, unverifiedCode("http", http == null ? null : http.getPackageName()));
             verified = false;
         }
         if (!expected.equals(https)) {
-            errors.add(unverifiedCode("https", https == null ? null : https.getPackageName()));
+            addOnce(errors, unverifiedCode("https", https == null ? null : https.getPackageName()));
             verified = false;
         }
         return verified;
+    }
+
+    private static void addOnce(List<String> errors, String code) {
+        if (!errors.contains(code)) errors.add(code);
     }
 
     /** {@code link-filter-target-unverified:<scheme>:<winning package or none>}. */
@@ -322,23 +332,24 @@ final class LinkHandlerSweep {
 
     /** One reading of the browser evidence on the device. */
     private record Evidence(Set<String> winners, Set<String> browserApps, Set<String> catchAll) {
-        static final Evidence EMPTY = new Evidence(Set.of(), Set.of(), Set.of());
 
+        /** @throws RuntimeException when the browser inventory cannot be read */
         static Evidence read(Gateway gateway) {
+            return new Evidence(winners(gateway), new LinkedHashSet<>(gateway.browserApps()),
+                    new LinkedHashSet<>(gateway.catchAllHandlers()));
+        }
+
+        static Evidence winnersOnly(Gateway gateway) {
+            return new Evidence(winners(gateway), Set.of(), Set.of());
+        }
+
+        private static Set<String> winners(Gateway gateway) {
             Set<String> winners = new LinkedHashSet<>();
             for (String scheme : new String[]{"http", "https"}) {
                 String winner = winnerOrNull(gateway, scheme);
                 if (winner != null) winners.add(winner);
             }
-            Set<String> browserApps = new LinkedHashSet<>();
-            Set<String> catchAll = new LinkedHashSet<>();
-            try {
-                browserApps.addAll(gateway.browserApps());
-                catchAll.addAll(gateway.catchAllHandlers());
-            } catch (RuntimeException exception) {
-                Log.w(TAG, "Browser inventory failed: " + exception.getClass().getSimpleName());
-            }
-            return new Evidence(winners, browserApps, catchAll);
+            return winners;
         }
 
         boolean isBrowser(String packageName) {

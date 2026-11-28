@@ -868,7 +868,7 @@ public final class LockdownPolicyController {
      * Every browser the sweep may contain must be hidden or suspended, no kept
      * package may be an uncontained browser, and both schemes must resolve to
      * the same accepted target: the blocked-link page, or Chrome while its
-     * exemption shows it. This decision supersedes earlier route codes.
+     * exemption shows it. Earlier route failures of this pass stay failures.
      */
     private static void verifyLinksAtPassEnd(
             Context context, DevicePolicyManager dpm, ComponentName admin,
