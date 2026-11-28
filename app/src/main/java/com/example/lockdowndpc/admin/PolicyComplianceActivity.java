@@ -55,6 +55,16 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
     /** {@code Settings.Secure.USER_SETUP_COMPLETE}, which the SDK does not expose. */
     private static final String USER_SETUP_COMPLETE = "user_setup_complete";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    static final String DEVICE_OWNER_REQUIRED = "device-owner-required";
+    static final String REMOTE_CONFIG_REFUSED = "remote-enrolment-config-refused";
+    static final String LOCAL_MODE_REFUSED = "local-mode-refused";
+    /** Its third part names the package that still wins link resolution. */
+    private static final String LINK_TARGET_UNVERIFIED = "link-filter-target-unverified";
+    /** Codes whose second part is a package name, kept whole on screen. */
+    private static final java.util.Set<String> PACKAGE_CODES =
+            java.util.Set.of("link-handler-visible", "link-handler-kept-browser");
+    /** Android package names run up to 223 characters. */
+    private static final String PACKAGE_NAME = "[A-Za-z][A-Za-z0-9_.]{0,222}";
 
     /**
      * The pass in flight, shared by every instance of this activity. Read and
@@ -73,8 +83,7 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setResult(RESULT_CANCELED);
         DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
-        if (!ACTION_ADMIN_POLICY_COMPLIANCE.equals(getIntent().getAction())
-                || dpm == null || !dpm.isDeviceOwnerApp(getPackageName())) {
+        if (!ACTION_ADMIN_POLICY_COMPLIANCE.equals(getIntent().getAction())) {
             finish();
             return;
         }
@@ -91,11 +100,17 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
                 return;
             }
         }
+        // Every refusal from here on is shown with its code before the wizard
+        // is cancelled: the wizard itself only says "Something went wrong".
+        if (dpm == null || !dpm.isDeviceOwnerApp(getPackageName())) {
+            failWith(DEVICE_OWNER_REQUIRED);
+            return;
+        }
 
         if (!RemoteEnrolmentGate.permitsLocalProvisioning(getIntent())) {
             if (!RemoteTransport.store(this, getIntent())) {
-                Log.w(TAG, "remote-enrolment-config-refused");
-                finish();
+                Log.w(TAG, REMOTE_CONFIG_REFUSED);
+                failWith(REMOTE_CONFIG_REFUSED);
                 return;
             }
             Context appContext = getApplicationContext();
@@ -105,7 +120,7 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         }
         if (!ManagementModeStore.selectLocal(this)) {
             if (!ManagementModeStore.read(this).usesLocalPolicy()) {
-                finish();
+                failWith(LOCAL_MODE_REFUSED);
                 return;
             }
             Log.w(TAG, "Local mode could not be saved; continuing with baseline verification");
@@ -163,12 +178,21 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
             setResult(RESULT_OK);
             finish();
         } else {
-            List<String> codes = diagnosticCodes(result);
-            Bundle state = new Bundle();
-            state.putString("steps", String.join("\n", codes));
-            state.putString("reference", referenceCode(codes));
-            showFailure(state);
+            showCodes(diagnosticCodes(result));
         }
+    }
+
+    /** A refusal before any pass ran: logged and shown like a failed pass. */
+    private void failWith(String code) {
+        logResult(new ProvisioningResult(false, List.of(code)));
+        showCodes(List.of(code));
+    }
+
+    private void showCodes(List<String> codes) {
+        Bundle state = new Bundle();
+        state.putString("steps", String.join("\n", codes));
+        state.putString("reference", referenceCode(codes));
+        showFailure(state);
     }
 
     private void showFailure(Bundle state) {
@@ -221,7 +245,14 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         if (!parts[0].matches("[a-z0-9][a-z0-9_-]{0,63}")) {
             return "policy-step-unclassified";
         }
+        if (parts.length > 1 && PACKAGE_CODES.contains(parts[0]) && parts[1].matches(PACKAGE_NAME)) {
+            return parts[0] + ":" + parts[1];
+        }
         if (parts.length > 1 && parts[1].matches("[A-Za-z0-9_.-]{1,48}")) {
+            if (parts.length > 2 && LINK_TARGET_UNVERIFIED.equals(parts[0])
+                    && parts[2].matches(PACKAGE_NAME)) {
+                return error;
+            }
             return parts[0] + ":" + parts[1];
         }
         return parts[0];
