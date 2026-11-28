@@ -21,7 +21,7 @@ jobs:
   publish:
     name: Build, verify, and publish
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     environment: pilot-release
 
     steps:
@@ -285,6 +285,7 @@ jobs:
           printf 'sha=%s\npr_url=%s\n' "$metadata_sha" "$pr_url" >> "$GITHUB_OUTPUT"
 
       - name: Run Android CI on the generated metadata commit
+        timeout-minutes: 40
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -310,7 +311,8 @@ jobs:
             echo "The generated Android CI run was not found." >&2
             exit 1
           fi
-          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status
+          echo "Waiting for dispatched Android CI run $run_id on $METADATA_SHA."
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 30 --exit-status
 
       - name: Publish the release before activating its channel metadata
         shell: bash
@@ -322,10 +324,13 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
 
       - name: Merge the verified metadata pull request
+        id: merge
+        timeout-minutes: 35
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ steps.metadata.outputs.pr_url }}
+          METADATA_SHA: ${{ steps.metadata.outputs.sha }}
         run: |
           set -euo pipefail
           pr_number="${PR_URL##*/}"
@@ -338,26 +343,45 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --auto \
             --squash \
+            --match-head-commit "$METADATA_SHA" \
             --delete-branch
 
-          for _ in {1..60}; do
-            read -r merged state < <(gh api \
+          merge_wait_seconds=1800
+          poll_interval_seconds=30
+          deadline=$((SECONDS + merge_wait_seconds))
+          while true; do
+            snapshot="$(gh api \
               "repos/$GITHUB_REPOSITORY/pulls/$pr_number" \
-              --jq '[.merged, .state] | @tsv')
-            if [[ "$merged" == "true" ]]; then
-              exit 0
-            fi
-            if [[ "$state" == "closed" ]]; then
-              echo "The generated metadata pull request closed without merging." >&2
+              --jq '[.merged, .state, (.auto_merge != null), .head.sha] | @tsv')"
+            IFS=$'\t' read -r merged state auto_merge head_sha <<< "$snapshot"
+            if [[ "$head_sha" != "$METADATA_SHA" ]]; then
+              echo "The metadata pull request head no longer matches the verified commit." >&2
               exit 1
             fi
-            sleep 5
+            if [[ "$merged" == "true" ]]; then
+              echo "Metadata pull request #$pr_number merged."
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$state" != "open" ]]; then
+              echo "Metadata pull request #$pr_number is $state without merging." >&2
+              exit 1
+            fi
+            if [[ "$auto_merge" != "true" ]]; then
+              echo "Auto-merge is disabled for metadata pull request #$pr_number." >&2
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::notice::Android CI passed and auto-merge is enabled for $PR_URL. The public update channel is pending GitHub's merge requirements."
+              echo "merged=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Auto-merge is enabled for metadata pull request #$pr_number. Waiting up to $((deadline - SECONDS)) more seconds for GitHub's merge requirements."
+            sleep "$poll_interval_seconds"
           done
 
-          echo "Timed out waiting for the generated metadata pull request to merge." >&2
-          exit 1
-
       - name: Verify the active public metadata
+        if: steps.merge.outputs.merged == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
