@@ -475,7 +475,7 @@ public final class PlayStoreCompatibilityTest {
         // stays off the surface a contained user can reach.
         assertTrue(KioskAppCatalog.isProtectedFromKiosk(PLAY_STORE));
         assertFalse(KioskAppCatalog.isSelectable(new KioskAppCatalog.Candidate(
-                PLAY_STORE, "Play Store", true, true, true, false)));
+                PLAY_STORE, "Play Store", true, true, true, false, false)));
     }
 
     @Test

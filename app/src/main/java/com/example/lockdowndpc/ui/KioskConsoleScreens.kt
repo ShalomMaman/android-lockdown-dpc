@@ -984,6 +984,8 @@ private fun loadKioskAppRows(context: Context): List<KioskAppRow> {
             info?.enabled ?: false,
             packageName in launchable,
             packageName == context.packageName,
+            // Asked only of launchable packages: the rest are refused anyway.
+            packageName in launchable && KioskController.hasBrowserEvidence(context, packageName),
         )
     }
     return KioskAppCatalog.selectable(

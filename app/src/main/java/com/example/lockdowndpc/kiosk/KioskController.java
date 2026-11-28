@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
 
@@ -26,6 +27,7 @@ import com.example.lockdowndpc.policy.AuthorizedPolicyWriter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -316,8 +318,8 @@ public final class KioskController {
         }
         PackageManager pm = context.getPackageManager();
         boolean deviceGuardItself = packageName.equals(context.getPackageName());
-        boolean protectedPackage = KioskAppCatalog.isProtectedFromKiosk(
-                packageName, BuiltInExemptionsController.verifiedSocial(context));
+        boolean protectedPackage = isRefusedTarget(
+                context, packageName, BuiltInExemptionsController.verifiedSocial(context));
         ApplicationInfo info;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -340,6 +342,63 @@ public final class KioskController {
                 protectedPackage,
                 deviceGuardItself
         );
+    }
+
+    /**
+     * Whether a single-app target is refused: the {@link KioskAppCatalog} rule,
+     * or browser evidence on the device. A stored target that became a browser
+     * is refused on every pass, so kiosk never opens into an unfiltered browser.
+     */
+    public static boolean isRefusedTarget(
+            Context context, String packageName, Set<String> verifiedSocialExemptions) {
+        return KioskAppCatalog.isProtectedFromKiosk(packageName, verifiedSocialExemptions)
+                || hasBrowserEvidence(context, packageName);
+    }
+
+    /**
+     * Whether {@code packageName} is a browser on this device: it declares a
+     * {@code CATEGORY_APP_BROWSER} entry point, or an activity that takes every
+     * http or https link. Hidden and disabled entries count. This app is not
+     * one (its blocked-link page is the filter). A query Android refuses counts
+     * as evidence: the target fails closed.
+     */
+    public static boolean hasBrowserEvidence(Context context, String packageName) {
+        if (packageName == null || packageName.isEmpty() || packageName.equals(context.getPackageName())) {
+            return false;
+        }
+        PackageManager pm = context.getPackageManager();
+        try {
+            if (resolvesIn(pm, new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_APP_BROWSER).setPackage(packageName))) {
+                return true;
+            }
+            for (String scheme : new String[]{"http", "https"}) {
+                Intent link = new Intent(Intent.ACTION_VIEW, Uri.parse(scheme + "://policy-check.invalid"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                        .setPackage(packageName);
+                if (resolvesIn(pm, link)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException unreadable) {
+            Log.w(TAG, "Browser evidence unreadable, target refused: " + unreadable.getClass().getSimpleName());
+            return true;
+        }
+    }
+
+    private static boolean resolvesIn(PackageManager pm, Intent intent) {
+        List<ResolveInfo> matches;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            matches = pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(TARGET_QUERY_FLAGS));
+        } else {
+            //noinspection deprecation
+            matches = pm.queryIntentActivities(intent, (int) TARGET_QUERY_FLAGS);
+        }
+        if (matches == null) {
+            throw new IllegalStateException("Activity query unavailable");
+        }
+        return !matches.isEmpty();
     }
 
     /**
@@ -576,7 +635,7 @@ public final class KioskController {
         if (settings.state() == KioskState.ACTIVE
                 && settings.config().mode() == KioskMode.SINGLE_APP
                 && !settings.config().targetPackage().isEmpty()
-                && !KioskAppCatalog.isProtectedFromKiosk(
+                && !isRefusedTarget(context,
                         settings.config().targetPackage(),
                         BuiltInExemptionsController.verifiedSocial(context))) {
             packages.add(settings.config().targetPackage());

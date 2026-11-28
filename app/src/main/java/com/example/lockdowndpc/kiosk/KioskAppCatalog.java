@@ -25,7 +25,9 @@ import java.util.Set;
  * picker or the setup wizard as "the one allowed app" hands the student the
  * exact escape surface kiosk hides everywhere else, and pinning an essential
  * system component or the management transport takes the device somewhere the
- * console cannot repair.
+ * console cannot repair. A browser is refused for the same reason: lock task
+ * contains the application, not the web, so a browser as "the one allowed app"
+ * is an unfiltered browser.
  */
 public final class KioskAppCatalog {
 
@@ -41,6 +43,10 @@ public final class KioskAppCatalog {
      * @param launchable        resolves a MAIN/LAUNCHER entry point, including
      *                          while Maakeh currently hides the package
      * @param deviceGuardItself the DPC's own package
+     * @param browser           has browser evidence on the device: a
+     *                          {@code CATEGORY_APP_BROWSER} entry point or an
+     *                          activity that takes every http or https link
+     *                          ({@link KioskController#hasBrowserEvidence})
      */
     public record Candidate(
             String packageName,
@@ -48,7 +54,8 @@ public final class KioskAppCatalog {
             boolean installed,
             boolean enabled,
             boolean launchable,
-            boolean deviceGuardItself
+            boolean deviceGuardItself,
+            boolean browser
     ) {
         public Candidate {
             packageName = packageName == null ? "" : packageName.trim();
@@ -84,6 +91,11 @@ public final class KioskAppCatalog {
         if (LockdownPackages.ALWAYS_BLOCKED.contains(packageName)) {
             return true;
         }
+        // A catalogued browser, whatever the device reports about it now.
+        if (LockdownPackages.KNOWN_BROWSER_AND_SOCIAL.contains(packageName)
+                && !BuiltInBlockExemptions.isExemptableSocial(packageName)) {
+            return true;
+        }
         if (BuiltInBlockExemptions.isExemptableSocial(packageName)
                 && (verifiedSocialExemptions == null || !verifiedSocialExemptions.contains(packageName))) {
             return true;
@@ -107,6 +119,7 @@ public final class KioskAppCatalog {
                 && candidate.installed()
                 && candidate.enabled()
                 && candidate.launchable()
+                && !candidate.browser()
                 && !isProtectedFromKiosk(candidate.packageName(), verifiedSocialExemptions);
     }
 

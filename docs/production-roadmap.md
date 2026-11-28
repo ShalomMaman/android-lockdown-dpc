@@ -386,7 +386,7 @@ proven, but no complete runbook-qualified hardware record has been entered in
 - **0.5.7.** Accepts the null admin-extras value the
   platform always sends during QR provisioning (#120); without it every QR
   enrolment without admin extras was cancelled at GET_PROVISIONING_MODE.
-- **0.5.8 — current release line.** Link routing first contains the
+- **0.5.8 — previous release line.** Link routing first contains the
   default-browser role holder: Android otherwise drops the blocked-link page
   from resolution, and the compliance step failed with
   `link-filter-target-unverified` (emulator-proven). Contained are catalogue
@@ -401,6 +401,17 @@ proven, but no complete runbook-qualified hardware record has been entered in
   inventory fails closed, and both schemes must reach the same target
   (`link-filter-target-unverified:<scheme>:<package>`). Every compliance
   refusal shows its code on screen.
+- **0.5.9 — current release line.** A browser is never a single-app kiosk
+  target: the picker and the stored configuration refuse catalogue browsers and
+  any package with an app-browser entry point or a catch-all web-link handler,
+  and the kiosk target no longer exempts a browser from the end-of-pass check.
+  User-installed browsers outside the catalogues (for example Firefox Focus) are
+  contained like system ones once they are launchable or win a link, unless the
+  administrator selected them in allow-selected mode. A suspension the sweep
+  applied is recorded and lifted again, read back, when that package leaves its
+  ownership (`link-handler-release-unverified:<package>` otherwise); a
+  suspension a schedule window, the Chrome exemption or a browser-backed WebView
+  holds stays with that step.
 - **Next pilot validation phase.** Execute the validation runbook on real Device
   Owner devices, complete the signed higher-version self-update on hardware,
   rehearse provisioning, and fix what those runs find. This phase turns

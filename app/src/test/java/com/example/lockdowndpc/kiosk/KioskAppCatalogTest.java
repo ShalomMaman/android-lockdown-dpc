@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.example.lockdowndpc.policy.BuiltInBlockExemptions;
 import com.example.lockdowndpc.policy.LockdownPackages;
 
 import org.junit.Test;
@@ -15,7 +16,7 @@ import java.util.List;
 public final class KioskAppCatalogTest {
 
     private static KioskAppCatalog.Candidate healthy(String packageName, String label) {
-        return new KioskAppCatalog.Candidate(packageName, label, true, true, true, false);
+        return new KioskAppCatalog.Candidate(packageName, label, true, true, true, false, false);
     }
 
     @Test
@@ -26,7 +27,7 @@ public final class KioskAppCatalogTest {
     @Test
     public void rejectsDeviceGuardItself() {
         assertFalse(KioskAppCatalog.isSelectable(new KioskAppCatalog.Candidate(
-                "com.example.lockdowndpc", "Maakeh", true, true, true, true)));
+                "com.example.lockdowndpc", "Maakeh", true, true, true, true, false)));
     }
 
     @Test
@@ -67,11 +68,11 @@ public final class KioskAppCatalogTest {
     @Test
     public void rejectsUninstalledDisabledOrUnlaunchableCandidates() {
         assertFalse(KioskAppCatalog.isSelectable(new KioskAppCatalog.Candidate(
-                "com.example.reader", "Reader", false, true, true, false)));
+                "com.example.reader", "Reader", false, true, true, false, false)));
         assertFalse(KioskAppCatalog.isSelectable(new KioskAppCatalog.Candidate(
-                "com.example.reader", "Reader", true, false, true, false)));
+                "com.example.reader", "Reader", true, false, true, false, false)));
         assertFalse(KioskAppCatalog.isSelectable(new KioskAppCatalog.Candidate(
-                "com.example.reader", "Reader", true, true, false, false)));
+                "com.example.reader", "Reader", true, true, false, false, false)));
     }
 
     @Test
@@ -83,11 +84,22 @@ public final class KioskAppCatalogTest {
     }
 
     @Test
-    public void anOrdinaryBrowserStaysSelectable() {
-        // Kiosk eligibility is not the allow/block list. A browser an
-        // administrator deliberately pins as the single kiosk app is a real
-        // deployment, and lock task is what contains it.
-        assertTrue(KioskAppCatalog.isSelectable(healthy("org.mozilla.firefox", "Firefox")));
+    public void aCataloguedBrowserIsNeverAKioskTarget() {
+        // Lock task contains the application, not the web: a browser pinned as
+        // the single kiosk app would be an unfiltered browser.
+        for (String packageName : LockdownPackages.KNOWN_BROWSER_AND_SOCIAL) {
+            if (BuiltInBlockExemptions.isExemptableSocial(packageName)) continue;
+            assertTrue(packageName, KioskAppCatalog.isProtectedFromKiosk(packageName));
+            assertFalse(packageName, KioskAppCatalog.isSelectable(healthy(packageName, "Browser")));
+        }
+    }
+
+    @Test
+    public void aCandidateWithBrowserEvidenceIsRefused() {
+        // Firefox Focus is in no catalogue; the device evidence refuses it.
+        assertFalse(KioskAppCatalog.isSelectable(new KioskAppCatalog.Candidate(
+                "org.mozilla.focus", "Focus", true, true, true, false, true)));
+        assertTrue(KioskAppCatalog.isSelectable(healthy("com.example.reader", "Reader")));
     }
 
     @Test
@@ -98,7 +110,7 @@ public final class KioskAppCatalogTest {
                 healthy("com.example.apple", "Apple"),
                 healthy("com.example.zebra", "zebra"),
                 new KioskAppCatalog.Candidate(
-                        "com.example.gone", "Gone", false, true, true, false)
+                        "com.example.gone", "Gone", false, true, true, false, false)
         ));
 
         List<KioskAppCatalog.Candidate> selectable = KioskAppCatalog.selectable(candidates);
@@ -120,7 +132,7 @@ public final class KioskAppCatalogTest {
         assertEquals(
                 "com.example.reader",
                 new KioskAppCatalog.Candidate(
-                        "com.example.reader", "  ", true, true, true, false).label()
+                        "com.example.reader", "  ", true, true, true, false, false).label()
         );
     }
 }
