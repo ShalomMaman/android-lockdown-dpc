@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 /**
  * Clears the way for this app's link routing and keeps browsers contained.
@@ -34,27 +35,33 @@ import java.util.function.BooleanSupplier;
  * resolves a link to is the holder, so that is what this class acts on.
  *
  * <p>What may be contained: a package from the built-in browser catalogues, or a
- * system package with browser evidence, meaning it is the package a plain web
- * link resolves to, or it declares a {@code CATEGORY_APP_BROWSER} entry point. A
- * package that merely has an activity matching a web URL is not enough. Never
- * contained here: the {@link Keep} set (this app, the WebView provider, Chrome
- * while its exemption is in scope, the kiosk target, every filter VPN that may
- * be live, HOME launchers and the other always-available role apps, Settings,
+ * package with browser evidence, meaning it is the package a plain web link
+ * resolves to, or it declares a {@code CATEGORY_APP_BROWSER} entry point. For a
+ * system package, merely having an activity matching every web URL is not
+ * enough; for a user-installed one it is, once that package can be launched
+ * (Firefox Focus is such a browser and is in no catalogue). Never contained
+ * here: the {@link Keep} set (this app, the WebView provider, Chrome while its
+ * exemption is in scope, the kiosk target, every filter VPN that may be live,
+ * HOME launchers and the other always-available role apps, Settings,
  * application stores, administrator-selected system apps), essential system
- * packages, management packages, exemptable social apps, and non-system
- * packages, whose visibility the administrator's allowlist decides.
+ * packages, management packages, exemptable social apps, and user-installed
+ * packages the administrator explicitly allowed ({@link Keep#allowed}).
  *
  * <p>Containment is hiding; when Android refuses the hide, the package is
  * suspended instead and that is read back. Each package is recorded durably
- * before it is touched. The record makes this class the single owner of that
- * package's visibility: the package step leaves {@linkplain #owned owned}
- * packages alone, an incomplete inventory never releases one, and pause shows
- * and unsuspends them again.
+ * before it is touched, and a suspension again before it is applied. The record
+ * makes this class the single owner of that package's visibility: the package
+ * step leaves {@linkplain #owned owned} packages alone, an incomplete inventory
+ * never releases one, and pause shows and unsuspends them again. A recorded
+ * package that leaves ownership (it is kept or protected now) gets the
+ * suspension this class applied lifted again ({@link #releaseSuspensions}).
  */
 final class LinkHandlerSweep {
     private static final String TAG = "LinkHandlerSweep";
     static final String PREFS = "link_handlers";
     static final String KEY_HIDDEN = "hidden_packages";
+    /** The packages this class suspended because Android refused the hide. */
+    static final String KEY_SUSPENDED = "suspended_packages";
     /** Hide-and-retry rounds after a failed verification; bounds a role fallback chain. */
     static final int WINNER_ROUNDS = 3;
     static final String UNVERIFIED = "link-filter-target-unverified";
@@ -67,6 +74,8 @@ final class LinkHandlerSweep {
     /** The protection inventory could not be read, so nothing new was contained by guesswork. */
     static final String INVENTORY_INCOMPLETE = "link-handler-inventory-incomplete";
     static final String INVENTORY_FAILED = "link-handler-inventory";
+    /** A suspension this class applied that could not be lifted, or forgotten, after release. */
+    static final String RELEASE_UNVERIFIED = "link-handler-release-unverified";
 
     private LinkHandlerSweep() {}
 
@@ -75,21 +84,30 @@ final class LinkHandlerSweep {
      *
      * @param visible           packages another step keeps visible or owns
      * @param browserExempt     kept packages allowed to be a visible browser:
-     *                          this app, Chrome while its exemption is in scope,
-     *                          the kiosk target
+     *                          this app, Chrome while its exemption is in scope.
+     *                          Never the kiosk target: a browser there fails closed
+     * @param allowed           user-installed packages the administrator
+     *                          explicitly allowed; one with browser evidence stays
+     *                          visible and, when it wins a link, is named by the
+     *                          route check. The catalogues are not affected
      * @param inventoryComplete whether the role-app, launcher and Settings
      *                          inventory was read in full; when it was not, no
      *                          new uncatalogued package is contained and the pass
      *                          fails, while existing containment stays
      */
-    record Keep(Set<String> visible, Set<String> browserExempt, boolean inventoryComplete) {
+    record Keep(Set<String> visible, Set<String> browserExempt, Set<String> allowed, boolean inventoryComplete) {
         Keep {
             visible = Collections.unmodifiableSet(new LinkedHashSet<>(visible));
             browserExempt = Collections.unmodifiableSet(new LinkedHashSet<>(browserExempt));
+            allowed = Collections.unmodifiableSet(new LinkedHashSet<>(allowed));
+        }
+
+        Keep(Set<String> visible, Set<String> browserExempt, boolean inventoryComplete) {
+            this(visible, browserExempt, Set.of(), inventoryComplete);
         }
 
         Keep(Set<String> visible) {
-            this(visible, Set.of(), true);
+            this(visible, Set.of(), Set.of(), true);
         }
 
         boolean contains(String packageName) {
@@ -110,6 +128,9 @@ final class LinkHandlerSweep {
 
         boolean isSystem(String packageName);
 
+        /** Whether the package has a MAIN/LAUNCHER entry point a person can open. */
+        boolean isLaunchable(String packageName);
+
         boolean isInstalled(String packageName);
 
         boolean isHidden(String packageName);
@@ -122,6 +143,16 @@ final class LinkHandlerSweep {
 
         /** Records the package durably before it is touched. */
         boolean record(String packageName);
+
+        void unsuspend(String packageName);
+
+        /** Records durably, before the suspension is applied, that this class suspends the package. */
+        boolean recordSuspended(String packageName);
+
+        Set<String> suspendedRecords();
+
+        /** Forgets a suspension this class lifted again. */
+        boolean dropSuspendedRecord(String packageName);
     }
 
     /** Never contained here, whatever the evidence. */
@@ -129,19 +160,28 @@ final class LinkHandlerSweep {
         return packageName == null || packageName.isEmpty() || keep.contains(packageName)
                 || LockdownPackages.ESSENTIAL_SYSTEM.contains(packageName)
                 || LockdownPackages.isManagementPackage(packageName)
-                || BuiltInBlockExemptions.isExemptableSocial(packageName);
+                || BuiltInBlockExemptions.isExemptableSocial(packageName)
+                || (keep.allowed().contains(packageName) && !catalogued(packageName));
     }
 
-    /** Whether this class may contain a package not yet recorded. */
-    static boolean mayContain(String packageName, boolean system, boolean browserEvidence, Keep keep) {
+    private static boolean catalogued(String packageName) {
+        return LockdownPackages.ALWAYS_BLOCKED.contains(packageName)
+                || LockdownPackages.KNOWN_BROWSER_AND_SOCIAL.contains(packageName);
+    }
+
+    /**
+     * Whether this class may contain a package not yet recorded.
+     *
+     * @param browserEvidence what {@code Evidence#isBrowser} decided for it
+     */
+    static boolean mayContain(String packageName, boolean browserEvidence, Keep keep) {
         if (isProtected(packageName, keep)) {
             return false;
         }
-        if (LockdownPackages.ALWAYS_BLOCKED.contains(packageName)
-                || LockdownPackages.KNOWN_BROWSER_AND_SOCIAL.contains(packageName)) {
+        if (catalogued(packageName)) {
             return true;
         }
-        return system && browserEvidence && keep.inventoryComplete();
+        return browserEvidence && keep.inventoryComplete();
     }
 
     /**
@@ -173,7 +213,48 @@ final class LinkHandlerSweep {
             contain(gateway, keep, packageName, true, true);
         }
         for (String packageName : evidence.candidates()) {
-            contain(gateway, keep, packageName, evidence.isBrowser(packageName), false);
+            contain(gateway, keep, packageName, evidence.isBrowser(gateway, packageName), false);
+        }
+    }
+
+    /**
+     * Lifts the suspension this class applied from every recorded package that
+     * left its ownership, because it is kept or protected now (an approved kiosk
+     * target, an allowed or administrator-selected app), and reads that back.
+     * An owned package keeps its suspension; so does a package whose suspension
+     * another step holds in this pass ({@code heldElsewhere}), which lifts it
+     * itself. A lifted suspension is forgotten; one that is still in force, or
+     * cannot be forgotten, is {@code link-handler-release-unverified:<package>}.
+     */
+    static void releaseSuspensions(
+            Gateway gateway, Keep keep, Predicate<String> heldElsewhere, List<String> errors
+    ) {
+        Set<String> suspended;
+        try {
+            suspended = gateway.suspendedRecords();
+        } catch (RuntimeException exception) {
+            errors.add(RELEASE_UNVERIFIED + ":" + NO_WINNER);
+            return;
+        }
+        for (String packageName : suspended) {
+            if (!isProtected(packageName, keep) || heldElsewhere.test(packageName)) {
+                continue;
+            }
+            try {
+                if (gateway.isInstalled(packageName) && gateway.isSuspended(packageName)) {
+                    gateway.unsuspend(packageName);
+                    if (gateway.isSuspended(packageName)) {
+                        errors.add(RELEASE_UNVERIFIED + ":" + packageName);
+                        continue;
+                    }
+                    Log.i(TAG, "Lifted the suspension of a released browser: " + packageName);
+                }
+                if (!gateway.dropSuspendedRecord(packageName)) {
+                    errors.add(RELEASE_UNVERIFIED + ":" + packageName);
+                }
+            } catch (RuntimeException exception) {
+                errors.add(RELEASE_UNVERIFIED + ":" + packageName);
+            }
         }
     }
 
@@ -231,8 +312,8 @@ final class LinkHandlerSweep {
         candidates.addAll(evidence.candidates());
         for (String packageName : candidates) {
             try {
-                boolean eligible = owned.contains(packageName) || mayContain(packageName,
-                        gateway.isSystem(packageName), evidence.isBrowser(packageName), keep);
+                boolean eligible = owned.contains(packageName)
+                        || mayContain(packageName, evidence.isBrowser(gateway, packageName), keep);
                 if (eligible && !contained(gateway, packageName)) {
                     errors.add(VISIBLE + ":" + packageName);
                 } else if (!eligible && keep.contains(packageName) && evidence.browserApps.contains(packageName)
@@ -297,7 +378,7 @@ final class LinkHandlerSweep {
     ) {
         try {
             boolean eligible = recorded ? !isProtected(packageName, keep)
-                    : mayContain(packageName, gateway.isSystem(packageName), browserEvidence, keep);
+                    : mayContain(packageName, browserEvidence, keep);
             if (!eligible || !gateway.isInstalled(packageName) || gateway.isHidden(packageName)) {
                 return false;
             }
@@ -311,6 +392,10 @@ final class LinkHandlerSweep {
                 return true;
             }
             if (!gateway.isSuspended(packageName)) {
+                if (!gateway.recordSuspended(packageName)) {
+                    Log.w(TAG, "Suspension not recorded, left unsuspended: " + packageName);
+                    return false;
+                }
                 gateway.suspend(packageName);
             }
             Log.w(TAG, "Hide refused, suspended=" + gateway.isSuspended(packageName) + ": " + packageName);
@@ -352,8 +437,25 @@ final class LinkHandlerSweep {
             return winners;
         }
 
-        boolean isBrowser(String packageName) {
-            return winners.contains(packageName) || browserApps.contains(packageName);
+        /**
+         * The package a link resolves to, a {@code CATEGORY_APP_BROWSER} entry
+         * point, or a user-installed, launchable catch-all handler. A system
+         * catch-all handler alone is not a browser (a theme store matches every
+         * web URL too). An unreadable answer for a catch-all handler counts as a
+         * browser: protected packages are excluded before this matters.
+         */
+        boolean isBrowser(Gateway gateway, String packageName) {
+            if (winners.contains(packageName) || browserApps.contains(packageName)) {
+                return true;
+            }
+            if (!catchAll.contains(packageName)) {
+                return false;
+            }
+            try {
+                return !gateway.isSystem(packageName) && gateway.isLaunchable(packageName);
+            } catch (RuntimeException unreadable) {
+                return true;
+            }
         }
 
         Set<String> candidates() {
@@ -425,6 +527,31 @@ final class LinkHandlerSweep {
             return true;
         }
         return DurablePreferences.commit(prefs, prefs.edit().putStringSet(KEY_HIDDEN, next), KEY_HIDDEN);
+    }
+
+    /** Every package this class suspended and has not lifted again. */
+    static synchronized Set<String> suspendedRecords(Context context) {
+        Set<String> stored = prefs(context).getStringSet(KEY_SUSPENDED, null);
+        return stored == null ? Set.of() : Set.copyOf(stored);
+    }
+
+    static synchronized boolean addSuspendedRecord(Context context, String packageName) {
+        SharedPreferences prefs = prefs(context);
+        Set<String> next = new LinkedHashSet<>(suspendedRecords(context));
+        if (!next.add(packageName)) {
+            return true;
+        }
+        return DurablePreferences.commit(prefs, prefs.edit().putStringSet(KEY_SUSPENDED, next), KEY_SUSPENDED);
+    }
+
+    /** Forgets a suspension that was lifted again (release, or pause). */
+    static synchronized boolean dropSuspendedRecord(Context context, String packageName) {
+        SharedPreferences prefs = prefs(context);
+        Set<String> next = new LinkedHashSet<>(suspendedRecords(context));
+        if (!next.remove(packageName)) {
+            return true;
+        }
+        return DurablePreferences.commit(prefs, prefs.edit().putStringSet(KEY_SUSPENDED, next), KEY_SUSPENDED);
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -519,6 +646,13 @@ final class LinkHandlerSweep {
         }
 
         @Override
+        public boolean isLaunchable(String packageName) {
+            Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(packageName);
+            return !query(launcher, 0).isEmpty();
+        }
+
+        @Override
         public boolean isInstalled(String packageName) {
             try {
                 return (info(packageName).flags & ApplicationInfo.FLAG_INSTALLED) != 0;
@@ -554,6 +688,26 @@ final class LinkHandlerSweep {
         @Override
         public boolean record(String packageName) {
             return addRecord(context, packageName);
+        }
+
+        @Override
+        public void unsuspend(String packageName) {
+            dpm.setPackagesSuspended(admin, new String[]{packageName}, false);
+        }
+
+        @Override
+        public boolean recordSuspended(String packageName) {
+            return addSuspendedRecord(context, packageName);
+        }
+
+        @Override
+        public Set<String> suspendedRecords() {
+            return LinkHandlerSweep.suspendedRecords(context);
+        }
+
+        @Override
+        public boolean dropSuspendedRecord(String packageName) {
+            return LinkHandlerSweep.dropSuspendedRecord(context, packageName);
         }
     }
 }

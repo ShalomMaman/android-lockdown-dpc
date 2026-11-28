@@ -144,15 +144,90 @@ public class LinkHandlerSweepTest {
                 "link-filter-target-unverified:https:" + CHROME), errors);
     }
 
-    /** A non-system browser belongs to the allowlist; when it wins, the code names it. */
+    /** A user-installed browser the administrator allowed stays visible; when it wins, the code names it. */
     @Test
-    public void winningNonSystemBrowserIsNotHiddenAndIsNamed() {
+    public void winningAllowedBrowserIsNotHiddenAndIsNamed() {
+        LinkHandlerSweep.Keep allowed = new LinkHandlerSweep.Keep(
+                Set.of(SELF, WEBVIEW), Set.of(SELF), Set.of(THIRD_PARTY), true);
+        device.handlers(THIRD_PARTY, SELF).browsers(THIRD_PARTY).launchable(THIRD_PARTY).holder(THIRD_PARTY);
+        sweep(allowed);
+        List<String> errors = new ArrayList<>();
+        assertFalse(LinkHandlerSweep.verify(device, allowed, "https",
+                () -> SELF.equals(device.winner("https")), errors));
+        assertTrue(device.hidden.isEmpty());
+        assertEquals(List.of("link-filter-target-unverified:https:" + THIRD_PARTY), errors);
+
+        errors.clear();
+        LinkHandlerSweep.verifyContained(device, allowed, Set.of(), errors);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    /** A user-installed browser holding the role is contained like any other, then links verify. */
+    @Test
+    public void winningUserInstalledBrowserIsHidden() {
         device.handlers(THIRD_PARTY, SELF).browsers(THIRD_PARTY).holder(THIRD_PARTY);
         sweep(keep);
         List<String> errors = new ArrayList<>();
-        assertFalse(LinkHandlerSweep.verify(device, keep, "https", () -> SELF.equals(device.winner("https")), errors));
+        assertTrue(verifyBoth(errors, keep));
+        assertEquals(Set.of(THIRD_PARTY), device.hidden);
+    }
+
+    /**
+     * Firefox Focus: in no catalogue, not the role holder, but launchable and it
+     * takes every web link. With the home filter off it would browse unfiltered
+     * while both routes verify, so it is contained, and the check proves it.
+     */
+    @Test
+    public void userInstalledUncataloguedBrowserIsContained() {
+        String focus = "org.mozilla.focus";
+        device.handlers(focus, SELF).launchable(focus);
+
+        sweep(keep);
+        List<String> errors = new ArrayList<>();
+        assertTrue(verifyBoth(errors, keep));
+        LinkHandlerSweep.verifyContained(device, keep, owned(), errors);
+
+        assertEquals(Set.of(focus), device.hidden);
+        assertEquals(List.of(focus), device.records);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    /** A user-installed browser shown again by another step is reported, then contained at the end. */
+    @Test
+    public void userInstalledBrowserNotContainedFailsTheEndOfPassCheck() {
+        String focus = "org.mozilla.focus";
+        device.handlers(focus, SELF).launchable(focus);
+        device.refuseHide.add(focus);
+        device.refuseSuspend.add(focus);
+
+        sweep(keep);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.verifyContained(device, keep, owned(), errors);
+        assertEquals(List.of("link-handler-visible:" + focus), errors);
+    }
+
+    /** A user app that takes every web link but cannot be opened is no browser; nothing is touched. */
+    @Test
+    public void unlaunchableUserCatchAllHandlerIsLeftAlone() {
+        String helper = "org.example.linkhelper";
+        device.handlers(helper, SELF);
+
+        sweep(keep);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.verifyContained(device, keep, owned(), errors);
         assertTrue(device.hidden.isEmpty());
-        assertEquals(List.of("link-filter-target-unverified:https:" + THIRD_PARTY), errors);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    /** An allowlist entry is not a way around the catalogues. */
+    @Test
+    public void allowedCataloguedBrowserIsStillContained() {
+        String firefox = "org.mozilla.firefox";
+        LinkHandlerSweep.Keep allowed = new LinkHandlerSweep.Keep(
+                Set.of(SELF, WEBVIEW), Set.of(SELF), Set.of(firefox), true);
+        device.handlers(firefox, SELF).launchable(firefox);
+        sweep(allowed);
+        assertTrue(device.hidden.contains(firefox));
     }
 
     @Test
@@ -286,13 +361,14 @@ public class LinkHandlerSweepTest {
     public void protectedPackagesAreNeverContained() {
         for (String protectedPackage : List.of(SELF, WEBVIEW, "android", "com.android.settings",
                 "com.tailscale.ipn", "com.whatsapp")) {
-            assertFalse(protectedPackage, LinkHandlerSweep.mayContain(protectedPackage, true, true, keep));
+            assertFalse(protectedPackage, LinkHandlerSweep.mayContain(protectedPackage, true, keep));
         }
-        assertFalse(LinkHandlerSweep.mayContain(null, true, true, keep));
-        assertFalse(LinkHandlerSweep.mayContain("com.oem.notes", true, false, keep));
-        assertFalse(LinkHandlerSweep.mayContain("com.oem.notes", false, true, keep));
-        assertTrue(LinkHandlerSweep.mayContain("com.oem.notes", true, true, keep));
-        assertTrue(LinkHandlerSweep.mayContain(MI_BROWSER, false, false, keep));
+        assertFalse(LinkHandlerSweep.mayContain(null, true, keep));
+        assertFalse(LinkHandlerSweep.mayContain("com.oem.notes", false, keep));
+        assertTrue(LinkHandlerSweep.mayContain("com.oem.notes", true, keep));
+        assertTrue(LinkHandlerSweep.mayContain(MI_BROWSER, false, keep));
+        LinkHandlerSweep.Keep partial = new LinkHandlerSweep.Keep(Set.of(SELF), Set.of(SELF), false);
+        assertFalse(LinkHandlerSweep.mayContain("com.oem.notes", true, partial));
         assertEquals(Set.of(MI_BROWSER),
                 LinkHandlerSweep.owned(Set.of(SELF, MI_BROWSER, "com.whatsapp", "android"), keep));
     }
@@ -389,12 +465,106 @@ public class LinkHandlerSweepTest {
         assertTrue(gateway.catchAllHandlers().contains(ROLE_HOLDER));
         assertTrue(gateway.browserApps().contains(ROLE_HOLDER));
         assertTrue(gateway.isSystem(ROLE_HOLDER));
+        assertFalse(gateway.isLaunchable(ROLE_HOLDER));
 
         LinkHandlerSweep.Keep own = new LinkHandlerSweep.Keep(Set.of(context.getPackageName()),
                 Set.of(context.getPackageName()), true);
         LinkHandlerSweep.sweep(gateway, own, Set.of());
         assertTrue(dpm.isApplicationHidden(admin, ROLE_HOLDER));
         assertEquals(Set.of(ROLE_HOLDER), LinkHandlerSweep.recorded(context));
+    }
+
+    /**
+     * The kiosk-target case (Codex P2 on #122): a package the sweep suspended
+     * because its hide was refused moves to the keep set. The suspension this
+     * class applied is lifted, read back and forgotten.
+     */
+    @Test
+    public void releasedPackageGetsItsSweepSuspensionLifted() {
+        String secondary = "com.oem.secondbrowser";
+        device.system(secondary).handlers(secondary, SELF).browsers(secondary);
+        device.refuseHide.add(secondary);
+        sweep(keep);
+        assertTrue(device.suspended.contains(secondary));
+        assertEquals(Set.of(secondary), device.suspendedRecords);
+
+        LinkHandlerSweep.Keep kept = new LinkHandlerSweep.Keep(Set.of(SELF, WEBVIEW, secondary), Set.of(SELF), true);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.releaseSuspensions(device, kept, packageName -> false, errors);
+
+        assertTrue(errors.toString(), errors.isEmpty());
+        assertFalse(device.suspended.contains(secondary));
+        assertTrue(device.suspendedRecords.isEmpty());
+        assertTrue(LinkHandlerSweep.owned(new LinkedHashSet<>(device.records), kept).isEmpty());
+    }
+
+    /** An administrator allowing a contained user browser releases it the same way. */
+    @Test
+    public void allowedUserBrowserGetsItsSweepSuspensionLifted() {
+        String focus = "org.mozilla.focus";
+        device.handlers(focus, SELF).launchable(focus);
+        device.refuseHide.add(focus);
+        sweep(keep);
+        assertTrue(device.suspended.contains(focus));
+
+        LinkHandlerSweep.Keep allowed = new LinkHandlerSweep.Keep(
+                Set.of(SELF, WEBVIEW), Set.of(SELF), Set.of(focus), true);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.releaseSuspensions(device, allowed, packageName -> false, errors);
+        assertTrue(errors.toString(), errors.isEmpty());
+        assertFalse(device.suspended.contains(focus));
+    }
+
+    /** Owned packages, suspensions held by another step, and other owners' suspensions all stay. */
+    @Test
+    public void onlyReleasedSweepSuspensionsAreLifted() {
+        String owned = "com.oem.secondbrowser";
+        String held = "com.oem.heldbrowser";
+        String foreign = "com.oem.kept";
+        device.system(owned).system(held).handlers(owned, held, SELF).browsers(owned, held);
+        device.refuseHide.add(owned);
+        device.refuseHide.add(held);
+        sweep(keep);
+        device.suspended.add(foreign); // suspended by another step, never recorded here
+
+        LinkHandlerSweep.Keep kept = new LinkHandlerSweep.Keep(Set.of(SELF, WEBVIEW, held, foreign), Set.of(SELF), true);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.releaseSuspensions(device, kept, held::equals, errors);
+
+        assertTrue(errors.toString(), errors.isEmpty());
+        assertEquals(Set.of(owned, held, foreign), device.suspended);
+        assertEquals(Set.of(owned, held), device.suspendedRecords);
+    }
+
+    /** A lift Android does not apply fails the pass and keeps the record for the next one. */
+    @Test
+    public void refusedLiftFailsAndKeepsTheRecord() {
+        String secondary = "com.oem.secondbrowser";
+        device.system(secondary).handlers(secondary, SELF).browsers(secondary);
+        device.refuseHide.add(secondary);
+        sweep(keep);
+        device.refuseUnsuspend.add(secondary);
+
+        LinkHandlerSweep.Keep kept = new LinkHandlerSweep.Keep(Set.of(SELF, WEBVIEW, secondary), Set.of(SELF), true);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.releaseSuspensions(device, kept, packageName -> false, errors);
+        assertEquals(List.of("link-handler-release-unverified:" + secondary), errors);
+        assertEquals(Set.of(secondary), device.suspendedRecords);
+    }
+
+    /** No suspension is applied without its durable record first. */
+    @Test
+    public void suspensionIsRecordedBeforeItIsApplied() {
+        String secondary = "com.oem.secondbrowser";
+        device.system(secondary).handlers(secondary, SELF).browsers(secondary);
+        device.refuseHide.add(secondary);
+        device.failSuspendedRecord = true;
+
+        sweep(keep);
+        assertFalse(device.suspended.contains(secondary));
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.verifyContained(device, keep, owned(), errors);
+        assertEquals(List.of("link-handler-visible:" + secondary), errors);
     }
 
     private static void register(org.robolectric.shadows.ShadowPackageManager packages,
@@ -435,6 +605,10 @@ public class LinkHandlerSweepTest {
         final Set<String> suspended = new LinkedHashSet<>();
         final Set<String> refuseHide = new LinkedHashSet<>();
         final Set<String> refuseSuspend = new LinkedHashSet<>();
+        final Set<String> refuseUnsuspend = new LinkedHashSet<>();
+        final Set<String> launchable = new LinkedHashSet<>();
+        final Set<String> suspendedRecords = new LinkedHashSet<>();
+        boolean failSuspendedRecord;
         final List<String> records = new ArrayList<>();
         boolean nothingResolves;
         boolean inventoryFails;
@@ -451,6 +625,11 @@ public class LinkHandlerSweepTest {
 
         FakeDevice browsers(String... packageNames) {
             browserApps.addAll(List.of(packageNames));
+            return this;
+        }
+
+        FakeDevice launchable(String... packageNames) {
+            launchable.addAll(List.of(packageNames));
             return this;
         }
 
@@ -495,6 +674,11 @@ public class LinkHandlerSweepTest {
         }
 
         @Override
+        public boolean isLaunchable(String packageName) {
+            return launchable.contains(packageName);
+        }
+
+        @Override
         public boolean isInstalled(String packageName) {
             return true;
         }
@@ -522,6 +706,29 @@ public class LinkHandlerSweepTest {
         @Override
         public boolean record(String packageName) {
             if (!records.contains(packageName)) records.add(packageName);
+            return true;
+        }
+
+        @Override
+        public void unsuspend(String packageName) {
+            if (!refuseUnsuspend.contains(packageName)) suspended.remove(packageName);
+        }
+
+        @Override
+        public boolean recordSuspended(String packageName) {
+            if (failSuspendedRecord) return false;
+            suspendedRecords.add(packageName);
+            return true;
+        }
+
+        @Override
+        public Set<String> suspendedRecords() {
+            return Set.copyOf(suspendedRecords);
+        }
+
+        @Override
+        public boolean dropSuspendedRecord(String packageName) {
+            suspendedRecords.remove(packageName);
             return true;
         }
     }

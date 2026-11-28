@@ -498,7 +498,7 @@ public final class BuiltInBlockExemptionsTest {
                 KioskAppCatalog.isProtectedFromKiosk(TELEGRAM, Set.of(WHATSAPP)));
         assertFalse(KioskAppCatalog.isProtectedFromKiosk(TELEGRAM, Set.of(TELEGRAM)));
         KioskAppCatalog.Candidate telegram = new KioskAppCatalog.Candidate(
-                TELEGRAM, "Telegram", true, true, true, false);
+                TELEGRAM, "Telegram", true, true, true, false, false);
         assertFalse(KioskAppCatalog.isSelectable(telegram));
         assertTrue(KioskAppCatalog.isSelectable(telegram, Set.of(TELEGRAM)));
     }

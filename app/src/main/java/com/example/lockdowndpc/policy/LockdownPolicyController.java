@@ -19,7 +19,6 @@ import android.webkit.WebView;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
-import com.example.lockdowndpc.kiosk.KioskAppCatalog;
 import com.example.lockdowndpc.kiosk.KioskController;
 import com.example.lockdowndpc.kiosk.KioskMode;
 import com.example.lockdowndpc.maintenance.MaintenanceAppPolicy;
@@ -340,6 +339,12 @@ public final class LockdownPolicyController {
             packageCounts = applyPackagePolicy(context, dpm, admin, trustedManagement, playCompatibility,
                     enforcedFilter, social, chromeInScope, scheduleHold, networkVerified, !local, null, linkKeep,
                     errors);
+            // Under the package step's own rule for showing a package: only once
+            // the network is verified. The strict remote pass releases nothing
+            // outside its journal, so a sweep suspension stays there (fail closed).
+            if (networkVerified) {
+                releaseLinkHandlerSuspensions(context, dpm, admin, linkKeep, chromeInScope, scheduleHold, errors);
+            }
         }
         suspendBrowserBackedWebViewIfNeeded(context, dpm, admin, errors);
         if (chromeInScope) {
@@ -512,7 +517,11 @@ public final class LockdownPolicyController {
                         || releaseSuspension(dpm, admin, packageName, errors)) {
                     // A catalogue social app or a contained browser may also carry
                     // a containment-fallback suspension; it is visible only once
-                    // that is lifted too.
+                    // that is lifted too, and the sweep forgets having applied it.
+                    if (linkHandlers.contains(packageName)
+                            && !LinkHandlerSweep.dropSuspendedRecord(context, packageName)) {
+                        errors.add(LinkHandlerSweep.RELEASE_UNVERIFIED + ":" + packageName);
+                    }
                     visibleCount++;
                 }
             } catch (IllegalArgumentException ignored) {
@@ -849,18 +858,42 @@ public final class LockdownPolicyController {
             keep.add(BuiltInBlockExemptions.CHROME);
             browserExempt.add(BuiltInBlockExemptions.CHROME);
         }
-        String kioskTarget = kioskTarget(KioskConfigStore.read(context), social);
+        String kioskTarget = kioskTarget(context, KioskConfigStore.read(context), social);
         if (!kioskTarget.isEmpty()) {
-            // The device is locked to it; an administrator chose it.
+            // The device is locked to it; an administrator chose it. Never a
+            // browser exemption: a target with browser evidence fails closed.
             keep.add(kioskTarget);
-            browserExempt.add(kioskTarget);
         }
         keep.addAll(AllowedAppsStore.getAdminSelectedSystemPackages(context));
+        // A user-installed browser stays visible only when the administrator
+        // selected it in allow-selected mode; any other one is contained.
+        Set<String> allowed = AllowedAppsStore.isAllowlistConfigured(context)
+                && AllowedAppsStore.getProtectionMode(context) == AllowedAppsStore.ProtectionMode.ALLOW_SELECTED
+                ? AllowedAppsStore.getAllowedPackages(context) : Set.of();
         // Application stores belong to the package step (maintenance windows,
         // Play compatibility); every store in the inventory is kept.
         keep.addAll(SystemAppClassifier.STORE_PACKAGES);
         keep.addAll(MaintenanceAppPolicy.managedStorePackages());
-        return new LinkHandlerSweep.Keep(keep, browserExempt, complete);
+        return new LinkHandlerSweep.Keep(keep, browserExempt, allowed, complete);
+    }
+
+    /**
+     * Lifts the suspension the browser sweep applied from a package it no longer
+     * owns (LinkHandlerSweep.releaseSuspensions), after the package step showed it.
+     * A suspension another step holds in this pass stays: an active schedule
+     * window, Chrome while its exemption owns it, a browser-backed WebView.
+     */
+    private static void releaseLinkHandlerSuspensions(
+            Context context, DevicePolicyManager dpm, ComponentName admin, LinkHandlerSweep.Keep keep,
+            boolean chromeInScope, ScheduleSuspension.Hold scheduleHold, List<String> errors
+    ) {
+        String webViewProvider = resolveWebViewProvider(context.getPackageManager());
+        LinkHandlerSweep.releaseSuspensions(new LinkHandlerSweep.AndroidGateway(context, dpm, admin), keep,
+                packageName -> scheduleHold.targets(packageName)
+                        || (chromeInScope && BuiltInBlockExemptions.CHROME.equals(packageName))
+                        || (packageName.equals(webViewProvider)
+                            && LockdownPackages.ALWAYS_BLOCKED.contains(packageName)),
+                errors);
     }
 
     /**
@@ -1243,7 +1276,7 @@ public final class LockdownPolicyController {
         String webViewProvider = resolveWebViewProvider(pm);
         KioskConfigStore.Settings kiosk = KioskConfigStore.read(context);
         boolean kioskActive = KioskConfigStore.isContainmentState(kiosk.state());
-        String kioskTarget = kioskTarget(kiosk, social);
+        String kioskTarget = kioskTarget(context, kiosk, social);
         int blockedCount = 0;
         int allowedCount = 0;
         AdminAuthority.PolicyPass authority = AdminAuthority.PolicyPass.forDeviceOwner(context);
@@ -1537,13 +1570,17 @@ public final class LockdownPolicyController {
         return hidden;
     }
 
-    /** The validated single-app kiosk target while kiosk contains the device, else empty. */
-    private static String kioskTarget(KioskConfigStore.Settings kiosk, SocialPass social) {
+    /**
+     * The validated single-app kiosk target while kiosk contains the device, else
+     * empty. A refused target (KioskController.isRefusedTarget: a browser
+     * included) is no target, so nothing keeps it visible.
+     */
+    private static String kioskTarget(Context context, KioskConfigStore.Settings kiosk, SocialPass social) {
         boolean kioskActive = KioskConfigStore.isContainmentState(kiosk.state());
         String requested = kioskActive && kiosk.config().mode() == KioskMode.SINGLE_APP
                 ? kiosk.config().targetPackage()
                 : "";
-        return KioskAppCatalog.isProtectedFromKiosk(requested, social.verified()) ? "" : requested;
+        return KioskController.isRefusedTarget(context, requested, social.verified()) ? "" : requested;
     }
 
     /**
@@ -1593,7 +1630,7 @@ public final class LockdownPolicyController {
         if (webViewProvider != null) {
             core.add(webViewProvider);
         }
-        String kioskTarget = kioskTarget(KioskConfigStore.read(context), social);
+        String kioskTarget = kioskTarget(context, KioskConfigStore.read(context), social);
         if (!kioskTarget.isEmpty()) {
             // Suspending the pinned app would break lock task mid-session.
             core.add(kioskTarget);
