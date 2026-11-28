@@ -389,12 +389,15 @@ proven, but no complete runbook-qualified hardware record has been entered in
 - **0.5.8 — current release line.** Link routing first hides the
   default-browser role holder and every other system or catalogue browser that
   takes every web link (never the WebView provider, Chrome while its exemption
-  owns it, essential, management or non-system packages), because Android
+  owns it, HOME launchers and role apps, live filter VPNs, essential,
+  management or non-system packages), because Android
   otherwise drops the blocked-link page from resolution and the compliance step
   failed with `link-filter-target-unverified` (emulator-proven). A
   failure now names the package that still wins
   (`link-filter-target-unverified:<scheme>:<package>`), pause shows those
-  packages again, and every compliance refusal shows its code on screen.
+  packages again, and every compliance refusal shows its code on screen. At the
+  end of each pass, after every visibility change, both routes are re-verified
+  and every such browser must still be hidden (`link-handler-visible:<package>`).
 - **Next pilot validation phase.** Execute the validation runbook on real Device
   Owner devices, complete the signed higher-version self-update on hardware,
   rehearse provisioning, and fix what those runs find. This phase turns

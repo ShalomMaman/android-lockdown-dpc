@@ -242,7 +242,7 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         }
         if (parts.length > 1 && parts[1].matches("[A-Za-z0-9_.-]{1,48}")) {
             if (parts.length > 2 && LINK_TARGET_UNVERIFIED.equals(parts[0])
-                    && parts[2].matches("[A-Za-z][A-Za-z0-9_.]{0,127}")) {
+                    && parts[2].matches("[A-Za-z][A-Za-z0-9_.]{0,222}")) {
                 return error;
             }
             return parts[0] + ":" + parts[1];

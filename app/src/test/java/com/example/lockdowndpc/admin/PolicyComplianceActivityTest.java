@@ -232,6 +232,40 @@ public final class PolicyComplianceActivityTest {
         }
     }
 
+    /** A device already committed to remote management cannot take the local baseline; the code says so. */
+    @Test
+    public void refusedLocalModeShowsItsCode() {
+        Context context = RuntimeEnvironment.getApplication();
+        assertTrue(context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("remote_intent", Context.MODE_PRIVATE)
+                .edit().putBoolean("remoteIntent", true).commit());
+        assertFalse(ManagementModeStore.read(context).usesLocalPolicy());
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request()).setup()) {
+            var activity = controller.get();
+            assertNull(PolicyPass.completion);
+            assertEquals("local-mode-refused", text(activity, R.id.provisioning_failure_steps));
+            assertFalse(activity.isFinishing());
+            activity.findViewById(R.id.provisioning_failure_finish).performClick();
+            assertTrue(activity.isFinishing());
+            assertEquals(RESULT_CANCELED, shadowOf(activity).getResultCode());
+        }
+    }
+
+    /** Android allows package names far longer than 128 characters; the code keeps them whole. */
+    @Test
+    public void longWinningPackageNameIsNotTruncated() {
+        String longPackage = "com." + "a".repeat(215);
+        assertEquals(219, longPackage.length());
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request()).setup()) {
+            var activity = controller.get();
+            PolicyPass.completion.accept(new ProvisioningResult(false, List.of(
+                    "link-filter-target-unverified:https:" + longPackage)));
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("link-filter-target-unverified:https:" + longPackage,
+                    text(activity, R.id.provisioning_failure_steps));
+        }
+    }
+
     /** Without device ownership the wizard is cancelled only after the code is on screen. */
     @Test
     public void missingDeviceOwnershipShowsItsCode() {

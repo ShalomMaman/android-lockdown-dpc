@@ -39,14 +39,20 @@ import java.util.function.BooleanSupplier;
  * system package that catches every web link (a browser by function, such as an
  * OEM browser missing from the catalogue). Never hidden here: this app, the
  * packages another step owns or keeps visible ({@link Keep}: the WebView
- * provider, Chrome while its exemption is in scope, the kiosk target, the filter
- * VPN, administrator-selected system apps), essential system packages,
+ * provider, Chrome while its exemption is in scope, the kiosk target, every
+ * filter VPN that may still be live, every HOME launcher and the other
+ * always-available role apps, administrator-selected system apps, application
+ * stores), essential system packages,
  * management packages, exemptable social apps, and non-system packages, whose
  * visibility the administrator's allowlist decides. A package kept visible that
  * still wins resolution fails verification, and the code names it.
  *
  * <p>Each package is recorded durably before it is hidden, so pausing protection
  * shows it again even though hidden packages drop out of PackageManager queries.
+ * The record also makes this class the single owner of those packages'
+ * visibility: the package step keeps every {@linkplain #owned owned} package
+ * hidden, and {@link #verifyHidden} checks at the end of the pass, after every
+ * visibility change, that each one still is.
  */
 final class LinkHandlerSweep {
     private static final String TAG = "LinkHandlerSweep";
@@ -57,13 +63,27 @@ final class LinkHandlerSweep {
     static final String UNVERIFIED = "link-filter-target-unverified";
     /** Named in the failure code when no activity at all resolves the link. */
     static final String NO_WINNER = "none";
+    /** A package this class may hide that is still visible at the end of a pass. */
+    static final String VISIBLE = "link-handler-visible";
+    static final String INVENTORY_FAILED = "link-handler-inventory";
 
     private LinkHandlerSweep() {}
 
-    /** Packages that are never hidden here, settled once per pass by the caller. */
-    record Keep(Set<String> visible) {
+    /**
+     * Packages that are never hidden here, settled once per pass by the caller.
+     *
+     * @param systemSweep whether system packages outside the catalogues may be
+     *                    hidden; {@code false} when the role-app or launcher
+     *                    inventory could not be read, so nothing it would have
+     *                    protected is hidden by guesswork
+     */
+    record Keep(Set<String> visible, boolean systemSweep) {
         Keep {
             visible = Collections.unmodifiableSet(new LinkedHashSet<>(visible));
+        }
+
+        Keep(Set<String> visible) {
+            this(visible, true);
         }
 
         boolean contains(String packageName) {
@@ -80,6 +100,8 @@ final class LinkHandlerSweep {
         String winner(String scheme);
 
         boolean isSystem(String packageName);
+
+        boolean isInstalled(String packageName);
 
         boolean isHidden(String packageName);
 
@@ -103,13 +125,94 @@ final class LinkHandlerSweep {
                 || LockdownPackages.KNOWN_BROWSER_AND_SOCIAL.contains(packageName)) {
             return true;
         }
-        return system;
+        return system && keep.systemSweep();
+    }
+
+    /** The recorded packages this class owns in this pass: those it may still hide. */
+    static Set<String> owned(Set<String> recorded, Keep keep) {
+        Set<String> owned = new LinkedHashSet<>();
+        for (String packageName : recorded) {
+            // Recorded means it was eligible when hidden; a package that is
+            // kept or protected now goes back to the package step.
+            if (mayHide(packageName, true, keep)) {
+                owned.add(packageName);
+            }
+        }
+        return owned;
+    }
+
+    /**
+     * The end-of-pass check, run after every step that changes visibility:
+     * every owned package, every catch-all link handler still visible and each
+     * scheme's winner must be hidden when this class may hide it. Each one that
+     * is not fails the pass with {@code link-handler-visible:<package>}.
+     */
+    static void verifyHidden(Gateway gateway, Keep keep, Set<String> owned, List<String> errors) {
+        Set<String> candidates = new LinkedHashSet<>(owned);
+        try {
+            candidates.addAll(gateway.catchAllHandlers());
+            for (String scheme : new String[]{"http", "https"}) {
+                String winner = gateway.winner(scheme);
+                if (winner != null) {
+                    candidates.add(winner);
+                }
+            }
+        } catch (RuntimeException exception) {
+            errors.add(INVENTORY_FAILED + ":" + exception.getClass().getSimpleName());
+        }
+        for (String packageName : candidates) {
+            try {
+                if (mayHide(packageName, gateway.isSystem(packageName), keep)
+                        && gateway.isInstalled(packageName) && !gateway.isHidden(packageName)) {
+                    errors.add(VISIBLE + ":" + packageName);
+                }
+            } catch (RuntimeException exception) {
+                errors.add(VISIBLE + ":" + packageName);
+            }
+        }
+    }
+
+    /**
+     * Every HOME launcher: the default one and every other activity that
+     * answers CATEGORY_HOME. Hiding one could strand the device.
+     *
+     * @throws RuntimeException when the inventory cannot be read
+     */
+    static Set<String> homeHandlers(PackageManager pm) {
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        Set<String> packages = new LinkedHashSet<>();
+        ResolveInfo resolved;
+        List<ResolveInfo> all;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            resolved = pm.resolveActivity(home,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY));
+            all = pm.queryIntentActivities(home, PackageManager.ResolveInfoFlags.of(
+                    PackageManager.MATCH_ALL | PackageManager.MATCH_DISABLED_COMPONENTS));
+        } else {
+            //noinspection deprecation
+            resolved = pm.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            //noinspection deprecation
+            all = pm.queryIntentActivities(home,
+                    PackageManager.MATCH_ALL | PackageManager.MATCH_DISABLED_COMPONENTS);
+        }
+        if (resolved != null && resolved.activityInfo != null) {
+            packages.add(resolved.activityInfo.packageName);
+        }
+        if (all == null) {
+            throw new IllegalStateException("HOME inventory unavailable");
+        }
+        for (ResolveInfo info : all) {
+            if (info.activityInfo != null) {
+                packages.add(info.activityInfo.packageName);
+            }
+        }
+        return packages;
     }
 
     /**
      * Hides every catch-all link handler and the current winner of each scheme
-     * that {@link #mayHide} allows. A package that cannot be hidden is logged,
-     * not reported: if it wins resolution, verification names it.
+     * that {@link #mayHide} allows. A package that cannot be hidden is logged
+     * here and fails the pass in {@link #verifyHidden}.
      */
     static void sweep(Gateway gateway, Keep keep) {
         Set<String> candidates = new LinkedHashSet<>();
@@ -285,6 +388,24 @@ final class LinkHandlerSweep {
                     info = context.getPackageManager().getApplicationInfo(packageName, (int) flags);
                 }
                 return (info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+            } catch (PackageManager.NameNotFoundException missing) {
+                return false;
+            }
+        }
+
+        @Override
+        public boolean isInstalled(String packageName) {
+            try {
+                long flags = PackageManager.MATCH_UNINSTALLED_PACKAGES | PackageManager.MATCH_DISABLED_COMPONENTS;
+                ApplicationInfo info;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    info = context.getPackageManager().getApplicationInfo(
+                            packageName, PackageManager.ApplicationInfoFlags.of(flags));
+                } else {
+                    //noinspection deprecation
+                    info = context.getPackageManager().getApplicationInfo(packageName, (int) flags);
+                }
+                return (info.flags & ApplicationInfo.FLAG_INSTALLED) != 0;
             } catch (PackageManager.NameNotFoundException missing) {
                 return false;
             }

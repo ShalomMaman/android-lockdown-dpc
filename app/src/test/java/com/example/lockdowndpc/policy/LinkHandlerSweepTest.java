@@ -239,6 +239,115 @@ public class LinkHandlerSweepTest {
         assertEquals(Set.of(ROLE_HOLDER), LinkHandlerSweep.recorded(context));
     }
 
+    /** The fallback chain is bounded: three hide-and-retry rounds, then the winner is named. */
+    @Test
+    public void retryRoundsAreBoundedAndTheLastWinnerIsNamed() {
+        List<String> chain = List.of("com.oem.b1", "com.oem.b2", "com.oem.b3", "com.oem.b4", "com.oem.b5", "com.oem.b6");
+        device.handlers(SELF);
+        for (String browser : chain) device.system(browser).fallback(browser);
+
+        LinkHandlerSweep.sweep(device, keep);
+        assertEquals(Set.of("com.oem.b1"), device.hidden);
+        List<String> errors = new ArrayList<>();
+        assertFalse(LinkHandlerSweep.verify(device, keep, "https",
+                () -> SELF.equals(device.winner("https")), errors));
+
+        assertEquals(LinkHandlerSweep.WINNER_ROUNDS, 3);
+        assertEquals(Set.of("com.oem.b1", "com.oem.b2", "com.oem.b3", "com.oem.b4"), device.hidden);
+        assertEquals(List.of("link-filter-target-unverified:https:com.oem.b5"), errors);
+    }
+
+    /** A refused hide of a browser that does not win still fails the pass at its end, naming it. */
+    @Test
+    public void refusedSecondaryHideFailsTheEndOfPassCheck() {
+        String secondary = "com.oem.secondbrowser";
+        device.system(ROLE_HOLDER).system(secondary).handlers(ROLE_HOLDER, secondary, SELF).holder(ROLE_HOLDER);
+        device.refuseHide.add(secondary);
+
+        LinkHandlerSweep.sweep(device, keep);
+        List<String> errors = new ArrayList<>();
+        assertTrue(verifyBoth(errors));
+        assertTrue(errors.isEmpty());
+
+        LinkHandlerSweep.verifyHidden(device, keep, LinkHandlerSweep.owned(Set.copyOf(device.records), keep), errors);
+        assertEquals(List.of("link-handler-visible:" + secondary), errors);
+    }
+
+    /** A package another step showed again after routing (e.g. leaving kiosk) is caught at the end. */
+    @Test
+    public void ownedPackageShownAgainLaterFailsTheEndOfPassCheck() {
+        String viewer = "com.android.htmlviewer";
+        device.system(viewer).handlers(viewer, SELF).holder(viewer);
+        LinkHandlerSweep.sweep(device, keep);
+        assertTrue(device.hidden.contains(viewer));
+
+        device.hidden.remove(viewer); // another step made it visible
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.verifyHidden(device, keep, LinkHandlerSweep.owned(Set.of(viewer), keep), errors);
+        assertEquals(List.of("link-handler-visible:" + viewer), errors);
+    }
+
+    @Test
+    public void endOfPassCheckPassesWhenEverythingIsHiddenAndIgnoresUninstalledRecords() {
+        String gone = "com.oem.removed";
+        device.system(ROLE_HOLDER).system(gone).handlers(ROLE_HOLDER, SELF).holder(ROLE_HOLDER);
+        device.uninstalled.add(gone);
+        LinkHandlerSweep.sweep(device, keep);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.verifyHidden(device, keep, Set.of(ROLE_HOLDER, gone), errors);
+        assertTrue(errors.toString(), errors.isEmpty());
+    }
+
+    /** Ownership goes back to the package step once a recorded package is kept or protected. */
+    @Test
+    public void ownedExcludesKeptAndProtectedPackages() {
+        LinkHandlerSweep.Keep kiosk = new LinkHandlerSweep.Keep(Set.of(SELF, ROLE_HOLDER));
+        assertEquals(Set.of(MI_BROWSER),
+                LinkHandlerSweep.owned(Set.of(ROLE_HOLDER, MI_BROWSER, "com.whatsapp", "android"), kiosk));
+    }
+
+    /** Launchers, role apps and live VPNs are passed in as kept; they are never hidden. */
+    @Test
+    public void launcherAndLiveVpnInTheKeepSetAreNeverHidden() {
+        String launcher = "com.miui.home";
+        String oldVpn = "com.oem.vpn";
+        LinkHandlerSweep.Keep withCore = new LinkHandlerSweep.Keep(Set.of(SELF, WEBVIEW, launcher, oldVpn));
+        device.system(launcher).system(oldVpn).handlers(launcher, oldVpn, SELF).holder(launcher);
+
+        LinkHandlerSweep.sweep(device, withCore);
+        List<String> errors = new ArrayList<>();
+        LinkHandlerSweep.verifyHidden(device, withCore, Set.of(), errors);
+
+        assertTrue(device.hidden.isEmpty());
+        assertTrue(errors.isEmpty());
+    }
+
+    /** An unreadable role-app inventory limits the sweep to the catalogues. */
+    @Test
+    public void unreadableInventoryHidesOnlyCatalogueBrowsers() {
+        LinkHandlerSweep.Keep limited = new LinkHandlerSweep.Keep(Set.of(SELF), false);
+        device.system(ROLE_HOLDER).system(MI_BROWSER).handlers(ROLE_HOLDER, MI_BROWSER, SELF).holder(ROLE_HOLDER);
+
+        LinkHandlerSweep.sweep(device, limited);
+        assertEquals(Set.of(MI_BROWSER), device.hidden);
+    }
+
+    @Test
+    public void homeHandlersIncludeEveryLauncher() {
+        Context context = RuntimeEnvironment.getApplication();
+        var packages = Shadows.shadowOf(context.getPackageManager());
+        for (String launcher : List.of("com.miui.home", "com.oem.secondlauncher")) {
+            ComponentName home = new ComponentName(launcher, launcher + ".Launcher");
+            packages.addActivityIfNotPresent(home);
+            IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+            filter.addCategory(Intent.CATEGORY_HOME);
+            filter.addCategory(Intent.CATEGORY_DEFAULT);
+            packages.addIntentFilterForActivity(home, filter);
+        }
+        Set<String> handlers = LinkHandlerSweep.homeHandlers(context.getPackageManager());
+        assertTrue(handlers.toString(), handlers.containsAll(Set.of("com.miui.home", "com.oem.secondlauncher")));
+    }
+
     private boolean verifyBoth(List<String> errors) {
         return verifyBoth(errors, keep);
     }
@@ -261,6 +370,7 @@ public class LinkHandlerSweepTest {
         final List<String> roleChain = new ArrayList<>();
         final Set<String> hidden = new LinkedHashSet<>();
         final Set<String> refuseHide = new LinkedHashSet<>();
+        final Set<String> uninstalled = new LinkedHashSet<>();
         final List<String> records = new ArrayList<>();
         final Map<String, Integer> hideCalls = new HashMap<>();
         boolean recordFails;
@@ -305,6 +415,11 @@ public class LinkHandlerSweepTest {
         @Override
         public boolean isSystem(String packageName) {
             return systemPackages.contains(packageName);
+        }
+
+        @Override
+        public boolean isInstalled(String packageName) {
+            return !uninstalled.contains(packageName);
         }
 
         @Override
