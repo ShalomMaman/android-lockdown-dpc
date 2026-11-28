@@ -60,6 +60,11 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
     static final String LOCAL_MODE_REFUSED = "local-mode-refused";
     /** Its third part names the package that still wins link resolution. */
     private static final String LINK_TARGET_UNVERIFIED = "link-filter-target-unverified";
+    /** Codes whose second part is a package name, kept whole on screen. */
+    private static final java.util.Set<String> PACKAGE_CODES =
+            java.util.Set.of("link-handler-visible", "link-handler-kept-browser");
+    /** Android package names run up to 223 characters. */
+    private static final String PACKAGE_NAME = "[A-Za-z][A-Za-z0-9_.]{0,222}";
 
     /**
      * The pass in flight, shared by every instance of this activity. Read and
@@ -240,9 +245,12 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         if (!parts[0].matches("[a-z0-9][a-z0-9_-]{0,63}")) {
             return "policy-step-unclassified";
         }
+        if (parts.length > 1 && PACKAGE_CODES.contains(parts[0]) && parts[1].matches(PACKAGE_NAME)) {
+            return parts[0] + ":" + parts[1];
+        }
         if (parts.length > 1 && parts[1].matches("[A-Za-z0-9_.-]{1,48}")) {
             if (parts.length > 2 && LINK_TARGET_UNVERIFIED.equals(parts[0])
-                    && parts[2].matches("[A-Za-z][A-Za-z0-9_.]{0,222}")) {
+                    && parts[2].matches(PACKAGE_NAME)) {
                 return error;
             }
             return parts[0] + ":" + parts[1];

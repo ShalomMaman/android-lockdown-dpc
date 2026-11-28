@@ -476,7 +476,8 @@ public final class LockdownPolicyController {
         packagesToShow.addAll(LockdownPackages.KNOWN_BROWSER_AND_SOCIAL);
         packagesToShow.addAll(AllowedAppsStore.getManagedPackages(context));
         // Catch-all link handlers the link routing hid, which no catalogue names.
-        packagesToShow.addAll(LinkHandlerSweep.recorded(context));
+        Set<String> linkHandlers = LinkHandlerSweep.recorded(context);
+        packagesToShow.addAll(linkHandlers);
         if (homeFilter.enabled()) packagesToShow.add(homeFilter.config().vpnPackage());
         // A device that never enabled kiosk skips this entirely; one that did must
         // get its escape surfaces back even though they are hidden from bulk
@@ -506,10 +507,12 @@ public final class LockdownPolicyController {
                 boolean hidden = dpm.isApplicationHidden(admin, packageName);
                 if (hidden || (!updated && wasHidden)) {
                     errors.add("package-release-unverified:" + packageName);
-                } else if (!BuiltInBlockExemptions.isExemptableSocial(packageName)
+                } else if ((!BuiltInBlockExemptions.isExemptableSocial(packageName)
+                            && !linkHandlers.contains(packageName))
                         || releaseSuspension(dpm, admin, packageName, errors)) {
-                    // A catalogue social app may also carry a containment-fallback
-                    // suspension; it is visible only once that is lifted too.
+                    // A catalogue social app or a contained browser may also carry
+                    // a containment-fallback suspension; it is visible only once
+                    // that is lifted too.
                     visibleCount++;
                 }
             } catch (IllegalArgumentException ignored) {
@@ -775,7 +778,7 @@ public final class LockdownPolicyController {
         // The default-browser role holder hides every other catch-all browser
         // from resolution, the target included; it goes first (LinkHandlerSweep).
         LinkHandlerSweep.Gateway handlers = new LinkHandlerSweep.AndroidGateway(context, dpm, admin);
-        LinkHandlerSweep.sweep(handlers, keep);
+        LinkHandlerSweep.sweep(handlers, keep, LinkHandlerSweep.owned(LinkHandlerSweep.recorded(context), keep));
         if (toChrome) {
             ComponentName target = resolveBrowserViewActivity(
                     context.getPackageManager(), BuiltInBlockExemptions.CHROME);
@@ -799,27 +802,28 @@ public final class LockdownPolicyController {
     }
 
     /**
-     * What the link-handler sweep leaves visible in this pass: this app, the
-     * WebView provider, Chrome while its exemption owns it, the kiosk target,
-     * the filter VPN and administrator-selected system apps. Each is kept
-     * visible, or owned, by another step of the pass; hiding it here would only
-     * be undone there.
+     * What the browser sweep never contains in this pass (LinkHandlerSweep.Keep).
+     * Each package is kept visible, or owned, by another step of the pass. An
+     * unreadable inventory marks the set incomplete: nothing new outside the
+     * catalogues is contained, nothing owned is released, and the pass fails.
      */
     private static LinkHandlerSweep.Keep linkHandlerKeep(
             Context context, DevicePolicyManager dpm, ComponentName admin,
             boolean chromeInScope, SocialPass social, HomeFilterPolicy.Settings filter
     ) {
+        PackageManager pm = context.getPackageManager();
         Set<String> keep = new LinkedHashSet<>();
-        boolean systemSweep = true;
+        Set<String> browserExempt = new LinkedHashSet<>();
+        boolean complete = true;
         try {
-            // The always-available core: launcher, dialer, SMS, clock, input
-            // method, WebView. Then every HOME handler, default or not.
+            // The always-available core (launcher, dialer, SMS, clock, input
+            // method, WebView), every HOME handler and every Settings handler.
             keep.addAll(ScheduleDeviceGateway.roleApps(context));
-            keep.addAll(LinkHandlerSweep.homeHandlers(context.getPackageManager()));
+            keep.addAll(LinkHandlerSweep.homeHandlers(pm));
+            keep.addAll(LinkHandlerSweep.settingsHandlers(pm));
         } catch (RuntimeException unreadable) {
-            // Without that inventory no system package outside the catalogues is hidden.
-            systemSweep = false;
-            Log.w(TAG, "Role app inventory unreadable; link sweep limited to the catalogues");
+            complete = false;
+            Log.w(TAG, "Protection inventory unreadable; browser sweep limited to the catalogues");
         }
         // Every VPN that may still be live (the always-on one, the configured
         // and the retired filters): hiding one before its replacement is
@@ -829,35 +833,42 @@ public final class LockdownPolicyController {
             String alwaysOn = dpm.getAlwaysOnVpnPackage(admin);
             if (alwaysOn != null) keep.add(alwaysOn);
         } catch (RuntimeException unreadable) {
-            systemSweep = false;
-        }
-        keep.add(context.getPackageName());
-        String webViewProvider = resolveWebViewProvider(context.getPackageManager());
-        if (webViewProvider != null) {
-            keep.add(webViewProvider);
-        }
-        if (chromeInScope) {
-            keep.add(BuiltInBlockExemptions.CHROME);
-        }
-        String kioskTarget = kioskTarget(KioskConfigStore.read(context), social);
-        if (!kioskTarget.isEmpty()) {
-            keep.add(kioskTarget);
+            complete = false;
         }
         if (filter.enabled() && filter.configured() && filter.keepsVpnVisible(filter.config().vpnPackage())) {
             keep.add(filter.config().vpnPackage());
         }
+        keep.add(context.getPackageName());
+        browserExempt.add(context.getPackageName());
+        String webViewProvider = resolveWebViewProvider(pm);
+        if (webViewProvider != null) {
+            keep.add(webViewProvider);
+        }
+        if (chromeInScope) {
+            // The exemption owns Chrome: shown and filtered, or hidden by it.
+            keep.add(BuiltInBlockExemptions.CHROME);
+            browserExempt.add(BuiltInBlockExemptions.CHROME);
+        }
+        String kioskTarget = kioskTarget(KioskConfigStore.read(context), social);
+        if (!kioskTarget.isEmpty()) {
+            // The device is locked to it; an administrator chose it.
+            keep.add(kioskTarget);
+            browserExempt.add(kioskTarget);
+        }
         keep.addAll(AllowedAppsStore.getAdminSelectedSystemPackages(context));
         // Application stores belong to the package step (maintenance windows,
-        // Play compatibility), which hides them on every other pass anyway.
+        // Play compatibility); every store in the inventory is kept.
+        keep.addAll(SystemAppClassifier.STORE_PACKAGES);
         keep.addAll(MaintenanceAppPolicy.managedStorePackages());
-        return new LinkHandlerSweep.Keep(keep, systemSweep);
+        return new LinkHandlerSweep.Keep(keep, browserExempt, complete);
     }
 
     /**
-     * The end-of-pass link check. Every package the sweep may hide must still be
-     * hidden, and both schemes must still resolve to the blocked-link page, or
-     * to Chrome while its exemption shows it. A scheme that already failed
-     * verification in this pass is not reported twice.
+     * The end-of-pass link check, after every step that changes visibility.
+     * Every browser the sweep may contain must be hidden or suspended, no kept
+     * package may be an uncontained browser, and both schemes must resolve to
+     * the same accepted target: the blocked-link page, or Chrome while its
+     * exemption shows it. This decision supersedes earlier route codes.
      */
     private static void verifyLinksAtPassEnd(
             Context context, DevicePolicyManager dpm, ComponentName admin,
@@ -865,31 +876,23 @@ public final class LockdownPolicyController {
     ) {
         PackageManager pm = context.getPackageManager();
         LinkHandlerSweep.Gateway handlers = new LinkHandlerSweep.AndroidGateway(context, dpm, admin);
-        LinkHandlerSweep.verifyHidden(handlers, keep,
+        LinkHandlerSweep.verifyContained(handlers, keep,
                 LinkHandlerSweep.owned(LinkHandlerSweep.recorded(context), keep), errors);
-        Set<ComponentName> accepted = new LinkedHashSet<>();
-        accepted.add(new ComponentName(admin.getPackageName(), BlockedBrowserActivity.class.getName()));
-        if (chromeShown) {
-            ComponentName chromeTarget = resolveBrowserViewActivity(pm, BuiltInBlockExemptions.CHROME);
-            if (chromeTarget != null) accepted.add(chromeTarget);
-        }
-        for (String scheme : new String[]{"http", "https"}) {
-            String prefix = LinkHandlerSweep.UNVERIFIED + ":" + scheme + ":";
-            if (errors.stream().anyMatch(error -> error.startsWith(prefix))) {
-                continue;
-            }
-            try {
-                Intent probe = LinkHandlerSweep.AndroidGateway.probe(scheme);
-                boolean verified = BoundedVerificationRetry.verify(
-                        LINK_HANDLER_VERIFY_ATTEMPTS,
-                        () -> accepted.contains(resolveActivity(pm, probe)),
-                        () -> SystemClock.sleep(LINK_HANDLER_VERIFY_RETRY_DELAY_MS));
-                if (!verified) {
-                    errors.add(LinkHandlerSweep.unverifiedCode(scheme, handlers.winner(scheme)));
-                }
-            } catch (RuntimeException exception) {
-                errors.add("link-filter:" + scheme + ":" + exception.getClass().getSimpleName());
-            }
+        ComponentName blocked = new ComponentName(admin.getPackageName(), BlockedBrowserActivity.class.getName());
+        ComponentName chromeTarget = chromeShown
+                ? resolveBrowserViewActivity(pm, BuiltInBlockExemptions.CHROME) : null;
+        Intent http = LinkHandlerSweep.AndroidGateway.probe("http");
+        Intent https = LinkHandlerSweep.AndroidGateway.probe("https");
+        try {
+            BoundedVerificationRetry.verify(
+                    LINK_HANDLER_VERIFY_ATTEMPTS,
+                    () -> LinkHandlerSweep.settleRoutes(resolveActivity(pm, http), resolveActivity(pm, https),
+                            blocked, chromeTarget, new ArrayList<>()),
+                    () -> SystemClock.sleep(LINK_HANDLER_VERIFY_RETRY_DELAY_MS));
+            LinkHandlerSweep.settleRoutes(resolveActivity(pm, http), resolveActivity(pm, https),
+                    blocked, chromeTarget, errors);
+        } catch (RuntimeException exception) {
+            errors.add("link-filter:final:" + exception.getClass().getSimpleName());
         }
     }
 
@@ -1221,8 +1224,7 @@ public final class LockdownPolicyController {
             List<String> errors
     ) {
         Set<String> remoteReleases = remoteSweep == null ? null : remoteSweep.releases;
-        // Catch-all link handlers the link routing hid: it owns their
-        // visibility, so no rule below may show them again.
+        // Browsers the link routing contained: it owns their visibility.
         Set<String> linkOwned = LinkHandlerSweep.owned(LinkHandlerSweep.recorded(context), linkKeep);
         PackageManager pm = context.getPackageManager();
         Set<String> allowed = AllowedAppsStore.getAllowedPackages(context);
@@ -1303,6 +1305,15 @@ public final class LockdownPolicyController {
                     || (chromeInScope && packageName.equals(BuiltInBlockExemptions.CHROME))) {
                 continue;
             }
+            // A browser the link routing contained (LinkHandlerSweep) is its
+            // alone: no rule here may show it again, and its hide-refused
+            // suspension fallback is not reported as a failed hide.
+            if (linkOwned.contains(packageName)) {
+                if (isInstalled(pm, packageName)) {
+                    blockedCount++;
+                }
+                continue;
+            }
 
             LockdownPackages.PackageClass packageClass =
                     LockdownPackages.classify(packageName, adminSelectedSystem);
@@ -1363,12 +1374,6 @@ public final class LockdownPolicyController {
             if (reconcileEscapeSurfaces
                     && packageClass == LockdownPackages.PackageClass.KIOSK_ESCAPE_SURFACE) {
                 shouldBlock = kioskActive;
-            }
-            // Owned packages exclude everything the rules below keep visible
-            // (management, WebView, essential, kiosk target, filter VPN), so
-            // none of them undoes this.
-            if (linkOwned.contains(packageName)) {
-                shouldBlock = true;
             }
 
             // Management connectivity must survive policy changes. This is also

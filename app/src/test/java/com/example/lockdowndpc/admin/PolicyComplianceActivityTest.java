@@ -259,9 +259,14 @@ public final class PolicyComplianceActivityTest {
         try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request()).setup()) {
             var activity = controller.get();
             PolicyPass.completion.accept(new ProvisioningResult(false, List.of(
-                    "link-filter-target-unverified:https:" + longPackage)));
+                    "link-filter-target-unverified:https:" + longPackage,
+                    "link-handler-visible:" + longPackage,
+                    "link-handler-kept-browser:" + longPackage)));
             shadowOf(Looper.getMainLooper()).idle();
-            assertEquals("link-filter-target-unverified:https:" + longPackage,
+            assertEquals(String.join("\n",
+                    "link-filter-target-unverified:https:" + longPackage,
+                    "link-handler-visible:" + longPackage,
+                    "link-handler-kept-browser:" + longPackage),
                     text(activity, R.id.provisioning_failure_steps));
         }
     }

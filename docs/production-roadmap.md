@@ -386,18 +386,21 @@ proven, but no complete runbook-qualified hardware record has been entered in
 - **0.5.7.** Accepts the null admin-extras value the
   platform always sends during QR provisioning (#120); without it every QR
   enrolment without admin extras was cancelled at GET_PROVISIONING_MODE.
-- **0.5.8 — current release line.** Link routing first hides the
-  default-browser role holder and every other system or catalogue browser that
-  takes every web link (never the WebView provider, Chrome while its exemption
-  owns it, HOME launchers and role apps, live filter VPNs, essential,
-  management or non-system packages), because Android
-  otherwise drops the blocked-link page from resolution and the compliance step
-  failed with `link-filter-target-unverified` (emulator-proven). A
-  failure now names the package that still wins
-  (`link-filter-target-unverified:<scheme>:<package>`), pause shows those
-  packages again, and every compliance refusal shows its code on screen. At the
-  end of each pass, after every visibility change, both routes are re-verified
-  and every such browser must still be hidden (`link-handler-visible:<package>`).
+- **0.5.8 — current release line.** Link routing first contains the
+  default-browser role holder: Android otherwise drops the blocked-link page
+  from resolution, and the compliance step failed with
+  `link-filter-target-unverified` (emulator-proven). Contained are catalogue
+  browsers and system apps with browser evidence (the package a web link
+  resolves to, or an app-browser entry point); never the WebView provider,
+  Chrome while its exemption owns it, HOME launchers and role apps, Settings,
+  stores, live filter VPNs, essential, management or non-system packages. A
+  refused hide falls back to a verified suspension; the sweep owns what it
+  contained, and pause releases it. At the end of each pass every such browser
+  must be contained (`link-handler-visible:<package>`), no kept package may be
+  an uncontained browser (`link-handler-kept-browser:<package>`), an unreadable
+  inventory fails closed, and both schemes must reach the same target
+  (`link-filter-target-unverified:<scheme>:<package>`). Every compliance
+  refusal shows its code on screen.
 - **Next pilot validation phase.** Execute the validation runbook on real Device
   Owner devices, complete the signed higher-version self-update on hardware,
   rehearse provisioning, and fix what those runs find. This phase turns
