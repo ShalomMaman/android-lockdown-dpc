@@ -383,9 +383,18 @@ proven, but no complete runbook-qualified hardware record has been entered in
   code and an `MQ-` reference on a full-screen page before a failed setup is
   cancelled (#117), so a failed QR enrolment on real hardware can be diagnosed
   from the screen. QR enrolment still needs its hardware evidence (Issue #28).
-- **0.5.7 — current release line.** Accepts the null admin-extras value the
+- **0.5.7.** Accepts the null admin-extras value the
   platform always sends during QR provisioning (#120); without it every QR
   enrolment without admin extras was cancelled at GET_PROVISIONING_MODE.
+- **0.5.8 — current release line.** Link routing first hides the
+  default-browser role holder and every other system or catalogue browser that
+  takes every web link (never the WebView provider, Chrome while its exemption
+  owns it, essential, management or non-system packages), because Android
+  otherwise drops the blocked-link page from resolution and the compliance step
+  failed with `link-filter-target-unverified` (emulator-proven). A
+  failure now names the package that still wins
+  (`link-filter-target-unverified:<scheme>:<package>`), pause shows those
+  packages again, and every compliance refusal shows its code on screen.
 - **Next pilot validation phase.** Execute the validation runbook on real Device
   Owner devices, complete the signed higher-version self-update on hardware,
   rehearse provisioning, and fix what those runs find. This phase turns

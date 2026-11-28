@@ -294,8 +294,9 @@ public final class LockdownPolicyController {
         ScheduleSuspension.Hold scheduleHold = scheduleHold(context, dpm, schedule, scheduleNow,
                 schedulePassCore(context, trustedManagement, enforcedFilter, playCompatibility),
                 social, scheduleGateway);
+        LinkHandlerSweep.Keep linkKeep = linkHandlerKeep(context, chromeInScope, social, enforcedFilter);
         if (!chrome.shown()) {
-            routeLinks(context, dpm, admin, false, errors);
+            routeLinks(context, dpm, admin, false, linkKeep, errors);
         }
         protectManagementApps(context, dpm, admin, trustedManagement, errors);
         // The credentials lock first, so the CA check that follows cannot be
@@ -326,7 +327,7 @@ public final class LockdownPolicyController {
                 if (KioskController.reconcileRemote(context, dpm, admin, errors)) {
                     // Leaving kiosk cleared this package's link handlers, which were
                     // registered above. A verified pass must end with them in place.
-                    routeLinks(context, dpm, admin, false, errors);
+                    routeLinks(context, dpm, admin, false, linkKeep, errors);
                 }
             } catch (RuntimeException refused) {
                 errors.add("kiosk-readback-unavailable");
@@ -364,7 +365,7 @@ public final class LockdownPolicyController {
                 // is reported, falls back to the blocked page, and neither
                 // fails the pass nor hides Chrome again.
                 ArrayList<String> routingWarnings = new ArrayList<>();
-                routeLinks(context, dpm, admin, true, routingWarnings);
+                routeLinks(context, dpm, admin, true, linkKeep, routingWarnings);
                 String summary = summarizeErrors(routingWarnings);
                 if (!routingWarnings.isEmpty()) {
                     Log.w(TAG, "Chrome link routing unverified: " + summary);
@@ -378,7 +379,7 @@ public final class LockdownPolicyController {
                             : AuditEvent.EXEMPTION_ROUTING_RECOVERED, auditLine);
                 }
             } else if (!routedAway) {
-                routeLinks(context, dpm, admin, false, errors);
+                routeLinks(context, dpm, admin, false, linkKeep, errors);
             }
         }
         // Last of the package steps, so a package an earlier step made visible
@@ -470,6 +471,8 @@ public final class LockdownPolicyController {
         packagesToShow.addAll(LockdownPackages.ALWAYS_BLOCKED);
         packagesToShow.addAll(LockdownPackages.KNOWN_BROWSER_AND_SOCIAL);
         packagesToShow.addAll(AllowedAppsStore.getManagedPackages(context));
+        // Catch-all link handlers the link routing hid, which no catalogue names.
+        packagesToShow.addAll(LinkHandlerSweep.recorded(context));
         if (homeFilter.enabled()) packagesToShow.add(homeFilter.config().vpnPackage());
         // A device that never enabled kiosk skips this entirely; one that did must
         // get its escape surfaces back even though they are hidden from bulk
@@ -762,15 +765,20 @@ public final class LockdownPolicyController {
             DevicePolicyManager dpm,
             ComponentName admin,
             boolean toChrome,
+            LinkHandlerSweep.Keep keep,
             List<String> errors
     ) {
+        // The default-browser role holder hides every other catch-all browser
+        // from resolution, the target included; it goes first (LinkHandlerSweep).
+        LinkHandlerSweep.Gateway handlers = new LinkHandlerSweep.AndroidGateway(context, dpm, admin);
+        LinkHandlerSweep.sweep(handlers, keep);
         if (toChrome) {
             ComponentName target = resolveBrowserViewActivity(
                     context.getPackageManager(), BuiltInBlockExemptions.CHROME);
             ArrayList<String> routeErrors = new ArrayList<>();
             if (target != null) {
                 setBlockedBrowserComponentEnabled(context, false, routeErrors);
-                configureLinkHandler(context, dpm, admin, target, routeErrors);
+                configureLinkHandler(context, dpm, admin, target, handlers, keep, routeErrors);
                 if (routeErrors.isEmpty()) {
                     return true;
                 }
@@ -782,8 +790,41 @@ public final class LockdownPolicyController {
         setBlockedBrowserComponentEnabled(context, true, errors);
         configureLinkHandler(context, dpm, admin,
                 new ComponentName(admin.getPackageName(), BlockedBrowserActivity.class.getName()),
-                errors);
+                handlers, keep, errors);
         return false;
+    }
+
+    /**
+     * What the link-handler sweep leaves visible in this pass: this app, the
+     * WebView provider, Chrome while its exemption owns it, the kiosk target,
+     * the filter VPN and administrator-selected system apps. Each is kept
+     * visible, or owned, by another step of the pass; hiding it here would only
+     * be undone there.
+     */
+    private static LinkHandlerSweep.Keep linkHandlerKeep(
+            Context context, boolean chromeInScope, SocialPass social, HomeFilterPolicy.Settings filter
+    ) {
+        Set<String> keep = new LinkedHashSet<>();
+        keep.add(context.getPackageName());
+        String webViewProvider = resolveWebViewProvider(context.getPackageManager());
+        if (webViewProvider != null) {
+            keep.add(webViewProvider);
+        }
+        if (chromeInScope) {
+            keep.add(BuiltInBlockExemptions.CHROME);
+        }
+        String kioskTarget = kioskTarget(KioskConfigStore.read(context), social);
+        if (!kioskTarget.isEmpty()) {
+            keep.add(kioskTarget);
+        }
+        if (filter.enabled() && filter.configured() && filter.keepsVpnVisible(filter.config().vpnPackage())) {
+            keep.add(filter.config().vpnPackage());
+        }
+        keep.addAll(AllowedAppsStore.getAdminSelectedSystemPackages(context));
+        // Application stores belong to the package step (maintenance windows,
+        // Play compatibility), which hides them on every other pass anyway.
+        keep.addAll(MaintenanceAppPolicy.managedStorePackages());
+        return new LinkHandlerSweep.Keep(keep);
     }
 
     /** Removes link routing that targets Chrome. */
@@ -830,6 +871,8 @@ public final class LockdownPolicyController {
             DevicePolicyManager dpm,
             ComponentName admin,
             ComponentName target,
+            LinkHandlerSweep.Gateway handlers,
+            LinkHandlerSweep.Keep keep,
             List<String> errors
     ) {
         // Android can apply this policy asynchronously. Register both filters
@@ -852,11 +895,11 @@ public final class LockdownPolicyController {
         }
         for (String scheme : new String[]{"http", "https"}) {
             try {
-                Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse(scheme + "://policy-check.invalid"));
-                probe.addCategory(Intent.CATEGORY_BROWSABLE);
-                if (!eventuallyResolvesTo(context.getPackageManager(), probe, target)) {
-                    errors.add("link-filter-target-unverified:" + scheme);
-                }
+                Intent probe = LinkHandlerSweep.AndroidGateway.probe(scheme);
+                // A failure names the package that still wins, after hiding
+                // any winner the sweep may hide (a role handed on by Android).
+                LinkHandlerSweep.verify(handlers, keep, scheme,
+                        () -> eventuallyResolvesTo(context.getPackageManager(), probe, target), errors);
             } catch (RuntimeException exception) {
                 errors.add("link-filter:" + scheme + ":" + exception.getClass().getSimpleName());
             }

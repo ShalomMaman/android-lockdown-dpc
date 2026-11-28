@@ -17,12 +17,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Looper;
+import android.os.PersistableBundle;
 import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.policy.ManagementMode;
+import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator.ProvisioningResult;
 
@@ -167,6 +170,80 @@ public final class PolicyComplianceActivityTest {
             assertEquals(RESULT_CANCELED, shadowOf(activity).getResultCode());
             activity.findViewById(R.id.provisioning_failure_finish).performClick();
             assertTrue(activity.isFinishing());
+            assertEquals(RESULT_CANCELED, shadowOf(activity).getResultCode());
+        }
+    }
+
+    /** The platform always sends the admin-extras key, with a null value when the QR has none (f7488a5). */
+    @Test
+    public void nullAdminExtrasEnterLocalComplianceAndReturnOk() {
+        Intent request = request().putExtra(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, (PersistableBundle) null);
+        assertTrue(request.hasExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE));
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertNotNull("the local pass must start", PolicyPass.completion);
+            assertEquals(ManagementMode.LOCAL_PIN, ManagementModeStore.read(activity));
+            PolicyPass.completion.accept(new ProvisioningResult(true, List.of()));
+            shadowOf(Looper.getMainLooper()).idle();
+
+            assertTrue(activity.isFinishing());
+            assertEquals(RESULT_OK, shadowOf(activity).getResultCode());
+        }
+    }
+
+    /** The code that names the package still winning link resolution reaches the screen whole. */
+    @Test
+    public void linkFailureShowsTheWinningPackage() {
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request()).setup()) {
+            var activity = controller.get();
+            PolicyPass.completion.accept(new ProvisioningResult(false, List.of(
+                    "link-filter-target-unverified:http:com.mi.globalbrowser",
+                    "link-filter-target-unverified:https:none",
+                    "link-filter-target-unverified:https:bad value!")));
+            shadowOf(Looper.getMainLooper()).idle();
+
+            assertEquals(String.join("\n",
+                    "link-filter-target-unverified:http:com.mi.globalbrowser",
+                    "link-filter-target-unverified:https:none",
+                    "link-filter-target-unverified:https"),
+                    text(activity, R.id.provisioning_failure_steps));
+            assertFalse(activity.isFinishing());
+        }
+    }
+
+    /** A refused remote configuration is shown with its code, never a silent cancel. */
+    @Test
+    public void refusedRemoteConfigurationShowsItsCodeBeforeCancelling() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.remote.unknown", "anything");
+        Intent request = request().putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertNull(PolicyPass.completion);
+            assertEquals("remote-enrolment-config-refused", text(activity, R.id.provisioning_failure_steps));
+            assertTrue(text(activity, R.id.provisioning_failure_reference).matches("MQ-[0-9A-F]{8}"));
+            assertEquals(View.LAYOUT_DIRECTION_RTL,
+                    activity.findViewById(R.id.provisioning_failure_root).getLayoutDirection());
+            assertFalse(activity.isFinishing());
+            activity.findViewById(R.id.provisioning_failure_finish).performClick();
+            assertTrue(activity.isFinishing());
+            assertEquals(RESULT_CANCELED, shadowOf(activity).getResultCode());
+        }
+    }
+
+    /** Without device ownership the wizard is cancelled only after the code is on screen. */
+    @Test
+    public void missingDeviceOwnershipShowsItsCode() {
+        Context context = RuntimeEnvironment.getApplication();
+        assertTrue(shadowOf(context.getSystemService(DevicePolicyManager.class))
+                .setDeviceOwner(new android.content.ComponentName("org.example.other", "org.example.other.Admin")));
+        assertFalse(context.getSystemService(DevicePolicyManager.class).isDeviceOwnerApp(context.getPackageName()));
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request()).setup()) {
+            var activity = controller.get();
+            assertNull(PolicyPass.completion);
+            assertEquals("device-owner-required", text(activity, R.id.provisioning_failure_steps));
+            assertFalse(activity.isFinishing());
             assertEquals(RESULT_CANCELED, shadowOf(activity).getResultCode());
         }
     }

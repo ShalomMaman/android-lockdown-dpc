@@ -261,6 +261,18 @@ public class ModeBoundaryTest {
         }
     }
 
+    /** The same platform shape at ACTION_PROFILE_PROVISIONING_COMPLETE: local mode is selected. */
+    @Test
+    public void adminReceiverAcceptsTheNullAdminExtrasThePlatformSends() {
+        Intent completed = new Intent(DeviceAdminReceiver.ACTION_PROFILE_PROVISIONING_COMPLETE)
+                .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, (PersistableBundle) null);
+        assertTrue(completed.hasExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE));
+        assertTrue(RemoteEnrolmentGate.permitsLocalProvisioning(completed));
+        new LockdownAdminReceiver().onProfileProvisioningComplete(context, completed);
+        assertEquals(ManagementMode.LOCAL_PIN, ManagementModeStore.read(context));
+        assertTrue(marker().getAll().isEmpty());
+    }
+
     @Test
     public void adminExtrasOfTheWrongTypeStayUnreadable() {
         Intent request = new Intent(DevicePolicyManager.ACTION_GET_PROVISIONING_MODE)
