@@ -109,6 +109,15 @@ public class KioskPresentationTest {
     }
 
     @Test
+    public void iconDecodingIsBoundedBeforeAnyPixelIsAllocated() {
+        assertEquals("a decompression bomb is never decoded", 0, KioskIconLoader.sampleSize(8000, 8000));
+        assertEquals(0, KioskIconLoader.sampleSize(10, 10));
+        assertEquals(1, KioskIconLoader.sampleSize(180, 180));
+        assertEquals(4, KioskIconLoader.sampleSize(1024, 1024));
+        assertEquals(16, KioskIconLoader.sampleSize(4096, 4096));
+    }
+
+    @Test
     public void readbackChecksTheFeatureBitmaskButToleratesARefusedHome() {
         KioskConfig school = KioskConfig.multiSite(List.of(new KioskSite("a", "https://maakav-lemida.com/")),
                 List.of());

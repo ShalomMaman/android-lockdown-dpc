@@ -61,7 +61,13 @@ public final class AuthorizedPolicyWriter {
         Map<String, ?> apps = AllowedAppsStore.snapshot(context);
         boolean play = PlayStoreCompatibilityStore.isEnabled(context);
         Set<String> managed = new java.util.HashSet<>(AllowedAppsStore.getManagedPackages(context));
-        managed.addAll(selection);
+        for (String packageName : selection) {
+            // Third-party only, like the console's managedPackagesToPersist: a system
+            // or OEM package becomes managed only through the signer-pinned path.
+            if (!LocalPolicyDocument.isSystemPackage(context, packageName)) {
+                managed.add(packageName);
+            }
+        }
         boolean saved = AllowedAppsStore.setProtectionMode(context, mode)
                 && AllowedAppsStore.setAllowedPackages(context, selection, managed,
                         AllowedAppsStore.getAdminSelectedSystemPackages(context))

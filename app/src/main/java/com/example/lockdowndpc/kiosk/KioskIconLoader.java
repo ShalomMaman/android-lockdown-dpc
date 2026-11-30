@@ -79,12 +79,17 @@ final class KioskIconLoader {
             }
         }
         executor.execute(() -> {
-            for (String candidate : safe) {
-                Bitmap icon = cachedOrFetched(candidate);
-                if (icon != null) {
-                    main.post(() -> callback.onIcon(index, icon));
-                    return;
+            try {
+                for (String candidate : safe) {
+                    Bitmap icon = cachedOrFetched(candidate);
+                    if (icon != null) {
+                        main.post(() -> callback.onIcon(index, icon));
+                        return;
+                    }
                 }
+            } catch (RuntimeException | OutOfMemoryError failure) {
+                // The card keeps its letter avatar.
+                Log.w(TAG, "Icon load failed: " + failure.getClass().getSimpleName());
             }
         });
     }
@@ -151,15 +156,51 @@ final class KioskIconLoader {
             if (bytes == null) {
                 return null;
             }
-            Bitmap icon = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-            return icon != null && icon.getWidth() >= 16 && icon.getHeight() >= 16 ? icon : null;
-        } catch (IOException | RuntimeException exception) {
+            return decodeBounded(bytes);
+        } catch (IOException | RuntimeException | OutOfMemoryError exception) {
+            // OutOfMemoryError included: an icon must never take the kiosk host down.
             return null;
         } finally {
             if (connection != null) {
                 connection.disconnect();
             }
         }
+    }
+
+    /** Largest decoded edge for a card icon; the card shows it at about 68 dp. */
+    static final int TARGET_EDGE = 256;
+    /** Images larger than this are refused before any pixel is allocated. */
+    static final long MAX_SOURCE_PIXELS = 16L * 1024 * 1024;
+
+    /**
+     * Decodes {@code bytes} without trusting their declared size: the bounds are
+     * read first, an oversized image is refused, and the rest is decoded with a
+     * power-of-two sample size so the bitmap stays near {@link #TARGET_EDGE}.
+     */
+    static Bitmap decodeBounded(byte[] bytes) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        int sample = sampleSize(bounds.outWidth, bounds.outHeight);
+        if (sample <= 0) {
+            return null;
+        }
+        BitmapFactory.Options decode = new BitmapFactory.Options();
+        decode.inSampleSize = sample;
+        Bitmap icon = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decode);
+        return icon != null && icon.getWidth() >= 16 && icon.getHeight() >= 16 ? icon : null;
+    }
+
+    /** The sample size for an image, or 0 when it must not be decoded at all. */
+    static int sampleSize(int width, int height) {
+        if (width < 16 || height < 16 || (long) width * height > MAX_SOURCE_PIXELS) {
+            return 0;
+        }
+        int sample = 1;
+        while (Math.max(width, height) / (sample * 2) >= TARGET_EDGE) {
+            sample *= 2;
+        }
+        return sample;
     }
 
     private static byte[] readCapped(InputStream input) throws IOException {

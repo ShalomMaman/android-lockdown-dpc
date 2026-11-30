@@ -6,6 +6,7 @@ import com.example.lockdowndpc.kiosk.KioskConfigValidator;
 import com.example.lockdowndpc.kiosk.KioskController;
 import com.example.lockdowndpc.kiosk.KioskMode;
 import com.example.lockdowndpc.kiosk.KioskPresentation;
+import com.example.lockdowndpc.kiosk.KioskStateMachine;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -164,7 +165,9 @@ public final class LocalPolicyApplier {
         void kiosk(LocalPolicyDocument.KioskPlan kiosk, AdminAuthority authority) {
             KioskConfigStore.Settings current = device.readKiosk();
             boolean wasLocked = KioskConfigStore.isContainmentState(current.state());
-            boolean lock = kiosk.locked != null ? kiosk.locked : wasLocked;
+            // OFF is unlocked by definition: there is no profile to lock.
+            boolean lock = kiosk.config.mode() != KioskMode.OFF
+                    && (kiosk.locked != null ? kiosk.locked : wasLocked);
             try {
                 kioskSteps(kiosk, authority, current, lock);
             } finally {
@@ -189,10 +192,12 @@ public final class LocalPolicyApplier {
                                 KioskConfigStore.Settings current, boolean lock) {
             boolean wasLocked = KioskConfigStore.isContainmentState(current.state());
             if (kiosk.config.mode() == KioskMode.OFF) {
-                if (current.config().mode() != KioskMode.OFF
-                        && !step("kiosk:cleared", device.clear(authority, waiter()))) {
-                    return;
+                // A terminal state: clearing releases lock task, and there is no
+                // presentation or lock step after it.
+                if (current.config().mode() != KioskMode.OFF) {
+                    step("kiosk:cleared", device.clear(authority, waiter()));
                 }
+                return;
             } else if (!kiosk.config.equals(current.config())) {
                 // Profile and presentation are written together, the presentation
                 // first. A locked kiosk that stays locked is changed in place:
@@ -207,12 +212,19 @@ public final class LocalPolicyApplier {
                     startHost();
                 }
             }
-            if (!kiosk.presentation.equals(device.readPresentation())
-                    && !step("kiosk:presented", device.present(kiosk.presentation, authority, waiter()))) {
-                return;
+            if (!kiosk.presentation.equals(device.readPresentation())) {
+                if (!step("kiosk:presented", device.present(kiosk.presentation, authority, waiter()))) {
+                    return;
+                }
+                // A locked kiosk's screen reads the presentation only when it is
+                // rendered: bring it forward so the new look shows now.
+                startHost();
             }
-            boolean lockedNow = KioskConfigStore.isContainmentState(device.readKiosk().state());
-            if (lock && !lockedNow) {
+            KioskStateMachine.KioskState now = device.readKiosk().state();
+            boolean lockedNow = KioskConfigStore.isContainmentState(now);
+            // FAULT contains the device but is not a working kiosk: a lock request
+            // re-enters, which is how a kiosk recovers once its target works again.
+            if (lock && now != KioskStateMachine.KioskState.ACTIVE) {
                 if (step("kiosk:locked", device.enter(authority, waiter()))) {
                     startHost();
                 }

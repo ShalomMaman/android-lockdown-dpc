@@ -107,6 +107,24 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
+    public void aSystemPackageInTheAppListIsRefusedBeforeAnythingIsWritten() {
+        android.content.pm.PackageInfo oem = new android.content.pm.PackageInfo();
+        oem.packageName = "com.oem.settingsprovider";
+        oem.applicationInfo = new android.content.pm.ApplicationInfo();
+        oem.applicationInfo.packageName = oem.packageName;
+        oem.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                | android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+        org.robolectric.Shadows.shadowOf(context.getPackageManager()).installPackage(oem);
+
+        assertTrue(LocalPolicyDocument.isSystemPackage(context, "com.oem.settingsprovider"));
+        assertFalse(LocalPolicyDocument.isSystemPackage(context, "org.example.notinstalled"));
+        assertEquals(List.of("apps:system-package-needs-console"), check("{\"schemaVersion\":1,"
+                + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"com.oem.settingsprovider\"]}}").errors);
+        assertTrue(check("{\"schemaVersion\":1,"
+                + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"org.example.game\"]}}").getValid());
+    }
+
+    @Test
     public void systemAppsAreLeftToTheConsoleForNow() {
         LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"apps\":{\"mode\":\"ALLOW_SELECTED\","
                 + "\"allowed\":[],\"systemSelection\":[{\"package\":\"com.android.chrome\","

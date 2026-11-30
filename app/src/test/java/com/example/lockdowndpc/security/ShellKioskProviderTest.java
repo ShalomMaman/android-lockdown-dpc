@@ -572,6 +572,52 @@ public class ShellKioskProviderTest {
         assertEquals("kiosk-readback:lock-task-not-running", result.get("readback"));
     }
 
+    // ------------------------------------------------- review: second round
+
+    @Test
+    public void offIsATerminalUnlockedStateEvenFromALockedKiosk() {
+        FakeBackend backend = lockedSchoolWithIcon();
+        Map<String, String> args = pin();
+        args.put("policy", "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\"}}");
+        ShellKioskProvider.Result result = call("apply-policy", args, backend);
+
+        assertEquals(String.valueOf(result.values), "ok", result.status());
+        assertEquals("kiosk:cleared", result.get("steps"));
+        assertEquals(KioskState.OFF, backend.settings.state());
+        assertEquals("no re-lock of a cleared kiosk", 0, backend.enters);
+    }
+
+    @Test
+    public void lockRecoversAFaultedKiosk() {
+        FakeBackend backend = new FakeBackend();
+        backend.setState(KioskState.FAULT, schoolConfig());
+        ShellKioskProvider.Result result = call("lock", pin(), backend);
+
+        assertEquals("ok", result.status());
+        assertEquals("locked", result.code());
+        assertEquals(KioskState.ACTIVE, backend.settings.state());
+        assertEquals(1, backend.enters);
+        assertEquals(1, backend.hostStarts);
+    }
+
+    @Test
+    public void aPresentationChangeOnALockedKioskBringsTheHostForward() {
+        FakeBackend backend = new FakeBackend();
+        Map<String, String> args = pin();
+        args.put("policy", schoolDocument(true));
+        call("apply-policy", args, backend);
+        int before = backend.hostStarts;
+
+        Map<String, String> retitled = pin();
+        retitled.put("policy", schoolDocument(true).replace("בית הספר", "כיתה ד"));
+        ShellKioskProvider.Result result = call("apply-policy", retitled, backend);
+
+        assertEquals("kiosk:presented", result.get("steps"));
+        assertEquals("כיתה ד", backend.presentation.title());
+        assertEquals(before + 1, backend.hostStarts);
+        assertEquals(KioskState.ACTIVE, backend.settings.state());
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static ShellKioskProvider.Result call(String method, Map<String, String> args, FakeBackend backend) {

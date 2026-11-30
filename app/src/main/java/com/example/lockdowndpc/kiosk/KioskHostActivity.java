@@ -169,6 +169,8 @@ public final class KioskHostActivity extends AppCompatActivity {
     private boolean siteChoiceInitialised;
     /** Whether this host instance has already started its single-app target. */
     private boolean targetLaunched;
+    /** The package {@link #targetLaunched} refers to; a new target is launched afresh. */
+    private String launchedTarget = "";
     private boolean lockTaskRequested;
     /** A main-frame load failed; a returning network retries it. */
     private boolean offline;
@@ -343,6 +345,10 @@ public final class KioskHostActivity extends AppCompatActivity {
                         this, settings.config().targetPackage()));
         if (!validation.valid()) {
             KioskController.reportFault(this, String.join(", ", validation.errors()));
+        }
+        if (targetLaunched && !settings.config().targetPackage().equals(launchedTarget)) {
+            // The pinned app changed: launch the new one instead of the recovery home.
+            targetLaunched = false;
         }
         boolean usable = validation.valid() && settings.state() != KioskState.FAULT;
         KioskMode mode = settings.config().mode();
@@ -1429,6 +1435,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         targetLaunched = true;
+        launchedTarget = packageName;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 // API 28+ starts the target directly into lock task.

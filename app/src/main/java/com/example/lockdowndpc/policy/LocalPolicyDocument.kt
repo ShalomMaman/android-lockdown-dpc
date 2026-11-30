@@ -67,7 +67,7 @@ object LocalPolicyDocument {
         }
         val errors = mutableListOf<String>()
         val kiosk = (document["kiosk"] as Map<*, *>?)?.let { kioskPlan(context, it.asObject(), errors) }
-        val apps = (document["apps"] as Map<*, *>?)?.let { appsPlan(it.asObject(), errors) }
+        val apps = (document["apps"] as Map<*, *>?)?.let { appsPlan(context, it.asObject(), errors) }
         return if (errors.isEmpty()) Checked(Plan(kiosk, apps), errors) else Checked(null, errors)
     }
 
@@ -131,11 +131,18 @@ object LocalPolicyDocument {
         return KioskPlan(config, presentation, kiosk["locked"] as Boolean?)
     }
 
-    private fun appsPlan(apps: Map<String, Any?>, errors: MutableList<String>): AppsPlan? {
+    private fun appsPlan(context: Context, apps: Map<String, Any?>, errors: MutableList<String>): AppsPlan? {
         if ((apps["systemSelection"] as List<*>?).orEmpty().isNotEmpty()) {
             // System apps need a signer-pinned risk acceptance; the console flow
             // remains the only local way to record one for now.
             errors += "apps:system-selection-unsupported"
+            return null
+        }
+        val selection = (apps["allowed"] as List<*>).map { it as String }
+        if (selection.any { isSystemPackage(context, it) }) {
+            // A system or OEM component is only managed through the console's
+            // signer-pinned risk acceptance; the document never makes it managed.
+            errors += "apps:system-package-needs-console"
             return null
         }
         val mode = when (apps["mode"]) {
@@ -196,4 +203,19 @@ object LocalPolicyDocument {
 
     private fun schema(context: Context): RemoteSchema =
         context.assets.open("v1.schema.json").use { RemoteSchema(it.readBytes()) }
+
+    /**
+     * Whether [packageName] is installed as a system or updated-system package,
+     * including one this DPC currently hides. Not installed is not system.
+     */
+    @JvmStatic
+    fun isSystemPackage(context: Context, packageName: String): Boolean = try {
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getApplicationInfo(
+            packageName, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES)
+        (info.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or
+            android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        false
+    }
 }
