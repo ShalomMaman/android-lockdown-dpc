@@ -23,6 +23,16 @@ Thank you for helping improve Maakeh.
 
 5. Explain security assumptions, Android-version constraints, and physical-device testing in the pull request.
 
+### One-command local check
+
+`tools/check.sh` (macOS/Linux) and `tools/check.ps1` (Windows) run the same
+tasks as the required CI check `verify`, with the Gradle build cache and
+configuration cache on. Run one before you push. To run it on every push,
+install the opt-in hook with `tools/check.sh --install-hook` or
+`tools\check.ps1 -InstallHook`; `git push --no-verify` skips it once.
+
+See [docs/ci.md](docs/ci.md) for the CI layout, the `local-verified` fallback and the release-fallback ADR.
+
 English is the source locale and Hebrew is a complete RTL translation. New user-facing strings must use Android resources, update both locales, preserve placeholder and plural parity, and render correctly in both LTR and RTL layouts.
 
 By submitting a contribution, you agree that it is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only).
