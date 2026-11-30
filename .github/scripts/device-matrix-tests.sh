@@ -32,8 +32,29 @@ adb shell input keyevent 82 || true
 adb install -r -t "$APP_APK"
 adb install -r -t "$TEST_APK"
 
-# Same provisioning path the runbook uses for bench devices.
-adb shell dpm set-device-owner "$ADMIN" | tee "$OUT/set-device-owner.txt"
+adb shell dumpsys account > "$OUT/accounts-before.txt" || true
+
+# Same provisioning path the runbook uses for bench devices. Device Owner needs
+# a device with no accounts. Some newer emulator images pre-create one (seen on
+# the API 37 google_apis image). On a throwaway emulator, disabling the
+# authenticator that owns each account hides it from the platform's check.
+adb shell dpm set-device-owner "$ADMIN" > "$OUT/set-device-owner.txt" 2>&1 || true
+cat "$OUT/set-device-owner.txt"
+if ! grep -q "^Success" "$OUT/set-device-owner.txt"; then
+  types=$(grep -oE 'Account \{name=[^,]*, type=[^}]*\}' "$OUT/accounts-before.txt" \
+    | sed -E 's/.*type=([^}]*)\}/\1/' | sort -u)
+  for type in $types; do
+    pkg=$(grep -F "AuthenticatorDescription {type=${type}}" "$OUT/accounts-before.txt" \
+      | grep -oE 'ComponentInfo\{[^/]+' | head -1 | sed 's/ComponentInfo{//')
+    echo "Emulator has an account of type ${type} (authenticator: ${pkg:-unknown})"
+    if [ -n "$pkg" ] && [ "$pkg" != "android" ]; then
+      adb shell pm disable-user --user 0 "$pkg" || true
+    fi
+  done
+  adb shell dumpsys account > "$OUT/accounts-after.txt" || true
+  adb shell dpm set-device-owner "$ADMIN" 2>&1 | tee "$OUT/set-device-owner-retry.txt"
+  grep -q "^Success" "$OUT/set-device-owner-retry.txt"
+fi
 adb shell dumpsys device_policy > "$OUT/device_policy.txt" || true
 
 adb logcat -c || true
