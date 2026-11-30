@@ -329,6 +329,50 @@ intact; it never throws away a session the user legitimately started. Network
 failures, TLS failures, and an unusable configuration show the full error state
 with a retry — never another browser or launcher.
 
+## Multi-site kiosk
+
+`MULTI_SITE` (0.6.0) locks the device to the same hardened WebView host, behind
+a launcher of one to four large tiles. Each tile is a label and an HTTPS start
+address, validated by the single-site rule above (`KioskSites.normalize` runs
+`KioskUrl.normalize` on every address), plus:
+
+- labels are required, at most 40 code points, without control characters or
+  bidi embeddings, overrides or isolates; addresses are deduplicated after
+  normalization;
+- up to eight optional **extra allowed origins** — bare HTTPS origins with no
+  path, query or fragment — for sign-in flows on another host. They are
+  navigable but never shown as tiles.
+
+Containment is the union of every tile's origin and the extra origins, matched
+origin by origin exactly like single-site (`KioskNavigationGuard.evaluateAny`).
+The WebView settings in the table above apply unchanged; there is one WebView
+for all tiles, so cookies and storage are shared and a student stays signed in
+when switching tiles.
+
+On the device:
+
+- With two or more tiles the host opens on the launcher; with one it opens the
+  site directly.
+- A bar above the page shows the tile name and an **All websites / כל האתרים**
+  button back to the tiles. Back walks the page history first and returns to the
+  tiles at the root; on the launcher it is swallowed — back never leaves the host.
+- The administrator corner gesture works on the launcher, the page and the error
+  state, because all of them are this one activity.
+- Lock task holds only Device Guard itself. No browser is allowlisted.
+
+### Example: two school sites
+
+| Tile | Address |
+| --- | --- |
+| מעקב למידה | `https://maakav-lemida.com` |
+| קידום קריאה | `https://kidumlemida.com` |
+
+Extra allowed origins: `https://kvofzfquirmrvuvmyceu.supabase.co` (the Supabase
+auth server behind קידום קריאה). Email-and-password sign-in inside a site needs
+nothing more. Google sign-in additionally needs `https://accounts.google.com`, but
+Google refuses OAuth inside embedded WebViews (`disallowed_useragent`), so plan on
+email/password accounts for students.
+
 ## Reboot and package-update lifecycle
 
 `PolicyRefreshReceiver` handles `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`. It

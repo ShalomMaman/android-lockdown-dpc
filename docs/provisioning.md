@@ -36,10 +36,16 @@ Maakeh requires Android 8.0 (API 26) or newer.
 
 ## The identity being provisioned
 
-| Build | Application ID | Provisioning component |
-| --- | --- | --- |
-| Pilot / development | `com.example.lockdowndpc` | `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
-| Production | `il.co.shalommaman.deviceguard` | `il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
+| Build | How it is built | Application ID | Provisioning component |
+| --- | --- | --- | --- |
+| Pilot / development (every published `pilot-v*` APK, debug and ordinary release builds) | `./gradlew assembleRelease`, `-I gradle/pilot-update.init.gradle.kts`, or the `publish-pilot-release` workflow | `com.example.lockdowndpc` | `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
+| Production (not published yet) | only with `-I gradle/production.init.gradle.kts` | `il.co.shalommaman.deviceguard` | `il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
+
+**Use the row that matches the APK you installed.** The pilot APK is
+`com.example.lockdowndpc`; running `dpm set-device-owner
+il.co.shalommaman.deviceguard/...` against it fails with "Unknown admin",
+because no package by that name is installed. Check with
+`adb shell pm list packages | grep -E 'lockdowndpc|deviceguard'` if unsure.
 
 The source namespace stays `com.example.lockdowndpc` while the production
 application ID differs, so the receiver class lives in a **different package
@@ -63,9 +69,9 @@ write anything if either disagrees with the operator's input.
 
 ```bash
 python3 tools/provisioning_payload.py \
-  --apk /secure/releases/device-guard-pilot-v0.5.4.apk \
-  --admin-component il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver \
-  --download-location https://updates.example.test/device-guard-pilot-v0.5.4.apk \
+  --apk /secure/releases/device-guard-pilot-v0.6.0.apk \
+  --admin-component com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver \
+  --download-location https://updates.example.test/device-guard-pilot-v0.6.0.apk \
   --signer-sha256 25507e47f49cbacc8cad66ee4967b2bae3f22bbd26fbb4587e9326626669014b \
   --locale iw_IL \
   --time-zone Asia/Jerusalem \
@@ -455,10 +461,17 @@ during a rehearsal at a bench.
 3. Install the exact release APK:
 
    ```bash
-   adb install /secure/releases/device-guard-pilot-v0.5.4.apk
+   adb install /secure/releases/device-guard-pilot-v0.6.0.apk
    ```
 
-4. Set the device owner:
+4. Set the device owner. For the pilot APK:
+
+   ```bash
+   adb shell dpm set-device-owner \
+     com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver
+   ```
+
+   Only for a production build made with `production.init.gradle.kts`:
 
    ```bash
    adb shell dpm set-device-owner \
@@ -470,6 +483,29 @@ during a rehearsal at a bench.
 `dpm set-device-owner` fails once an account exists on the device — the usual
 cause of "Not allowed to set the device owner because there are already several
 users on the device". The remedy is another factory reset, not a flag.
+
+**Samsung: a hidden account after removing the Samsung account.** On Samsung
+tablets (seen on a Galaxy Tab A11, Android 16), `com.samsung.android.mobileservice`
+can keep a hidden account even after the Samsung account was removed in
+Settings, so `dpm set-device-owner` still reports existing accounts
+(`adb shell dumpsys account` shows it). Remove the package for user 0 only,
+set the device owner, then restore it:
+
+```bash
+adb shell pm uninstall -k --user 0 com.samsung.android.mobileservice
+```
+
+```bash
+adb shell dpm set-device-owner \
+  com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver
+```
+
+```bash
+adb shell cmd package install-existing --user 0 com.samsung.android.mobileservice
+```
+
+`pm uninstall -k --user 0` keeps the system package on the device and only
+removes it for the user, so `install-existing` brings it back unchanged.
 
 ADB remains the pilot's break-glass recovery path and is deliberately still
 enabled by the pilot profile. It cannot be withdrawn until the signed
