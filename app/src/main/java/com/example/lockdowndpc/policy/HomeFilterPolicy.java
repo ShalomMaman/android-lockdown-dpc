@@ -52,11 +52,25 @@ public final class HomeFilterPolicy {
             if (!vpnPackage.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")) {
                 throw new IllegalArgumentException("Invalid VPN package");
             }
-            pacUrl = validateUrl(pacUrl, true);
+            // An empty PAC URL is the DNS-only mode: Tailscale carries the device's DNS to
+            // the filter (tailnet DNS settings), with no proxy, no CA and no exit node.
+            pacUrl = pacUrl == null || pacUrl.isBlank() ? "" : validateUrl(pacUrl, true);
+            if (pacUrl.isEmpty() && routing == null) {
+                // DNS-only works only through Tailscale; without routing there is no filter.
+                throw new IllegalArgumentException("Invalid home filter URL");
+            }
+            if (!pacUrl.isEmpty() && routing != null && routing.exitNodeId().isEmpty()) {
+                throw new IllegalArgumentException("The proxy mode needs a Tailscale exit node");
+            }
             signerPin = LockdownPackages.normalizeDigest(signerPin);
             if (!signerPin.isEmpty() && !signerPin.matches("[0-9a-f]{64}")) {
                 throw new IllegalArgumentException("Invalid VPN signing certificate digest");
             }
+        }
+
+        /** DNS-only: no PAC proxy, DNS through the tailnet's resolver. */
+        public boolean dnsOnly() {
+            return pacUrl.isEmpty();
         }
     }
 
@@ -67,13 +81,24 @@ public final class HomeFilterPolicy {
             exitNodeId = exitNodeId.trim();
             organizationName = organizationName.trim();
             if (!tailnetId.matches("T[A-Za-z0-9]+")
-                    || !exitNodeId.matches("[A-Za-z0-9_-]+") || organizationName.isEmpty()) {
+                    || !exitNodeId.matches("[A-Za-z0-9_-]*") || organizationName.isEmpty()) {
                 throw new IllegalArgumentException("Invalid Tailscale routing settings");
             }
         }
 
         // Verified against Tailscale's Android app_restrictions.xml and system policy docs.
         Map<String, Object> restrictions() {
+            if (exitNodeId.isEmpty()) {
+                // DNS-only: no exit node; the tailnet's DNS settings (the filter's
+                // resolver) are forced on, so the device resolves through the filter.
+                return Map.of(
+                        "ForceEnabled", true,
+                        "Tailnet", "required:" + tailnetId,
+                        "LoginURL", loginUrl,
+                        "UseTailscaleDNSSettings", "always",
+                        "ExitNodesPicker", "hide",
+                        "ManagedByOrganizationName", organizationName);
+            }
             return Map.of(
                     "ForceEnabled", true,
                     "Tailnet", "required:" + tailnetId,
@@ -118,6 +143,23 @@ public final class HomeFilterPolicy {
 
     public static boolean permitsRelaxing(Set<SystemPolicyControl> controls) {
         return Collections.disjoint(REQUIRED_CONTROLS, controls);
+    }
+
+    /** The DNS-only mode locks only what would undo DNS filtering; the Play Store stays open. */
+    public static final Set<SystemPolicyControl> DNS_ONLY_REQUIRED_CONTROLS = FamilyFilter.FLOOR;
+
+    /** The controls a filter in this mode holds on. */
+    public static Set<SystemPolicyControl> requiredControls(boolean dnsOnly) {
+        return dnsOnly ? DNS_ONLY_REQUIRED_CONTROLS : REQUIRED_CONTROLS;
+    }
+
+    /** Whether {@code settings} is an enabled or pending DNS-only filter. */
+    public static boolean dnsOnly(Settings settings) {
+        return settings != null && settings.configured() && settings.config().dnsOnly();
+    }
+
+    public static boolean permitsRelaxing(Set<SystemPolicyControl> controls, boolean dnsOnly) {
+        return Collections.disjoint(requiredControls(dnsOnly), controls);
     }
 
     static List<SystemPolicyControl.Restriction> profileRestrictions(int sdk) {
@@ -236,6 +278,31 @@ public final class HomeFilterPolicy {
         BooleanSupplier captureManagedConfig(String packageName);
         boolean privateDnsOpportunistic();
         boolean setPrivateDnsOpportunistic();
+        /**
+         * DNS-only: the public filtering host Private DNS should use right now
+         * because the filter's own resolver is down, or null to use the tailnet's.
+         */
+        default String privateDnsFallbackHost() {
+            return null;
+        }
+        default boolean privateDnsHostIs(String host) {
+            return false;
+        }
+        default boolean setPrivateDnsHost(String host) {
+            return false;
+        }
+        /** DNS-only: whether the filter VPN's tunnel is up right now (signed in, key valid). */
+        default boolean vpnConnected() {
+            return true;
+        }
+        /** DNS-only: the public family host pinned whenever the tunnel is not up. */
+        default String publicFamilyHost() {
+            return null;
+        }
+        /** DNS-only: the always-on VPN with lockdown on or off. */
+        default boolean setVpnLockdown(String packageName, boolean lockdown) {
+            return lockdown && setVpn(packageName);
+        }
         String proxyPacUrl();
         boolean setProxy(String pacUrl);
         boolean hasCa(String certificate);
@@ -255,6 +322,16 @@ public final class HomeFilterPolicy {
         return filterEnabled ? requireControls(base) : base;
     }
 
+    public static Map<SystemPolicyControl, Boolean> choicesFor(
+            Map<SystemPolicyControl, Boolean> base, boolean filterEnabled, boolean dnsOnly) {
+        if (!filterEnabled) return base;
+        Map<SystemPolicyControl, Boolean> choices = new LinkedHashMap<>(base);
+        for (SystemPolicyControl control : requiredControls(dnsOnly)) {
+            choices.put(control, true);
+        }
+        return choices;
+    }
+
     static Map<SystemPolicyControl, Boolean> requireControls(Map<SystemPolicyControl, Boolean> base) {
         Map<SystemPolicyControl, Boolean> choices = new LinkedHashMap<>(base);
         for (SystemPolicyControl control : REQUIRED_CONTROLS) {
@@ -264,7 +341,9 @@ public final class HomeFilterPolicy {
     }
 
     public static State inspectVpn(Settings settings, int sdk, Gateway gateway) {
-        return evaluateVpn(settings, sdk, gateway, false);
+        DnsOnlyPlan plan = settings.enabled() && settings.configured() && settings.config().dnsOnly()
+                ? dnsOnlyPlan(gateway) : null;
+        return evaluateVpn(settings, sdk, gateway, false, plan);
     }
 
     public static Report inspect(Settings settings, int sdk, Gateway gateway) {
@@ -275,18 +354,57 @@ public final class HomeFilterPolicy {
         return evaluate(settings, sdk, gateway, true);
     }
 
+    /**
+     * What a DNS-only filter enforces right now.
+     *
+     * @param lockdown        lockdown is on only while the tunnel is up. Before sign-in,
+     *                        and after a logout or an expired node key, lockdown would
+     *                        block the sign-in browser and leave the device with no network
+     * @param publicPin       the public family host Private DNS is pinned to, or null to
+     *                        use the tailnet's resolver (the Mac)
+     * @param useTailscaleDns false while a public pin holds, so resolving the pin's
+     *                        hostname never depends on the Mac's resolver
+     */
+    record DnsOnlyPlan(boolean lockdown, String publicPin, boolean useTailscaleDns) {}
+
+    static DnsOnlyPlan dnsOnlyPlan(Gateway gateway) {
+        boolean connected;
+        try {
+            connected = gateway.vpnConnected();
+        } catch (RuntimeException unreadable) {
+            connected = false;
+        }
+        String pin;
+        try {
+            // Tunnel down: always the public family filter, whatever onMacDown says.
+            // Tunnel up: the watchdog's answer (the public host unless the Mac is UP,
+            // under fallback).
+            pin = connected ? gateway.privateDnsFallbackHost() : gateway.publicFamilyHost();
+        } catch (RuntimeException unreadable) {
+            pin = null;
+        }
+        return new DnsOnlyPlan(connected, pin, pin == null);
+    }
+
     private static Report evaluate(Settings settings, int sdk, Gateway gateway, boolean write) {
         if (!settings.configured()) return new Report(State.NOT_REQUESTED, State.NOT_REQUESTED,
                 State.NOT_REQUESTED, State.NOT_REQUESTED, State.NOT_REQUESTED);
         if (settings.enabled() && !supportedOn(sdk)) return new Report(State.REFUSED,
                 State.NOT_REQUESTED, State.NOT_REQUESTED, State.NOT_REQUESTED, State.REFUSED);
 
-        State vpn = evaluateVpn(settings, sdk, gateway, write);
+        DnsOnlyPlan plan = settings.enabled() && settings.config().dnsOnly() ? dnsOnlyPlan(gateway) : null;
+        State vpn = evaluateVpn(settings, sdk, gateway, write, plan);
         boolean vpnReadyForChanges = vpn == State.CONFIRMED;
         Config config = settings.config();
         BooleanSupplier proxyMatches = () -> config.pacUrl().equals(gateway.proxyPacUrl());
         State proxy;
-        if (!settings.enabled()) {
+        if (config.dnsOnly()) {
+            // No proxy in this mode: an empty global proxy is the confirmed state.
+            proxy = settings.enabled()
+                    ? verify(() -> { String pac = gateway.proxyPacUrl(); return pac == null || pac.isEmpty(); },
+                            () -> gateway.setProxy(null), write)
+                    : State.CONFIRMED;
+        } else if (!settings.enabled()) {
             proxy = removeIfMatching(config.pacUrl(), gateway::proxyPacUrl,
                     () -> gateway.setProxy(null), write);
         } else if (write) {
@@ -311,10 +429,19 @@ public final class HomeFilterPolicy {
         }
         State restrictions = verify(() -> gateway.restrictionsMatch(settings.enabled()),
                 () -> gateway.setProfileRestrictions(settings.enabled()), write);
-        State privateDns = settings.enabled()
-                ? verify(gateway::privateDnsOpportunistic, gateway::setPrivateDnsOpportunistic,
-                        write && vpnReadyForChanges)
-                : State.NOT_REQUESTED;
+        String publicPin = plan == null ? null : plan.publicPin();
+        State privateDns;
+        if (!settings.enabled()) {
+            privateDns = State.NOT_REQUESTED;
+        } else if (publicPin != null) {
+            // Pinning the public family filter is always safe, so it does not wait for
+            // the VPN: the tunnel is down, or the Mac is not confirmed filtering.
+            privateDns = verify(() -> gateway.privateDnsHostIs(publicPin),
+                    () -> gateway.setPrivateDnsHost(publicPin), write);
+        } else {
+            privateDns = verify(gateway::privateDnsOpportunistic, gateway::setPrivateDnsOpportunistic,
+                    write && vpnReadyForChanges);
+        }
         return new Report(vpn, proxy, ca, restrictions, privateDns);
     }
 
@@ -326,7 +453,7 @@ public final class HomeFilterPolicy {
 
     /** The first half of a teardown: the superseded PAC proxy. The VPN lockdown is untouched. */
     static boolean retireProxy(Config previous, Config active, Gateway gateway) {
-        return (active != null && previous.pacUrl().equals(active.pacUrl()))
+        return previous.dnsOnly() || (active != null && previous.pacUrl().equals(active.pacUrl()))
                 || removeIfMatching(previous.pacUrl(), gateway::proxyPacUrl,
                         () -> gateway.setProxy(null), true) == State.CONFIRMED;
     }
@@ -367,13 +494,23 @@ public final class HomeFilterPolicy {
                         () -> gateway.setVpn(null), true) == State.CONFIRMED;
     }
 
-    private static State evaluateVpn(Settings settings, int sdk, Gateway gateway, boolean write) {
+    private static State evaluateVpn(Settings settings, int sdk, Gateway gateway, boolean write, DnsOnlyPlan plan) {
         if (!settings.configured()) {
             return State.NOT_REQUESTED;
         }
         String packageName = settings.config().vpnPackage();
         Routing routing = settings.config().routing();
         Map<String, Object> expected = routing == null ? Map.of() : routing.restrictions();
+        Map<String, Object> wanted = expected;
+        if (plan != null && !plan.useTailscaleDns() && routing != null) {
+            // While a public pin holds, Tailscale's DNS (the Mac) is off, so the pin's
+            // hostname resolves through the underlying network.
+            Map<String, Object> adjusted = new LinkedHashMap<>(expected);
+            adjusted.put("UseTailscaleDNSSettings", "never");
+            wanted = Map.copyOf(adjusted);
+        }
+        Map<String, Object> target = wanted;
+        boolean lockdown = plan == null || plan.lockdown();
         if (!settings.enabled()) {
             State vpn = removeIfMatching(packageName, gateway::alwaysOnPackage,
                     () -> gateway.setVpn(null), write);
@@ -399,16 +536,17 @@ public final class HomeFilterPolicy {
                     () -> gateway.setVpnUninstallBlocked(packageName, true), write);
             if (blocked != State.CONFIRMED) return blocked;
             State mdm = verify(() -> gateway.managedConfig(packageName).entrySet()
-                            .containsAll(expected.entrySet()),
-                    () -> gateway.setManagedConfig(packageName, expected, true), write);
+                            .containsAll(target.entrySet()),
+                    () -> gateway.setManagedConfig(packageName, target, true), write);
             if (mdm != State.CONFIRMED) return mdm;
             return verify(
                     () -> {
                         VpnState state = gateway.vpnState();
-                        return packageName.equals(state.packageName()) && state.lockdown()
+                        return packageName.equals(state.packageName()) && state.lockdown() == lockdown
                                 && state.noExemptions();
                     },
-                    () -> gateway.setVpn(packageName), write);
+                    () -> plan == null ? gateway.setVpn(packageName)
+                            : gateway.setVpnLockdown(packageName, lockdown), write);
         } catch (RuntimeException ignored) {
             return write ? State.REFUSED : State.UNCONFIRMED;
         }

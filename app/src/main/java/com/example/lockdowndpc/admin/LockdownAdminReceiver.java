@@ -59,6 +59,8 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
             // policy pass applies them.
             FactoryResetProtectionStore.recordFromProvisioning(context, intent);
             SystemUpdateWindowStore.recordFromProvisioning(context, intent);
+            com.example.lockdowndpc.policy.FamilyFilterStore.recordFromProvisioning(context, intent);
+            com.example.lockdowndpc.policy.LightProfileStore.recordFromProvisioning(context, intent);
             // Normally PolicyComplianceActivity has already seeded the QR code's
             // kiosk profile and this is SKIPPED. Where the platform never ran the
             // compliance step, seed here and let a policy pass enforce it.

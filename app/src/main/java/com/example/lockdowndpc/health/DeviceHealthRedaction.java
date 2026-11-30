@@ -129,7 +129,9 @@ public final class DeviceHealthRedaction {
                 // debugging transport is deliberately open.
                 raw.maintenance(),
                 // Carried: a window this app formats, enum states and a clock reading.
-                raw.systemUpdates()
+                raw.systemUpdates(),
+                // Carried: an owner-chosen resolver hostname and platform enums.
+                raw.familyFilter()
         );
     }
 

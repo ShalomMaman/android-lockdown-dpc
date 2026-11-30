@@ -76,7 +76,52 @@ public final class DeviceHealthCollector {
                 readPlatform(),
                 readAudit(appContext),
                 readMaintenance(appContext),
-                readSystemUpdates(appContext));
+                readSystemUpdates(appContext),
+                readFamilyFilter(appContext));
+    }
+
+    private static DeviceHealthSnapshot.FamilyFilter readFamilyFilter(Context context) {
+        boolean enabled;
+        String host;
+        String outcome;
+        try {
+            com.example.lockdowndpc.policy.FamilyFilter.Settings settings =
+                    com.example.lockdowndpc.policy.FamilyFilterStore.read(context);
+            enabled = settings.enabled();
+            host = settings.host();
+            outcome = com.example.lockdowndpc.policy.FamilyFilterStore.readLastOutcome(context).name();
+        } catch (RuntimeException exception) {
+            return DeviceHealthSnapshot.FamilyFilter.unknown();
+        }
+        int mode = -1;
+        String dnsHost = "";
+        try {
+            android.app.admin.DevicePolicyManager dpm =
+                    context.getSystemService(android.app.admin.DevicePolicyManager.class);
+            if (dpm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                android.content.ComponentName admin =
+                        com.example.lockdowndpc.admin.LockdownAdminReceiver.componentName(context);
+                mode = dpm.getGlobalPrivateDnsMode(admin);
+                dnsHost = dpm.getGlobalPrivateDnsHost(admin);
+            }
+        } catch (RuntimeException exception) {
+            // Not the device owner, or the platform refused: report the mode as unreadable.
+        }
+        boolean light = false;
+        String macState = "UNKNOWN";
+        String systemFiltered = "unknown";
+        boolean vpn = false;
+        try {
+            light = com.example.lockdowndpc.policy.LightProfileStore.isEnabled(context);
+            macState = com.example.lockdowndpc.policy.MacDnsWatch.readState(context).name();
+            Boolean filtered = com.example.lockdowndpc.policy.MacDnsWatch.readSystemFiltered(context);
+            systemFiltered = filtered == null ? "unknown" : String.valueOf(filtered);
+            vpn = com.example.lockdowndpc.policy.MacDnsWatch.vpnConnected(context);
+        } catch (RuntimeException exception) {
+            // Reported as unknown.
+        }
+        return new DeviceHealthSnapshot.FamilyFilter(enabled, host, outcome, mode, dnsHost, light, macState,
+                systemFiltered, vpn);
     }
 
     private static DeviceHealthSnapshot.SystemUpdates readSystemUpdates(Context context) {

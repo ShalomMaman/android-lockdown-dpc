@@ -417,7 +417,7 @@ public class HomeFilterPolicyTest {
         assertFalse(report.androidSettingsConfirmed(REQUEST));
     }
 
-    static final class FakeGateway implements HomeFilterPolicy.Gateway {
+    static class FakeGateway implements HomeFilterPolicy.Gateway {
         HomeFilterPolicy.PackageState packageState = HomeFilterPolicy.PackageState.INSTALLED;
         String vpnPackage;
         String pacUrl;
