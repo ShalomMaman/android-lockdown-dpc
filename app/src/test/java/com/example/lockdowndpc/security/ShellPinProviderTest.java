@@ -74,7 +74,7 @@ public final class ShellPinProviderTest {
         store.nextRecoveryCode = "1111-2222-3333";
 
         ShellPinProvider.Result result = ShellPinProvider.handleCall(
-                SHELL_UID, ShellPinProvider.METHOD_SET_INITIAL, null, "012345", store);
+                SHELL_UID, ShellPinProvider.METHOD_SET_INITIAL, null, "012345", true, store);
 
         assertEquals(ShellPinProvider.STATUS_OK, result.status());
         assertEquals("1111-2222-3333", result.recovery());
@@ -231,7 +231,7 @@ public final class ShellPinProviderTest {
         store.nextRecoveryCode = "4444-5555-6666";
 
         ShellPinProvider.Result result = ShellPinProvider.handleCall(
-                SHELL_UID, ShellPinProvider.METHOD_REPLACE, "123456", "654321", store);
+                SHELL_UID, ShellPinProvider.METHOD_REPLACE, "123456", "654321", true, store);
 
         assertEquals(ShellPinProvider.STATUS_OK, result.status());
         assertEquals("4444-5555-6666", result.recovery());
@@ -248,7 +248,7 @@ public final class ShellPinProviderTest {
         throwingStore.throwOnRotate = new SecurityException("recovery-code-save-failed");
 
         ShellPinProvider.Result thrown = ShellPinProvider.handleCall(
-                SHELL_UID, ShellPinProvider.METHOD_SET_INITIAL, null, "123456", throwingStore);
+                SHELL_UID, ShellPinProvider.METHOD_SET_INITIAL, null, "123456", true, throwingStore);
         assertEquals(ShellPinProvider.STATUS_PIN_SAVED_RECOVERY_FAILED, thrown.status());
         assertNull(thrown.recovery());
         assertEquals("recovery-code-save-failed", thrown.code());
@@ -260,7 +260,7 @@ public final class ShellPinProviderTest {
         emptyStore.nextRecoveryCode = "";
 
         ShellPinProvider.Result empty = ShellPinProvider.handleCall(
-                SHELL_UID, ShellPinProvider.METHOD_SET_INITIAL, null, "123456", emptyStore);
+                SHELL_UID, ShellPinProvider.METHOD_SET_INITIAL, null, "123456", true, emptyStore);
         assertEquals(ShellPinProvider.STATUS_PIN_SAVED_RECOVERY_FAILED, empty.status());
         assertNull(empty.recovery());
         assertEquals("recovery-code-unavailable", empty.code());
@@ -277,7 +277,7 @@ public final class ShellPinProviderTest {
         throwingStore.throwOnRotate = new SecurityException("recovery-code-create-failed");
 
         ShellPinProvider.Result thrown = ShellPinProvider.handleCall(
-                SHELL_UID, ShellPinProvider.METHOD_REPLACE, "123456", "654321", throwingStore);
+                SHELL_UID, ShellPinProvider.METHOD_REPLACE, "123456", "654321", true, throwingStore);
         assertEquals(ShellPinProvider.STATUS_PIN_SAVED_RECOVERY_FAILED, thrown.status());
         assertNull(thrown.recovery());
         assertEquals("recovery-code-create-failed", thrown.code());
@@ -291,7 +291,7 @@ public final class ShellPinProviderTest {
         emptyStore.nextRecoveryCode = null;
 
         ShellPinProvider.Result empty = ShellPinProvider.handleCall(
-                SHELL_UID, ShellPinProvider.METHOD_REPLACE, "123456", "654321", emptyStore);
+                SHELL_UID, ShellPinProvider.METHOD_REPLACE, "123456", "654321", true, emptyStore);
         assertEquals(ShellPinProvider.STATUS_PIN_SAVED_RECOVERY_FAILED, empty.status());
         assertNull(empty.recovery());
         assertEquals("recovery-code-unavailable", empty.code());
@@ -342,6 +342,96 @@ public final class ShellPinProviderTest {
     }
 
     @Test
+    public void pinWritesDoNotGenerateARecoveryCodeUnlessAsked() {
+        FakePinStore initial = new FakePinStore();
+        ShellPinProvider.Result set = ShellPinProvider.handleCall(
+                SHELL_UID, ShellPinProvider.METHOD_SET_INITIAL, null, "123456", initial);
+        assertEquals(ShellPinProvider.STATUS_OK, set.status());
+        assertNull(set.recovery());
+        assertEquals("123456", initial.writtenInitialPin);
+        assertEquals(0, initial.rotateCalls);
+        assertEquals(1, initial.auditCalls);
+
+        FakePinStore replacing = new FakePinStore();
+        replacing.hasPin = true;
+        replacing.nextVerification = new AdminPinStore.Verification(AdminPinStore.Status.SUCCESS, 0L, null);
+        ShellPinProvider.Result replaced = ShellPinProvider.handleCall(
+                SHELL_UID, ShellPinProvider.METHOD_REPLACE, "123456", "654321", replacing);
+        assertEquals(ShellPinProvider.STATUS_OK, replaced.status());
+        assertNull(replaced.recovery());
+        assertEquals("654321", replacing.writtenReplacementPin);
+        assertEquals(0, replacing.rotateCalls);
+    }
+
+    @Test
+    public void aSpentShellBudgetRefusesComparisonsWithoutTouchingTheStore() {
+        for (String method : new String[]{ShellPinProvider.METHOD_VERIFY, ShellPinProvider.METHOD_REPLACE}) {
+            FakePinStore store = new FakePinStore();
+            store.hasPin = true;
+            store.charge = ShellPinGuard.Charge.EXHAUSTED;
+            ShellPinProvider.Result result = ShellPinProvider.handleCall(
+                    SHELL_UID, method, "123456", "654321", store);
+            assertEquals(ShellPinProvider.STATUS_SHELL_LOCKED, result.status());
+            assertNull(store.lastVerifiedPin);
+            assertNull(store.writtenReplacementPin);
+
+            store.charge = ShellPinGuard.Charge.UNAVAILABLE;
+            result = ShellPinProvider.handleCall(SHELL_UID, method, "123456", "654321", store);
+            assertEquals(ShellPinProvider.STATUS_ERROR, result.status());
+            assertEquals("shell-attempt-not-charged", result.code());
+            assertNull(store.lastVerifiedPin);
+        }
+    }
+
+    @Test
+    public void onlyAMatchRestoresTheShellBudget() {
+        FakePinStore store = new FakePinStore();
+        store.hasPin = true;
+        ShellPinProvider.handleCall(SHELL_UID, ShellPinProvider.METHOD_VERIFY, null, "000000", store);
+        assertEquals(1, store.charges);
+        assertEquals(0, store.clears);
+        // An empty candidate is never compared, so it is not charged.
+        ShellPinProvider.handleCall(SHELL_UID, ShellPinProvider.METHOD_VERIFY, null, "", store);
+        assertEquals(1, store.charges);
+
+        store.nextVerification = new AdminPinStore.Verification(AdminPinStore.Status.SUCCESS, 0L, null);
+        ShellPinProvider.handleCall(SHELL_UID, ShellPinProvider.METHOD_VERIFY, null, "123456", store);
+        assertEquals(2, store.charges);
+        assertEquals(1, store.clears);
+    }
+
+    @Test
+    public void aDisabledBridgeRefusesEverythingButEnable() {
+        FakePinStore store = new FakePinStore();
+        assertEquals(ShellPinProvider.STATUS_OK, ShellPinProvider.handleCall(
+                SHELL_UID, ShellPinProvider.METHOD_DISABLE, null, null, store).status());
+        assertTrue(store.bridgeDisabled);
+        for (String method : new String[]{ShellPinProvider.METHOD_SET_INITIAL, ShellPinProvider.METHOD_VERIFY,
+                ShellPinProvider.METHOD_REPLACE, ShellPinProvider.METHOD_DISABLE}) {
+            assertEquals(method, ShellPinProvider.STATUS_DISABLED, ShellPinProvider.handleCall(
+                    SHELL_UID, method, "123456", "654321", true, store).status());
+        }
+        assertNull(store.writtenInitialPin);
+        assertNull(store.lastVerifiedPin);
+        assertEquals(0, store.charges);
+
+        assertEquals(ShellPinProvider.STATUS_CONSOLE_SESSION_REQUIRED, ShellPinProvider.handleCall(
+                SHELL_UID, ShellPinProvider.METHOD_ENABLE, "123456", null, store).status());
+        assertTrue(store.bridgeDisabled);
+
+        store.consoleSessionOpen = true;
+        assertEquals(ShellPinProvider.STATUS_OK, ShellPinProvider.handleCall(
+                SHELL_UID, ShellPinProvider.METHOD_ENABLE, null, null, store).status());
+        assertFalse(store.bridgeDisabled);
+
+        store.saveBridgeState = false;
+        ShellPinProvider.Result failed = ShellPinProvider.handleCall(
+                SHELL_UID, ShellPinProvider.METHOD_DISABLE, null, null, store);
+        assertEquals(ShellPinProvider.STATUS_ERROR, failed.status());
+        assertEquals("bridge-state-save-failed", failed.code());
+    }
+
+    @Test
     public void unknownOrNullMethodReturnsError() {
         FakePinStore store = new FakePinStore();
 
@@ -374,6 +464,44 @@ public final class ShellPinProviderTest {
         int rotateCalls;
         int auditCalls;
         boolean lastAuditReplaced;
+        ShellPinGuard.Charge charge = ShellPinGuard.Charge.CHARGED;
+        int charges;
+        int clears;
+        boolean bridgeDisabled;
+        boolean saveBridgeState = true;
+        boolean consoleSessionOpen;
+
+        @Override
+        public ShellPinGuard.Charge chargeShellAttempt() {
+            touched = true;
+            charges++;
+            return charge;
+        }
+
+        @Override
+        public void clearShellAttempts() {
+            clears++;
+        }
+
+        @Override
+        public boolean isBridgeDisabled() {
+            touched = true;
+            return bridgeDisabled;
+        }
+
+        @Override
+        public boolean setBridgeDisabled(boolean disabled) {
+            if (!saveBridgeState) {
+                return false;
+            }
+            bridgeDisabled = disabled;
+            return true;
+        }
+
+        @Override
+        public boolean isConsoleSessionOpen() {
+            return consoleSessionOpen;
+        }
 
         @Override
         public boolean hasPin() {

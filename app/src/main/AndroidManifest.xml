@@ -262,7 +262,11 @@
             path, and an explicit production maintenance window can clear it.
             Within that boundary, set-initial only works when no PIN is
             configured, and replace and verify enforce the same progressive
-            lockout policy as the on-screen PIN prompt.
+            lockout policy as the on-screen PIN prompt plus a smaller
+            shell-only attempt budget that only an on-device unlock restores.
+            Recovery codes are returned only on explicit request, and the
+            bridge can be switched off after provisioning (re-enabled only
+            while an administrator session is open on the device).
         -->
         <provider
             android:name=".security.ShellPinProvider"

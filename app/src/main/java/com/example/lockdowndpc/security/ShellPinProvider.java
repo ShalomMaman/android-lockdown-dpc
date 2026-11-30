@@ -22,6 +22,20 @@ import java.util.Set;
  *
  * <p>Only callers running as {@link Process#SHELL_UID} (UID 2000) are accepted;
  * every other UID, including {@code root} (UID 0), is refused on entry.
+ *
+ * <p>The shell path is deliberately narrower than the on-device prompt:
+ * <ul>
+ *   <li>{@code verify} and {@code replace} draw on their own small attempt budget
+ *   ({@link ShellPinGuard#SHELL_ATTEMPT_LIMIT}) in addition to the shared
+ *   lockout. When it is spent, the shell answers {@code shell-locked} without
+ *   comparing anything until the administrator unlocks on the device.</li>
+ *   <li>A recovery code is generated and returned only when the caller asks
+ *   for it with the {@code reveal-recovery} boolean extra, so routine calls
+ *   never print a secret to the terminal or to automation logs.</li>
+ *   <li>{@code disable} turns the bridge off after provisioning. {@code enable}
+ *   turns it back on only while an administrator session is open on the
+ *   device.</li>
+ * </ul>
  */
 public final class ShellPinProvider extends ContentProvider {
     static final int SHELL_UID = 2000;
@@ -29,9 +43,12 @@ public final class ShellPinProvider extends ContentProvider {
     static final String METHOD_SET_INITIAL = "set-initial";
     static final String METHOD_VERIFY = "verify";
     static final String METHOD_REPLACE = "replace";
+    static final String METHOD_DISABLE = "disable";
+    static final String METHOD_ENABLE = "enable";
 
     static final String EXTRA_PIN = "pin";
     static final String EXTRA_CURRENT = "current";
+    static final String EXTRA_REVEAL_RECOVERY = "reveal-recovery";
 
     static final String KEY_STATUS = "status";
     static final String KEY_RECOVERY = "recovery";
@@ -49,6 +66,9 @@ public final class ShellPinProvider extends ContentProvider {
     static final String STATUS_NOT_CONFIGURED = "not-configured";
     static final String STATUS_PIN_SAVED_RECOVERY_FAILED = "pin-saved-recovery-failed";
     static final String STATUS_ERROR = "error";
+    static final String STATUS_SHELL_LOCKED = "shell-locked";
+    static final String STATUS_DISABLED = "disabled";
+    static final String STATUS_CONSOLE_SESSION_REQUIRED = "console-session-required";
 
     private static final Set<String> ALLOWED_SECURITY_ERROR_CODES = Set.of(
             "admin-pin-save-failed",
@@ -71,6 +91,27 @@ public final class ShellPinProvider extends ContentProvider {
         String rotateRecoveryCode();
 
         default void recordAudit(boolean replaced) {}
+
+        /** Charges one shell PIN comparison against the shell-only budget. */
+        default ShellPinGuard.Charge chargeShellAttempt() {
+            return ShellPinGuard.Charge.CHARGED;
+        }
+
+        default void clearShellAttempts() {}
+
+        default boolean isBridgeDisabled() {
+            return false;
+        }
+
+        /** Returns true only when the new state is stored. */
+        default boolean setBridgeDisabled(boolean disabled) {
+            return true;
+        }
+
+        /** Whether an administrator session is currently open on the device. */
+        default boolean isConsoleSessionOpen() {
+            return false;
+        }
     }
 
     record Result(String status, String recovery, Long remainingMillis, String code) {
@@ -117,11 +158,13 @@ public final class ShellPinProvider extends ContentProvider {
             }
             String pin = extras == null ? null : extras.getString(EXTRA_PIN);
             String current = extras == null ? null : extras.getString(EXTRA_CURRENT);
+            boolean revealRecovery = extras != null && extras.getBoolean(EXTRA_REVEAL_RECOVERY, false);
             Result result = handleCall(
                     Binder.getCallingUid(),
                     method,
                     current,
                     pin,
+                    revealRecovery,
                     new AndroidPinStore(appContext)
             );
             return toBundle(result);
@@ -130,11 +173,23 @@ public final class ShellPinProvider extends ContentProvider {
         }
     }
 
+    /** Same as the full form without revealing a recovery code. */
     static Result handleCall(
             int callingUid,
             String method,
             String currentPin,
             String pin,
+            PinStore store
+    ) {
+        return handleCall(callingUid, method, currentPin, pin, false, store);
+    }
+
+    static Result handleCall(
+            int callingUid,
+            String method,
+            String currentPin,
+            String pin,
+            boolean revealRecovery,
             PinStore store
     ) {
         if (callingUid != SHELL_UID) {
@@ -147,10 +202,24 @@ public final class ShellPinProvider extends ContentProvider {
             return Result.error("unknown-method");
         }
         try {
+            boolean known = switch (method) {
+                case METHOD_SET_INITIAL, METHOD_VERIFY, METHOD_REPLACE, METHOD_DISABLE, METHOD_ENABLE -> true;
+                default -> false;
+            };
+            if (!known) {
+                return Result.error("unknown-method");
+            }
+            if (!METHOD_ENABLE.equals(method) && store.isBridgeDisabled()) {
+                return Result.statusOnly(STATUS_DISABLED);
+            }
             return switch (method) {
-                case METHOD_SET_INITIAL -> handleSetInitial(pin, store);
+                case METHOD_SET_INITIAL -> handleSetInitial(pin, revealRecovery, store);
                 case METHOD_VERIFY -> handleVerify(pin, store);
-                case METHOD_REPLACE -> handleReplace(currentPin, pin, store);
+                case METHOD_REPLACE -> handleReplace(currentPin, pin, revealRecovery, store);
+                case METHOD_DISABLE -> store.setBridgeDisabled(true)
+                        ? Result.statusOnly(STATUS_OK)
+                        : Result.error("bridge-state-save-failed");
+                case METHOD_ENABLE -> handleEnable(store);
                 default -> Result.error("unknown-method");
             };
         } catch (RuntimeException exception) {
@@ -158,7 +227,7 @@ public final class ShellPinProvider extends ContentProvider {
         }
     }
 
-    private static Result handleSetInitial(String pin, PinStore store) {
+    private static Result handleSetInitial(String pin, boolean revealRecovery, PinStore store) {
         if (store.hasPin()) {
             return Result.statusOnly(STATUS_PIN_EXISTS);
         }
@@ -168,33 +237,80 @@ public final class ShellPinProvider extends ContentProvider {
         if (!store.setInitialPin(pin)) {
             return Result.statusOnly(STATUS_REFUSED);
         }
-        return finishPinWrite(store, false);
+        return finishPinWrite(store, false, revealRecovery);
     }
 
     private static Result handleVerify(String pin, PinStore store) {
-        return mapVerification(store.verify(pin));
+        Result refused = chargeShellAttempt(pin, store);
+        if (refused != null) {
+            return refused;
+        }
+        return afterShellAttempt(mapVerification(store.verify(pin)), store);
     }
 
-    private static Result handleReplace(String currentPin, String newPin, PinStore store) {
+    private static Result handleReplace(
+            String currentPin, String newPin, boolean revealRecovery, PinStore store) {
         if (!AdminPinStore.isValidPin(newPin)) {
             return Result.statusOnly(STATUS_INVALID_PIN);
+        }
+        Result refused = chargeShellAttempt(currentPin, store);
+        if (refused != null) {
+            return refused;
         }
         AdminPinStore.ReplaceResult replaceResult = store.replaceWithCurrent(currentPin, newPin);
         if (replaceResult == null) {
             return Result.error("replace-failed");
         }
-        Result verified = mapVerification(replaceResult.verification());
+        Result verified = afterShellAttempt(mapVerification(replaceResult.verification()), store);
         if (!STATUS_MATCH.equals(verified.status())) {
             return verified;
         }
         if (!replaceResult.replaced()) {
             return Result.statusOnly(STATUS_REFUSED);
         }
-        return finishPinWrite(store, true);
+        return finishPinWrite(store, true, revealRecovery);
     }
 
-    private static Result finishPinWrite(PinStore store, boolean replaced) {
+    private static Result handleEnable(PinStore store) {
+        if (!store.isConsoleSessionOpen()) {
+            return Result.statusOnly(STATUS_CONSOLE_SESSION_REQUIRED);
+        }
+        return store.setBridgeDisabled(false)
+                ? Result.statusOnly(STATUS_OK)
+                : Result.error("bridge-state-save-failed");
+    }
+
+    /**
+     * Returns null when the comparison may go ahead. An empty candidate is never
+     * compared by the PIN store, so it does not use a shell attempt either.
+     */
+    private static Result chargeShellAttempt(String candidate, PinStore store) {
+        if (candidate == null || candidate.isEmpty()) {
+            return null;
+        }
+        ShellPinGuard.Charge charge = store.chargeShellAttempt();
+        if (charge == ShellPinGuard.Charge.CHARGED) {
+            return null;
+        }
+        return charge == ShellPinGuard.Charge.EXHAUSTED
+                ? Result.statusOnly(STATUS_SHELL_LOCKED)
+                : Result.error("shell-attempt-not-charged");
+    }
+
+    private static Result afterShellAttempt(Result result, PinStore store) {
+        if (STATUS_MATCH.equals(result.status())) {
+            store.clearShellAttempts();
+        }
+        return result;
+    }
+
+    private static Result finishPinWrite(PinStore store, boolean replaced, boolean revealRecovery) {
         store.recordAudit(replaced);
+        if (!revealRecovery) {
+            // No recovery code is generated, so none can end up in a terminal or
+            // log. An existing recovery code stays valid.
+            return Result.ok(null);
+        }
         String recovery;
         try {
             recovery = store.rotateRecoveryCode();
@@ -322,6 +438,31 @@ public final class ShellPinProvider extends ContentProvider {
         @Override
         public String rotateRecoveryCode() {
             return AdminPinStore.rotateRecoveryCode(context);
+        }
+
+        @Override
+        public ShellPinGuard.Charge chargeShellAttempt() {
+            return ShellPinGuard.charge(context);
+        }
+
+        @Override
+        public void clearShellAttempts() {
+            ShellPinGuard.clear(context);
+        }
+
+        @Override
+        public boolean isBridgeDisabled() {
+            return ShellPinGuard.isDisabled(context);
+        }
+
+        @Override
+        public boolean setBridgeDisabled(boolean disabled) {
+            return ShellPinGuard.setDisabled(context, disabled);
+        }
+
+        @Override
+        public boolean isConsoleSessionOpen() {
+            return AdminSession.isUnlocked();
         }
 
         @Override

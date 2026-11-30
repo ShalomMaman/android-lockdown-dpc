@@ -119,20 +119,73 @@ public class ShellPinProviderCallTest {
     }
 
     @Test
-    public void verifyAndReplaceShareOneLockout() {
+    public void shellAttemptsHaveTheirOwnSmallBudget() {
         setPin();
-        for (int failure = 1; failure < THRESHOLD; failure++) {
+        int limit = ShellPinGuard.SHELL_ATTEMPT_LIMIT;
+        assertTrue(limit < THRESHOLD);
+        for (int failure = 1; failure <= limit; failure++) {
             Bundle result = failure % 2 == 0 ? verify(WRONG_PIN) : call(METHODS[2], WRONG_PIN, NEW_PIN);
             assertEquals(ShellPinProvider.STATUS_MISMATCH, status(result));
             assertEquals(failure, prefs.getInt("pin_failures", -1));
         }
-        assertLocked(call(METHODS[2], WRONG_PIN, NEW_PIN));
+        // Spent: nothing more is compared, so the on-device counter stays below a penalty.
+        assertEquals(ShellPinProvider.STATUS_SHELL_LOCKED, status(verify(PIN)));
+        assertEquals(ShellPinProvider.STATUS_SHELL_LOCKED, status(call(METHODS[2], PIN, NEW_PIN)));
+        assertEquals(limit, prefs.getInt("pin_failures", -1));
+
+        // The on-device prompt still works and restores the shell budget.
+        assertEquals(AdminPinStore.Status.SUCCESS, AdminPinStore.verify(context, PIN).status());
+        assertEquals(0, prefs.getInt("pin_failures", -1));
+        assertEquals(ShellPinProvider.STATUS_MATCH, status(verify(PIN)));
+    }
+
+    @Test
+    public void shellStillHonoursTheSharedLockout() {
+        setPin();
+        for (int failure = 0; failure < THRESHOLD; failure++) {
+            AdminPinStore.verify(context, WRONG_PIN);
+        }
         assertLocked(verify(PIN));
         assertLocked(call(METHODS[2], PIN, NEW_PIN));
 
         ShadowSystemClock.advanceBy(Duration.ofMillis(PinLockoutPolicy.penaltyMillis(THRESHOLD)));
         assertEquals(ShellPinProvider.STATUS_MATCH, status(verify(PIN)));
         assertEquals(0, prefs.getInt("pin_failures", -1));
+    }
+
+    @Test
+    public void recoveryCodesAreOnlyReturnedWhenAsked() {
+        Bundle set = provider.call(METHODS[0], null, extras(null, PIN, false));
+        assertEquals(Set.of(ShellPinProvider.KEY_STATUS), set.keySet());
+        assertEquals(ShellPinProvider.STATUS_OK, status(set));
+        Bundle replaced = provider.call(METHODS[2], null, extras(PIN, NEW_PIN, false));
+        assertEquals(Set.of(ShellPinProvider.KEY_STATUS), replaced.keySet());
+        assertEquals(ShellPinProvider.STATUS_MATCH, status(verify(NEW_PIN)));
+        assertNull(prefs.getString("recovery_salt", null));
+
+        Bundle revealed = call(METHODS[2], NEW_PIN, NEW_PIN);
+        assertNotNull(AdminPinStore.verify(
+                context, revealed.getString(ShellPinProvider.KEY_RECOVERY)).recoveryGrant());
+    }
+
+    @Test
+    public void theBridgeCanBeTurnedOffAndOnlyTheDeviceCanTurnItBackOn() {
+        setPin();
+        assertEquals(ShellPinProvider.STATUS_OK, status(call(ShellPinProvider.METHOD_DISABLE, null, null)));
+        var before = prefs.getAll();
+        for (String method : METHODS) {
+            assertEquals(ShellPinProvider.STATUS_DISABLED, status(call(method, PIN, NEW_PIN)));
+        }
+        assertEquals(before, prefs.getAll());
+        assertEquals(ShellPinProvider.STATUS_CONSOLE_SESSION_REQUIRED,
+                status(call(ShellPinProvider.METHOD_ENABLE, PIN, null)));
+        // A component re-enabled from the shell does not bypass the stored switch.
+        assertEquals(ShellPinProvider.STATUS_DISABLED, status(attached(context).call(
+                METHODS[1], null, extras(null, PIN))));
+
+        assertEquals(AdminPinStore.Status.SUCCESS, AdminPinStore.verifyAndUnlock(context, PIN).status());
+        assertEquals(ShellPinProvider.STATUS_OK, status(call(ShellPinProvider.METHOD_ENABLE, null, null)));
+        assertEquals(ShellPinProvider.STATUS_MATCH, status(verify(PIN)));
     }
 
     @Test
@@ -328,12 +381,13 @@ public class ShellPinProviderCallTest {
         }
         assertEquals(0, prefs.getInt("pin_failures", -1));
 
-        int charged = 0;
         for (String pin : oversized) {
             assertEquals(ShellPinProvider.STATUS_MISMATCH, status(verify(pin)));
-            assertEquals(++charged, prefs.getInt("pin_failures", -1));
+            assertEquals(1, prefs.getInt("pin_failures", -1));
             assertEquals(ShellPinProvider.STATUS_MISMATCH, status(call(METHODS[2], pin, NEW_PIN)));
-            assertEquals(++charged, prefs.getInt("pin_failures", -1));
+            assertEquals(2, prefs.getInt("pin_failures", -1));
+            // Restore both budgets on the device before the next pair.
+            assertEquals(AdminPinStore.Status.SUCCESS, AdminPinStore.verify(context, PIN).status());
         }
         assertEquals(verifier, prefs.getString("pin_verifier", null));
     }
@@ -407,7 +461,14 @@ public class ShellPinProviderCallTest {
     }
 
     private static Bundle extras(String current, String pin) {
+        return extras(current, pin, true);
+    }
+
+    private static Bundle extras(String current, String pin, boolean revealRecovery) {
         Bundle extras = new Bundle();
+        if (revealRecovery) {
+            extras.putBoolean(ShellPinProvider.EXTRA_REVEAL_RECOVERY, true);
+        }
         if (current != null) {
             extras.putString(ShellPinProvider.EXTRA_CURRENT, current);
         }
