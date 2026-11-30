@@ -1,5 +1,7 @@
 package com.example.lockdowndpc.kiosk;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -59,7 +61,18 @@ public final class KioskNavigationGuard {
     }
 
     public static Verdict evaluate(KioskOrigin origin, String url) {
-        if (origin == null) {
+        return evaluateAny(origin == null ? null : List.of(origin), url);
+    }
+
+    /**
+     * The same decision against a containment set: a multi-site kiosk allows the
+     * union of its sites' origins and its extra allowed origins, and nothing else.
+     * Each candidate is still matched as a whole origin, so allowing
+     * {@code https://a.example} and {@code https://b.example} allows neither
+     * {@code https://example} nor {@code https://a.example:8443}.
+     */
+    public static Verdict evaluateAny(Collection<KioskOrigin> allowed, String url) {
+        if (allowed == null || allowed.isEmpty()) {
             return Verdict.block("no-origin-configured");
         }
         String scheme = KioskUrl.schemeOf(url);
@@ -73,9 +86,11 @@ public final class KioskNavigationGuard {
         if (!normalized.ok()) {
             return Verdict.block(normalized.error());
         }
-        if (!origin.matches(normalized.value())) {
-            return Verdict.block("external-origin");
+        for (KioskOrigin origin : allowed) {
+            if (origin != null && origin.matches(normalized.value())) {
+                return Verdict.allow();
+            }
         }
-        return Verdict.allow();
+        return Verdict.block("external-origin");
     }
 }

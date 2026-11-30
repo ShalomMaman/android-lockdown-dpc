@@ -100,6 +100,7 @@
     <string name="health_kiosk_profile_none">None</string>
     <string name="health_kiosk_profile_single_app">Single application</string>
     <string name="health_kiosk_profile_single_site">Single site</string>
+    <string name="health_kiosk_profile_multi_site">Multiple sites</string>
 
     <!-- Update state -->
     <string name="health_update_state_not_configured">No update channel</string>

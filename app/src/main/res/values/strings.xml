@@ -231,6 +231,8 @@
     <string name="kiosk_profile_single_app_summary">The device is locked to exactly one application you choose.</string>
     <string name="kiosk_profile_single_site">Single-site kiosk</string>
     <string name="kiosk_profile_single_site_summary">The device is locked to a built-in browser confined to one HTTPS origin.</string>
+    <string name="kiosk_profile_multi_site">Multi-site kiosk</string>
+    <string name="kiosk_profile_multi_site_summary">The device shows large tiles for up to four websites. Each opens in the built-in browser, confined to the configured origins.</string>
     <string name="kiosk_state_off">Not configured</string>
     <string name="kiosk_state_armed">Configured, not locked yet</string>
     <string name="kiosk_state_active">Active — the device is locked</string>
@@ -239,10 +241,12 @@
     <string name="kiosk_status_label_state">State</string>
     <string name="kiosk_status_label_target">Locked app</string>
     <string name="kiosk_status_label_origin">Allowed origin</string>
+    <string name="kiosk_status_label_origins">Allowed origins</string>
     <string name="kiosk_status_none">None</string>
     <string name="kiosk_status_detail">Reason: %1$s</string>
     <string name="kiosk_action_choose_app">Choose the locked app</string>
     <string name="kiosk_action_choose_site">Set the locked website</string>
+    <string name="kiosk_action_choose_sites">Set the locked websites</string>
     <string name="kiosk_action_activate">Lock this device now</string>
     <string name="kiosk_action_exit">Exit kiosk and restore managed filtering</string>
     <string name="kiosk_action_exit_supporting">Releases the lock and puts managed app filtering back in force</string>
@@ -254,6 +258,7 @@
     <string name="kiosk_recovery_body">On the Maakeh kiosk screen, tap the top corner on the side the text starts from, seven times within three seconds. That opens this console on its PIN screen and nothing else — it unlocks nothing on its own. Leaving or changing kiosk always needs the administrator PIN, so keep the recovery code somewhere safe. Without the PIN and without the recovery code, only re-provisioning the device removes kiosk.</string>
     <string name="kiosk_recovery_single_app">On Android 9 and later the Home button returns to that Maakeh screen, so the gesture stays reachable even when the locked app never closes. On Android 8 the screen is only reachable once the locked app closes itself.</string>
     <string name="kiosk_recovery_single_site">In a single-site kiosk that screen is the browser view itself, so the gesture is always reachable.</string>
+    <string name="kiosk_recovery_multi_site">In a multi-site kiosk both the website tiles and the browser view are that screen, so the gesture is always reachable.</string>
 
     <!-- Kiosk profile: app picker -->
     <string name="kiosk_app_title">Choose the locked app</string>
@@ -272,11 +277,25 @@
     <string name="kiosk_site_boundary">A link that leaves %1$s is blocked and a short notice is shown. This is navigation containment, not a network firewall: a page on the allowed origin can still load scripts, images and data from other hosts, and anything it embeds can render remote content.</string>
     <string name="kiosk_site_save">Save the website</string>
 
+    <!-- Kiosk profile: multi-site editor -->
+    <string name="kiosk_sites_title">Set the locked websites</string>
+    <string name="kiosk_sites_subtitle">Add one to four HTTPS websites. Each becomes a large tile on the kiosk screen, in this order. Internationalized domains have to be entered in their punycode form, which starts with xn--.</string>
+    <string name="kiosk_sites_entry_title">Website %1$d</string>
+    <string name="kiosk_sites_label_field">Tile label</string>
+    <string name="kiosk_sites_remove">Remove website %1$d</string>
+    <string name="kiosk_sites_add">Add a website</string>
+    <string name="kiosk_sites_extra_field">Extra allowed origins (optional)</string>
+    <string name="kiosk_sites_extra_note">One HTTPS origin per line, for example a sign-in service such as https://accounts.google.com. Pages may navigate there, but it is not shown as a tile.</string>
+    <string name="kiosk_sites_allowed">Allowed origins: %1$s</string>
+    <string name="kiosk_sites_boundary">A link that leaves these origins is blocked and a short notice is shown. This is navigation containment, not a network firewall: a page on an allowed origin can still load scripts, images and data from other hosts.</string>
+    <string name="kiosk_sites_save">Save the websites</string>
+
     <!-- Kiosk profile: activation confirmation -->
     <string name="kiosk_confirm_title">Lock this device?</string>
     <string name="kiosk_confirm_subtitle">Activation takes effect immediately on the screen in front of whoever is holding this device.</string>
     <string name="kiosk_confirm_app">The device will show only %1$s. Overview, the notification shade and the keyguard are suppressed while the lock holds, and on Android 9 and later so is the power menu. Home returns to the Maakeh kiosk screen, which is where an administrator signs in; it reaches no other app.</string>
     <string name="kiosk_confirm_site">The device will show only the website at %1$s. Home, Overview, the notification shade and the keyguard are suppressed while the lock holds, and on Android 9 and later so is the power menu.</string>
+    <string name="kiosk_confirm_sites">The device will show only these websites: %1$s. Home, Overview, the notification shade and the keyguard are suppressed while the lock holds, and on Android 9 and later so is the power menu.</string>
     <string name="kiosk_confirm_reboot">A reboot returns to this kiosk target instead of to a launcher, so restarting the device is not a way out.</string>
     <string name="kiosk_confirm_cancel">Do not lock yet</string>
 
@@ -308,6 +327,12 @@
     <string name="kiosk_problem_site_host">The host name cannot be used. Give an ASCII name that contains a dot; an internationalized domain has to be entered in its punycode form.</string>
     <string name="kiosk_problem_site_port">The port number is outside the allowed range.</string>
     <string name="kiosk_problem_site_malformed">The address could not be read as one absolute HTTPS address.</string>
+    <string name="kiosk_problem_sites_none">No website has been added yet.</string>
+    <string name="kiosk_problem_sites_too_many">At most four websites can be configured.</string>
+    <string name="kiosk_problem_sites_label">Every website needs a tile label of at most 40 characters, without control characters.</string>
+    <string name="kiosk_problem_sites_duplicate">The same website address was entered twice.</string>
+    <string name="kiosk_problem_origin_invalid">Every extra allowed origin has to be one HTTPS origin, such as https://accounts.google.com, without a path.</string>
+    <string name="kiosk_problem_origins_too_many">At most eight extra allowed origins can be configured.</string>
     <string name="kiosk_problem_unknown">Unusable configuration (%1$s).</string>
 
     <!-- Kiosk profile: the locked surface -->
@@ -323,6 +348,8 @@
     <string name="kiosk_home_title">Maakeh kiosk</string>
     <string name="kiosk_home_body">This device is locked to %1$s.</string>
     <string name="kiosk_home_resume">Return to the app</string>
+    <string name="kiosk_sites_launcher_title">Choose a website</string>
+    <string name="kiosk_sites_home">All websites</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">Management connectivity</string>
@@ -338,6 +365,7 @@
     <string name="audit_kiosk_configured_off">Kiosk profile saved: managed app filtering only</string>
     <string name="audit_kiosk_configured_app">Kiosk profile saved: single-app kiosk, locked app %1$s</string>
     <string name="audit_kiosk_configured_site">Kiosk profile saved: single-site kiosk, allowed origin %1$s</string>
+    <string name="audit_kiosk_configured_sites">Kiosk profile saved: multi-site kiosk, allowed origins %1$s</string>
     <string name="audit_kiosk_activated">Kiosk was activated</string>
     <string name="audit_kiosk_activation_failed">Kiosk activation was refused: %1$s</string>
     <string name="audit_kiosk_exited">Kiosk was exited and managed filtering was restored</string>

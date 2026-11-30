@@ -351,7 +351,8 @@
               "enum": [
                 "OFF",
                 "SINGLE_APP",
-                "SINGLE_SITE"
+                "SINGLE_SITE",
+                "MULTI_SITE"
               ]
             },
             "targetPackage": {
@@ -359,6 +360,39 @@
             },
             "siteUrl": {
               "$ref": "#/$defs/kioskUrl"
+            },
+            "sites": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "maxLength": 40
+                  },
+                  "url": {
+                    "$ref": "#/$defs/kioskUrl"
+                  }
+                },
+                "required": [
+                  "label",
+                  "url"
+                ]
+              }
+            },
+            "allowedOrigins": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/kioskUrl",
+                "pattern": "^https://[^/?#\\s]+/?(?![\\s\\S])"
+              }
             }
           },
           "required": [
@@ -397,6 +431,20 @@
                 "siteUrl"
               ],
               "maxProperties": 2
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "mode": {
+                  "const": "MULTI_SITE"
+                },
+                "sites": {},
+                "allowedOrigins": {}
+              },
+              "required": [
+                "sites"
+              ]
             }
           ]
         },

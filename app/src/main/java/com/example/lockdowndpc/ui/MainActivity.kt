@@ -82,6 +82,7 @@ import com.example.lockdowndpc.R
 import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskLabels
+import com.example.lockdowndpc.kiosk.KioskSite
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
 import com.example.lockdowndpc.policy.AuthorizedPolicyWriter
 import com.example.lockdowndpc.policy.AdminAuthority
@@ -1030,6 +1031,13 @@ private fun AdminConsole(
                     screen = ConsoleScreen.KIOSK_SITE
                 }
             },
+            onConfigureSites = {
+                if (requireSession()) {
+                    AdminSession.extend()
+                    message = null
+                    screen = ConsoleScreen.KIOSK_SITES
+                }
+            },
             onClear = {
                 runKioskAction(R.string.kiosk_cleared) { appContext, authority, done ->
                     KioskController.requestClear(appContext, authority, done)
@@ -1074,6 +1082,26 @@ private fun AdminConsole(
                 runKioskAction(R.string.kiosk_saved) { appContext, authority, done ->
                     KioskController.requestConfigure(
                         appContext, KioskConfig.singleSite(url), authority, done
+                    )
+                }
+            },
+            onBack = ::backToKiosk,
+        )
+
+        ConsoleScreen.KIOSK_SITES -> KioskSitesScreen(
+            initialSites = kiosk.sites,
+            initialExtraOrigins = kiosk.extraOrigins,
+            busy = kioskOperationInProgress,
+            message = message,
+            onSave = { sites, extraOrigins ->
+                // KioskController re-validates with the same rule and stores the
+                // normalized form; this screen's preview is a courtesy.
+                runKioskAction(R.string.kiosk_saved) { appContext, authority, done ->
+                    KioskController.requestConfigure(
+                        appContext,
+                        KioskConfig.multiSite(sites.map { KioskSite(it.label, it.url) }, extraOrigins),
+                        authority,
+                        done,
                     )
                 }
             },

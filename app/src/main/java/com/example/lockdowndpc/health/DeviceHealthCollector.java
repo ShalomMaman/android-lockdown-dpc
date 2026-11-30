@@ -203,8 +203,14 @@ public final class DeviceHealthCollector {
                 case OFF -> DeviceHealthSnapshot.KioskProfile.NONE;
                 case SINGLE_APP -> DeviceHealthSnapshot.KioskProfile.SINGLE_APP;
                 case SINGLE_SITE -> DeviceHealthSnapshot.KioskProfile.SINGLE_SITE;
+                case MULTI_SITE -> DeviceHealthSnapshot.KioskProfile.MULTI_SITE;
             };
             String target = settings.config().targetPackage();
+            // A multi-site kiosk is represented by its first tile; like a
+            // single-site URL it is reduced to its origin before any export.
+            String siteUrl = mode == KioskMode.MULTI_SITE
+                    ? (settings.config().sites().isEmpty() ? "" : settings.config().sites().get(0).url())
+                    : settings.config().siteUrl();
             // The URL is passed whole: DeviceHealthRedaction reduces it to its
             // origin before anything can leave the device, and the local report
             // an administrator reads on the device may show what was configured.
@@ -212,7 +218,7 @@ public final class DeviceHealthCollector {
                     presence,
                     profile,
                     target,
-                    settings.config().siteUrl(),
+                    siteUrl,
                     profile != DeviceHealthSnapshot.KioskProfile.SINGLE_APP
                             || isInstalled(context, target));
         } catch (RuntimeException exception) {

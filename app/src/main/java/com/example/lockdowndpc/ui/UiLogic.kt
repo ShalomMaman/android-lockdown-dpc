@@ -25,6 +25,7 @@ internal enum class ConsoleScreen(val secure: Boolean, val requiresSession: Bool
     KIOSK(false, requiresSession = true),
     KIOSK_APPS(false, requiresSession = true),
     KIOSK_SITE(false, requiresSession = true),
+    KIOSK_SITES(false, requiresSession = true),
     KIOSK_CONFIRM(false, requiresSession = true),
 }
 
@@ -43,7 +44,8 @@ internal fun ConsoleScreen.backDestination(
     ConsoleScreen.ADMIN -> ConsoleScreen.LOCKED
     ConsoleScreen.RECOVERY -> ConsoleScreen.RECOVERY
     ConsoleScreen.KIOSK -> ConsoleScreen.ADMIN
-    ConsoleScreen.KIOSK_APPS, ConsoleScreen.KIOSK_SITE, ConsoleScreen.KIOSK_CONFIRM -> ConsoleScreen.KIOSK
+    ConsoleScreen.KIOSK_APPS, ConsoleScreen.KIOSK_SITE, ConsoleScreen.KIOSK_SITES,
+    ConsoleScreen.KIOSK_CONFIRM -> ConsoleScreen.KIOSK
 }
 
 /** Longest admin PIN accepted by `AdminPinStore.isValidPin`. */
