@@ -41,7 +41,19 @@ Opt-in pre-push hook: `tools/check.sh --install-hook` or
 On Windows, the script finds JDK 17 and the Android SDK when `JAVA_HOME` and
 `ANDROID_HOME` are unset. It also provides the `python3` command that the
 Gradle verification tasks call, through a private venv under
-`.gradle\check-python`.
+`.gradle\check-python`. It puts the newest SDK build-tools on `PATH` for the
+APK verifiers.
+
+Windows notes:
+
+- **Line endings.** `.gitattributes` checks every source file out with LF,
+  whatever `core.autocrlf` says. Some tests split sources on `"\n"`, so a
+  CRLF checkout fails them. The script refuses a checkout that still has CRLF
+  source files, which happens with a clone made before `.gitattributes`
+  existed. On a clean tree, fix it once with
+  `git rm -r --cached -q . ; git reset -q --hard`.
+- **Shared machine.** The script never runs `gradlew --stop`, because other
+  sessions on the same machine use the same Gradle daemons. Do not add it.
 
 ## When GitHub Actions is unavailable: `local-verified`
 
