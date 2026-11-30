@@ -241,11 +241,29 @@ jobs:
           fi
           gh release create "${arguments[@]}"
 
+      # A pull request opened with GITHUB_TOKEN gets a pull_request CI run that
+      # waits for manual approval, and that pending run's `verify` check is what
+      # the protected-branch rule waits on. A pull request opened by the release
+      # GitHub App runs CI normally. The token is minted per run, limited to this
+      # repository and to pull-request write, expires within an hour, and is
+      # revoked when the job ends. See docs/pilot-release-automation.md.
+      - name: Mint the metadata pull request token
+        id: pr-token
+        if: vars.PILOT_RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PILOT_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PILOT_RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: write
+
       - name: Open the verified metadata pull request
         id: metadata
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_TOKEN: ${{ steps.pr-token.outputs.token }}
           TAG: ${{ steps.plan.outputs.tag }}
           VERSION_NAME: ${{ steps.plan.outputs.version_name }}
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
@@ -276,7 +294,11 @@ jobs:
             '' \
             "המעטפת החתומה לגרסת הפיילוט $VERSION_NAME נוצרה ואומתה מול ה־APK המדויק. הריליס יפורסם לפני מיזוג המטא־דאטה, כך שהערוץ הפעיל לא יצביע על קובץ שאינו זמין." \
             > "$body_file"
-          pr_url="$(gh pr create \
+          if [[ -z "${PR_TOKEN:-}" ]]; then
+            echo "::warning::No release GitHub App is configured (PILOT_RELEASE_APP_CLIENT_ID). The metadata PR is opened with GITHUB_TOKEN, so its pull_request CI run needs manual approval before the required verify check can pass."
+            PR_TOKEN="$GH_TOKEN"
+          fi
+          pr_url="$(GH_TOKEN="$PR_TOKEN" gh pr create \
             --repo "$GITHUB_REPOSITORY" \
             --base main \
             --head "$METADATA_BRANCH" \
