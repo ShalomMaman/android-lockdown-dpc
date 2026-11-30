@@ -79,6 +79,19 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String METHOD_GET_POLICY = "get-policy";
     static final String METHOD_VALIDATE_POLICY = "validate-policy";
     static final String METHOD_APPLY_POLICY = "apply-policy";
+    static final String METHOD_FRP_STATUS = "frp-status";
+    static final String METHOD_FRP_SET = "frp-set";
+    static final String METHOD_FRP_CONFIRM = "frp-confirm";
+
+    static final String EXTRA_ACCOUNTS = "accounts";
+    static final String EXTRA_CONFIRM_ACCOUNTS = "confirm-accounts";
+    static final String EXTRA_CLEAR = "clear";
+
+    static final String KEY_FRP_OUTCOME = "frp-outcome";
+    static final String KEY_FRP_ACCOUNTS = "frp-accounts";
+    static final String KEY_FRP_CONFIRMED = "frp-confirmed";
+    static final String KEY_FRP_ON_DEVICE = "frp-on-device";
+    static final String KEY_FRP_DETAIL = "frp-detail";
 
     static final String EXTRA_PIN = "pin";
     static final String EXTRA_LOCK = "lock";
@@ -156,7 +169,28 @@ public final class ShellKioskProvider extends ContentProvider {
         default LocalPolicyDocument.Checked checkPolicy(byte[] json) {
             throw new UnsupportedOperationException();
         }
+
+        /** The owner's factory reset protection accounts and the last pass. */
+        default FrpState frpState() {
+            throw new UnsupportedOperationException();
+        }
+
+        /** Saves (or with an empty list clears) confirmed FRP accounts. */
+        default boolean saveFrp(List<String> accounts, AdminAuthority authority) {
+            throw new UnsupportedOperationException();
+        }
+
+        /** Confirms the stored, unconfirmed accounts; they must equal {@code accounts} exactly. */
+        default boolean confirmFrp(List<String> accounts, AdminAuthority authority) {
+            throw new UnsupportedOperationException();
+        }
     }
+
+    /**
+     * What {@code frp-status} reports. {@code accounts} is null when the stored list
+     * is unreadable.
+     */
+    record FrpState(String outcome, List<String> accounts, boolean confirmed, List<String> onDevice, String detail) {}
 
     /** An ordered result; values are strings or longs only, never a PIN. */
     static final class Result {
@@ -252,7 +286,8 @@ public final class ShellKioskProvider extends ContentProvider {
             }
             switch (method) {
                 case METHOD_STATUS, METHOD_SET_MULTI_SITE, METHOD_LOCK, METHOD_UNLOCK,
-                        METHOD_GET_POLICY, METHOD_VALIDATE_POLICY, METHOD_APPLY_POLICY -> { }
+                        METHOD_GET_POLICY, METHOD_VALIDATE_POLICY, METHOD_APPLY_POLICY,
+                        METHOD_FRP_STATUS, METHOD_FRP_SET, METHOD_FRP_CONFIRM -> { }
                 default -> {
                     return Result.error("unknown-method");
                 }
@@ -265,6 +300,9 @@ public final class ShellKioskProvider extends ContentProvider {
                 case METHOD_GET_POLICY -> getPolicy(backend);
                 case METHOD_VALIDATE_POLICY -> validatePolicy(args, backend);
                 case METHOD_APPLY_POLICY -> applyPolicy(args, backend);
+                case METHOD_FRP_STATUS -> frpStatus(args, backend);
+                case METHOD_FRP_SET -> frpSet(args, backend);
+                case METHOD_FRP_CONFIRM -> frpConfirm(args, backend);
                 case METHOD_SET_MULTI_SITE -> setMultiSite(args, backend);
                 case METHOD_LOCK -> withPin(METHOD_LOCK, args, Set.of(EXTRA_PIN), backend,
                         authority -> lock(authority, backend));
@@ -367,6 +405,122 @@ public final class ShellKioskProvider extends ContentProvider {
         return checked.getValid()
                 ? Result.ok("valid")
                 : Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
+    }
+
+    // -------------------------------------------------------------------- FRP
+
+    /** The owner's factory reset protection accounts and the last pass. No PIN: IDs are not secrets. */
+    static Result frpStatus(Map<String, String> args, Backend backend) {
+        Result unknown = unknownExtra(args, Set.of());
+        if (unknown != null) {
+            return unknown;
+        }
+        return describeFrp(Result.ok("frp-status"), backend.frpState());
+    }
+
+    /**
+     * Sets the owner's FRP accounts, or clears them with {@code clear=true}. The
+     * administrator types the list twice ({@code accounts} and
+     * {@code confirm-accounts}). Both must name the same IDs, which is the shell's
+     * equivalent of the console's confirmation screen. The list is validated before
+     * the PIN is compared, so a typo never spends an attempt.
+     */
+    static Result frpSet(Map<String, String> args, Backend backend) {
+        Set<String> known = Set.of(EXTRA_PIN, EXTRA_ACCOUNTS, EXTRA_CONFIRM_ACCOUNTS, EXTRA_CLEAR);
+        Result unknown = unknownExtra(args, known);
+        if (unknown != null) {
+            return unknown;
+        }
+        String clearValue = args.get(EXTRA_CLEAR);
+        if (args.containsKey(EXTRA_CLEAR) && !"true".equals(clearValue) && !"false".equals(clearValue)) {
+            return Result.error("invalid-extra:" + EXTRA_CLEAR);
+        }
+        boolean clear = "true".equals(clearValue);
+        List<String> accounts;
+        if (clear) {
+            if (args.containsKey(EXTRA_ACCOUNTS) || args.containsKey(EXTRA_CONFIRM_ACCOUNTS)) {
+                return Result.error("clear-with-accounts");
+            }
+            accounts = List.of();
+        } else {
+            Object typed = parseAccounts(args, EXTRA_ACCOUNTS);
+            if (typed instanceof Result error) {
+                return error;
+            }
+            Object repeated = parseAccounts(args, EXTRA_CONFIRM_ACCOUNTS);
+            if (repeated instanceof Result error) {
+                return error;
+            }
+            if (!typed.equals(repeated)) {
+                return Result.error("confirm-accounts-mismatch");
+            }
+            @SuppressWarnings("unchecked")
+            List<String> list = (List<String>) typed;
+            accounts = list;
+        }
+        return withPin(METHOD_FRP_SET, args, known, backend, authority -> {
+            if (!backend.saveFrp(accounts, authority)) {
+                return Result.error("save-failed");
+            }
+            return afterFrpChange(clear ? "frp-cleared" : "frp-saved", backend);
+        });
+    }
+
+    /** Confirms accounts that arrived unconfirmed in the QR payload. They must be repeated exactly. */
+    static Result frpConfirm(Map<String, String> args, Backend backend) {
+        Set<String> known = Set.of(EXTRA_PIN, EXTRA_ACCOUNTS);
+        Result unknown = unknownExtra(args, known);
+        if (unknown != null) {
+            return unknown;
+        }
+        Object typed = parseAccounts(args, EXTRA_ACCOUNTS);
+        if (typed instanceof Result error) {
+            return error;
+        }
+        @SuppressWarnings("unchecked")
+        List<String> accounts = (List<String>) typed;
+        return withPin(METHOD_FRP_CONFIRM, args, known, backend, authority -> backend.confirmFrp(accounts, authority)
+                ? afterFrpChange("frp-confirmed", backend)
+                : describeFrp(Result.error("frp-confirm-mismatch"), backend.frpState()));
+    }
+
+    /** A non-empty, valid account list from {@code key}, or an error result. */
+    private static Object parseAccounts(Map<String, String> args, String key) {
+        String raw = args.get(key);
+        if (raw == null || raw.isBlank()) {
+            return Result.error("missing-extra:" + key);
+        }
+        try {
+            List<String> accounts = com.example.lockdowndpc.policy.FactoryResetProtection.parseAccounts(raw);
+            return accounts.isEmpty() ? Result.error("missing-extra:" + key) : accounts;
+        } catch (IllegalArgumentException invalid) {
+            return Result.error("invalid-extra:" + key);
+        }
+    }
+
+    /** Runs a verified pass so the change is applied and read back before the call returns. */
+    private static Result afterFrpChange(String code, Backend backend) {
+        LocalPolicyApplier.Waiter waiter = new LocalPolicyApplier.Waiter();
+        Result result = Result.ok(code);
+        if (backend.reconcileApps(waiter)) {
+            Boolean verified = backend.await(waiter);
+            result.put(KEY_VERIFIED, verified == null ? "timeout" : String.valueOf(verified));
+        } else {
+            // Protection is paused: the next pass after it resumes applies the change.
+            result.put(KEY_VERIFIED, "paused");
+        }
+        return describeFrp(result, backend.frpState());
+    }
+
+    private static Result describeFrp(Result result, FrpState state) {
+        result.put(KEY_FRP_OUTCOME, state.outcome());
+        result.put(KEY_FRP_ACCOUNTS, state.accounts() == null ? "unreadable" : String.join(",", state.accounts()));
+        result.put(KEY_FRP_CONFIRMED, String.valueOf(state.confirmed()));
+        result.put(KEY_FRP_ON_DEVICE, String.join(",", state.onDevice()));
+        if (state.detail() != null && !state.detail().isEmpty()) {
+            result.put(KEY_FRP_DETAIL, state.detail());
+        }
+        return result;
     }
 
     static Result applyPolicy(Map<String, String> args, Backend backend) {
@@ -881,6 +1035,26 @@ public final class ShellKioskProvider extends ContentProvider {
             }
             PolicyReconciliationCoordinator.reconcileAsyncVerified(context, "local-policy-document", done);
             return true;
+        }
+
+        @Override
+        public FrpState frpState() {
+            return new FrpState(
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readLastOutcome(context).name(),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readAccounts(context),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.isConfirmed(context),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readOnDevice(context),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readLastDetail(context));
+        }
+
+        @Override
+        public boolean saveFrp(List<String> accounts, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setFactoryResetProtectionAccounts(context, authority, accounts);
+        }
+
+        @Override
+        public boolean confirmFrp(List<String> accounts, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts(context, authority, accounts);
         }
 
         @Override

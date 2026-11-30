@@ -31,8 +31,8 @@ import java.util.List;
  *       ({@link AuthorizedPolicyWriter#setFactoryResetProtectionAccounts},
  *       {@link AuthorizedPolicyWriter#confirmFactoryResetProtectionAccounts}).</li>
  * </ul>
- * The PIN-authorized ADB shell path lands with the shell configuration provider
- * (PR #134) and calls the same two writer entry points.
+ * The PIN-authorized ADB shell bridge ({@code ShellKioskProvider} frp-status,
+ * frp-confirm, frp-set) calls the same two writer entry points.
  *
  * <p>The values are account IDs, not credentials, so a preference file is the right
  * home for them.
@@ -79,6 +79,11 @@ public final class FactoryResetProtectionStore {
         } catch (IllegalArgumentException corrupt) {
             return List.of();
         }
+    }
+
+    /** The locale-neutral detail code of the last pass, or empty. */
+    public static synchronized String readLastDetail(Context context) {
+        return prefs(context).getString(KEY_DETAIL, "");
     }
 
     public static synchronized FactoryResetProtection.Outcome readLastOutcome(Context context) {

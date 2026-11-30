@@ -157,8 +157,38 @@ required (`AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts` and
 To recover from a lost Google account, replace the list in the console before
 any reset. The next policy pass writes the new list and reads it back.
 
-There is no ADB shell command for FRP yet. It will come with the PIN-authorized
-shell configuration provider (#134) and will call the same two writer entry points.
+The same can be done over ADB through the PIN-guarded shell bridge
+(`content://<applicationId>.shellkiosk`, with `$uri` and `$pin` set up as in
+[the PowerShell example](#example-the-two-school-sites-from-powershell)). It
+calls the same two writer entry points, and each change runs a verified
+policy pass before the call returns (`verified=true|false|timeout|paused`).
+
+Show the stored list, whether it is confirmed, and what the device reports. No
+PIN is needed, because the IDs are not secrets:
+
+```powershell
+adb shell content call --uri $uri --method frp-status
+```
+
+Confirm the IDs that arrived in the QR code by repeating them exactly:
+
+```powershell
+adb shell content call --uri $uri --method frp-confirm --extra "pin:s:$pin" --extra "accounts:s:<id1>,<id2>"
+```
+
+Replace the list. Type it twice: both copies must name the same IDs, which is
+the shell's equivalent of the console's confirmation screen. A mismatch or an
+invalid ID is refused before the PIN is checked, so it costs no attempt.
+
+```powershell
+adb shell content call --uri $uri --method frp-set --extra "pin:s:$pin" --extra "accounts:s:<id1>,<id2>" --extra "confirm-accounts:s:<id1>,<id2>"
+```
+
+Remove the owner accounts:
+
+```powershell
+adb shell content call --uri $uri --method frp-set --extra "pin:s:$pin" --extra clear:b:true
+```
 
 A device later moved to remote management keeps whatever FRP it has. Remote
 passes do not touch it, because v1 fleet policies carry no accounts.

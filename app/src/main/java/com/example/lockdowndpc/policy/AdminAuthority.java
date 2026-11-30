@@ -47,7 +47,7 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
      * <p>Issued only from a PIN verification that matched without a recovery
      * grant, and only in local PIN management. It opens no console session and
      * permits only the writes a {@link LocalPolicyDocument} carries (kiosk and
-     * app selection, see {@link #permitsLocalOrShell}), on the issuing thread
+     * app selection) and the owner's FRP accounts (see {@link #permitsLocalOrShell}), on the issuing thread
      * until it is closed. The shell provider closes it before its call returns.
      */
     final class ShellPin implements AdminAuthority, AutoCloseable {
