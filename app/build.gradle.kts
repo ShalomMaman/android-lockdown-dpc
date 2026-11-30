@@ -28,8 +28,12 @@ val generateRemoteTestSigner by tasks.registering(Exec::class) {
 // -PdeviceGuardUnpublishedReleaseSigner=true selects a throwaway key that no
 // device trusts; its APKs must never be distributed.
 val unpublishedReleaseSignerName = "unpublishedRelease"
+// GitHub code scanning (CodeQL autobuild) runs a plain `assemble` that cannot
+// pass the property; its extractor environment selects the same throwaway key.
+// This can only ever choose the untrusted key, never a distributable one.
 val unpublishedReleaseSignerAllowed =
-    providers.gradleProperty("deviceGuardUnpublishedReleaseSigner").orNull == "true"
+    providers.gradleProperty("deviceGuardUnpublishedReleaseSigner").orNull == "true" ||
+        providers.environmentVariable("CODEQL_EXTRACTOR_JAVA_ROOT").isPresent
 val unpublishedReleaseKeystore = rootProject.file(".gradle/device-guard-unpublished-release.p12")
 val generateUnpublishedReleaseSigner by tasks.registering(Exec::class) {
     outputs.file(unpublishedReleaseKeystore)
