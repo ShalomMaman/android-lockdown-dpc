@@ -131,6 +131,10 @@ def read_compiled_build_config(apk: Path, dexdump: Path) -> dict[str, str]:
         [str(dexdump), "-d", str(apk)],
         check=False,
         text=True,
+        # dexdump prints string constants in Modified UTF-8, where a character
+        # outside the BMP (an emoji in a UI string) is a surrogate pair that
+        # strict UTF-8 rejects. Only BuildConfig's ASCII fields are read here.
+        errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
