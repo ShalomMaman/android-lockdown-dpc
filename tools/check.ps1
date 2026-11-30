@@ -50,11 +50,32 @@ if (-not $env:JAVA_HOME) {
 }
 if (-not $env:JAVA_HOME) { throw 'JDK 17 not found. Set JAVA_HOME.' }
 
-if (-not $env:ANDROID_HOME -and -not (Test-Path "$root\local.properties")) {
-    $sdk = Find-FirstPath @($env:ANDROID_SDK_ROOT, 'C:\Android\Sdk', "$env:LOCALAPPDATA\Android\Sdk")
-    if (-not $sdk) { throw 'Android SDK not found. Set ANDROID_HOME.' }
-    $env:ANDROID_HOME = $sdk
+$sdk = $env:ANDROID_HOME
+if (-not $sdk -and (Test-Path "$root\local.properties")) {
+    $line = Select-String -Path "$root\local.properties" -Pattern '^sdk\.dir=(.+)$' | Select-Object -First 1
+    if ($line) { $sdk = $line.Matches[0].Groups[1].Value -replace '\\\\', '\' -replace '\\:', ':' }
 }
+if (-not $sdk) { $sdk = Find-FirstPath @($env:ANDROID_SDK_ROOT, 'C:\Android\Sdk', "$env:LOCALAPPDATA\Android\Sdk") }
+if (-not $sdk) { throw 'Android SDK not found. Set ANDROID_HOME.' }
+$env:ANDROID_HOME = $sdk
+# The Python verifiers look for aapt2, dexdump and apksigner via PATH or
+# ANDROID_SDK_ROOT. Their SDK glob does not add '.exe', so put the newest
+# build-tools directory on PATH.
+$env:ANDROID_SDK_ROOT = $sdk
+$buildTools = Get-ChildItem "$sdk\build-tools" -Directory -ErrorAction SilentlyContinue |
+    Sort-Object { [version]($_.Name -replace '[^0-9.].*$', '') } -Descending | Select-Object -First 1
+if (-not $buildTools) { throw "No build-tools in $sdk. Install one with sdkmanager." }
+
+# Line endings: some tests split sources on "\n". .gitattributes makes every
+# checkout LF. A clone made before that file existed can still hold CRLF files.
+$crlf = git ls-files --eol -- '*.kt' '*.java' '*.xml' | Select-String 'w/crlf' | Select-Object -First 1
+if ($crlf) {
+    Write-Error ("This checkout has CRLF source files (e.g. {0}). On a clean tree run: git rm -r --cached -q . ; git reset -q --hard" -f ($crlf.Line -split '\s+')[-1])
+    exit 2
+}
+
+# Several sessions share this machine. Never call 'gradlew --stop' here: that
+# would kill other sessions' Gradle daemons.
 
 # A real Python 3 (not the Microsoft Store alias), exposed as python3.exe.
 $python = $null
@@ -74,7 +95,7 @@ if (-not (Test-Path "$venv\Scripts\python3.exe")) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the check venv.' }
     Copy-Item "$venv\Scripts\python.exe" "$venv\Scripts\python3.exe"
 }
-$env:PATH = "$venv\Scripts;$env:JAVA_HOME\bin;$env:PATH"
+$env:PATH = "$venv\Scripts;$env:JAVA_HOME\bin;$($buildTools.FullName);$env:PATH"
 
 if ($PublishStatus) {
     if (git status --porcelain --untracked-files=normal) { Write-Error '-PublishStatus needs a clean working tree.'; exit 2 }

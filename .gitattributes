@@ -1,0 +1,17 @@
+# Same line endings on every machine. Some tests read source files and split on
+# "\n", so a CRLF checkout (core.autocrlf=true on Windows) fails them.
+* text=auto eol=lf
+
+# Windows scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary, never converted.
+*.jar binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.p12 binary
+*.keystore binary
+*.jks binary
+*.apk binary
