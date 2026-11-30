@@ -17,6 +17,4 @@
     <string name="health_system_update_patch_yes">yes</string>
     <string name="health_system_update_patch_no">no</string>
     <string name="health_system_update_patch_unknown">unknown</string>
-    <string name="maint_capability_wifi_settings_title">Wi-Fi settings</string>
-    <string name="maint_capability_wifi_settings_consequence">Anyone holding the tablet can add, change or forget Wi-Fi networks until the window closes.</string>
 </resources>

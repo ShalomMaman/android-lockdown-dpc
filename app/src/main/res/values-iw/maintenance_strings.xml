@@ -134,6 +134,8 @@
     <string name="maint_capability_usb_file_transfer_consequence">ניתן לחבר את המכשיר כאחסון דרך כבל, ולכן אפשר להעתיק אליו קבצים וממנו במהלך הביקור.</string>
 
     <!-- יכולת: אפשרויות מפתח ו-ADB -->
+    <string name="maint_capability_wifi_settings_title">הגדרות Wi-Fi</string>
+    <string name="maint_capability_wifi_settings_consequence">כל מי שמחזיק בטאבלט יוכל להוסיף, לשנות או לשכוח רשתות Wi-Fi עד שהחלון ייסגר.</string>
     <string name="maint_capability_adb_debugging_title">אפשרויות מפתח וניפוי שגיאות ב-⁦USB⁩</string>
     <string name="maint_capability_adb_debugging_consequence">אפשרויות המפתח ו-⁦ADB⁩ הופכים לזמינים. כבל ומארח מורשה יכולים אז להפעיל את המכשיר הזה מחוץ לכל מה שהמסוף הזה אוכף. זהו ערוץ מורשה ולא יכולת למשתמש: פתחו אותו רק למשימה שמחייבת זאת, וסגרו את החלון מיד עם סיומה.</string>
 

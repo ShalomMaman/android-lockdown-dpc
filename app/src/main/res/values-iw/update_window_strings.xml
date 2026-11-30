@@ -13,6 +13,4 @@
     <string name="health_system_update_patch_yes">כן</string>
     <string name="health_system_update_patch_no">לא</string>
     <string name="health_system_update_patch_unknown">לא ידוע</string>
-    <string name="maint_capability_wifi_settings_title">הגדרות Wi-Fi</string>
-    <string name="maint_capability_wifi_settings_consequence">כל מי שמחזיק בטאבלט יוכל להוסיף, לשנות או לשכוח רשתות Wi-Fi עד שהחלון ייסגר.</string>
 </resources>
