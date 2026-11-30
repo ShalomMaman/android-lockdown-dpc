@@ -35,12 +35,14 @@ jobs:
       - name: Verify Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
 
+      # Release builds fail closed without an external signer. CI opts in to a
+      # throwaway, never-distributed signer with -PdeviceGuardUnpublishedReleaseSigner.
       - name: Run Android checks
         env:
           DEVICE_GUARD_UPDATE_MANIFEST_URL: https://attacker.invalid/latest.json
           DEVICE_GUARD_UPDATE_PUBLIC_KEY: attacker-controlled
         run: |
-          ./gradlew --no-daemon --max-workers=2 testDebugUnitTest testReleaseUnitTest testRemoteTestUnitTest verifyRemoteTestIsolation verifyReleaseHardening lintRelease verifyChannelDisabledRelease
+          ./gradlew --no-daemon --max-workers=2 -PdeviceGuardUnpublishedReleaseSigner=true testDebugUnitTest testReleaseUnitTest testRemoteTestUnitTest verifyRemoteTestIsolation verifyReleaseHardening lintRelease verifyChannelDisabledRelease
 
       - name: Verify explicit pilot update-channel build
         env:
@@ -48,10 +50,13 @@ jobs:
           # repository-pinned pilot channel.
           DEVICE_GUARD_UPDATE_MANIFEST_URL: http://attacker.invalid/latest.json
           DEVICE_GUARD_UPDATE_PUBLIC_KEY: attacker-controlled
-        run: ./gradlew -I gradle/pilot-update.init.gradle.kts --no-daemon --max-workers=2 clean ciPilotChannelRelease verifyReleaseHardening
+        run: ./gradlew -I gradle/pilot-update.init.gradle.kts --no-daemon --max-workers=2 -PdeviceGuardUnpublishedReleaseSigner=true clean ciPilotChannelRelease verifyReleaseHardening
 
       - name: Test release publisher
         run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+      - name: Report update metadata lifetime
+        run: python3 tools/check_metadata_expiry.py --manifest updates/pilot/latest.json --min-days 10 --warn-only
 
       - name: Upload lint report
         if: always()

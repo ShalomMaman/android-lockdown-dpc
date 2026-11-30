@@ -2,16 +2,28 @@ package com.example.lockdowndpc.kiosk;
 
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.http.SslError;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
+import android.text.format.DateFormat;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,33 +31,45 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
-import android.webkit.WebChromeClient;
 import android.webkit.WebBackForwardList;
+import android.webkit.WebChromeClient;
 import android.webkit.WebHistoryItem;
 import android.webkit.WebResourceError;
-import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
-import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AppLabelSanitizer;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * The controlled HOME/launcher surface, active only while kiosk is enabled.
@@ -59,51 +83,76 @@ import java.util.List;
  *       system launches HOME and the kiosk HOME preference points here.</li>
  *   <li>For single-site, host a WebView whose navigation is confined to the
  *       configured origin by {@link KioskNavigationGuard}.</li>
- *   <li>For multi-site, show a launcher with one large tile per configured site
+ *   <li>For multi-site, show a launcher with one large card per configured site
  *       and open the chosen one in the same hardened WebView, confined to the
- *       union of every configured origin. A visible home button and the back
- *       gesture at a site's root return to the launcher; neither leaves the
+ *       union of every configured origin. The site header (compact, auto-hiding
+ *       or a floating button, see {@link KioskPresentation.SiteHeader}) and the
+ *       back gesture at a site's root return to the launcher; neither leaves the
  *       host.</li>
  *   <li>For single-app, launch exactly the configured, validated package, and
  *       stay reachable afterwards: the HOME key comes back here (see
  *       {@link KioskRecoveryPolicy}) and lands on the contained kiosk home, which
- *       is where the administrator gesture lives. Coming back is not leaving —
- *       nothing here unlocks anything, and the PIN remains the only authority
- *       that changes or exits kiosk.</li>
+ *       is where the administrator gesture lives.</li>
  * </ol>
+ *
+ * <p>The student surface hides the navigation bar (useless in lock task) and,
+ * unless the presentation keeps the read-only status bar, the status bar too.
+ * Page dialogs never become system dialogs: alerts show as an in-app notice,
+ * permission and location requests are denied.
  *
  * <p>The component is disabled in the manifest and enabled by
  * {@link KioskController} only while kiosk is active.
- *
- * <p>The base class is {@code AppCompatActivity} for the same reason as the
- * console: below API 33 that is what applies the administrator's chosen display
- * language to this activity's resources. A school that runs the console in
- * Hebrew must not get an English kiosk error screen, and the choice itself is
- * only reachable from the authenticated console, never from here.
  */
 public final class KioskHostActivity extends AppCompatActivity {
 
     private static final String TAG = "KioskHost";
-    private static final long NOTICE_MILLIS = 4_000L;
+    private static final long NOTICE_MILLIS = 4_500L;
+    private static final long HEADER_HIDE_MILLIS = 3_000L;
+    private static final long FADE_MILLIS = 180L;
+    private static final long PAGE_DIALOG_INTERVAL_MILLIS = 3_000L;
     private static final int NO_SITE = -1;
+
+    /**
+     * A remote change to a locked kiosk brings this screen forward again; it
+     * re-reads the stored sites, as on any return to the foreground.
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        siteChoiceInitialised = false;
+        siteUrl = "";
+        render();
+    }
 
     private final AdminEntryGesture adminEntryGesture = new AdminEntryGesture();
     private final int[] rootLocation = new int[2];
 
-    private FrameLayout root;
-    /** The site surface: an optional home bar above the WebView. */
-    private LinearLayout siteView;
-    private LinearLayout siteBar;
+    FrameLayout root;
+    /** The site surface: the WebView, its progress line, offline page and header. */
+    private FrameLayout siteView;
+    FrameLayout webContainer;
+    private ProgressBar progress;
+    LinearLayout offlineView;
+    private Button offlineHome;
+    LinearLayout siteBar;
     private TextView siteTitle;
-    private WebView webView;
+    private TextView siteHome;
+    View headerPill;
+    TextView floatingHome;
+    WebView webView;
     private ScrollView launcherView;
-    private LinearLayout tileList;
+    TextView launcherTitle;
+    private TextView battery;
+    LinearLayout tileGrid;
     private LinearLayout errorView;
     private TextView errorMessage;
     private Button errorHome;
     private LinearLayout homeView;
     private TextView homeMessage;
     private TextView notice;
+
+    private KioskIconLoader icons;
+    private KioskPresentation presentation = KioskPresentation.DEFAULT;
 
     /** Where the WebView may navigate: one origin, or the multi-site containment set. */
     private List<KioskOrigin> allowedOrigins = List.of();
@@ -113,32 +162,99 @@ public final class KioskHostActivity extends AppCompatActivity {
     /** The mode the last render pass drew, and whether its configuration was usable. */
     private KioskMode renderedMode = KioskMode.OFF;
     private boolean renderedUsable;
-    /**
-     * The multi-site tile this host has open, or {@link #NO_SITE} for the
-     * launcher. Per instance, like {@link #targetLaunched}: a reboot starts on the
-     * launcher again, or straight in when only one site is configured.
-     */
+    /** Whether the open site has a way back to the tiles (more than one site). */
+    private boolean siteHasHome;
+    /** The multi-site tile this host has open, or {@link #NO_SITE} for the launcher. */
     private int openSite = NO_SITE;
     private boolean siteChoiceInitialised;
-    /**
-     * Whether this host instance has already started its single-app target. It is
-     * what turns every later resume — the HOME key, or a target that closed
-     * itself — into the contained kiosk home instead of an immediate relaunch.
-     * Per instance on purpose: a reboot or a process restart builds a fresh host,
-     * which is the pass that must go straight back to the configured target.
-     */
+    /** Whether this host instance has already started its single-app target. */
     private boolean targetLaunched;
+    /** The package {@link #targetLaunched} refers to; a new target is launched afresh. */
+    private String launchedTarget = "";
     private boolean lockTaskRequested;
+    /** A main-frame load failed; a returning network retries it. */
+    private boolean offline;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private float edgeSwipeStartY = -1f;
+
+    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            showBattery(intent);
+        }
+    };
+
+    /**
+     * Resources in the kiosk language: {@link KioskPresentation#locale()} when
+     * the policy sets one, else the app's own (device or console choice). Every
+     * string, the layout direction and the clock format come from here.
+     */
+    private Context strings;
+    private String stringsLocale = "";
+    private TextView clock;
+    private TextView date;
+
+    private String str(int id, Object... args) {
+        return args.length == 0 ? strings.getString(id) : strings.getString(id, args);
+    }
+
+    /** The kiosk language as a BCP-47 base tag: "he", "en". */
+    String language() {
+        String tag = strings.getResources().getConfiguration().getLocales().get(0).getLanguage();
+        return "iw".equals(tag) ? "he" : tag;
+    }
+
+    private Locale kioskLocale() {
+        return strings.getResources().getConfiguration().getLocales().get(0);
+    }
+
+    private void bindStrings(String override) {
+        stringsLocale = override;
+        if (override.isEmpty()) {
+            strings = this;
+            return;
+        }
+        Configuration configuration = new Configuration(getResources().getConfiguration());
+        Locale locale = Locale.forLanguageTag(override);
+        configuration.setLocale(locale);
+        configuration.setLayoutDirection(locale);
+        strings = createConfigurationContext(configuration);
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            updateClock();
+            if (clock != null) {
+                clock.postDelayed(this, 10_000L);
+            }
+        }
+    };
+
+    /** A clock and date in the kiosk language and its 12/24-hour convention. */
+    private void updateClock() {
+        if (clock == null) {
+            return;
+        }
+        Locale locale = kioskLocale();
+        java.util.Date now = new java.util.Date();
+        String time = DateFormat.getBestDateTimePattern(locale,
+                DateFormat.is24HourFormat(this) ? "Hm" : "hm");
+        clock.setText(new java.text.SimpleDateFormat(time, locale).format(now));
+        date.setText(new java.text.SimpleDateFormat(
+                DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), locale).format(now));
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        bindStrings(KioskConfigStore.readPresentation(this).locale());
+        icons = new KioskIconLoader(getCacheDir());
         buildViews();
         // Back is handled through the dispatcher rather than by overriding
         // onBackPressed: at targetSdk 33+ that override is no longer invoked for
-        // a back *gesture*, only for the legacy button, so a kiosk that relied on
-        // it would let a swipe reach behaviour this activity never sanctioned.
-        // The callback is permanently enabled, so back is always consumed here.
+        // a back *gesture*. The callback is permanently enabled, so back is
+        // always consumed here.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -146,7 +262,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                         && siteView.getVisibility() == View.VISIBLE
                         && webView.getVisibility() == View.VISIBLE;
                 switch (KioskRecoveryPolicy.backAction(
-                        renderedMode, siteOpen, siteOpen && webView.canGoBack())) {
+                        renderedMode, siteOpen, siteOpen && !offline && webView.canGoBack())) {
                     case GO_BACK -> goBackWithinOrigin();
                     case SHOW_LAUNCHER -> returnToLauncher();
                     default -> {
@@ -165,11 +281,48 @@ public final class KioskHostActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         render();
+        clock.removeCallbacks(tick);
+        tick.run();
+        try {
+            showBattery(ContextCompat.registerReceiver(this, batteryReceiver,
+                    new IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED));
+        } catch (RuntimeException exception) {
+            Log.w(TAG, "Battery state unavailable: " + exception.getClass().getSimpleName());
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        clock.removeCallbacks(tick);
+        try {
+            unregisterReceiver(batteryReceiver);
+        } catch (RuntimeException ignored) {
+            // Not registered.
+        }
+        // Logins survive a restart or reboot: cookies are written to disk now
+        // rather than on the WebView's own schedule.
+        CookieManager.getInstance().flush();
+        super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applySystemBars();
+        }
     }
 
     /** Re-derives the whole screen from stored kiosk state. Safe to call again. */
     private void render() {
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
+        presentation = KioskConfigStore.readPresentation(this);
+        if (!presentation.locale().equals(stringsLocale)) {
+            // The kiosk language changed while this screen existed: rebuild it
+            // in the new language and direction.
+            recreate();
+            return;
+        }
         if (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED) {
             // Kiosk was turned off by an authenticated administrator while this
             // screen was in the background. Release and step aside.
@@ -178,12 +331,10 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         if (ManagementModeStore.hasCommittedRemoteIntent(this)) {
-            // A stored kiosk on a remote-managed device is not fleet intent. This
-            // screen neither locks the task nor starts the target on it; the
-            // journal pass turns the stored kiosk off and removes this screen.
+            // A stored kiosk on a remote-managed device is not fleet intent.
             releaseLockTask();
             renderedUsable = false;
-            showError(getString(R.string.remote_policy_unavailable));
+            showError(str(R.string.remote_policy_unavailable));
             return;
         }
 
@@ -193,14 +344,17 @@ public final class KioskHostActivity extends AppCompatActivity {
                 KioskConfigValidator.validate(settings.config(), KioskController.resolveTarget(
                         this, settings.config().targetPackage()));
         if (!validation.valid()) {
-            // Record the fault so the stored state matches what is on screen and
-            // an administrator sees why in the audit log.
             KioskController.reportFault(this, String.join(", ", validation.errors()));
+        }
+        if (targetLaunched && !settings.config().targetPackage().equals(launchedTarget)) {
+            // The pinned app changed: launch the new one instead of the recovery home.
+            targetLaunched = false;
         }
         boolean usable = validation.valid() && settings.state() != KioskState.FAULT;
         KioskMode mode = settings.config().mode();
         renderedMode = mode;
         renderedUsable = usable;
+        applySystemBars();
         switch (KioskRecoveryPolicy.surfaceFor(mode, usable, targetLaunched)) {
             case SITE -> showSite(
                     validation.normalizedSiteUrl(), validation.allowedOrigins(), "", false);
@@ -211,237 +365,380 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Hides the navigation bar, which has nothing to offer in lock task, and the
+     * status bar unless the presentation keeps its read-only clock and battery.
+     * A swipe from the edge shows them briefly.
+     */
+    private void applySystemBars() {
+        WindowInsetsControllerCompat bars =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        bars.hide(WindowInsetsCompat.Type.navigationBars());
+        if (presentation.statusBarEnabled(renderedMode)) {
+            bars.show(WindowInsetsCompat.Type.statusBars());
+        } else {
+            bars.hide(WindowInsetsCompat.Type.statusBars());
+        }
+    }
+
     private String errorTextFor(KioskMode mode, boolean usable) {
         if (usable) {
-            // A valid configuration that resolves to no surface at all can only be
-            // a mode this build does not render.
-            return getString(R.string.kiosk_host_not_configured);
+            return str(R.string.kiosk_host_not_configured);
         }
         return mode == KioskMode.SINGLE_SITE || mode == KioskMode.MULTI_SITE
-                ? getString(R.string.kiosk_host_site_unavailable)
-                : getString(R.string.kiosk_host_target_unavailable);
+                ? str(R.string.kiosk_host_site_unavailable)
+                : str(R.string.kiosk_host_target_unavailable);
     }
 
     /**
-     * Counts administrator corner taps without consuming them.
-     *
-     * <p>0.5.0 laid an invisible, click-consuming 56 dp view over the top of the
-     * leading edge, which is exactly where a school portal puts its logo or its
-     * hamburger menu — in either direction, because the target mirrors with the
-     * layout. Observing the dispatch and forwarding the event leaves the page's
-     * own controls working and the gesture unchanged. The same observation covers
-     * every surface of this activity: the multi-site launcher, the site view with
-     * its home bar, the error state and the single-app kiosk home.
+     * Counts administrator corner taps without consuming them, on every surface
+     * of this activity, and drives the auto-hiding site header: a touch near the
+     * top keeps it up, and a swipe down from the top edge brings it back.
      */
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && root != null) {
+        if (root != null) {
             root.getLocationInWindow(rootLocation);
-            boolean rightToLeft = root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            if (AdminEntryCorner.contains(
-                    event.getX() - rootLocation[0],
-                    event.getY() - rootLocation[1],
-                    root.getWidth(),
-                    dp(AdminEntryCorner.SIZE_DP),
-                    rightToLeft)) {
-                onAdminCornerTap();
+            float x = event.getX() - rootLocation[0];
+            float y = event.getY() - rootLocation[1];
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                boolean rightToLeft = root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                if (AdminEntryCorner.contains(x, y, root.getWidth(), dp(AdminEntryCorner.SIZE_DP), rightToLeft)) {
+                    onAdminCornerTap();
+                }
+                edgeSwipeStartY = y <= dp(24) ? y : -1f;
+                if (autoHideActive() && siteBar.getTranslationY() == 0f && y <= siteBar.getHeight() + dp(16)) {
+                    scheduleHeaderHide();
+                }
+            } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE
+                    && edgeSwipeStartY >= 0f && y - edgeSwipeStartY > dp(40) && autoHideActive()) {
+                edgeSwipeStartY = -1f;
+                showHeader();
             }
         }
         return super.dispatchTouchEvent(event);
     }
 
-    /**
-     * The deliberate local admin-entry affordance. Completing the gesture only
-     * starts the existing console, which begins on its locked PIN screen. See
-     * {@link KioskAdminEntry}.
-     */
     private void onAdminCornerTap() {
         if (!adminEntryGesture.onTap(SystemClock.elapsedRealtime())) {
             return;
         }
-        AuditLog.append(this, AuditEvent.KIOSK_ADMIN_ENTRY, getString(R.string.audit_kiosk_admin_entry));
+        AuditLog.append(this, AuditEvent.KIOSK_ADMIN_ENTRY, str(R.string.audit_kiosk_admin_entry));
         startActivity(KioskAdminEntry.consoleIntent(this, KioskAdminEntry.SOURCE_KIOSK_GESTURE));
     }
 
     @Override
     protected void onDestroy() {
+        stopNetworkWatch();
+        if (icons != null) {
+            icons.shutdown();
+        }
         if (webView != null) {
-            siteView.removeView(webView);
+            webContainer.removeView(webView);
             webView.destroy();
             webView = null;
         }
         super.onDestroy();
     }
 
+    // ------------------------------------------------------------------ theme
+
+    private boolean night() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private int surfaceColor() {
+        return night() ? Color.parseColor("#121418") : Color.parseColor("#F4F6FB");
+    }
+
+    private int onSurfaceColor() {
+        return night() ? Color.parseColor("#E8EAF0") : Color.parseColor("#1B1F2A");
+    }
+
+    private int mutedColor() {
+        return night() ? Color.parseColor("#A9AFBC") : Color.parseColor("#5A6070");
+    }
+
+    private static final int BAR_COLOR = Color.parseColor("#174EA6");
+
     // ------------------------------------------------------------------ views
 
     private void buildViews() {
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#F6F8FC"));
-        // The direction follows the *resolved* strings, not the system locale. On
-        // a device set to another right-to-left language with the display
-        // language left on "System default", resources fall back to English while
-        // the configuration still reports RTL; mirroring an English kiosk screen
-        // would also move the administrator corner away from "the side the text
-        // starts from", which is how both languages describe it.
-        root.setLayoutDirection(getResources().getBoolean(R.bool.use_rtl_layout)
+        root.setBackgroundColor(surfaceColor());
+        // The direction follows the *resolved* strings, not the system locale,
+        // so the administrator corner stays on the side the text starts from.
+        root.setLayoutDirection(strings.getResources().getBoolean(R.bool.use_rtl_layout)
                 ? View.LAYOUT_DIRECTION_RTL
                 : View.LAYOUT_DIRECTION_LTR);
         setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        int padding = dp(24);
+        buildSiteView();
+        buildLauncher();
+        buildErrorView();
+        buildHomeView();
 
-        // The site surface sits at the bottom of the stack, so the notice is
-        // always drawn above it. The WebView is created lazily into it.
-        siteView = new LinearLayout(this);
-        siteView.setOrientation(LinearLayout.VERTICAL);
+        notice = new TextView(this);
+        notice.setVisibility(View.GONE);
+        notice.setGravity(Gravity.CENTER);
+        notice.setTextColor(Color.WHITE);
+        notice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        notice.setPaddingRelative(dp(28), dp(16), dp(28), dp(16));
+        GradientDrawable bubble = new GradientDrawable();
+        bubble.setColor(Color.parseColor("#E6202533"));
+        bubble.setCornerRadius(dp(28));
+        notice.setBackground(bubble);
+        // A blocked link appears in place with no focus change, so a screen
+        // reader is told to read it rather than being left silent.
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        FrameLayout.LayoutParams noticeParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        noticeParams.setMargins(dp(24), dp(24), dp(24), dp(32));
+        root.addView(notice, noticeParams);
+    }
+
+    private void buildSiteView() {
+        siteView = new FrameLayout(this);
         siteView.setVisibility(View.GONE);
+
+        webContainer = new FrameLayout(this);
+        siteView.addView(webContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setIndeterminate(false);
+        progress.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#4C8DF6")));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
+        progress.setVisibility(View.GONE);
+        siteView.addView(progress, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.TOP));
+
+        offlineView = new LinearLayout(this);
+        offlineView.setOrientation(LinearLayout.VERTICAL);
+        offlineView.setGravity(Gravity.CENTER);
+        offlineView.setBackgroundColor(surfaceColor());
+        offlineView.setPaddingRelative(dp(32), dp(32), dp(32), dp(32));
+        offlineView.setVisibility(View.GONE);
+        offlineView.setClickable(true);
+        TextView offlineGlyph = text(str(R.string.kiosk_glyph_offline), 64f, onSurfaceColor(), false);
+        offlineView.addView(offlineGlyph);
+        TextView offlineTitle = text(str(R.string.kiosk_offline_title), 30f, onSurfaceColor(), true);
+        offlineTitle.setPaddingRelative(0, dp(16), 0, dp(8));
+        offlineView.addView(offlineTitle);
+        TextView offlineBody = text(str(R.string.kiosk_offline_body), 20f, mutedColor(), false);
+        offlineBody.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        offlineBody.setPaddingRelative(0, 0, 0, dp(28));
+        offlineView.addView(offlineBody);
+        Button retry = bigButton(str(R.string.kiosk_try_again), BAR_COLOR);
+        retry.setOnClickListener(view -> retryLoad());
+        offlineView.addView(retry);
+        offlineHome = bigButton(str(R.string.kiosk_sites_home), Color.parseColor("#5A6070"));
+        offlineHome.setOnClickListener(view -> returnToLauncher());
+        LinearLayout.LayoutParams homeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        homeParams.topMargin = dp(16);
+        offlineView.addView(offlineHome, homeParams);
+        siteView.addView(offlineView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         siteBar = new LinearLayout(this);
         siteBar.setOrientation(LinearLayout.HORIZONTAL);
         siteBar.setGravity(Gravity.CENTER_VERTICAL);
-        siteBar.setBackgroundColor(Color.parseColor("#174EA6"));
-        siteBar.setPadding(dp(16), dp(8), dp(16), dp(8));
+        siteBar.setBackgroundColor(BAR_COLOR);
+        siteBar.setElevation(dp(4));
         siteBar.setVisibility(View.GONE);
-
         siteTitle = new TextView(this);
         siteTitle.setTextColor(Color.WHITE);
-        siteTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
         siteTitle.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         siteTitle.setSingleLine(true);
-        siteBar.addView(siteTitle, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // The way back to the tiles, always visible on a multi-site page. It sits
-        // at the end of the bar, away from the administrator corner at the start.
-        Button siteHome = new Button(this);
-        siteHome.setText(R.string.kiosk_sites_home);
-        siteHome.setAllCaps(false);
-        siteHome.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
-        siteHome.setMinimumHeight(Math.max(siteHome.getMinimumHeight(), dp(56)));
-        siteHome.setMinimumWidth(Math.max(siteHome.getMinimumWidth(), dp(120)));
+        siteTitle.setEllipsize(TextUtils.TruncateAt.END);
+        siteBar.addView(siteTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // The way back to the tiles sits at the end of the bar, away from the
+        // administrator corner at the start.
+        siteHome = new TextView(this);
+        siteHome.setTextColor(Color.WHITE);
+        siteHome.setGravity(Gravity.CENTER);
+        siteHome.setContentDescription(str(R.string.kiosk_sites_home));
         siteHome.setOnClickListener(view -> returnToLauncher());
         siteBar.addView(siteHome, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        siteView.addView(siteBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
-        siteView.addView(siteBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        headerPill = new View(this);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Color.parseColor("#80174EA6"));
+        pill.setCornerRadius(dp(8));
+        headerPill.setBackground(pill);
+        headerPill.setContentDescription(str(R.string.kiosk_show_header));
+        headerPill.setVisibility(View.GONE);
+        headerPill.setOnClickListener(view -> showHeader());
+        FrameLayout.LayoutParams pillParams = new FrameLayout.LayoutParams(dp(96), dp(14),
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        pillParams.topMargin = dp(6);
+        siteView.addView(headerPill, pillParams);
+
+        floatingHome = new TextView(this);
+        floatingHome.setText(str(R.string.kiosk_glyph_sites));
+        floatingHome.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+        floatingHome.setTextColor(Color.WHITE);
+        floatingHome.setGravity(Gravity.CENTER);
+        floatingHome.setAlpha(0.75f);
+        floatingHome.setElevation(dp(6));
+        floatingHome.setContentDescription(str(R.string.kiosk_sites_home));
+        GradientDrawable round = new GradientDrawable();
+        round.setShape(GradientDrawable.OVAL);
+        round.setColor(BAR_COLOR);
+        floatingHome.setBackground(round);
+        floatingHome.setVisibility(View.GONE);
+        floatingHome.setOnClickListener(view -> returnToLauncher());
+        siteView.addView(floatingHome, new FrameLayout.LayoutParams(dp(64), dp(64)));
+
         root.addView(siteView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
 
+    private void buildLauncher() {
         launcherView = new ScrollView(this);
         launcherView.setFillViewport(true);
         launcherView.setVisibility(View.GONE);
-        LinearLayout launcherContent = new LinearLayout(this);
-        launcherContent.setOrientation(LinearLayout.VERTICAL);
-        launcherContent.setGravity(Gravity.CENTER_HORIZONTAL);
-        launcherContent.setPadding(padding, dp(48), padding, padding);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPaddingRelative(dp(32), dp(28), dp(32), dp(32));
 
-        TextView launcherTitle = new TextView(this);
-        launcherTitle.setText(R.string.kiosk_sites_launcher_title);
-        launcherTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f);
+        // Header: a large clock and the date, in-app so they show even with the
+        // status bar hidden, the battery level, then the kiosk title.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout time = new LinearLayout(this);
+        time.setOrientation(LinearLayout.VERTICAL);
+        clock = text("", 64f, onSurfaceColor(), false);
+        clock.setGravity(Gravity.START);
+        clock.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
+        time.addView(clock);
+        date = text("", 22f, mutedColor(), false);
+        date.setGravity(Gravity.START);
+        time.addView(date);
+        updateClock();
+        header.addView(time, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        battery = text("", 20f, mutedColor(), false);
+        battery.setVisibility(View.GONE);
+        header.addView(battery, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        launcherTitle = text("", 34f, onSurfaceColor(), true);
         launcherTitle.setGravity(Gravity.CENTER);
-        launcherTitle.setPadding(0, 0, 0, dp(24));
-        launcherContent.addView(launcherTitle, new LinearLayout.LayoutParams(
+        launcherTitle.setPaddingRelative(0, dp(28), 0, dp(24));
+        content.addView(launcherTitle, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        tileList = new LinearLayout(this);
-        tileList.setOrientation(LinearLayout.VERTICAL);
-        launcherContent.addView(tileList, new LinearLayout.LayoutParams(
+        tileGrid = new LinearLayout(this);
+        tileGrid.setOrientation(LinearLayout.VERTICAL);
+        content.addView(tileGrid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        launcherView.addView(launcherContent, new FrameLayout.LayoutParams(
+        launcherView.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(launcherView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
 
+    private void buildErrorView() {
+        int padding = dp(32);
         errorView = new LinearLayout(this);
         errorView.setOrientation(LinearLayout.VERTICAL);
         errorView.setGravity(Gravity.CENTER);
-        errorView.setPadding(padding, padding, padding, padding);
-
-        TextView title = new TextView(this);
-        title.setText(R.string.kiosk_host_error_title);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
-        title.setGravity(Gravity.CENTER);
-        errorView.addView(title);
-
-        errorMessage = new TextView(this);
-        errorMessage.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-        errorMessage.setGravity(Gravity.CENTER);
-        errorMessage.setPadding(0, dp(12), 0, dp(20));
+        errorView.setPaddingRelative(padding, padding, padding, padding);
+        errorView.addView(text(str(R.string.kiosk_host_error_title), 28f, onSurfaceColor(), true));
+        errorMessage = text("", 20f, mutedColor(), false);
+        errorMessage.setPaddingRelative(0, dp(12), 0, dp(24));
+        errorMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         errorView.addView(errorMessage);
-
-        Button retry = new Button(this);
-        retry.setText(R.string.kiosk_host_retry);
-        retry.setMinimumHeight(Math.max(retry.getMinimumHeight(), dp(48)));
-        retry.setMinimumWidth(Math.max(retry.getMinimumWidth(), dp(48)));
+        Button retry = bigButton(str(R.string.kiosk_try_again), BAR_COLOR);
         retry.setOnClickListener(view -> {
-            // Forget the loaded address so a retry really loads the site again
-            // instead of re-showing the page that just failed.
+            // Forget the loaded address so a retry really loads the site again.
             siteUrl = "";
             render();
         });
         errorView.addView(retry);
-
-        // A failed tile must not strand a student on the error screen while the
-        // other tiles still work.
-        errorHome = new Button(this);
-        errorHome.setText(R.string.kiosk_sites_home);
-        errorHome.setMinimumHeight(Math.max(errorHome.getMinimumHeight(), dp(48)));
-        errorHome.setMinimumWidth(Math.max(errorHome.getMinimumWidth(), dp(48)));
+        // A failed tile must not strand a student while the other tiles still work.
+        errorHome = bigButton(str(R.string.kiosk_sites_home), Color.parseColor("#5A6070"));
         errorHome.setVisibility(View.GONE);
         errorHome.setOnClickListener(view -> returnToLauncher());
-        errorView.addView(errorHome);
-
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(16);
+        errorView.addView(errorHome, params);
         root.addView(errorView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
 
+    private void buildHomeView() {
+        int padding = dp(32);
         homeView = new LinearLayout(this);
         homeView.setOrientation(LinearLayout.VERTICAL);
         homeView.setGravity(Gravity.CENTER);
-        homeView.setPadding(padding, padding, padding, padding);
+        homeView.setPaddingRelative(padding, padding, padding, padding);
         homeView.setVisibility(View.GONE);
-
-        TextView homeTitle = new TextView(this);
-        homeTitle.setText(R.string.kiosk_home_title);
-        homeTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
-        homeTitle.setGravity(Gravity.CENTER);
-        homeView.addView(homeTitle);
-
-        homeMessage = new TextView(this);
-        homeMessage.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-        homeMessage.setGravity(Gravity.CENTER);
-        homeMessage.setPadding(0, dp(12), 0, dp(20));
+        homeView.addView(text(str(R.string.kiosk_home_title), 28f, onSurfaceColor(), true));
+        homeMessage = text("", 20f, mutedColor(), false);
+        homeMessage.setPaddingRelative(0, dp(12), 0, dp(24));
         homeView.addView(homeMessage);
-
-        Button resume = new Button(this);
-        resume.setText(R.string.kiosk_home_resume);
-        resume.setMinimumHeight(Math.max(resume.getMinimumHeight(), dp(48)));
-        resume.setMinimumWidth(Math.max(resume.getMinimumWidth(), dp(48)));
+        Button resume = bigButton(str(R.string.kiosk_home_resume), BAR_COLOR);
         resume.setOnClickListener(view -> {
             targetLaunched = false;
             render();
         });
         homeView.addView(resume);
-
         root.addView(homeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
 
-        notice = new TextView(this);
-        notice.setVisibility(View.GONE);
-        notice.setGravity(Gravity.CENTER);
-        notice.setBackgroundColor(Color.parseColor("#174EA6"));
-        notice.setTextColor(Color.WHITE);
-        notice.setPadding(padding, dp(12), padding, dp(12));
-        // A blocked link or download appears in place with no focus change, so a
-        // screen reader is told to read it rather than being left silent.
-        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        errorMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        root.addView(notice, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM));
+    private TextView text(String value, float sp, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        view.setTextColor(color);
+        view.setGravity(Gravity.CENTER);
+        if (bold) {
+            view.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        return view;
+    }
+
+    private Button bigButton(String label, int color) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        button.setMinHeight(dp(64));
+        button.setMinimumHeight(dp(64));
+        button.setMinWidth(dp(220));
+        button.setMinimumWidth(dp(220));
+        button.setPaddingRelative(dp(32), dp(12), dp(32), dp(12));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(32));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, null));
+        return button;
+    }
+
+    /** Shows {@code view} with a short fade. */
+    private static void fadeIn(View view) {
+        if (view.getVisibility() == View.VISIBLE) {
+            return;
+        }
+        view.setAlpha(0f);
+        view.setVisibility(View.VISIBLE);
+        view.animate().alpha(1f).setDuration(FADE_MILLIS).start();
     }
 
     /** Hides the site surface and pauses the page, keeping its session. */
@@ -449,6 +746,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         if (webView != null && siteView.getVisibility() == View.VISIBLE) {
             webView.onPause();
         }
+        siteView.removeCallbacks(hideHeader);
         siteView.setVisibility(View.GONE);
     }
 
@@ -462,30 +760,20 @@ public final class KioskHostActivity extends AppCompatActivity {
         errorHome.setVisibility(renderedMode == KioskMode.MULTI_SITE && renderedUsable
                 ? View.VISIBLE
                 : View.GONE);
-        errorView.setVisibility(View.VISIBLE);
+        fadeIn(errorView);
     }
 
-    /**
-     * The contained kiosk home of a single-app kiosk.
-     *
-     * <p>What the HOME key lands on once the target has been started. It offers
-     * exactly two things: a way back into the pinned application, and the
-     * administrator corner gesture that every surface of this activity carries.
-     * It grants nothing — the console it can reach still opens on its PIN screen.
-     */
+    /** The contained kiosk home of a single-app kiosk. */
     private void showKioskHome(String packageName) {
         hideSite();
         launcherView.setVisibility(View.GONE);
         notice.setVisibility(View.GONE);
         errorView.setVisibility(View.GONE);
-        // The label comes from the target's own manifest, so its language is
-        // unknown here and it is isolated without a forced direction.
-        homeMessage.setText(getString(
+        homeMessage.setText(str(
                 R.string.kiosk_home_body, BidiText.bidiIsolated(targetLabel(packageName))));
-        homeView.setVisibility(View.VISIBLE);
+        fadeIn(homeView);
     }
 
-    /** Best-effort display name for the pinned target; the package name otherwise. */
     private String targetLabel(String packageName) {
         try {
             PackageManager pm = getPackageManager();
@@ -497,36 +785,49 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Non-destructive refusal. A blocked link or download must not throw away the
-     * page the user is legitimately working in.
-     */
+    /** Non-destructive refusal or page message; never replaces the page. */
     private void showNotice(String message) {
         notice.setText(message);
-        notice.setVisibility(View.VISIBLE);
+        fadeIn(notice);
         notice.removeCallbacks(hideNotice);
         notice.postDelayed(hideNotice, NOTICE_MILLIS);
     }
 
     private final Runnable hideNotice = () -> notice.setVisibility(View.GONE);
 
+    private void showBattery(Intent status) {
+        if (status == null || battery == null) {
+            return;
+        }
+        int level = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = status.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        if (level < 0 || scale <= 0) {
+            return;
+        }
+        int percent = Math.round(level * 100f / scale);
+        int plugged = status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        battery.setText(str(R.string.kiosk_battery_line, str(plugged != 0 ? R.string.kiosk_glyph_charging : R.string.kiosk_glyph_battery), str(R.string.kiosk_battery, percent)));
+        battery.setVisibility(View.VISIBLE);
+    }
+
     // ------------------------------------------------------------- multi site
 
     /**
-     * The multi-site surface: the launcher, or the tile this host has open.
-     *
-     * <p>A fresh host with exactly one configured site opens it directly and
-     * behaves like a single-site kiosk; the home button still leads to the
-     * one-tile launcher.
+     * The multi-site surface: the launcher, or the tile this host has open. A
+     * fresh host opens the remembered tile when the presentation asks for it,
+     * or the only tile when there is one.
      */
     private void showMultiSite(KioskSites.Normalized sites) {
         if (sites == null || sites.sites().isEmpty()) {
-            showError(getString(R.string.kiosk_host_site_unavailable));
+            showError(str(R.string.kiosk_host_site_unavailable));
             return;
         }
         if (!siteChoiceInitialised) {
             siteChoiceInitialised = true;
-            openSite = KioskRecoveryPolicy.initialSiteIndex(sites.sites().size());
+            int remembered = presentation.rememberLastSite() ? KioskConfigStore.readLastSite(this) : NO_SITE;
+            openSite = remembered >= 0 && remembered < sites.sites().size()
+                    ? remembered
+                    : KioskRecoveryPolicy.initialSiteIndex(sites.sites().size());
         }
         if (openSite < 0 || openSite >= sites.sites().size()) {
             openSite = NO_SITE;
@@ -534,43 +835,110 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         KioskSite site = sites.sites().get(openSite);
-        showSite(site.url(), sites.allowedOrigins(), site.label(), true);
+        showSite(site.url(), sites.allowedOrigins(), presentation.label(openSite, site, language()), sites.sites().size() > 1);
     }
 
-    /** One large tile per configured site, in the configured order. */
+    /** One large card per configured site, in a responsive grid. */
     private void showLauncher(KioskSites.Normalized sites) {
         hideSite();
         errorView.setVisibility(View.GONE);
         homeView.setVisibility(View.GONE);
-        tileList.removeAllViews();
-        for (int index = 0; index < sites.sites().size(); index++) {
-            tileList.addView(createTile(sites.sites().get(index).label(), index));
+        launcherTitle.setText(presentation.title().isEmpty()
+                ? str(R.string.kiosk_sites_launcher_title)
+                : BidiText.bidiIsolated(presentation.title()));
+        tileGrid.removeAllViews();
+        int count = sites.sites().size();
+        float widthDp = getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density;
+        int columns = Math.max(1, Math.min(count, (int) (widthDp / 300f)));
+        if (count == 4 && columns == 3) {
+            columns = 2;
         }
-        launcherView.setVisibility(View.VISIBLE);
+        LinearLayout row = null;
+        for (int index = 0; index < count; index++) {
+            if (index % columns == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                tileGrid.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            KioskSite site = sites.sites().get(index);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(240), 1f);
+            params.setMargins(dp(12), dp(12), dp(12), dp(12));
+            row.addView(createCard(site, index, sites.allowedOrigins()), params);
+        }
+        // Keep the last row's cards the same width as the others.
+        int remainder = count % columns;
+        if (remainder != 0 && row != null) {
+            for (int filler = remainder; filler < columns; filler++) {
+                View spacer = new View(this);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(240), 1f);
+                params.setMargins(dp(12), dp(12), dp(12), dp(12));
+                row.addView(spacer, params);
+            }
+        }
+        fadeIn(launcherView);
     }
 
-    private Button createTile(String label, int index) {
-        Button tile = new Button(this);
-        // The label is administrator-entered and may be Hebrew or Latin, so it is
-        // isolated without forcing a direction.
-        tile.setText(BidiText.bidiIsolated(label));
-        tile.setContentDescription(label);
-        tile.setAllCaps(false);
-        tile.setTextColor(Color.WHITE);
-        tile.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f);
-        tile.setGravity(Gravity.CENTER);
-        tile.setMinimumHeight(dp(140));
-        tile.setPadding(dp(24), dp(24), dp(24), dp(24));
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.parseColor(TILE_COLORS[index % TILE_COLORS.length]));
-        background.setCornerRadius(dp(24));
-        tile.setBackground(background);
-        tile.setOnClickListener(view -> openSite(index));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(12), 0, dp(12));
-        tile.setLayoutParams(params);
-        return tile;
+    private View createCard(KioskSite site, int index, List<KioskOrigin> allowed) {
+        KioskPresentation.Tile tile = presentation.tile(index);
+        int color = tile.color().isEmpty()
+                ? Color.parseColor(TILE_COLORS[index % TILE_COLORS.length])
+                : Color.parseColor(tile.color());
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPaddingRelative(dp(20), dp(20), dp(20), dp(20));
+        card.setElevation(dp(6));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(28));
+        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), shape, null));
+        card.setClickable(true);
+        card.setFocusable(true);
+        // The label is administrator-entered and may be Hebrew or Latin.
+        card.setContentDescription(presentation.label(index, site, language()));
+        card.setOnClickListener(view -> openSite(index));
+
+        FrameLayout badge = new FrameLayout(this);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(Color.parseColor("#F2FFFFFF"));
+        badge.setBackground(circle);
+        TextView glyph = text(tile.icon().isEmpty() || tile.iconIsUrl()
+                ? firstLetter(presentation.label(index, site, language())) : tile.icon(), 44f, color, true);
+        badge.addView(glyph, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setVisibility(View.GONE);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams imageParams = new FrameLayout.LayoutParams(dp(68), dp(68), Gravity.CENTER);
+        badge.addView(image, imageParams);
+        card.addView(badge, new LinearLayout.LayoutParams(dp(104), dp(104)));
+        if (tile.icon().isEmpty() || tile.iconIsUrl()) {
+            icons.load(index, KioskIconLoader.candidatesFor(site, tile.icon()), allowed, (ignored, bitmap) -> {
+                image.setImageBitmap(bitmap);
+                image.setVisibility(View.VISIBLE);
+                glyph.setVisibility(View.GONE);
+            });
+        }
+
+        TextView label = text(BidiText.bidiIsolated(presentation.label(index, site, language())), 30f, Color.WHITE, true);
+        label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPaddingRelative(0, dp(18), 0, 0);
+        card.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    private static String firstLetter(String label) {
+        if (label == null || label.isEmpty()) {
+            return "";
+        }
+        int codePoint = label.codePointAt(0);
+        return new String(Character.toChars(codePoint)).toUpperCase(Locale.ROOT);
     }
 
     /** Distinct, high-contrast tile colours; white text passes WCAG AA on each. */
@@ -578,20 +946,113 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     private void openSite(int index) {
         openSite = index;
+        if (presentation.rememberLastSite()) {
+            KioskConfigStore.writeLastSite(this, index);
+        }
         render();
     }
 
     /**
      * Back to the tiles. The WebView, its cookies and its session stay alive, so
-     * reopening the same tile resumes where the student was and switching tiles
-     * keeps everyone signed in.
+     * reopening the same tile resumes where the student was.
      */
     private void returnToLauncher() {
         if (renderedMode != KioskMode.MULTI_SITE) {
             return;
         }
         openSite = NO_SITE;
+        if (presentation.rememberLastSite()) {
+            KioskConfigStore.writeLastSite(this, NO_SITE);
+        }
         render();
+    }
+
+    // ------------------------------------------------------------ site header
+
+    private boolean autoHideActive() {
+        return siteHasHome && siteView.getVisibility() == View.VISIBLE
+                && presentation.siteHeader() == KioskPresentation.SiteHeader.AUTO_HIDE;
+    }
+
+    /** Lays out the header for the open site: compact bar, auto-hiding bar, or a floating button. */
+    private void applySiteHeader(String title) {
+        siteView.removeCallbacks(hideHeader);
+        siteBar.animate().cancel();
+        siteBar.setTranslationY(0f);
+        headerPill.setVisibility(View.GONE);
+        floatingHome.setVisibility(View.GONE);
+        FrameLayout.LayoutParams web = (FrameLayout.LayoutParams) webContainer.getLayoutParams();
+        web.topMargin = 0;
+        if (!siteHasHome) {
+            // One site, or a single-site kiosk: nothing to go back to, so no header at all.
+            siteBar.setVisibility(View.GONE);
+            webContainer.setLayoutParams(web);
+            return;
+        }
+        siteTitle.setText(BidiText.bidiIsolated(title));
+        switch (presentation.siteHeader()) {
+            case COMPACT -> {
+                styleBar(40, 14f, true);
+                siteBar.setVisibility(View.VISIBLE);
+                web.topMargin = dp(40);
+            }
+            case HIDDEN -> {
+                siteBar.setVisibility(View.GONE);
+                placeFloatingHome();
+                floatingHome.setVisibility(View.VISIBLE);
+            }
+            default -> {
+                styleBar(56, 18f, false);
+                siteBar.setVisibility(View.VISIBLE);
+                scheduleHeaderHide();
+            }
+        }
+        webContainer.setLayoutParams(web);
+    }
+
+    private void styleBar(int heightDp, float textSp, boolean iconOnly) {
+        ViewGroup.LayoutParams params = siteBar.getLayoutParams();
+        params.height = dp(heightDp);
+        siteBar.setLayoutParams(params);
+        siteBar.setPaddingRelative(dp(16), 0, dp(8), 0);
+        siteTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+        siteHome.setText(iconOnly ? str(R.string.kiosk_glyph_sites) : str(R.string.kiosk_site_home_label, str(R.string.kiosk_glyph_sites), str(R.string.kiosk_sites_home)));
+        siteHome.setTextSize(TypedValue.COMPLEX_UNIT_SP, iconOnly ? 22f : 18f);
+        siteHome.setMinWidth(dp(iconOnly ? 48 : 120));
+        siteHome.setPaddingRelative(dp(12), 0, dp(12), 0);
+    }
+
+    private void placeFloatingHome() {
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) floatingHome.getLayoutParams();
+        KioskPresentation.Corner corner = presentation.homeButtonCorner();
+        boolean top = corner == KioskPresentation.Corner.TOP_START || corner == KioskPresentation.Corner.TOP_END;
+        boolean start = corner == KioskPresentation.Corner.TOP_START
+                || corner == KioskPresentation.Corner.BOTTOM_START;
+        params.gravity = (top ? Gravity.TOP : Gravity.BOTTOM) | (start ? Gravity.START : Gravity.END);
+        params.setMargins(dp(20), dp(20), dp(20), dp(20));
+        floatingHome.setLayoutParams(params);
+    }
+
+    private void scheduleHeaderHide() {
+        siteView.removeCallbacks(hideHeader);
+        siteView.postDelayed(hideHeader, HEADER_HIDE_MILLIS);
+    }
+
+    private final Runnable hideHeader = () -> {
+        if (!autoHideActive() || siteBar.getHeight() == 0) {
+            return;
+        }
+        siteBar.animate().translationY(-siteBar.getHeight()).setDuration(220).start();
+        fadeIn(headerPill);
+    };
+
+    private void showHeader() {
+        if (!autoHideActive()) {
+            return;
+        }
+        headerPill.setVisibility(View.GONE);
+        siteBar.animate().translationY(0f).setDuration(220).start();
+        scheduleHeaderHide();
     }
 
     // ------------------------------------------------------------ single site
@@ -599,23 +1060,24 @@ public final class KioskHostActivity extends AppCompatActivity {
     /**
      * Shows the contained WebView on {@code target}.
      *
-     * @param allowed     every origin the page may navigate to
-     * @param title       the tile label shown in the home bar, or {@code ""}
-     * @param withHomeBar whether the multi-site home bar is shown above the page
+     * @param allowed every origin the page may navigate to
+     * @param title   the tile label shown in the header, or {@code ""}
+     * @param hasHome whether there are other sites to go back to
      */
-    private void showSite(String target, List<KioskOrigin> allowed, String title, boolean withHomeBar) {
+    private void showSite(String target, List<KioskOrigin> allowed, String title, boolean hasHome) {
         allowedOrigins = List.copyOf(allowed);
+        siteHasHome = hasHome;
         errorView.setVisibility(View.GONE);
         homeView.setVisibility(View.GONE);
         launcherView.setVisibility(View.GONE);
         if (webView == null) {
             webView = createHardenedWebView();
-            siteView.addView(webView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            webContainer.addView(webView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        siteTitle.setText(BidiText.bidiIsolated(title));
-        siteBar.setVisibility(withHomeBar ? View.VISIBLE : View.GONE);
-        siteView.setVisibility(View.VISIBLE);
+        offlineHome.setVisibility(hasHome ? View.VISIBLE : View.GONE);
+        fadeIn(siteView);
+        applySiteHeader(title);
         webView.setVisibility(View.VISIBLE);
         webView.onResume();
         String current = webView.getUrl();
@@ -623,6 +1085,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 || current == null
                 || !KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
             siteUrl = target;
+            hideOffline();
             resetToConfiguredSite(webView, false);
         }
     }
@@ -648,23 +1111,93 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
         view.stopLoading();
         view.clearHistory();
-        // clearHistory() keeps the current entry, so the page being replaced
-        // would otherwise stay one back-step behind the new one — for a
-        // multi-site kiosk, the previous tile's page. It is dropped once the
+        // clearHistory() keeps the current entry; it is dropped once the
         // replacement has loaded.
         clearHistoryOnLoad = true;
         view.loadUrl(siteUrl);
         if (notify) {
-            showNotice(getString(R.string.kiosk_host_blocked_navigation));
+            showNotice(str(R.string.kiosk_blocked_friendly));
         }
     }
+
+    // ---------------------------------------------------------------- offline
+
+    private void showOffline() {
+        offline = true;
+        progress.setVisibility(View.GONE);
+        fadeIn(offlineView);
+        watchNetwork();
+    }
+
+    private void hideOffline() {
+        offline = false;
+        offlineView.setVisibility(View.GONE);
+        stopNetworkWatch();
+    }
+
+    private void retryLoad() {
+        if (webView == null) {
+            siteUrl = "";
+            render();
+            return;
+        }
+        String current = webView.getUrl();
+        hideOffline();
+        if (current != null && KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
+            webView.reload();
+        } else {
+            resetToConfiguredSite(webView, false);
+        }
+    }
+
+    /** Retries on its own when a network comes back, so nobody has to tap. */
+    private void watchNetwork() {
+        if (networkCallback != null) {
+            return;
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        if (connectivity == null) {
+            return;
+        }
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                root.postDelayed(() -> {
+                    if (offline && siteView.getVisibility() == View.VISIBLE) {
+                        retryLoad();
+                    }
+                }, 1_500L);
+            }
+        };
+        try {
+            connectivity.registerDefaultNetworkCallback(networkCallback);
+        } catch (RuntimeException exception) {
+            networkCallback = null;
+        }
+    }
+
+    private void stopNetworkWatch() {
+        if (networkCallback == null) {
+            return;
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        try {
+            if (connectivity != null) {
+                connectivity.unregisterNetworkCallback(networkCallback);
+            }
+        } catch (RuntimeException ignored) {
+            // Already gone.
+        }
+        networkCallback = null;
+    }
+
+    // ---------------------------------------------------------------- WebView
 
     private WebView createHardenedWebView() {
         WebView view = new WebView(this);
         WebSettings settings = view.getSettings();
         // JavaScript is on because real school portals require it. No
-        // JavascriptInterface bridge is ever added, so page script has no path
-        // into the DPC.
+        // JavascriptInterface bridge is ever added.
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -684,24 +1217,111 @@ public final class KioskHostActivity extends AppCompatActivity {
         boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         WebView.setWebContentsDebuggingEnabled(debuggable);
 
+        // Cookies and storage are never cleared here: a student stays signed in
+        // across tiles, app restarts and reboots.
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(view, false);
 
         view.setWebViewClient(new ContainedWebViewClient());
-        view.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onCreateWindow(WebView host, boolean dialog, boolean gesture,
-                    android.os.Message resultMsg) {
-                // Popups and target=_blank would escape the containment check.
-                return false;
-            }
-        });
+        view.setWebChromeClient(new QuietChromeClient());
         view.setDownloadListener((url, agent, disposition, mime, length) ->
-                showNotice(getString(R.string.kiosk_host_download_blocked)));
+                showNotice(str(R.string.kiosk_host_download_blocked)));
         view.setLongClickable(false);
         view.setOnLongClickListener(v -> true);
         return view;
+    }
+
+    /**
+     * Page script never reaches a system dialog: alerts become an in-app notice,
+     * a confirmation is an in-app dialog, prompts are declined, and permission
+     * and location requests are denied.
+     */
+    private final class QuietChromeClient extends WebChromeClient {
+        @Override
+        public boolean onCreateWindow(WebView host, boolean dialog, boolean gesture, android.os.Message resultMsg) {
+            // Popups and target=_blank would escape the containment check.
+            return false;
+        }
+
+        @Override
+        public void onProgressChanged(WebView view, int newProgress) {
+            if (newProgress >= 100 || offline) {
+                progress.setVisibility(View.GONE);
+            } else {
+                progress.setVisibility(View.VISIBLE);
+                progress.setProgress(Math.max(newProgress, 5));
+            }
+        }
+
+        /** A page may show one dialog or notice per interval; a loop cannot cover the screen. */
+        private long lastPageDialog;
+        private AlertDialog openConfirm;
+
+        private boolean pageDialogAllowed() {
+            long now = SystemClock.elapsedRealtime();
+            if ((openConfirm != null && openConfirm.isShowing()) || now - lastPageDialog < PAGE_DIALOG_INTERVAL_MILLIS) {
+                return false;
+            }
+            lastPageDialog = now;
+            return true;
+        }
+
+        @Override
+        public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+            if (pageDialogAllowed()) {
+                showNotice(pageMessage(message));
+            }
+            result.confirm();
+            return true;
+        }
+
+        @Override
+        public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+            if (!pageDialogAllowed()) {
+                result.cancel();
+                return true;
+            }
+            openConfirm = new AlertDialog.Builder(KioskHostActivity.this)
+                    .setMessage(pageMessage(message))
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> result.confirm())
+                    .setNegativeButton(android.R.string.cancel, (dialog, which) -> result.cancel())
+                    .setOnCancelListener(dialog -> result.cancel())
+                    .show();
+            return true;
+        }
+
+        @Override
+        public boolean onJsPrompt(WebView view, String url, String message, String defaultValue,
+                                  JsPromptResult result) {
+            result.cancel();
+            return true;
+        }
+
+        @Override
+        public boolean onJsBeforeUnload(WebView view, String url, String message, JsResult result) {
+            result.confirm();
+            return true;
+        }
+
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            request.deny();
+        }
+
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+            callback.invoke(origin, false, false);
+        }
+    }
+
+    /** A page-supplied message, bounded and isolated, for an in-app notice. */
+    private String pageMessage(String message) {
+        String text = message == null ? "" : message.trim();
+        if (text.length() > 240) {
+            text = text.substring(0, 240) + str(R.string.kiosk_glyph_ellipsis);
+        }
+        return BidiText.bidiIsolated(text);
     }
 
     private final class ContainedWebViewClient extends WebViewClient {
@@ -736,45 +1356,46 @@ public final class KioskHostActivity extends AppCompatActivity {
         @Override
         public void onPageFinished(WebView view, String url) {
             enforcePostNavigation(view, url);
+            progress.setVisibility(View.GONE);
             if (clearHistoryOnLoad
                     && KioskNavigationGuard.evaluateAny(allowedOrigins, url).allowed()) {
                 clearHistoryOnLoad = false;
                 view.clearHistory();
             }
+            CookieManager.getInstance().flush();
         }
 
         @Override
         public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
             // Fail closed: never proceed through a TLS error.
             handler.cancel();
-            showError(getString(R.string.kiosk_host_tls));
+            showError(str(R.string.kiosk_host_tls));
         }
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request != null && request.isForMainFrame()) {
-                showError(getString(R.string.kiosk_host_site_unavailable));
+                // A friendly page over the WebView's own error page, with a big
+                // retry and an automatic one when the network comes back.
+                showOffline();
             }
         }
 
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Without this the renderer taking itself down kills the whole
-            // process — and this process is HOME while kiosk holds, so the
-            // device would sit in a crash loop with no launcher behind it.
-            // Detach and destroy the dead WebView, then show the safe error
-            // state with a retry that builds a fresh one.
+            // process, and this process is HOME while kiosk holds.
             Log.e(TAG, "Kiosk WebView renderer gone; crashed="
                     + (detail != null && detail.didCrash()));
             if (webView == view) {
-                siteView.removeView(webView);
+                webContainer.removeView(webView);
                 webView.destroy();
                 webView = null;
                 siteUrl = "";
             } else if (view != null) {
                 view.destroy();
             }
-            showError(getString(R.string.kiosk_host_renderer_gone));
+            showError(str(R.string.kiosk_host_renderer_gone));
             return true;
         }
 
@@ -784,7 +1405,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 return false;
             }
             Log.i(TAG, "Blocked kiosk navigation: " + verdict.reason());
-            showNotice(getString(R.string.kiosk_host_blocked_navigation));
+            showNotice(str(R.string.kiosk_blocked_friendly));
             return true;
         }
 
@@ -805,23 +1426,16 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------- single app
 
-    /**
-     * Starts the pinned target exactly once per host instance.
-     *
-     * <p>There is no relaunch cooldown any more, because there is no relaunch: a
-     * target that comes straight back leaves {@link #targetLaunched} set, so the
-     * next render lands on the contained kiosk home rather than trying again. That
-     * removes the loop the cooldown existed to break, and replaces an error screen
-     * claiming the app is unavailable with a screen that says what is true.
-     */
+    /** Starts the pinned target exactly once per host instance. */
     private void launchTarget(String packageName) {
         Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
         if (launch == null) {
-            showError(getString(R.string.kiosk_host_target_unavailable));
+            showError(str(R.string.kiosk_host_target_unavailable));
             return;
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         targetLaunched = true;
+        launchedTarget = packageName;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 // API 28+ starts the target directly into lock task.
@@ -829,8 +1443,6 @@ public final class KioskHostActivity extends AppCompatActivity {
                 options.setLockTaskEnabled(true);
                 startActivity(launch, options.toBundle());
             } else {
-                // On Android 8.0/8.1 the host holds lock task and the allowlisted
-                // target inherits it.
                 startActivity(launch);
             }
             errorView.setVisibility(View.GONE);
@@ -839,7 +1451,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         } catch (RuntimeException exception) {
             Log.e(TAG, "Kiosk target launch failed", exception);
             targetLaunched = false;
-            showError(getString(R.string.kiosk_host_target_unavailable));
+            showError(str(R.string.kiosk_host_target_unavailable));
         }
     }
 

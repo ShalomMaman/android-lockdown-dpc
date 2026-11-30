@@ -16,3 +16,6 @@ local.properties
 captures/
 __pycache__/
 *.pyc
+
+# Kotlin compiler daemon session files
+.kotlin/

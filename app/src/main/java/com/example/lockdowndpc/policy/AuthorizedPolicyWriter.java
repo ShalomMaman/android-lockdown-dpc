@@ -12,14 +12,14 @@ public final class AuthorizedPolicyWriter {
 
     public static boolean setProtectionMode(Context context, AdminAuthority authority,
                                             AllowedAppsStore.ProtectionMode mode) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.setProtectionMode(context, mode);
     }
 
     public static boolean setAllowedPackages(Context context, AdminAuthority authority,
                                              Set<String> packages, Set<String> managed,
                                              Set<String> systemSelection) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.setAllowedPackages(context, packages, managed, systemSelection);
     }
 
@@ -43,8 +43,42 @@ public final class AuthorizedPolicyWriter {
 
     public static boolean setPlayCompatibility(Context context, AdminAuthority authority,
                                                 boolean enabled) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && PlayStoreCompatibilityStore.setEnabled(context, enabled);
+    }
+
+    /**
+     * The app section of a local policy document, all or nothing: protection
+     * mode, the selection for that mode and, when given, Play compatibility.
+     * Both stores are snapshotted first and put back when any write fails.
+     */
+    public static synchronized boolean setAppSection(Context context, AdminAuthority authority,
+                                                     AllowedAppsStore.ProtectionMode mode, Set<String> selection,
+                                                     Boolean playCompatibility) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+            return false;
+        }
+        Map<String, ?> apps = AllowedAppsStore.snapshot(context);
+        boolean play = PlayStoreCompatibilityStore.isEnabled(context);
+        Set<String> managed = new java.util.HashSet<>(AllowedAppsStore.getManagedPackages(context));
+        for (String packageName : selection) {
+            // Third-party only, like the console's managedPackagesToPersist: a system
+            // or OEM package becomes managed only through the signer-pinned path.
+            if (!LocalPolicyDocument.isSystemPackage(context, packageName)) {
+                managed.add(packageName);
+            }
+        }
+        boolean saved = AllowedAppsStore.setProtectionMode(context, mode)
+                && AllowedAppsStore.setAllowedPackages(context, selection, managed,
+                        AllowedAppsStore.getAdminSelectedSystemPackages(context))
+                && (playCompatibility == null || PlayStoreCompatibilityStore.setEnabled(context, playCompatibility));
+        if (!saved) {
+            AllowedAppsStore.restore(context, apps);
+            if (PlayStoreCompatibilityStore.isEnabled(context) != play) {
+                PlayStoreCompatibilityStore.setEnabled(context, play);
+            }
+        }
+        return saved;
     }
 
     /**
@@ -117,7 +151,7 @@ public final class AuthorizedPolicyWriter {
     /** Commits a validated local change through the kiosk package's private store. */
     public static boolean commitKioskChange(Context context, AdminAuthority authority,
                                             BooleanSupplier commit) {
-        return AdminAuthority.permitsLocal(context, authority) && commit.getAsBoolean();
+        return AdminAuthority.permitsKiosk(context, authority) && commit.getAsBoolean();
     }
 
     static boolean setHomeFilter(Context context, AdminAuthority authority,

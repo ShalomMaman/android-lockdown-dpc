@@ -373,6 +373,27 @@ nothing more. Google sign-in additionally needs `https://accounts.google.com`, b
 Google refuses OAuth inside embedded WebViews (`disallowed_useragent`), so plan on
 email/password accounts for students.
 
+### Configuring it remotely
+
+The tiles, labels (including Hebrew), extra origins, and lock/unlock can also be
+set over an authorized ADB connection with the shell-only
+`<applicationId>.shellkiosk` provider, without driving the console. Commands,
+quoting for PowerShell and bash, and the PIN rules are in
+[provisioning.md — Remote kiosk configuration over ADB](provisioning.md#remote-kiosk-configuration-over-adb).
+
+### Verification while managed filtering is paused
+
+A kiosk change is normally confirmed by the full managed-filtering pass. On a
+kiosk-only device, where managed filtering is paused or was never enabled, that
+pass does not run. Up to 0.6.0 the console therefore said every kiosk change
+was recorded but not verified, even with lock task in place. From 0.6.1 such a
+change is verified on its own evidence (`KioskReadback`): the stored profile
+still validates (every tile and extra origin of a multi-site kiosk), lock task
+holds exactly Device Guard (plus the pinned app of a single-app kiosk), the
+kiosk host is enabled and HOME resolves to it, or, when kiosk is off or armed,
+lock task is released and the host is disabled. The shell provider's `status`
+reports the same readback.
+
 ## Reboot and package-update lifecycle
 
 `PolicyRefreshReceiver` handles `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`. It

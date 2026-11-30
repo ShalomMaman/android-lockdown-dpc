@@ -341,15 +341,26 @@
     <string name="kiosk_host_target_unavailable">The app configured for kiosk mode is unavailable. Contact the device administrator.</string>
     <string name="kiosk_host_site_unavailable">The configured website could not be loaded. Check the network connection and try again.</string>
     <string name="kiosk_host_tls">The secure connection to the website failed, so access was blocked.</string>
-    <string name="kiosk_host_blocked_navigation">Blocked: that destination is outside the configured website.</string>
     <string name="kiosk_host_download_blocked">Downloads are blocked in kiosk mode.</string>
     <string name="kiosk_host_renderer_gone">The browser view stopped responding and was closed safely. Try again.</string>
-    <string name="kiosk_host_retry">Try again</string>
     <string name="kiosk_home_title">Maakeh kiosk</string>
     <string name="kiosk_home_body">This device is locked to %1$s.</string>
     <string name="kiosk_home_resume">Return to the app</string>
     <string name="kiosk_sites_launcher_title">Choose a website</string>
     <string name="kiosk_sites_home">All websites</string>
+    <string name="kiosk_offline_title">The page did not load</string>
+    <string name="kiosk_offline_body">Check the network connection. The page loads again by itself as soon as the network is back.</string>
+    <string name="kiosk_try_again">Try again</string>
+    <string name="kiosk_blocked_friendly">That link leads outside the allowed websites, so it does not open here.</string>
+    <string name="kiosk_show_header">Show the top bar</string>
+    <string name="kiosk_battery">Battery %1$d%%</string>
+    <string name="kiosk_glyph_sites" translatable="false">▦</string>
+    <string name="kiosk_glyph_offline" translatable="false">📶</string>
+    <string name="kiosk_glyph_battery" translatable="false">🔋</string>
+    <string name="kiosk_glyph_charging" translatable="false">⚡</string>
+    <string name="kiosk_glyph_ellipsis" translatable="false">…</string>
+    <string name="kiosk_site_home_label" translatable="false">%1$s  %2$s</string>
+    <string name="kiosk_battery_line" translatable="false">%1$s %2$s</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">Management connectivity</string>
@@ -366,9 +377,18 @@
     <string name="audit_kiosk_configured_app">Kiosk profile saved: single-app kiosk, locked app %1$s</string>
     <string name="audit_kiosk_configured_site">Kiosk profile saved: single-site kiosk, allowed origin %1$s</string>
     <string name="audit_kiosk_configured_sites">Kiosk profile saved: multi-site kiosk, allowed origins %1$s</string>
+    <string name="audit_kiosk_presentation">Kiosk appearance saved: status bar %1$s, power menu %2$s, site header %3$s</string>
+    <string name="audit_value_on">on</string>
+    <string name="audit_value_off">off</string>
+    <string name="audit_header_compact">compact</string>
+    <string name="audit_header_auto_hide">auto-hide</string>
+    <string name="audit_header_hidden">hidden</string>
+    <string name="audit_shell_command">ADB shell %1$s: %2$s</string>
     <string name="audit_kiosk_activated">Kiosk was activated</string>
     <string name="audit_kiosk_activation_failed">Kiosk activation was refused: %1$s</string>
     <string name="audit_kiosk_exited">Kiosk was exited and managed filtering was restored</string>
+    <string name="audit_kiosk_exit_recorded">Kiosk exit was recorded; lock task is being released</string>
+    <string name="audit_kiosk_exit_unverified">Kiosk exit was recorded, but the device did not confirm that managed filtering was restored</string>
     <string name="audit_kiosk_cleared">The kiosk configuration was removed</string>
     <string name="audit_kiosk_restored">Kiosk was restored after a restart</string>
     <string name="audit_kiosk_restore_failed">Kiosk could not be restored: %1$s</string>

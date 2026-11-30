@@ -1,0 +1,200 @@
+package com.example.lockdowndpc.policy;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import com.example.lockdowndpc.kiosk.KioskConfig;
+import com.example.lockdowndpc.kiosk.KioskConfigStore;
+import com.example.lockdowndpc.kiosk.KioskPresentation;
+import com.example.lockdowndpc.kiosk.KioskSite;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+/** The local policy document: schema, console rules, and export/import round trip. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 32)
+public class LocalPolicyDocumentTest {
+    private final Context context = RuntimeEnvironment.getApplication();
+
+    private LocalPolicyDocument.Checked check(String json) {
+        return LocalPolicyDocument.check(context, json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void theSchoolDocumentValidatesAndNormalizes() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + "\"sites\":[{\"label\":\"מעקב למידה\",\"url\":\"https://maakav-lemida.com\"},"
+                + "{\"label\":\"קידום קריאה\",\"url\":\"https://kidumlemida.com\",\"color\":\"#0b6e4f\"}],"
+                + "\"allowedOrigins\":[\"https://kvofzfquirmrvuvmyceu.supabase.co\"],"
+                + "\"statusBar\":true,\"powerMenu\":true,\"siteHeader\":\"autoHide\",\"locked\":true}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertEquals(KioskConfig.multiSite(List.of(
+                new KioskSite("מעקב למידה", "https://maakav-lemida.com/"),
+                new KioskSite("קידום קריאה", "https://kidumlemida.com/")),
+                List.of("https://kvofzfquirmrvuvmyceu.supabase.co")), checked.plan.kiosk.config);
+        assertEquals("#0B6E4F", checked.plan.kiosk.presentation.tile(1).color());
+        assertEquals(Boolean.TRUE, checked.plan.kiosk.locked);
+        assertNull(checked.plan.apps);
+    }
+
+    @Test
+    public void labelsMayBeTranslatedAndTheKioskLanguageSet() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + "\"sites\":[{\"label\":{\"he\":\"מעקב למידה\",\"en\":\"Learning Tracker\"},"
+                + "\"url\":\"https://maakav-lemida.com\"},"
+                + "{\"label\":{\"en\":\"Reading\"},\"url\":\"https://kidumlemida.com\"}],"
+                + "\"locale\":\"en\"}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        // The stored label (console, fallback) is the Hebrew one, else the English one.
+        assertEquals("מעקב למידה", checked.plan.kiosk.config.sites().get(0).label());
+        assertEquals("Reading", checked.plan.kiosk.config.sites().get(1).label());
+        KioskPresentation look = checked.plan.kiosk.presentation;
+        assertEquals("en", look.locale());
+        assertEquals("Learning Tracker", look.label(0, checked.plan.kiosk.config.sites().get(0), "en"));
+        assertEquals("מעקב למידה", look.label(0, checked.plan.kiosk.config.sites().get(0), "he"));
+        assertEquals("Reading", look.label(1, checked.plan.kiosk.config.sites().get(1), "he"));
+    }
+
+    @Test
+    public void unsupportedLanguagesAndEmptyLabelMapsAreRefused() {
+        String site = ",\"url\":\"https://maakav-lemida.com\"}]";
+        assertEquals(List.of("doc-field-invalid:/kiosk/locale"),
+                check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\",\"sites\":[{\"label\":\"a\""
+                        + site + ",\"locale\":\"fr\"}}").errors);
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\",\"sites\":[{\"label\":"
+                + "{\"fr\":\"x\"}" + site + "}}").getValid());
+        assertEquals(List.of("kiosk:sites:label-missing:0"),
+                check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\",\"sites\":[{\"label\":{}"
+                        + site + "}}").errors);
+    }
+
+    @Test
+    public void translatedLabelsRoundTripThroughTheStoreAndTheExport() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + "\"sites\":[{\"label\":{\"he\":\"מעקב למידה\",\"en\":\"Learning Tracker\"},"
+                + "\"url\":\"https://maakav-lemida.com\"}],\"locale\":\"he\"}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        java.util.Map<String, ?> kiosk = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        checked.plan.kiosk.config, ""),
+                checked.plan.kiosk.presentation);
+        assertEquals("he", kiosk.get("locale"));
+        Object label = ((java.util.Map<?, ?>) ((List<?>) kiosk.get("sites")).get(0)).get("label");
+        assertEquals(java.util.Map.of("he", "מעקב למידה", "en", "Learning Tracker"), label);
+    }
+
+    @Test
+    public void schemaErrorsCarryAPointerAndNeverTheValue() {
+        assertEquals(List.of("doc-field-invalid:/schemaVersion"), check("{\"schemaVersion\":2}").errors);
+        assertEquals(List.of("doc-field-invalid:"), check("{not json").errors);
+        LocalPolicyDocument.Checked singleApp = check("{\"schemaVersion\":1,\"kiosk\":"
+                + "{\"mode\":\"SINGLE_APP\",\"targetPackage\":\"org.example.reader\",\"siteHeader\":\"hidden\"}}");
+        assertFalse(singleApp.getValid());
+        assertEquals(List.of("doc-too-large"),
+                LocalPolicyDocument.check(context, new byte[LocalPolicyDocument.MAX_BYTES + 1]).errors);
+    }
+
+    @Test
+    public void aSystemPackageInTheAppListIsRefusedBeforeAnythingIsWritten() {
+        android.content.pm.PackageInfo oem = new android.content.pm.PackageInfo();
+        oem.packageName = "com.oem.settingsprovider";
+        oem.applicationInfo = new android.content.pm.ApplicationInfo();
+        oem.applicationInfo.packageName = oem.packageName;
+        oem.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                | android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+        org.robolectric.Shadows.shadowOf(context.getPackageManager()).installPackage(oem);
+
+        assertTrue(LocalPolicyDocument.isSystemPackage(context, "com.oem.settingsprovider"));
+        assertFalse(LocalPolicyDocument.isSystemPackage(context, "org.example.notinstalled"));
+        assertEquals(List.of("apps:system-package-needs-console"), check("{\"schemaVersion\":1,"
+                + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"com.oem.settingsprovider\"]}}").errors);
+        assertTrue(check("{\"schemaVersion\":1,"
+                + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"org.example.game\"]}}").getValid());
+    }
+
+    @Test
+    public void aConsoleAuthorizedSystemAppSurvivesTheExportImportRoundTrip() {
+        android.content.pm.PackageInfo oem = new android.content.pm.PackageInfo();
+        oem.packageName = "com.oem.notes";
+        oem.applicationInfo = new android.content.pm.ApplicationInfo();
+        oem.applicationInfo.packageName = oem.packageName;
+        oem.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                | android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+        org.robolectric.Shadows.shadowOf(context.getPackageManager()).installPackage(oem);
+        // What the console stores after the signer-pinned opt-in.
+        assertTrue(AllowedAppsStore.setProtectionMode(context, AllowedAppsStore.ProtectionMode.ALLOW_SELECTED));
+        assertTrue(AllowedAppsStore.setAllowedPackages(context, java.util.Set.of("com.oem.notes", "org.example.reader"),
+                java.util.Set.of("org.example.reader"), java.util.Set.of("com.oem.notes")));
+        assertTrue(AllowedAppsStore.getAdminSelectedSystemPackages(context).contains("com.oem.notes"));
+
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("com.oem.notes"));
+        LocalPolicyDocument.Checked checked = check(exported);
+        assertTrue(checked.errors.toString(), checked.getValid());
+        // Re-applying would write the same selection: a no-op for the app section.
+        java.util.Set<String> stored = new java.util.TreeSet<>(AllowedAppsStore.getAllowedPackages(context));
+        stored.remove(context.getPackageName());
+        stored.removeAll(LockdownPackages.managementPackageNames());
+        assertEquals(stored, checked.plan.apps.selection);
+        assertEquals(AllowedAppsStore.ProtectionMode.ALLOW_SELECTED, checked.plan.apps.mode);
+        // An unauthorized system package is still refused:
+        // aSystemPackageInTheAppListIsRefusedBeforeAnythingIsWritten.
+    }
+
+    @Test
+    public void systemAppsAreLeftToTheConsoleForNow() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"apps\":{\"mode\":\"ALLOW_SELECTED\","
+                + "\"allowed\":[],\"systemSelection\":[{\"package\":\"com.android.chrome\","
+                + "\"signerSha256\":\"" + "a".repeat(64) + "\",\"versionCode\":1}]}}");
+        assertEquals(List.of("apps:system-selection-unsupported"), checked.errors);
+    }
+
+    @Test
+    public void theExportedPolicyImportsAsTheSamePlan() {
+        KioskConfig school = KioskConfig.multiSite(List.of(
+                new KioskSite("מעקב למידה", "https://maakav-lemida.com/"),
+                new KioskSite("קידום קריאה", "https://kidumlemida.com/")),
+                List.of("https://kvofzfquirmrvuvmyceu.supabase.co"));
+        SharedPreferences kiosk = context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE);
+        assertTrue(kiosk.edit()
+                .putString("kiosk_mode", "MULTI_SITE")
+                .putString("kiosk_state", "ACTIVE")
+                .putString("kiosk_sites", com.example.lockdowndpc.kiosk.KioskSites.encodeSites(school.sites()))
+                .putString("kiosk_extra_origins",
+                        com.example.lockdowndpc.kiosk.KioskSites.encodeValues(school.extraOrigins()))
+                .commit());
+        KioskPresentation look = new KioskPresentation(true, true, KioskPresentation.SiteHeader.HIDDEN,
+                KioskPresentation.Corner.BOTTOM_END, "בית הספר", true,
+                List.of(new KioskPresentation.Tile("📚", "#174EA6")));
+        // Written directly: the authorized path needs a device owner.
+        assertTrue(kiosk.edit()
+                .putString("kiosk_status_bar", "true").putString("kiosk_power_menu", "true")
+                .putString("kiosk_site_header", "hidden").putString("kiosk_home_button_corner", "bottomEnd")
+                .putString("kiosk_title", "בית הספר").putBoolean("kiosk_remember_last_site", true)
+                .putString("kiosk_tiles", com.example.lockdowndpc.kiosk.KioskSites.encodeSites(
+                        List.of(new KioskSite("📚", "#174EA6"))))
+                .commit());
+        assertEquals(look, KioskConfigStore.readPresentation(context));
+
+        String exported = LocalPolicyDocument.export(context);
+        LocalPolicyDocument.Checked checked = check(exported);
+        assertTrue(exported + " " + checked.errors, checked.getValid());
+        assertEquals(school, checked.plan.kiosk.config);
+        assertEquals(look, checked.plan.kiosk.presentation);
+        assertEquals(Boolean.TRUE, checked.plan.kiosk.locked);
+        assertTrue(exported, exported.contains("\"title\":\"בית הספר\""));
+        assertTrue(checked.plan.apps != null);
+    }
+}

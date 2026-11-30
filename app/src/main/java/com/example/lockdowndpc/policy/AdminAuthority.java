@@ -5,11 +5,12 @@ import android.content.Context;
 
 import java.util.function.Supplier;
 
+import com.example.lockdowndpc.security.AdminPinStore;
 import com.example.lockdowndpc.security.AdminSession;
 
 /** An administrator capability, checked again when the policy write executes. */
 public sealed interface AdminAuthority permits AdminAuthority.LocalSession, AdminAuthority.PolicyPass,
-        AdminAuthority.CommittedPolicy {
+        AdminAuthority.CommittedPolicy, AdminAuthority.ShellPin {
     static AdminAuthority localSession(Context context) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return null;
@@ -22,6 +23,68 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
         return authority instanceof LocalSession local
                 && ManagementModeStore.read(context) == ManagementMode.LOCAL_PIN
                 && AdminSession.activeGeneration() == local.generation;
+    }
+
+    /**
+     * Whether {@code authority} may change the kiosk: an open console session, or
+     * a shell command that proved the administrator PIN in this call.
+     */
+    static boolean permitsKiosk(Context context, AdminAuthority authority) {
+        return permitsLocalOrShell(context, authority);
+    }
+
+    /**
+     * The settings a {@link LocalPolicyDocument} carries (kiosk, app selection)
+     * may be changed by an open console session or by a PIN-proven shell call.
+     */
+    static boolean permitsLocalOrShell(Context context, AdminAuthority authority) {
+        return permitsLocal(context, authority) || ShellPin.permits(context, authority);
+    }
+
+    /**
+     * One ADB shell command that has just proved the administrator PIN.
+     *
+     * <p>Issued only from a PIN verification that matched without a recovery
+     * grant, and only in local PIN management. It opens no console session and
+     * permits only the writes a {@link LocalPolicyDocument} carries (kiosk and
+     * app selection, see {@link #permitsLocalOrShell}), on the issuing thread
+     * until it is closed. The shell provider closes it before its call returns.
+     */
+    final class ShellPin implements AdminAuthority, AutoCloseable {
+        private final Context context;
+        private final Thread thread = Thread.currentThread();
+        private volatile boolean active = true;
+
+        private ShellPin(Context context) {
+            this.context = context;
+        }
+
+        /** Returns null unless {@code verification} is a plain PIN match. */
+        public static ShellPin fromVerifiedPin(Context context, AdminPinStore.Verification verification) {
+            if (context == null || verification == null
+                    || verification.status() != AdminPinStore.Status.SUCCESS
+                    || verification.recoveryGrant() != null
+                    || ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
+                return null;
+            }
+            return new ShellPin(appContext(context));
+        }
+
+        static boolean permits(Context context, AdminAuthority authority) {
+            return authority instanceof ShellPin shell && shell.active
+                    && shell.thread == Thread.currentThread()
+                    && shell.context == appContext(context)
+                    && ManagementModeStore.read(context) == ManagementMode.LOCAL_PIN;
+        }
+
+        private static Context appContext(Context context) {
+            Context app = context.getApplicationContext();
+            return app == null ? context : app;
+        }
+
+        @Override public void close() {
+            active = false;
+        }
     }
 
     // Baseline, committed-policy and recovery authorities need their respective

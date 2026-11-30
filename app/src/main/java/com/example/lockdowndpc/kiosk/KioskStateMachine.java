@@ -45,6 +45,11 @@ public final class KioskStateMachine {
     public enum KioskAction {
         /** Store or replace the configuration. */
         CONFIGURE,
+        /**
+         * Replace the configuration of a locked kiosk in place, staying locked.
+         * Used by remote configuration so a change never opens an unlocked window.
+         */
+        RECONFIGURE_LOCKED,
         /** Enter lock task now. */
         ENTER,
         /** Leave lock task and return to the armed configuration. */
@@ -81,6 +86,18 @@ public final class KioskStateMachine {
         }
 
         return switch (action) {
+            case RECONFIGURE_LOCKED -> {
+                if (!request.adminAuthenticated()) {
+                    yield denied(from, "admin-authentication-required");
+                }
+                if (from != KioskState.ACTIVE && from != KioskState.FAULT) {
+                    yield denied(from, "not-active");
+                }
+                if (!request.configValid()) {
+                    yield denied(from, "invalid-configuration");
+                }
+                yield new Outcome(true, KioskState.ACTIVE, "reconfigured");
+            }
             case CONFIGURE -> {
                 if (!request.adminAuthenticated()) {
                     yield denied(from, "admin-authentication-required");

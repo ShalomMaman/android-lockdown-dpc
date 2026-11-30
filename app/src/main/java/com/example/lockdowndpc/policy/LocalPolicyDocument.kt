@@ -1,0 +1,224 @@
+package com.example.lockdowndpc.policy
+
+import android.content.Context
+import com.example.lockdowndpc.kiosk.KioskConfig
+import com.example.lockdowndpc.kiosk.KioskConfigStore
+import com.example.lockdowndpc.kiosk.KioskConfigValidator
+import com.example.lockdowndpc.kiosk.KioskController
+import com.example.lockdowndpc.kiosk.KioskMode
+import com.example.lockdowndpc.kiosk.KioskPresentation
+import com.example.lockdowndpc.kiosk.KioskSite
+import com.example.lockdowndpc.remote.Refused
+import com.example.lockdowndpc.remote.RemoteSchema
+import com.example.lockdowndpc.remote.WireJson
+import com.example.lockdowndpc.remote.asObject
+
+/**
+ * The local policy as one JSON document: `$defs/localPolicy` of the bundled v1
+ * contract, so the kiosk and app sections are exactly the shapes a fleet policy
+ * (#129) carries. Used by the ADB shell bridge (`get-policy`, `validate-policy`,
+ * `apply-policy`) and meant to be the one document model a server path pushes
+ * too.
+ *
+ * Validation is in two layers, both before anything is written: the schema
+ * ([RemoteSchema]), then the same rules the console uses
+ * ([KioskConfigValidator], [KioskPresentation.validate], the app selection
+ * guards). [LocalPolicyApplier] then writes each section through
+ * [AuthorizedPolicyWriter] and [KioskController].
+ */
+object LocalPolicyDocument {
+    const val MAX_BYTES = 65_536
+    const val SCHEMA_VERSION = 1L
+
+    /** A validated kiosk section, normalized like the console stores it. */
+    class KioskPlan(
+        @JvmField val config: KioskConfig,
+        @JvmField val presentation: KioskPresentation,
+        /** null: keep the current lock state. */
+        @JvmField val locked: Boolean?,
+    )
+
+    /** A validated app section. */
+    class AppsPlan(
+        @JvmField val mode: AllowedAppsStore.ProtectionMode,
+        @JvmField val selection: Set<String>,
+        /** null: keep the current setting. */
+        @JvmField val playCompatibility: Boolean?,
+    )
+
+    /** What a document asks for; a missing section is left exactly as it is. */
+    class Plan(@JvmField val kiosk: KioskPlan?, @JvmField val apps: AppsPlan?)
+
+    /** Either a plan or the reasons there is none. Error codes never echo document values. */
+    class Checked(@JvmField val plan: Plan?, @JvmField val errors: List<String>) {
+        val valid: Boolean get() = plan != null && errors.isEmpty()
+    }
+
+    @JvmStatic
+    fun check(context: Context, json: ByteArray): Checked {
+        if (json.size > MAX_BYTES) return Checked(null, listOf("doc-too-large"))
+        val schema = schema(context)
+        val document = try {
+            schema.decode(json).also { schema.requireValid("localPolicy", it) }.asObject()
+        } catch (refused: Refused) {
+            return Checked(null, listOf(refused.failure.code + ":" + (refused.failure.path ?: "")))
+        } catch (_: RuntimeException) {
+            return Checked(null, listOf("doc-field-invalid:"))
+        }
+        val errors = mutableListOf<String>()
+        val kiosk = (document["kiosk"] as Map<*, *>?)?.let { kioskPlan(context, it.asObject(), errors) }
+        val apps = (document["apps"] as Map<*, *>?)?.let { appsPlan(context, it.asObject(), errors) }
+        return if (errors.isEmpty()) Checked(Plan(kiosk, apps), errors) else Checked(null, errors)
+    }
+
+    private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
+        val sites = (kiosk["sites"] as List<*>?).orEmpty().map { it.asObject() }
+        // A label is a plain string, or a map of translations; the stored label
+        // (what the console shows, and the fallback) is the Hebrew one, else English.
+        val translations = sites.map { site ->
+            (site["label"] as? Map<*, *>)?.entries?.associate { (k, v) -> k as String to v as String }.orEmpty()
+        }
+        translations.forEachIndexed { index, labels ->
+            if ((sites[index]["label"] is Map<*, *>) && labels.isEmpty()) {
+                errors += "kiosk:sites:label-missing:$index"
+            }
+        }
+        if (errors.isNotEmpty()) return null
+        fun canonical(index: Int): String = (sites[index]["label"] as? String)
+            ?: KioskPresentation.LOCALES.firstNotNullOfOrNull { translations[index][it] }
+            ?: translations[index].values.first()
+        val raw = when (kiosk["mode"]) {
+            "SINGLE_APP" -> KioskConfig.singleApp(kiosk["targetPackage"] as String)
+            "SINGLE_SITE" -> KioskConfig.singleSite(kiosk["siteUrl"] as String)
+            "MULTI_SITE" -> KioskConfig.multiSite(
+                sites.indices.map { KioskSite(canonical(it), sites[it]["url"] as String) },
+                (kiosk["allowedOrigins"] as List<*>?).orEmpty().map { it as String })
+            else -> KioskConfig.OFF
+        }
+        val validation = KioskConfigValidator.validate(raw, KioskController.resolveTarget(context, raw.targetPackage()))
+        if (!validation.valid()) {
+            validation.errors().forEach { errors += "kiosk:$it" }
+            return null
+        }
+        // Stored exactly as the console stores it, so an unchanged document is a no-op.
+        val config = when (raw.mode()) {
+            KioskMode.SINGLE_SITE -> KioskConfig.singleSite(validation.normalizedSiteUrl())
+            KioskMode.MULTI_SITE -> KioskConfig.multiSite(
+                validation.sites().sites(), validation.sites().extraOriginValues())
+            else -> raw
+        }
+        val presentation = KioskPresentation(
+            kiosk["statusBar"] as Boolean?,
+            kiosk["powerMenu"] as Boolean?,
+            KioskPresentation.SiteHeader.fromWire(kiosk["siteHeader"] as String?),
+            KioskPresentation.Corner.fromWire(kiosk["homeButtonCorner"] as String?),
+            kiosk["title"] as String?,
+            kiosk["rememberLastSite"] == true,
+            sites.mapIndexed { index, site ->
+                KioskPresentation.Tile(site["icon"] as String?, site["color"] as String?, translations[index])
+            }.dropLastWhile { it == KioskPresentation.Tile.NONE },
+            kiosk["locale"] as String?,
+        )
+        val problems = KioskController.presentationProblems(context, config, presentation)
+        if (problems.isNotEmpty()) {
+            problems.forEach { errors += "kiosk:$it" }
+            return null
+        }
+        if (config.mode() == KioskMode.OFF && kiosk["locked"] == true) {
+            errors += "kiosk:locked-without-profile"
+            return null
+        }
+        return KioskPlan(config, presentation, kiosk["locked"] as Boolean?)
+    }
+
+    private fun appsPlan(context: Context, apps: Map<String, Any?>, errors: MutableList<String>): AppsPlan? {
+        if ((apps["systemSelection"] as List<*>?).orEmpty().isNotEmpty()) {
+            // System apps need a signer-pinned risk acceptance; the console flow
+            // remains the only local way to record one for now.
+            errors += "apps:system-selection-unsupported"
+            return null
+        }
+        val selection = (apps["allowed"] as List<*>).map { it as String }
+        // A system package the console already authorized (signer-pinned) may stay,
+        // so get-policy output re-imports unchanged; a new one may not be added here.
+        val authorized = AllowedAppsStore.getAdminSelectedSystemPackages(context)
+        if (selection.any { it !in authorized && isSystemPackage(context, it) }) {
+            // A system or OEM component is only managed through the console's
+            // signer-pinned risk acceptance; the document never makes it managed.
+            errors += "apps:system-package-needs-console"
+            return null
+        }
+        val mode = when (apps["mode"]) {
+            "ALLOW_SELECTED" -> AllowedAppsStore.ProtectionMode.ALLOW_SELECTED
+            else -> AllowedAppsStore.ProtectionMode.BLOCK_SELECTED
+        }
+        return AppsPlan(mode, (apps["allowed"] as List<*>).map { it as String }.toSortedSet(),
+            apps["playCompatibility"] as Boolean?)
+    }
+
+    /** The current local policy as a document that [check] accepts. */
+    @JvmStatic
+    fun export(context: Context): String {
+        val document = linkedMapOf<String, Any?>("schemaVersion" to SCHEMA_VERSION)
+        document["kiosk"] = exportKiosk(KioskConfigStore.read(context), KioskConfigStore.readPresentation(context))
+        val own = setOf(context.packageName) + LockdownPackages.managementPackageNames()
+        document["apps"] = linkedMapOf(
+            "mode" to AllowedAppsStore.getProtectionMode(context).name,
+            "allowed" to (AllowedAppsStore.getAllowedPackages(context) - own).sorted(),
+            "playCompatibility" to PlayStoreCompatibilityStore.isEnabled(context),
+        )
+        return String(WireJson.canonical(document), Charsets.UTF_8)
+    }
+
+    @JvmStatic
+    fun exportKiosk(settings: KioskConfigStore.Settings, presentation: KioskPresentation): Map<String, Any?> {
+        val config = settings.config()
+        val mode = config.mode()
+        val kiosk = linkedMapOf<String, Any?>("mode" to mode.name)
+        if (mode == KioskMode.OFF) return kiosk
+        when (mode) {
+            KioskMode.SINGLE_APP -> kiosk["targetPackage"] = config.targetPackage()
+            KioskMode.SINGLE_SITE -> kiosk["siteUrl"] = config.siteUrl()
+            else -> {
+                kiosk["sites"] = config.sites().mapIndexed { index, site ->
+                    val tile = presentation.tile(index)
+                    val label: Any = tile.labels().ifEmpty { null } ?: site.label()
+                    linkedMapOf<String, Any?>("label" to label, "url" to site.url()).apply {
+                        if (tile.icon().isNotEmpty()) this["icon"] = tile.icon()
+                        if (tile.color().isNotEmpty()) this["color"] = tile.color()
+                    }
+                }
+                if (config.extraOrigins().isNotEmpty()) kiosk["allowedOrigins"] = config.extraOrigins()
+            }
+        }
+        if (presentation.locale().isNotEmpty()) kiosk["locale"] = presentation.locale()
+        kiosk["statusBar"] = presentation.statusBarEnabled(mode)
+        kiosk["powerMenu"] = presentation.powerMenuEnabled(mode)
+        if (mode != KioskMode.SINGLE_APP) {
+            kiosk["siteHeader"] = presentation.siteHeader().wire
+            kiosk["homeButtonCorner"] = presentation.homeButtonCorner().wire
+            if (presentation.title().isNotEmpty()) kiosk["title"] = presentation.title()
+            kiosk["rememberLastSite"] = presentation.rememberLastSite()
+        }
+        kiosk["locked"] = KioskConfigStore.isContainmentState(settings.state())
+        return kiosk
+    }
+
+    private fun schema(context: Context): RemoteSchema =
+        context.assets.open("v1.schema.json").use { RemoteSchema(it.readBytes()) }
+
+    /**
+     * Whether [packageName] is installed as a system or updated-system package,
+     * including one this DPC currently hides. Not installed is not system.
+     */
+    @JvmStatic
+    fun isSystemPackage(context: Context, packageName: String): Boolean = try {
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getApplicationInfo(
+            packageName, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES)
+        (info.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or
+            android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        false
+    }
+}

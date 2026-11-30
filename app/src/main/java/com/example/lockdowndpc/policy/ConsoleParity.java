@@ -79,6 +79,8 @@ public final class ConsoleParity {
         put(r, "writer:setProtectionMode", Kind.FLEET_POLICY, "apps.mode");
         put(r, "writer:setAllowedPackages", Kind.FLEET_POLICY, "apps.allowed, apps.systemSelection");
         put(r, "writer:recordSystemRiskAcceptance", Kind.FLEET_POLICY, "apps.systemSelection signer and version");
+        put(r, "writer:setAppSection", Kind.FLEET_POLICY,
+                "apps.mode, apps.allowed, apps.playCompatibility as one write (localPolicy over ADB)");
         put(r, "writer:setManagementCertificatePins", Kind.FLEET_POLICY, "managementPins");
         put(r, "writer:setSystemControl", Kind.FLEET_POLICY, "systemControls");
         put(r, "writer:setPlayCompatibility", Kind.FLEET_POLICY, "apps.playCompatibility");

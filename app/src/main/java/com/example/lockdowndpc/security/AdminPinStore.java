@@ -249,6 +249,7 @@ public final class AdminPinStore {
                 throw new SecurityException("admin-pin-save-failed", exception);
             }
             unpersistedLockouts.remove(prefs);
+            ShellPinGuard.clear(context);
             return recovery.formatted();
         }
     }
@@ -449,6 +450,9 @@ public final class AdminPinStore {
             if (matches(pin, prefs.getString(KEY_SALT, ""),
                     prefs.getString(KEY_VERIFIER, ""), hmacKey)) {
                 refundAfterMatch(prefs, PinLockoutPolicy.LockoutState.CLEARED);
+                // A correct PIN, on the device or from the shell, restores the
+                // shell bridge's own attempt budget.
+                ShellPinGuard.clear(context);
                 return new Verification(Status.SUCCESS, 0L, null);
             }
 

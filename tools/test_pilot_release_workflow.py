@@ -122,7 +122,11 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
 
         signing_script = PILOT_SIGNING.read_text(encoding="utf-8")
         self.assertIn("plugins.withId('com.android.application')", signing_script)
-        self.assertIn("debugSigning.storeFile = externalStoreFile", signing_script)
+        self.assertIn("android.signingConfigs.create('pilot')", signing_script)
+        self.assertIn("storeFile = externalStoreFile", signing_script)
+        # The external signer never replaces, and is never replaced by, the
+        # shared debug keystore.
+        self.assertNotIn("getByName('debug')", signing_script)
         self.assertNotIn("DEVICE_GUARD_PILOT_STORE_FILE", PILOT_CHANNEL.read_text(encoding="utf-8"))
 
     def test_restored_keystore_identity_is_verified_before_the_expensive_build(self):
