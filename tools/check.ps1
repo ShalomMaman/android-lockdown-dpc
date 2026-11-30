@@ -87,6 +87,11 @@ if ($PublishStatus) {
     if (-not $pushed) { Write-Error "-PublishStatus needs HEAD ($testedSha) pushed to $repo first."; exit 2 }
 }
 
+# From here on, exit codes decide. Gradle and keytool write progress to stderr,
+# which PowerShell 5.1 turns into terminating errors under 'Stop' whenever the
+# output is redirected, for example by a git hook.
+$ErrorActionPreference = 'Continue'
+
 $flags = @('--build-cache', '--configuration-cache', '--configuration-cache-problems=warn')
 $timer = [Diagnostics.Stopwatch]::StartNew()
 
