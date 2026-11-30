@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Light family filter for a personal phone. English is the default locale;
+    every key has a Hebrew counterpart in values-iw.
+-->
+<resources>
+    <string name="family_filter_section_title">Family filter</string>
+    <string name="family_filter_status_off">Off. Set it with the QR code or the ADB policy document.</string>
+    <string name="family_filter_status_on">On. DNS filtering through %1$s. Chrome uses the same filter, and VPN and Private DNS settings are locked.</string>
+    <string name="family_filter_status_cleared">Off. Private DNS is back to automatic.</string>
+    <string name="family_filter_status_superseded">The home filter is on and handles filtering. The family filter waits until it is off.</string>
+    <string name="family_filter_status_unsupported">This device needs Android 10 or later for the family filter.</string>
+    <string name="family_filter_status_failed">Not verified: %1$s</string>
+    <string name="family_filter_locked_control">Kept on while the family filter is on</string>
+    <string name="audit_family_filter_on">Family filter turned on: %1$s</string>
+    <string name="audit_family_filter_off">Family filter turned off</string>
+    <string name="audit_family_filter_provisioning_invalid">The family filter in the provisioning code was invalid and was ignored</string>
+    <string name="audit_family_filter_status">Family filter: %1$s</string>
+    <string name="health_section_family_filter">Family filter</string>
+    <string name="family_filter_status_through_mac">On. DNS goes through the Mac\'s filter over Tailscale. Chrome uses it too, and VPN and Private DNS settings are locked.</string>
+    <string name="audit_light_profile_on">Light profile turned on: apps are no longer hidden</string>
+    <string name="audit_light_profile_off">Light profile turned off: the standard profile applies</string>
+    <string name="light_profile_on">Profile: light. No app is hidden by default; the family filter and its locks apply.</string>
+    <string name="light_profile_off">Profile: standard.</string>
+    <string name="mac_dns_up">Mac DNS filter: answering.</string>
+    <string name="mac_dns_down_fallback">Mac DNS filter: not answering. Using the public family filter until it answers.</string>
+    <string name="mac_dns_down_closed">Mac DNS filter: not answering. No fallback is set, so there is no internet until it answers.</string>
+    <string name="mac_dns_unfiltered">Mac DNS filter: answering, but not filtering. Check the Mac.</string>
+    <string name="mac_dns_unknown">Mac DNS filter: not checked yet.</string>
+    <string name="audit_light_profile_refused">The light profile in the provisioning code was ignored: it needs the family filter on</string>
+    <string name="audit_family_filter_route_set">Family filter route to the Mac over Tailscale set</string>
+</resources>

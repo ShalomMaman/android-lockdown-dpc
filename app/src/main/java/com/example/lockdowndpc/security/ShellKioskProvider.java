@@ -1029,6 +1029,24 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
+        public String saveFilter(LocalPolicyDocument.FilterPlan filter, AdminAuthority authority) {
+            if (!AuthorizedPolicyWriter.setFamilyFilter(context, authority, filter.familyDns)) {
+                return "filter:save-failed";
+            }
+            if (filter.tailscale != null && filter.familyDns.enabled()
+                    && !AuthorizedPolicyWriter.setDnsOnlyHomeFilter(context, authority, filter.tailscale)) {
+                // A different home filter is configured: change it in the console.
+                return "filter:tailscale-route-refused";
+            }
+            return null;
+        }
+
+        @Override
+        public String saveProfile(boolean light, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setLightProfile(context, authority, light) ? null : "profile:save-failed";
+        }
+
+        @Override
         public boolean reconcileApps(Consumer<Boolean> done) {
             if (!AllowedAppsStore.isProtectionEnabled(context)) {
                 return false;

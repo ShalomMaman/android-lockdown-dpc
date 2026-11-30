@@ -68,7 +68,10 @@ public final class AuditEventTest {
             entry(AuditEvent.FRP_CHANGED, "policy.frp.changed"),
             entry(AuditEvent.FRP_UNVERIFIED, "policy.frp.unverified"),
             entry(AuditEvent.UPDATE_WINDOW_CHANGED, "policy.update.window.changed"),
-            entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"));
+            entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"),
+            entry(AuditEvent.FAMILY_FILTER_CHANGED, "policy.family.filter.changed"),
+            entry(AuditEvent.FAMILY_FILTER_UNVERIFIED, "policy.family.filter.unverified"),
+            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

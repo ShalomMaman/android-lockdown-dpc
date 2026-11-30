@@ -44,8 +44,64 @@ public record DeviceHealthSnapshot(
         Platform platform,
         List<AuditEvent> audit,
         Maintenance maintenance,
-        SystemUpdates systemUpdates
+        SystemUpdates systemUpdates,
+        FamilyFilter familyFilter
 ) {
+
+    /** The snapshot before the family filter was reported. It reads as unknown. */
+    public DeviceHealthSnapshot(
+            Policy policy,
+            Kiosk kiosk,
+            Updates updates,
+            List<ManagementIdentity> managementIdentities,
+            Reconciliation reconciliation,
+            Platform platform,
+            List<AuditEvent> audit,
+            Maintenance maintenance,
+            SystemUpdates systemUpdates
+    ) {
+        this(policy, kiosk, updates, managementIdentities, reconciliation, platform, audit, maintenance,
+                systemUpdates, FamilyFilter.unknown());
+    }
+
+    /**
+     * The light family filter: what is asked for, what the last pass did, and the
+     * Private DNS mode and host Android reports right now.
+     *
+     * @param privateDnsMode a {@code DevicePolicyManager.PRIVATE_DNS_MODE_*} value, or -1 when unreadable
+     * @param light          whether the LIGHT protection profile is on
+     * @param macDnsState    the Mac resolver watchdog's last state ({@code MacDnsWatch.State})
+     * @param systemDnsFiltered whether the canary through the phone's own resolver path came back
+     *                       filtered: "true", "false" or "unknown"
+     * @param vpnConnected   whether the filter's tunnel was up at the last check
+     */
+    public record FamilyFilter(
+            boolean enabled,
+            String host,
+            String outcome,
+            int privateDnsMode,
+            String privateDnsHost,
+            boolean light,
+            String macDnsState,
+            String systemDnsFiltered,
+            boolean vpnConnected
+    ) {
+        public FamilyFilter(boolean enabled, String host, String outcome, int privateDnsMode, String privateDnsHost) {
+            this(enabled, host, outcome, privateDnsMode, privateDnsHost, false, "UNKNOWN", "unknown", false);
+        }
+
+        public FamilyFilter {
+            host = host == null ? "" : host;
+            outcome = outcome == null ? "UNKNOWN" : outcome;
+            privateDnsHost = privateDnsHost == null ? "" : privateDnsHost;
+            macDnsState = macDnsState == null ? "UNKNOWN" : macDnsState;
+            systemDnsFiltered = systemDnsFiltered == null ? "unknown" : systemDnsFiltered;
+        }
+
+        public static FamilyFilter unknown() {
+            return new FamilyFilter(false, "", "UNKNOWN", -1, "", false, "UNKNOWN", "unknown", false);
+        }
+    }
 
     /** The snapshot before system updates were reported. They read as unknown. */
     public DeviceHealthSnapshot(
@@ -59,7 +115,7 @@ public record DeviceHealthSnapshot(
             Maintenance maintenance
     ) {
         this(policy, kiosk, updates, managementIdentities, reconciliation, platform, audit, maintenance,
-                SystemUpdates.unknown());
+                SystemUpdates.unknown(), FamilyFilter.unknown());
     }
 
     /** Whether an operating-system update is waiting on the device. */
@@ -98,6 +154,7 @@ public record DeviceHealthSnapshot(
 
     public DeviceHealthSnapshot {
         systemUpdates = systemUpdates == null ? SystemUpdates.unknown() : systemUpdates;
+        familyFilter = familyFilter == null ? FamilyFilter.unknown() : familyFilter;
         policy = policy == null ? Policy.unknown() : policy;
         kiosk = kiosk == null ? Kiosk.unknown() : kiosk;
         updates = updates == null ? Updates.unknown() : updates;

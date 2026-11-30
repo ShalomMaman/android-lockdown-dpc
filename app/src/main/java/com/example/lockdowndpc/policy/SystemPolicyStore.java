@@ -123,16 +123,32 @@ public final class SystemPolicyStore {
      */
     public static Map<SystemPolicyControl, Boolean> baseChoices(Context context, boolean homeFilterEnabled) {
         Map<SystemPolicyControl, Boolean> choices = explicitChoices(context);
+        boolean light = LightProfileStore.isEnabled(context);
+        if (light) {
+            // LIGHT: a control applies only where an administrator chose it; the
+            // floors below add what the profile itself requires.
+            for (SystemPolicyControl control : SystemPolicyControl.values()) {
+                // Developer options and ADB keep the profile default (on for production,
+                // the drill-gated break-glass path for pilots), never opened by LIGHT.
+                if (control != SystemPolicyControl.DEVELOPER_OPTIONS_AND_ADB) {
+                    choices.putIfAbsent(control, false);
+                }
+            }
+        }
         if (ManagementModeStore.hasUnreadableRemoteIntent(context)) {
             // An unreadable marker cannot authorize keeping the ADB recovery path open.
             choices.put(SystemPolicyControl.DEVELOPER_OPTIONS_AND_ADB, true);
         }
         var compatibleChoices = PlayStoreCompatibility.baseChoices(
                 PlayStoreCompatibilityStore.isEnabled(context), choices);
-        var filteredChoices = HomeFilterPolicy.choicesFor(compatibleChoices, homeFilterEnabled);
+        var filteredChoices = HomeFilterPolicy.choicesFor(
+                compatibleChoices, homeFilterEnabled, HomeFilterController.isDnsOnly(context));
         // The student kiosk floor goes last, so no earlier step can lower it.
-        return StudentKioskHardening.choicesFor(
+        var kioskChoices = StudentKioskHardening.choicesFor(
                 filteredChoices, KioskConfigStore.requiresContainment(context));
+        // The family filter's anti-bypass floor: VPN, Private DNS, reset, Safe Boot,
+        // unknown sources, users and date/time stay locked while it is on.
+        return FamilyFilter.choicesFor(kioskChoices, light || FamilyFilterStore.isEnabled(context));
     }
 
     /** What a control resolves to right now: the base choice, or the profile default. */

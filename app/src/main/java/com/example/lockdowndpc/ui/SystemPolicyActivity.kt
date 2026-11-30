@@ -200,8 +200,12 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     val profile = remember(revision) { SystemPolicyStore.effectiveProfile(context) }
     val protectionEnabled = remember(revision) { AllowedAppsStore.isProtectionEnabled(context) }
     val homeFilterEnabled = remember(revision) { HomeFilterController.isEnabled(context) }
+    val homeFilterDnsOnly = remember(revision) { HomeFilterController.isDnsOnly(context) }
     val kioskContained = remember(revision) {
         com.example.lockdowndpc.kiosk.KioskConfigStore.requiresContainment(context)
+    }
+    val familyFilterOn = remember(revision) {
+        com.example.lockdowndpc.policy.FamilyFilterStore.isEnabled(context)
     }
     val playCompatibilityRequested =
         remember(revision) { PlayStoreCompatibilityStore.isEnabled(context) }
@@ -707,9 +711,11 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                                 playCompatibilityRequested,
                             ),
                             lockedByHomeFilter = homeFilterEnabled &&
-                                control in HomeFilterPolicy.REQUIRED_CONTROLS,
+                                control in HomeFilterPolicy.requiredControls(homeFilterDnsOnly),
                             lockedByKiosk = com.example.lockdowndpc.policy.StudentKioskHardening
                                 .locksControl(control, kioskContained),
+                            lockedByFamilyFilter = familyFilterOn &&
+                                control in com.example.lockdowndpc.policy.FamilyFilter.FLOOR,
                             showDivider = index > 0,
                             onToggle = { requested ->
                                 pending = PendingChange(control, requested)
@@ -730,6 +736,20 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                     onToggle = { requested -> pendingPlayCompatibility = requested },
                 )
             }
+        }
+
+        // Light family filter: set by the QR code or the ADB policy document; status only here.
+        Spacer(Modifier.height(20.dp))
+        SectionCard(title = stringResource(R.string.family_filter_section_title)) {
+            val familyStatus = remember(revision) {
+                com.example.lockdowndpc.policy.FamilyFilterLabels.consoleText(context)
+            }
+            Text(
+                text = familyStatus,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
         }
 
         // Owner accounts: confirm what provisioning delivered, or change or clear them.
@@ -1026,6 +1046,7 @@ private fun SystemPolicyControlRow(
     lockedByPlayCompatibility: Boolean,
     lockedByHomeFilter: Boolean,
     lockedByKiosk: Boolean,
+    lockedByFamilyFilter: Boolean,
     showDivider: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -1033,7 +1054,8 @@ private fun SystemPolicyControlRow(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
     val haptics = rememberHaptics()
-    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter && !lockedByKiosk
+    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter && !lockedByKiosk &&
+        !lockedByFamilyFilter
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1080,11 +1102,12 @@ private fun SystemPolicyControlRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (lockedByPlayCompatibility || lockedByHomeFilter || lockedByKiosk) {
+            if (lockedByPlayCompatibility || lockedByHomeFilter || lockedByKiosk || lockedByFamilyFilter) {
                 Text(
                     text = stringResource(
                         when {
                             lockedByKiosk -> R.string.system_policy_kiosk_locked_control
+                            lockedByFamilyFilter -> R.string.family_filter_locked_control
                             lockedByHomeFilter -> R.string.home_filter_control_required
                             else -> R.string.system_policy_play_compat_locked_control
                         },
