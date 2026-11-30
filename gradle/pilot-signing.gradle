@@ -19,16 +19,19 @@ if (!suppliedSigningValues.isEmpty() && suppliedSigningValues.size() != pilotSig
 }
 
 plugins.withId('com.android.application') {
+    // Without a complete external signer no "pilot" config exists, so
+    // app/build.gradle.kts refuses to package a release (fail closed). The
+    // shared Android debug keystore is never substituted.
     if (suppliedSigningValues.size() == pilotSigningEnvironment.size()) {
         def externalStoreFile = rootProject.file(pilotSigningEnvironment.storeFile)
         if (!externalStoreFile.isFile()) {
             throw new GradleException('External pilot signing keystore does not exist')
         }
-        def debugSigning = android.signingConfigs.getByName('debug')
-        debugSigning.storeFile = externalStoreFile
-        debugSigning.storePassword = pilotSigningEnvironment.storePassword
-        debugSigning.keyAlias = pilotSigningEnvironment.keyAlias
-        debugSigning.keyPassword = pilotSigningEnvironment.keyPassword
+        android.signingConfigs.create('pilot') {
+            storeFile = externalStoreFile
+            storePassword = pilotSigningEnvironment.storePassword
+            keyAlias = pilotSigningEnvironment.keyAlias
+            keyPassword = pilotSigningEnvironment.keyPassword
+        }
     }
 }
-
