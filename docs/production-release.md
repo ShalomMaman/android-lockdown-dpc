@@ -52,7 +52,9 @@ Do not distribute an APK if its application ID is not `il.co.shalommaman.deviceg
 
 ## Provisioning
 
-The source namespace remains `com.example.lockdowndpc` so the pilot's administration component stays stable. Use the fully qualified component name for production provisioning:
+The source namespace remains `com.example.lockdowndpc` so the pilot's administration component stays stable. The component below applies **only** to an APK built with `production.init.gradle.kts`. Every pilot APK (including the one `publish-pilot-release` builds) is `com.example.lockdowndpc`, and is provisioned with `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` instead; see the identity table in [provisioning](provisioning.md#the-identity-being-provisioned).
+
+Use the fully qualified component name for production provisioning:
 
 ```bash
 adb shell dpm set-device-owner \

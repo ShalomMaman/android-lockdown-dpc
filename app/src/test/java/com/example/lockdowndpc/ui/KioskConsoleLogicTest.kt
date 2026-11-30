@@ -238,3 +238,83 @@ class KioskConsoleLogicTest {
         assertEquals("", preview.normalizedUrl)
     }
 }
+
+class KioskSitesConsoleLogicTest {
+
+    @Test
+    fun multiSiteErrorsAreClassified() {
+        assertEquals(KioskConfigProblem.SITES_NONE, kioskConfigProblemOf("sites:none"))
+        assertEquals(KioskConfigProblem.SITES_TOO_MANY, kioskConfigProblemOf("sites:too-many"))
+        listOf("sites:label-missing", "sites:label-too-long", "sites:label-invalid").forEach {
+            assertEquals(it, KioskConfigProblem.SITES_LABEL, kioskConfigProblemOf(it))
+        }
+        assertEquals(KioskConfigProblem.SITES_DUPLICATE, kioskConfigProblemOf("sites:duplicate-url"))
+        assertEquals(KioskConfigProblem.ORIGINS_TOO_MANY, kioskConfigProblemOf("origins:too-many"))
+        assertEquals(KioskConfigProblem.ORIGIN_INVALID, kioskConfigProblemOf("origin:not-an-origin"))
+        assertEquals(KioskConfigProblem.ORIGIN_INVALID, kioskConfigProblemOf("origin:scheme-not-https"))
+        // A tile address error reads exactly like a single-site one.
+        assertEquals(KioskConfigProblem.SITE_SCHEME, kioskConfigProblemOf("site:scheme-not-https"))
+    }
+
+    @Test
+    fun anEmptyEditorIsNotAnError() {
+        val preview = kioskSitesPreviewOf(listOf(KioskSiteDraft("", "")), " \n ")
+
+        assertFalse(preview.entered)
+        assertFalse(preview.usable)
+        assertTrue(preview.problems.isEmpty())
+    }
+
+    @Test
+    fun theSchoolConfigurationPreviewsItsContainmentSet() {
+        val preview = kioskSitesPreviewOf(
+            listOf(
+                KioskSiteDraft("מעקב למידה", "https://maakav-lemida.com"),
+                KioskSiteDraft("", ""),
+                KioskSiteDraft("קידום קריאה", "https://kidumlemida.com"),
+            ),
+            "https://kvofzfquirmrvuvmyceu.supabase.co\nhttps://accounts.google.com, ",
+        )
+
+        assertTrue(preview.problems.toString(), preview.usable)
+        // The blank spare row is not a site.
+        assertEquals(2, preview.sites.size)
+        assertEquals(
+            listOf("https://kvofzfquirmrvuvmyceu.supabase.co", "https://accounts.google.com"),
+            preview.extraOrigins,
+        )
+        assertEquals(
+            listOf(
+                "https://maakav-lemida.com",
+                "https://kidumlemida.com",
+                "https://kvofzfquirmrvuvmyceu.supabase.co",
+                "https://accounts.google.com",
+            ),
+            preview.allowedOrigins,
+        )
+    }
+
+    @Test
+    fun anUnusableEditorShowsNoContainmentSet() {
+        val preview = kioskSitesPreviewOf(
+            listOf(KioskSiteDraft("", "https://maakav-lemida.com")),
+            "https://accounts.google.com/signin",
+        )
+
+        assertTrue(preview.entered)
+        assertFalse(preview.usable)
+        assertTrue(preview.allowedOrigins.isEmpty())
+        assertEquals(
+            listOf(KioskConfigProblem.SITES_LABEL, KioskConfigProblem.ORIGIN_INVALID),
+            preview.problems,
+        )
+    }
+
+    @Test
+    fun extraOriginsSplitOnLinesCommasAndSpaces() {
+        assertEquals(
+            listOf("https://a.example.org", "https://b.example.org", "https://c.example.org"),
+            splitExtraOrigins("https://a.example.org,https://b.example.org\r\n  https://c.example.org\t"),
+        )
+    }
+}

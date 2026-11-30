@@ -1376,6 +1376,204 @@
       }
     },
     {
+      "id": "kiosk-multi-site",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          },
+          {
+            "label": "קידום קריאה",
+            "url": "https://kidumlemida.com/"
+          }
+        ],
+        "allowedOrigins": [
+          "https://kvofzfquirmrvuvmyceu.supabase.co"
+        ]
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-multi-site-without-origins",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-multi-site-missing-sites",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "allowedOrigins": [
+          "https://accounts.google.com"
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk"
+      }
+    },
+    {
+      "id": "kiosk-multi-site-too-many",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "S0",
+            "url": "https://s0.example.org/"
+          },
+          {
+            "label": "S1",
+            "url": "https://s1.example.org/"
+          },
+          {
+            "label": "S2",
+            "url": "https://s2.example.org/"
+          },
+          {
+            "label": "S3",
+            "url": "https://s3.example.org/"
+          },
+          {
+            "label": "S4",
+            "url": "https://s4.example.org/"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/sites"
+      }
+    },
+    {
+      "id": "kiosk-multi-site-blank-label",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "  ",
+            "url": "https://maakav-lemida.com/"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/sites/0/label"
+      }
+    },
+    {
+      "id": "kiosk-multi-site-origin-with-path",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          },
+          {
+            "label": "קידום קריאה",
+            "url": "https://kidumlemida.com/"
+          }
+        ],
+        "allowedOrigins": [
+          "https://accounts.google.com/signin"
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/allowedOrigins/0"
+      }
+    },
+    {
+      "id": "kiosk-multi-site-http-tile",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "A",
+            "url": "http://maakav-lemida.com/"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/sites/0/url"
+      }
+    },
+    {
+      "id": "kiosk-single-site-with-sites",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_SITE",
+        "siteUrl": "https://kiosk.example.org/",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          },
+          {
+            "label": "קידום קריאה",
+            "url": "https://kidumlemida.com/"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk"
+      }
+    },
+    {
       "id": "sync-upper-bound",
       "section": "6",
       "document": "policy-5",
