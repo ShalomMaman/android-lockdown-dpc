@@ -75,6 +75,20 @@ class ManifestPermissionsTest(unittest.TestCase):
         self.assertEqual("false", provider.get(f"{ANDROID}directBootAware"))
         self.assertIsNone(provider.get(f"{ANDROID}permission"))
 
+    def test_shell_kiosk_provider_uses_application_id_authority_and_is_exported(self):
+        manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
+        providers = [
+            provider
+            for provider in manifest.findall("application/provider")
+            if provider.get(ANDROID_NAME) == ".security.ShellKioskProvider"
+        ]
+        self.assertEqual(1, len(providers))
+        provider = providers[0]
+        self.assertEqual("true", provider.get(f"{ANDROID}exported"))
+        self.assertEqual("${applicationId}.shellkiosk", provider.get(f"{ANDROID}authorities"))
+        self.assertEqual("false", provider.get(f"{ANDROID}directBootAware"))
+        self.assertIsNone(provider.get(f"{ANDROID}permission"))
+
     def assert_provisioning_activity(self, name, action):
         manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
         handlers = [

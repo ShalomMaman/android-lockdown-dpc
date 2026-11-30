@@ -46,6 +46,9 @@ public final class KioskController {
     /** Kiosk host, referenced by name to keep this package free of UI coupling. */
     static final String HOST_ACTIVITY = "com.example.lockdowndpc.kiosk.KioskHostActivity";
 
+    /** The reason every kiosk transition gives the serialized policy pass. */
+    public static final String RECONCILE_REASON = "kiosk-state-change";
+
     /**
      * Package queries include hidden and disabled entries. A package this DPC
      * currently hides still reports {@code FLAG_INSTALLED}, and it has to stay
@@ -96,7 +99,7 @@ public final class KioskController {
         KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
                 from,
                 KioskAction.CONFIGURE,
-                AdminAuthority.permitsLocal(app, authority),
+                AdminAuthority.permitsKiosk(app, authority),
                 validation.valid()
         ));
         if (!outcome.allowed()) {
@@ -145,7 +148,7 @@ public final class KioskController {
         Context app = context.getApplicationContext();
         KioskState from = KioskConfigStore.readState(app);
         KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
-                from, KioskAction.CLEAR, AdminAuthority.permitsLocal(app, authority), true
+                from, KioskAction.CLEAR, AdminAuthority.permitsKiosk(app, authority), true
         ));
         if (!outcome.allowed()) {
             return settle(Result.denied(from, outcome.reason()), onPolicyReconciled);
@@ -271,7 +274,7 @@ public final class KioskController {
         KioskConfigValidator.Validation validation = validate(app);
         KioskState from = KioskConfigStore.readState(app);
         KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
-                from, action, AdminAuthority.permitsLocal(app, authority), validation.valid()
+                from, action, AdminAuthority.permitsKiosk(app, authority), validation.valid()
         ));
         if (!outcome.allowed()) {
             // A refused activation is the interesting audit event: it is what an
@@ -475,7 +478,7 @@ public final class KioskController {
         boolean localVerified = errors.isEmpty();
         PolicyReconciliationCoordinator.reconcileAsyncVerified(
                 context,
-                "kiosk-state-change",
+                RECONCILE_REASON,
                 verified -> {
                     if (onPolicyReconciled != null) {
                         onPolicyReconciled.accept(localVerified && verified);
@@ -524,6 +527,77 @@ public final class KioskController {
                 errors
         );
         return false;
+    }
+
+    /**
+     * Verifies a kiosk transition while managed filtering is paused.
+     *
+     * <p>The full policy pass is skipped while protection is paused, so it can
+     * neither confirm nor refute a kiosk change. A kiosk-only device (managed
+     * filtering never enabled) would otherwise report every kiosk change as
+     * unverified even though lock task is in place. This re-asserts the kiosk
+     * device state, then reads it back with {@link KioskReadback}. Runs on the
+     * policy thread.
+     */
+    public static boolean verifyWhilePaused(Context context, List<String> errors) {
+        Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        DevicePolicyManager dpm = app.getSystemService(DevicePolicyManager.class);
+        if (dpm == null || !dpm.isDeviceOwnerApp(app.getPackageName())) {
+            errors.add("not-device-owner");
+            return false;
+        }
+        ComponentName admin = LockdownAdminReceiver.componentName(app);
+        int before = errors.size();
+        try {
+            reconcile(app, dpm, admin, errors);
+            errors.addAll(readBack(app, dpm, admin));
+        } catch (RuntimeException exception) {
+            errors.add(KioskReadback.PREFIX + exception.getClass().getSimpleName());
+        }
+        boolean verified = errors.size() == before;
+        if (!verified) {
+            Log.w(TAG, "Kiosk readback while paused: " + String.join(", ", errors.subList(before, errors.size())));
+        }
+        return verified;
+    }
+
+    /** Read-only readback for a status report; null when this app is not the device owner. */
+    public static List<String> readBackForStatus(Context context) {
+        Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        DevicePolicyManager dpm = app.getSystemService(DevicePolicyManager.class);
+        if (dpm == null || !dpm.isDeviceOwnerApp(app.getPackageName())) {
+            return null;
+        }
+        try {
+            return readBack(app, dpm, LockdownAdminReceiver.componentName(app));
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    /** The {@link KioskReadback} mismatches between the device and the stored profile. */
+    static List<String> readBack(Context context, DevicePolicyManager dpm, ComponentName admin) {
+        KioskConfigStore.Settings settings = KioskConfigStore.read(context);
+        KioskConfigValidator.Validation validation = KioskConfigValidator.validate(
+                settings.config(), resolveTarget(context, settings.config().targetPackage()));
+        PackageManager pm = context.getPackageManager();
+        ComponentName host = new ComponentName(context.getPackageName(), HOST_ACTIVITY);
+        String[] lockTask;
+        try {
+            lockTask = dpm.getLockTaskPackages(admin);
+        } catch (RuntimeException unreadable) {
+            lockTask = null;
+        }
+        boolean hostEnabled = pm.getComponentEnabledSetting(host)
+                == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        ResolveInfo home = pm.resolveActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY);
+        boolean homeIsHost = home != null && home.activityInfo != null
+                && context.getPackageName().equals(home.activityInfo.packageName)
+                && HOST_ACTIVITY.equals(home.activityInfo.name);
+        return KioskReadback.check(settings.state(), settings.config(), validation.valid(),
+                context.getPackageName(), new KioskReadback.Observed(lockTask, hostEnabled, homeIsHost));
     }
 
     /**

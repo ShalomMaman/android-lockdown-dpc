@@ -84,7 +84,7 @@ public final class AuthorizedPolicyWriter {
     /** Commits a validated local change through the kiosk package's private store. */
     public static boolean commitKioskChange(Context context, AdminAuthority authority,
                                             BooleanSupplier commit) {
-        return AdminAuthority.permitsLocal(context, authority) && commit.getAsBoolean();
+        return AdminAuthority.permitsKiosk(context, authority) && commit.getAsBoolean();
     }
 
     static boolean setHomeFilter(Context context, AdminAuthority authority,

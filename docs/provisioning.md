@@ -566,6 +566,117 @@ the recovery code and returns the new one. The same command recovers from
 > interactively). Run these commands only over USB on a trusted computer, and
 > never log or commit the PIN or the returned recovery code.
 
+## Remote kiosk configuration over ADB
+
+From 0.6.1 a second shell-only provider, `<applicationId>.shellkiosk` (e.g.
+`com.example.lockdowndpc.shellkiosk` on pilot builds), reads the kiosk status,
+stores a multi-site kiosk and locks or unlocks the device without touching the
+on-device console. It exists because `adb shell input text` cannot type Hebrew
+tile labels, and because driving the console over ADB is fragile.
+
+| Method | Extras | Does |
+| --- | --- | --- |
+| `status` | none | Mode, state, `locked`, tiles (`siteN-label`, `siteN-label-b64`, `siteN-url`), `extra-origins`, `protection`, and `readback` (`ok` or the mismatches between the device and the stored profile). Never a PIN. |
+| `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `extra-origins`, optional `lock:b:true` | Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`, with the same audit entry. Like the console, saving re-arms a locked kiosk; `lock:b:true` locks again in the same call. |
+| `lock` | `pin` | Same as the console's "lock the device now": enters kiosk and brings the kiosk host forward. |
+| `unlock` | `pin` | Same as the console's exit. |
+
+Rules:
+
+- Only the ADB shell (UID `2000`) is served, like `shellpin`.
+- Every change needs the administrator `pin`. It goes through the same
+  progressive lockout as the on-screen prompt and is charged to the **same**
+  small shell-only attempt budget as `shellpin` (3 attempts in all, below the
+  first on-device penalty; an on-device unlock restores it). A recovery code is
+  not accepted. A correct PIN opens no console session; it authorizes that one
+  kiosk change only.
+- Any extra may be given in base64 (UTF-8) instead by adding `-b64` to its name,
+  e.g. `site1-label-b64`, `site2-url-b64`, `extra-origins-b64`. Use this from
+  PowerShell or any shell that may re-encode Hebrew. Giving both forms of one
+  extra is refused.
+- `extra-origins` takes bare HTTPS origins separated by commas, spaces or
+  newlines.
+- An unknown extra (a typo such as `site1-lable`) is refused before the PIN is
+  compared, so it never costs an attempt.
+- Results are `status=ok|error` plus a `code`: for example `configured`,
+  `configured-and-locked`, `locked`, `unlocked`, `already-unlocked`,
+  `pin-required`, `pin-mismatch`, `pin-locked` (with `remainingMillis`),
+  `shell-locked`, `invalid-configuration` (with the validator `errors`),
+  `not-configured`, `unverified` or `policy-pass-timeout` (the change was stored
+  but the device did not confirm it within 30 s; check `status`).
+- `shellpin disable` turns this provider off too (`code=disabled`).
+
+### Example: the two school sites, from PowerShell
+
+Keep the PIN in Windows Credential Manager (generic credential
+`DeviceGuard/SM-X230/admin-pin`) and read it into a variable, so it never lands
+in a file or in the PowerShell history:
+
+```powershell
+Add-Type -Namespace DG -Name Cred -MemberDefinition @'
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool CredRead(string target, int type, int flags, out IntPtr cred);
+[DllImport("advapi32.dll")] public static extern void CredFree(IntPtr cred);
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct CREDENTIAL { public int Flags; public int Type; public string TargetName; public string Comment;
+  public long LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob; public int Persist;
+  public int AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName; }
+public static string Read(string target) {
+  IntPtr p; if (!CredRead(target, 1, 0, out p)) throw new System.ComponentModel.Win32Exception();
+  try { var c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL));
+        return Marshal.PtrToStringUni(c.CredentialBlob, c.CredentialBlobSize / 2); }
+  finally { CredFree(p); } }
+'@
+$pin = [DG.Cred]::Read('DeviceGuard/SM-X230/admin-pin')
+function B64([string]$s) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)) }
+$uri = 'content://com.example.lockdowndpc.shellkiosk'
+```
+
+Store the two sites with Hebrew labels and lock, in one call:
+
+```powershell
+adb shell content call --uri $uri --method set-multi-site --extra "pin:s:$pin" --extra "site1-label-b64:s:$(B64 'מעקב למידה')" --extra "site1-url:s:https://maakav-lemida.com" --extra "site2-label-b64:s:$(B64 'קידום קריאה')" --extra "site2-url:s:https://kidumlemida.com" --extra "extra-origins:s:https://kvofzfquirmrvuvmyceu.supabase.co" --extra lock:b:true
+```
+
+Check, unlock and lock again:
+
+```powershell
+adb shell content call --uri $uri --method status
+```
+
+```powershell
+adb shell content call --uri $uri --method unlock --extra "pin:s:$pin"
+```
+
+```powershell
+adb shell content call --uri $uri --method lock --extra "pin:s:$pin"
+```
+
+```powershell
+Remove-Variable pin
+```
+
+The base64 strings contain no spaces, so the PowerShell form needs no inner
+quoting. From a UTF-8 bash shell (macOS, Linux, Git Bash) the plain Hebrew
+labels work too; quote each extra once for the device shell, because `adb
+shell` joins its arguments into one command line:
+
+```bash
+adb shell "content call --uri content://com.example.lockdowndpc.shellkiosk --method set-multi-site \
+  --extra pin:s:$PIN \
+  --extra 'site1-label:s:מעקב למידה' --extra site1-url:s:https://maakav-lemida.com \
+  --extra 'site2-label:s:קידום קריאה' --extra site2-url:s:https://kidumlemida.com \
+  --extra extra-origins:s:https://kvofzfquirmrvuvmyceu.supabase.co --extra lock:b:true"
+```
+
+`status` prints every label twice, as text and as `siteN-label-b64`; decode the
+second in PowerShell with
+`[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('<value>'))` when
+the console shows the Hebrew garbled.
+
+The same security note applies as for `shellpin`: the PIN is briefly visible in
+the device's process list while the call runs.
+
 ## Prove Device Owner took effect
 
 Never report an enrolment as successful because the wizard finished. Confirm all
