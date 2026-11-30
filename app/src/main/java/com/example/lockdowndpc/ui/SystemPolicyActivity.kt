@@ -192,6 +192,7 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var pending by remember { mutableStateOf<PendingChange?>(null) }
     var pendingPlayCompatibility by remember { mutableStateOf<Boolean?>(null) }
+    var pendingFrp by remember { mutableStateOf<FrpChange?>(null) }
     var working by remember { mutableStateOf(false) }
     var clearingApprovals by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<UiMessage?>(null) }
@@ -199,6 +200,9 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     val profile = remember(revision) { SystemPolicyStore.effectiveProfile(context) }
     val protectionEnabled = remember(revision) { AllowedAppsStore.isProtectionEnabled(context) }
     val homeFilterEnabled = remember(revision) { HomeFilterController.isEnabled(context) }
+    val kioskContained = remember(revision) {
+        com.example.lockdowndpc.kiosk.KioskConfigStore.requiresContainment(context)
+    }
     val playCompatibilityRequested =
         remember(revision) { PlayStoreCompatibilityStore.isEnabled(context) }
     val playCompatibilityState = remember(revision) { playCompatibilityStateOf(context) }
@@ -262,6 +266,32 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
      * on, so nothing here can leave the rows asserting an enforcement that no
      * longer describes the policy being asked for.
      */
+    /** Saves FRP accounts the administrator just saw on the confirmation screen. Applied on the next pass. */
+    fun commitFrp(change: FrpChange) {
+        if (!requireSession()) {
+            return
+        }
+        val authority = AdminAuthority.localSession(context)
+        val saved = if (change.confirmOnly) {
+            AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts(context, authority, change.accounts)
+        } else {
+            AuthorizedPolicyWriter.setFactoryResetProtectionAccounts(context, authority, change.accounts)
+        }
+        if (!saved) {
+            haptics.reject()
+            message = UiMessage(resources.getString(R.string.policy_settings_save_failed), isError = true)
+            return
+        }
+        revision++
+        message = UiMessage(
+            resources.getString(
+                if (protectionEnabled) R.string.system_policy_pending_note else R.string.system_policy_paused_note
+            ),
+            isError = false,
+        )
+        haptics.confirm()
+    }
+
     fun commitPlayCompatibility(requested: Boolean) {
         if (!requireSession()) {
             return
@@ -607,6 +637,19 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
         return
     }
 
+    pendingFrp?.let { change ->
+        FrpConfirmScreen(
+            change = change,
+            onConfirm = confirm@{
+                if (pendingFrp != change) return@confirm
+                pendingFrp = null
+                commitFrp(change)
+            },
+            onDismiss = { pendingFrp = null },
+        )
+        return
+    }
+
     pendingPlayCompatibility?.let { requested ->
         PlayCompatibilityConfirmScreen(
             requested = requested,
@@ -665,6 +708,8 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                             ),
                             lockedByHomeFilter = homeFilterEnabled &&
                                 control in HomeFilterPolicy.REQUIRED_CONTROLS,
+                            lockedByKiosk = com.example.lockdowndpc.policy.StudentKioskHardening
+                                .locksControl(control, kioskContained),
                             showDivider = index > 0,
                             onToggle = { requested ->
                                 pending = PendingChange(control, requested)
@@ -685,6 +730,16 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                     onToggle = { requested -> pendingPlayCompatibility = requested },
                 )
             }
+        }
+
+        // Owner accounts: confirm what provisioning delivered, or change or clear them.
+        Spacer(Modifier.height(20.dp))
+        SectionCard(title = stringResource(R.string.frp_section_title)) {
+            FactoryResetProtectionSection(
+                revision = revision,
+                enabled = !working,
+                onRequestChange = { change -> pendingFrp = change },
+            )
         }
 
         Spacer(Modifier.height(20.dp))
@@ -970,6 +1025,7 @@ private fun SystemPolicyControlRow(
     enabled: Boolean,
     lockedByPlayCompatibility: Boolean,
     lockedByHomeFilter: Boolean,
+    lockedByKiosk: Boolean,
     showDivider: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -977,7 +1033,7 @@ private fun SystemPolicyControlRow(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
     val haptics = rememberHaptics()
-    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter
+    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter && !lockedByKiosk
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1024,11 +1080,14 @@ private fun SystemPolicyControlRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (lockedByPlayCompatibility || lockedByHomeFilter) {
+            if (lockedByPlayCompatibility || lockedByHomeFilter || lockedByKiosk) {
                 Text(
                     text = stringResource(
-                        if (lockedByHomeFilter) R.string.home_filter_control_required
-                        else R.string.system_policy_play_compat_locked_control,
+                        when {
+                            lockedByKiosk -> R.string.system_policy_kiosk_locked_control
+                            lockedByHomeFilter -> R.string.home_filter_control_required
+                            else -> R.string.system_policy_play_compat_locked_control
+                        },
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

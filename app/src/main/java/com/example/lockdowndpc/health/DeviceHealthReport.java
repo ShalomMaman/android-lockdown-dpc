@@ -115,6 +115,7 @@ public final class DeviceHealthReport {
         appendPolicy(report, device.policy(), strings, timestamps);
         appendKiosk(report, device.kiosk(), strings);
         appendUpdates(report, device.updates(), strings, timestamps);
+        appendSystemUpdates(report, device.systemUpdates(), strings, timestamps);
         appendManagement(report, device, strings);
         appendReconciliation(report, device.reconciliation(), strings, timestamps);
         appendPlatform(report, device.platform(), strings);
@@ -191,6 +192,40 @@ public final class DeviceHealthReport {
         line(report, strings, R.string.health_field_installed_version,
                 valueOrUnknown(updates.installedVersion(), strings));
         report.append(NEW_LINE);
+    }
+
+    /** The OS update window and any OTA waiting for it, in the reader's language. */
+    static void appendSystemUpdates(
+            StringBuilder report,
+            DeviceHealthSnapshot.SystemUpdates system,
+            Strings strings,
+            Timestamps timestamps
+    ) {
+        report.append(strings.get(R.string.health_section_system_updates)).append(NEW_LINE);
+        // The window is digits and a dash; isolated so a Hebrew sentence cannot reorder it.
+        String window = system.window().isEmpty()
+                ? strings.get(R.string.health_system_update_patch_unknown)
+                : com.example.lockdowndpc.policy.FactoryResetProtectionLabels.isolate(system.window());
+        report.append(strings.get(system.windowVerified()
+                        ? R.string.health_system_update_window
+                        : R.string.health_system_update_window_unverified, window))
+                .append(NEW_LINE);
+        switch (system.pending()) {
+            case NONE -> report.append(strings.get(R.string.health_system_update_pending_none));
+            case UNKNOWN -> report.append(strings.get(R.string.health_system_update_pending_unknown));
+            case PENDING -> report.append(strings.get(R.string.health_system_update_pending,
+                    timestamps.format(system.pendingReceivedAtMillis()),
+                    strings.get(patchRes(system.patch()))));
+        }
+        report.append(NEW_LINE).append(NEW_LINE);
+    }
+
+    public static int patchRes(DeviceHealthSnapshot.PatchState patch) {
+        return switch (patch) {
+            case SECURITY_PATCH -> R.string.health_system_update_patch_yes;
+            case NOT_SECURITY_PATCH -> R.string.health_system_update_patch_no;
+            case UNKNOWN -> R.string.health_system_update_patch_unknown;
+        };
     }
 
     private static void appendManagement(
@@ -313,6 +348,13 @@ public final class DeviceHealthReport {
         entry(out, "updates.last-checked-at", updates.lastCheckedAtMillis());
         entry(out, "updates.installed-version", updates.installedVersion());
         entry(out, "updates.installed-version-code", updates.installedVersionCode());
+
+        DeviceHealthSnapshot.SystemUpdates system = device.systemUpdates();
+        entry(out, "system-update.window", system.window());
+        entry(out, "system-update.window-verified", system.windowVerified());
+        entry(out, "system-update.pending", system.pending().name());
+        entry(out, "system-update.pending-received-at", system.pendingReceivedAtMillis());
+        entry(out, "system-update.security-patch", system.patch().name());
 
         for (ManagementIdentity identity : device.managementIdentities()) {
             entry(out, "management.identity",

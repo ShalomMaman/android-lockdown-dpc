@@ -64,7 +64,11 @@ public final class AuditEventTest {
             entry(AuditEvent.UPDATE_INSTALLED, "update.installed"),
             entry(AuditEvent.UPDATE_INSTALL_FAILED, "update.install.failed"),
             entry(AuditEvent.HEALTH_EXPORTED, "health.exported"),
-            entry(AuditEvent.SHELL_COMMAND, "shell.command"));
+            entry(AuditEvent.SHELL_COMMAND, "shell.command"),
+            entry(AuditEvent.FRP_CHANGED, "policy.frp.changed"),
+            entry(AuditEvent.FRP_UNVERIFIED, "policy.frp.unverified"),
+            entry(AuditEvent.UPDATE_WINDOW_CHANGED, "policy.update.window.changed"),
+            entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

@@ -75,6 +75,39 @@ public final class AuthorizedPolicyWriter {
         return saved;
     }
 
+    /**
+     * Sets, or with an empty list clears, the owner's factory reset protection
+     * accounts, confirmed. Local administrator only. Callers must first have shown
+     * the administrator every ID and had them accept it (the console's confirmation
+     * screen, or the shell's echo). Not part of the v1 fleet policy: accounts and
+     * ownership stay outside the remote pilot ({@code ConsoleParity}).
+     */
+    public static boolean setFactoryResetProtectionAccounts(Context context, AdminAuthority authority,
+                                                            java.util.List<String> accounts) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && FactoryResetProtectionStore.setAccounts(context, accounts, true);
+    }
+
+    /**
+     * Confirms accounts that arrived unconfirmed (from the QR payload). {@code expected}
+     * must equal the stored list exactly. Local administrator only.
+     */
+    public static boolean confirmFactoryResetProtectionAccounts(Context context, AdminAuthority authority,
+                                                                java.util.List<String> expected) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && FactoryResetProtectionStore.confirmAccounts(context, expected);
+    }
+
+    /**
+     * Sets the daily OS update install window. Local administrator only. The
+     * system update policy is design section 14.8 (Later) for fleet policies.
+     */
+    public static boolean setSystemUpdateWindow(Context context, AdminAuthority authority,
+                                                SystemUpdateWindow.Window window) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && SystemUpdateWindowStore.setWindow(context, window);
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

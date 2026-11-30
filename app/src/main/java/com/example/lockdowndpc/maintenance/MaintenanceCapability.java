@@ -97,6 +97,21 @@ public enum MaintenanceCapability {
             List.of()),
 
     /**
+     * Wi-Fi settings: adding, changing or forgetting networks.
+     *
+     * <p>The student kiosk holds {@link SystemPolicyControl#WIFI_CONFIGURATION}
+     * on, so students cannot move a tablet to another network. A school that
+     * changes its Wi-Fi password still needs a way in, and this capability is it.
+     * The window is PIN-gated, bounded, audited and closed on reboot, like every
+     * other.
+     */
+    WIFI_SETTINGS(
+            "wifi_settings",
+            false,
+            List.of(SystemPolicyControl.WIFI_CONFIGURATION),
+            List.of()),
+
+    /**
      * Developer options, USB debugging and ADB. Break-glass.
      *
      * <p>The one capability that hands out a privileged transport rather than a

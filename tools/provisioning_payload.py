@@ -123,6 +123,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=[],
         help="Repeatable non-secret entry for the admin extras bundle",
     )
+    parser.add_argument(
+        "--frp-account",
+        action="append",
+        metavar="GOOGLE_ACCOUNT_ID",
+        help=(
+            "Repeatable numeric Google account ID (People API people/<id>) allowed to "
+            "unlock the tablet after a recovery-mode factory reset; local provisioning only"
+        ),
+    )
+    parser.add_argument(
+        "--update-window",
+        metavar="HH:MM-HH:MM",
+        help="Daily OS update install window in local time (device default 02:00-04:00); local provisioning only",
+    )
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
     parser.add_argument("--remote-tls-pin", action="append", help="Optional SPKI pin (up to two)")
@@ -288,6 +302,8 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
         lowered = key.lower()
         if lowered.startswith("dg.remote."):
             raise ProvisioningError("--admin-extra reserves dg.remote.* for dedicated remote options")
+        if lowered.startswith(("dg.frp.", "dg.update.")):
+            raise ProvisioningError("--admin-extra reserves dg.frp.* and dg.update.* for their dedicated options")
         if key in extras:
             raise ProvisioningError(f"--admin-extra key is repeated: {key}")
         if any(fragment in lowered for fragment in FORBIDDEN_ADMIN_EXTRA_FRAGMENTS):
@@ -332,6 +348,43 @@ def read_ticket_file(environment_name: str) -> list[str]:
     if not tickets:
         raise ProvisioningError("ticket file is empty")
     return tickets
+
+
+FRP_ACCOUNTS_EXTRA = "dg.frp.accounts"
+MAX_FRP_ACCOUNTS = 10
+FRP_ACCOUNT_ID = re.compile(r"[0-9]{1,32}")
+
+
+def frp_accounts(values: list[str] | None) -> dict[str, str]:
+    """The owner's factory reset protection accounts as one sorted admin extra.
+
+    The device parses the same format (FactoryResetProtection.parseAccounts).
+    """
+    if not values:
+        return {}
+    accounts = sorted({value.strip() for value in values})
+    if any(not FRP_ACCOUNT_ID.fullmatch(account) for account in accounts):
+        raise ProvisioningError(
+            "--frp-account takes a numeric Google account ID (People API people/<id>), "
+            "not an e-mail address"
+        )
+    if len(accounts) > MAX_FRP_ACCOUNTS:
+        raise ProvisioningError(f"--frp-account accepts at most {MAX_FRP_ACCOUNTS} accounts")
+    return {FRP_ACCOUNTS_EXTRA: ",".join(accounts)}
+
+
+UPDATE_WINDOW_EXTRA = "dg.update.window"
+UPDATE_WINDOW = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])")
+
+
+def update_window(value: str | None) -> dict[str, str]:
+    """The OS update window as an admin extra, in the format SystemUpdateWindow.parse reads."""
+    if value is None:
+        return {}
+    match = UPDATE_WINDOW.fullmatch(value.strip())
+    if not match or match.group(1, 2) == match.group(3, 4):
+        raise ProvisioningError("--update-window takes HH:MM-HH:MM (24-hour) with different start and end")
+    return {UPDATE_WINDOW_EXTRA: value.strip()}
 
 
 def remote_enrolment(args: argparse.Namespace) -> tuple[dict[str, str], list[str], bool]:
@@ -496,6 +549,13 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     signer_sha256, signature_checksum = normalize_signature_digest(args.signer_sha256)
     admin_extras = parse_admin_extras(args.admin_extra or [])
     remote_extras, tickets, batch = remote_enrolment(args)
+    frp_extras = frp_accounts(getattr(args, "frp_account", None))
+    frp_extras |= update_window(getattr(args, "update_window", None))
+    if frp_extras and remote_extras:
+        raise ProvisioningError(
+            "--frp-account and --update-window apply to local provisioning only; v1 fleet "
+            "policies do not carry them"
+        )
     if batch and args.force:
         raise ProvisioningError("batch enrolment requires a new --output directory")
     wifi_settings = build_wifi_settings(
@@ -540,7 +600,7 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         wifi_settings,
         args.locale,
         args.time_zone,
-        admin_extras | remote_extras,
+        admin_extras | remote_extras | frp_extras,
     )
     embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload
     if tickets:

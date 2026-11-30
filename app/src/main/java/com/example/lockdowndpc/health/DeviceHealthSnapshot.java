@@ -43,10 +43,61 @@ public record DeviceHealthSnapshot(
         Reconciliation reconciliation,
         Platform platform,
         List<AuditEvent> audit,
-        Maintenance maintenance
+        Maintenance maintenance,
+        SystemUpdates systemUpdates
 ) {
 
+    /** The snapshot before system updates were reported. They read as unknown. */
+    public DeviceHealthSnapshot(
+            Policy policy,
+            Kiosk kiosk,
+            Updates updates,
+            List<ManagementIdentity> managementIdentities,
+            Reconciliation reconciliation,
+            Platform platform,
+            List<AuditEvent> audit,
+            Maintenance maintenance
+    ) {
+        this(policy, kiosk, updates, managementIdentities, reconciliation, platform, audit, maintenance,
+                SystemUpdates.unknown());
+    }
+
+    /** Whether an operating-system update is waiting on the device. */
+    public enum PendingUpdate { NONE, PENDING, UNKNOWN }
+
+    /** What the platform says about a pending update's security content. */
+    public enum PatchState { SECURITY_PATCH, NOT_SECURITY_PATCH, UNKNOWN }
+
+    /**
+     * The OS update install window and any OTA waiting for it.
+     *
+     * @param window                 the configured window as {@code HH:MM-HH:MM}, or empty
+     * @param windowVerified         whether the last pass read the window back from Android
+     * @param pending                whether an OTA is waiting ({@code getPendingSystemUpdate})
+     * @param pendingReceivedAtMillis when the device first learned of it; 0 when none
+     * @param patch                  whether it is a security patch
+     */
+    public record SystemUpdates(
+            String window,
+            boolean windowVerified,
+            PendingUpdate pending,
+            long pendingReceivedAtMillis,
+            PatchState patch
+    ) {
+        public SystemUpdates {
+            window = window == null ? "" : window;
+            pending = pending == null ? PendingUpdate.UNKNOWN : pending;
+            pendingReceivedAtMillis = Math.max(0L, pendingReceivedAtMillis);
+            patch = patch == null ? PatchState.UNKNOWN : patch;
+        }
+
+        public static SystemUpdates unknown() {
+            return new SystemUpdates("", false, PendingUpdate.UNKNOWN, 0L, PatchState.UNKNOWN);
+        }
+    }
+
     public DeviceHealthSnapshot {
+        systemUpdates = systemUpdates == null ? SystemUpdates.unknown() : systemUpdates;
         policy = policy == null ? Policy.unknown() : policy;
         kiosk = kiosk == null ? Kiosk.unknown() : kiosk;
         updates = updates == null ? Updates.unknown() : updates;

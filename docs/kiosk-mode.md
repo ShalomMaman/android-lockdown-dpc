@@ -604,6 +604,40 @@ be installed.
 | 33+ (13) | `PackageManager` queries use the `…Flags.of` overloads, matching the rest of the policy engine. |
 | 34+ (14) | Policy application is asynchronous; the existing bounded-retry verification in `configureLinkHandler` and `PolicyUpdateAuditReceiver` still apply. Kiosk adds no new assumption here. |
 
+## Reset, Safe Boot and debugging in the student kiosk
+
+While containment is required (kiosk `ACTIVE` or `FAULT`), the system policy
+pass raises a floor under the stored choices, the same way the home filter
+does (`StudentKioskHardening`):
+
+| Control | In the kiosk | Can a maintenance window open it? |
+| --- | --- | --- |
+| `factory_reset` (`DISALLOW_FACTORY_RESET`) | Always on | No. No capability relaxes it |
+| `safe_boot` (`DISALLOW_SAFE_BOOT`) | Always on | No |
+| `wifi_configuration` (`DISALLOW_CONFIG_WIFI`) | Always on, in the kiosk only. Other profiles keep it opt-in | Yes. The `wifi_settings` window, for example after the school changes its Wi-Fi password. The network itself comes from the QR provisioning Wi-Fi extras |
+| `developer_options_and_adb` (`DISALLOW_DEBUGGING_FEATURES`) | On only when `StudentKioskHardening.ADB_LOCK_AFTER_DRILL` is `true`. It is `false` today | Yes. The `adb_debugging` maintenance window (PIN, bounded, audited, closed on reboot) is the only way to reopen it |
+
+The console shows the floored controls as locked, with "Kept on while the
+student kiosk is on".
+
+**Why ADB stays open for now.** Wireless ADB is the only out-of-band path to the
+pilot tablets until the signed self-update drill has passed on their firmware
+family ([design blocker 7](remote-management.md#blockers-for-pr-9-activation)).
+After the drill is recorded in [`hardware-validation.md`](hardware-validation.md),
+a reviewed release flips the flag and updates `StudentKioskHardeningTest`.
+
+**A reset from recovery mode** cannot be blocked by a device owner. Factory
+reset protection with the owner's accounts makes such a reset useless to a
+student. The tablet will not finish setup without one of those accounts.
+Deliver the accounts at provisioning with
+[`--frp-account`](provisioning.md#factory-reset-protection-accounts), then
+confirm them in the console. Nothing is applied before that confirmation. The
+policy pass writes them with `setFactoryResetProtectionPolicy` (Android 11+),
+reads them back, and records `policy.frp.changed` or
+`policy.frp.unverified` in the audit log. A failed read-back makes the pass
+unverified. A device without FRP support reports it, which does not fault
+protection.
+
 ## Recovery
 
 Before enabling kiosk on a device you cannot easily reach, make sure all three of

@@ -171,6 +171,15 @@ when any of these changes:
 | A change to `KIOSK_ESCAPE_SURFACES`, `ESSENTIAL_SYSTEM` or the management records | C-6, C-9, C-15, C-17. |
 | A new `UserManager` restriction added to `SystemPolicyControl` | C-12 on the lowest release in the fleet, where `unsupported` is the likely and correct answer. |
 
+## Emulator CI is not evidence for this ledger
+
+`.github/workflows/device-matrix.yml` runs the instrumented smoke suite
+(`app/src/androidTest`: device owner over adb, MULTI_SITE kiosk entering lock
+task, a foreign origin refused) on Google emulator images at API 26, 30, 34 and
+37, on every PR that touches `app/**` and nightly. It catches platform-API
+regressions early. It fills **no** cell here: an emulator is not an OEM firmware
+build, and OEM lock-task and HOME behaviour is exactly what this ledger is for.
+
 ## Honesty note
 
 The point of this file is that it can only be improved by running the tests. It
