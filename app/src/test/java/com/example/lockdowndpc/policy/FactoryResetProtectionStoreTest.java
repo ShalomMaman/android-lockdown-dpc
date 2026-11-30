@@ -61,7 +61,7 @@ public class FactoryResetProtectionStoreTest {
     private static Intent provisioningIntent(String accounts) {
         PersistableBundle extras = new PersistableBundle();
         extras.putString(FactoryResetProtectionStore.PROVISIONING_EXTRA, accounts);
-        return new Intent(DevicePolicyManager.ACTION_PROFILE_PROVISIONING_COMPLETE)
+        return new Intent(android.app.admin.DeviceAdminReceiver.ACTION_PROFILE_PROVISIONING_COMPLETE)
                 .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
     }
 
@@ -75,7 +75,7 @@ public class FactoryResetProtectionStoreTest {
     @Test
     public void provisioningIntentWithoutTheExtraChangesNothing() {
         FactoryResetProtectionStore.recordFromProvisioning(context,
-                new Intent(DevicePolicyManager.ACTION_PROFILE_PROVISIONING_COMPLETE));
+                new Intent(android.app.admin.DeviceAdminReceiver.ACTION_PROFILE_PROVISIONING_COMPLETE));
         FactoryResetProtectionStore.recordFromProvisioning(context, null);
         assertEquals(List.of(), FactoryResetProtectionStore.readAccounts(context));
     }
