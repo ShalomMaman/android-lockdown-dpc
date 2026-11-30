@@ -30,6 +30,14 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
      * a shell command that proved the administrator PIN in this call.
      */
     static boolean permitsKiosk(Context context, AdminAuthority authority) {
+        return permitsLocalOrShell(context, authority);
+    }
+
+    /**
+     * The settings a {@link LocalPolicyDocument} carries (kiosk, app selection)
+     * may be changed by an open console session or by a PIN-proven shell call.
+     */
+    static boolean permitsLocalOrShell(Context context, AdminAuthority authority) {
         return permitsLocal(context, authority) || ShellPin.permits(context, authority);
     }
 
@@ -38,9 +46,9 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
      *
      * <p>Issued only from a PIN verification that matched without a recovery
      * grant, and only in local PIN management. It opens no console session and
-     * permits kiosk changes only, never any other policy write, on the issuing
-     * thread until it is closed. The shell provider closes it before its call
-     * returns.
+     * permits only the writes a {@link LocalPolicyDocument} carries (kiosk and
+     * app selection, see {@link #permitsLocalOrShell}), on the issuing thread
+     * until it is closed. The shell provider closes it before its call returns.
      */
     final class ShellPin implements AdminAuthority, AutoCloseable {
         private final Context context;

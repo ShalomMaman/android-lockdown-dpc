@@ -522,8 +522,10 @@ public final class KioskController {
         applyLockTaskFeatures(
                 dpm,
                 admin,
-                KioskRecoveryPolicy.allowHomeKey(
-                        settings.state(), settings.config().mode(), homeRegistered),
+                KioskConfigStore.readPresentation(context).lockTaskFeatures(
+                        settings.config().mode(),
+                        KioskRecoveryPolicy.allowHomeKey(
+                                settings.state(), settings.config().mode(), homeRegistered)),
                 errors
         );
         return false;
@@ -596,8 +598,25 @@ public final class KioskController {
         boolean homeIsHost = home != null && home.activityInfo != null
                 && context.getPackageName().equals(home.activityInfo.packageName)
                 && HOST_ACTIVITY.equals(home.activityInfo.name);
+        int actualFeatures = KioskReadback.Observed.FEATURES_UNCHECKED;
+        int expectedFeatures = KioskReadback.Observed.FEATURES_UNCHECKED;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                && KioskConfigStore.isContainmentState(settings.state())) {
+            try {
+                actualFeatures = dpm.getLockTaskFeatures(admin);
+                expectedFeatures = KioskConfigStore.readPresentation(context).lockTaskFeatures(
+                        settings.config().mode(),
+                        KioskRecoveryPolicy.allowHomeKey(settings.state(), settings.config().mode(),
+                                KioskConfigStore.isHomeRegistered(context)));
+            } catch (RuntimeException unreadable) {
+                // Unreadable is never a match.
+                actualFeatures = Integer.MIN_VALUE;
+                expectedFeatures = DevicePolicyManager.LOCK_TASK_FEATURE_NONE;
+            }
+        }
         return KioskReadback.check(settings.state(), settings.config(), validation.valid(),
-                context.getPackageName(), new KioskReadback.Observed(lockTask, hostEnabled, homeIsHost));
+                context.getPackageName(), new KioskReadback.Observed(
+                        lockTask, hostEnabled, homeIsHost, actualFeatures, expectedFeatures));
     }
 
     /**
@@ -757,7 +776,7 @@ public final class KioskController {
     private static void applyLockTaskFeatures(
             DevicePolicyManager dpm,
             ComponentName admin,
-            boolean allowHome,
+            int desired,
             List<String> errors
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
@@ -767,27 +786,85 @@ public final class KioskController {
             // closed, which is what kiosk_recovery_single_app says in as many words.
             return;
         }
-        int desired = allowHome
-                ? DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-                : DevicePolicyManager.LOCK_TASK_FEATURE_NONE;
-        try {
-            dpm.setLockTaskFeatures(admin, desired);
-            if (dpm.getLockTaskFeatures(admin) == desired) {
-                return;
-            }
-            errors.add("kiosk-lock-task-features-unverified");
-        } catch (RuntimeException exception) {
-            errors.add("kiosk-lock-task-features:" + exception.getClass().getSimpleName());
-        }
-        if (desired == DevicePolicyManager.LOCK_TASK_FEATURE_NONE) {
+        if (setLockTaskFeaturesVerified(dpm, admin, desired, errors)) {
             return;
         }
+        if ((desired & DevicePolicyManager.LOCK_TASK_FEATURE_HOME) == 0) {
+            return;
+        }
+        // HOME refused: keep the status bar and power menu, drop only HOME.
         errors.add("kiosk-lock-task-home-unavailable");
+        if (!setLockTaskFeaturesVerified(dpm, admin,
+                desired & ~DevicePolicyManager.LOCK_TASK_FEATURE_HOME, errors)) {
+            try {
+                dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
+            } catch (RuntimeException exception) {
+                errors.add("kiosk-lock-task-features:" + exception.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /** Sets {@code features} and reads the bitmask back; reports a mismatch. */
+    private static boolean setLockTaskFeaturesVerified(
+            DevicePolicyManager dpm, ComponentName admin, int features, List<String> errors) {
         try {
-            dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
+            dpm.setLockTaskFeatures(admin, features);
+            int actual = dpm.getLockTaskFeatures(admin);
+            if (actual == features) {
+                return true;
+            }
+            errors.add("kiosk-lock-task-features-unverified:" + features + "!=" + actual);
         } catch (RuntimeException exception) {
             errors.add("kiosk-lock-task-features:" + exception.getClass().getSimpleName());
         }
+        return false;
+    }
+
+    /**
+     * Stores how the kiosk looks and which system surfaces stay available
+     * (status bar, power menu). Requires the same authority as a kiosk change
+     * and is validated against the stored sites; an active kiosk is updated in
+     * place, without re-arming.
+     */
+    public static synchronized Result requestPresentation(
+            Context context,
+            KioskPresentation presentation,
+            AdminAuthority authority,
+            Consumer<Boolean> onPolicyReconciled
+    ) {
+        Context app = context.getApplicationContext();
+        KioskConfigStore.Settings settings = KioskConfigStore.read(app);
+        if (!AdminAuthority.permitsKiosk(app, authority)) {
+            return settle(Result.denied(settings.state(), "admin-authentication-required"), onPolicyReconciled);
+        }
+        List<String> problems = presentationProblems(app, settings.config(), presentation);
+        if (!problems.isEmpty()) {
+            return settle(new Result(false, settings.state(), "invalid-presentation", problems),
+                    onPolicyReconciled);
+        }
+        if (!AuthorizedPolicyWriter.commitKioskChange(app, authority,
+                () -> KioskConfigStore.writePresentation(app, presentation))) {
+            return settle(Result.denied(settings.state(), "kiosk-save-failed"), onPolicyReconciled);
+        }
+        AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED, app.getString(
+                R.string.audit_kiosk_presentation,
+                String.valueOf(presentation.statusBarEnabled(settings.config().mode())),
+                String.valueOf(presentation.powerMenuEnabled(settings.config().mode())),
+                presentation.siteHeader().wire));
+        return applyNow(app, settings.state(), "presented", onPolicyReconciled);
+    }
+
+    /** Validation of a presentation against a configuration's sites and origins. */
+    public static List<String> presentationProblems(
+            Context context, KioskConfig config, KioskPresentation presentation) {
+        if (presentation == null) {
+            return List.of("presentation:missing");
+        }
+        KioskConfigValidator.Validation validation = KioskConfigValidator.validate(
+                config, resolveTarget(context, config.targetPackage()));
+        int siteCount = config.mode() == KioskMode.MULTI_SITE ? config.sites().size()
+                : config.mode() == KioskMode.SINGLE_SITE ? 1 : 0;
+        return presentation.validate(siteCount, validation.allowedOrigins());
     }
 
     /**

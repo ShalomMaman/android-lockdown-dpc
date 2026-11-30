@@ -38,8 +38,17 @@ public final class KioskReadback {
     public record Observed(
             String[] lockTaskPackages,
             boolean hostEnabled,
-            boolean homeIsHost
-    ) {}
+            boolean homeIsHost,
+            int lockTaskFeatures,
+            int expectedFeatures
+    ) {
+        /** Not checked: below Android 9 there is no feature selector. */
+        public static final int FEATURES_UNCHECKED = -1;
+
+        public Observed(String[] lockTaskPackages, boolean hostEnabled, boolean homeIsHost) {
+            this(lockTaskPackages, hostEnabled, homeIsHost, FEATURES_UNCHECKED, FEATURES_UNCHECKED);
+        }
+    }
 
     /**
      * @param ownPackage   this app's package name
@@ -90,6 +99,14 @@ public final class KioskReadback {
             }
             if (!observed.homeIsHost()) {
                 errors.add(PREFIX + "home-not-host");
+            }
+            int expected = observed.expectedFeatures();
+            if (expected != Observed.FEATURES_UNCHECKED && observed.lockTaskFeatures() != expected
+                    // HOME is dropped when the platform refuses it; that is reported
+                    // by the pass itself and never widens anything.
+                    && observed.lockTaskFeatures()
+                        != (expected & ~android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_HOME)) {
+                errors.add(PREFIX + "lock-task-features:" + observed.lockTaskFeatures() + "!=" + expected);
             }
         } else {
             if (!actual.isEmpty()) {

@@ -12,14 +12,14 @@ public final class AuthorizedPolicyWriter {
 
     public static boolean setProtectionMode(Context context, AdminAuthority authority,
                                             AllowedAppsStore.ProtectionMode mode) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.setProtectionMode(context, mode);
     }
 
     public static boolean setAllowedPackages(Context context, AdminAuthority authority,
                                              Set<String> packages, Set<String> managed,
                                              Set<String> systemSelection) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.setAllowedPackages(context, packages, managed, systemSelection);
     }
 
@@ -43,7 +43,7 @@ public final class AuthorizedPolicyWriter {
 
     public static boolean setPlayCompatibility(Context context, AdminAuthority authority,
                                                 boolean enabled) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && PlayStoreCompatibilityStore.setEnabled(context, enabled);
     }
 

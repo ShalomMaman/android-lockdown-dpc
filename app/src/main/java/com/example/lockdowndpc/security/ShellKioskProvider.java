@@ -16,11 +16,16 @@ import com.example.lockdowndpc.kiosk.KioskConfig;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.kiosk.KioskController;
 import com.example.lockdowndpc.kiosk.KioskMode;
+import com.example.lockdowndpc.kiosk.KioskPresentation;
 import com.example.lockdowndpc.kiosk.KioskSite;
 import com.example.lockdowndpc.kiosk.KioskSites;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AdminAuthority;
 import com.example.lockdowndpc.policy.AllowedAppsStore;
+import com.example.lockdowndpc.policy.AuthorizedPolicyWriter;
+import com.example.lockdowndpc.policy.LocalPolicyApplier;
+import com.example.lockdowndpc.policy.LocalPolicyDocument;
+import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -28,35 +33,40 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Shell-only {@link ContentProvider} that configures and locks the kiosk over an
- * authorized ADB connection, without driving the on-device console.
+ * Shell-only {@link ContentProvider} that reads and changes the local policy
+ * over an authorized ADB connection, without driving the on-device console.
  *
  * <p>Same caller gate as {@link ShellPinProvider}: only {@link Process#SHELL_UID}
  * (UID 2000) is served; every other UID, including root, is refused on entry.
  *
- * <p>Every method that changes the kiosk needs the administrator PIN in the
- * {@code pin} extra. It is checked by the same {@link AdminPinStore} lockout as
- * the on-device prompt and charged against the shell-only attempt budget of
- * {@link ShellPinGuard}, shared with the PIN bridge, so the two shell providers
- * together can never push the on-device lockout into a penalty. A match opens
- * no console session: it issues an {@link AdminAuthority.ShellPin} that permits
- * this one kiosk change and is closed before the call returns. The change then
- * goes through {@link KioskController}, so validation
- * ({@code KioskConfigValidator}), the state machine, the authorized writer and
- * the audit log are exactly the console's. When the PIN bridge is switched off
- * ({@code shellpin disable}) this provider is off too.
+ * <p>Methods:
+ * <ul>
+ *   <li>{@code status}, {@code get-policy}, {@code validate-policy}: read only,
+ *   no PIN.</li>
+ *   <li>{@code apply-policy}: applies a {@link LocalPolicyDocument} (the v1
+ *   contract's {@code localPolicy}) through {@link LocalPolicyApplier}.</li>
+ *   <li>{@code set-multi-site}, {@code lock}, {@code unlock}: shortcuts that
+ *   build a kiosk section and run the same pipeline.</li>
+ * </ul>
+ *
+ * <p>Every change needs the administrator PIN in the {@code pin} extra. It is
+ * checked by the same {@link AdminPinStore} lockout as the on-device prompt and
+ * charged against the shell-only attempt budget of {@link ShellPinGuard},
+ * shared with the PIN bridge, so the two shell providers together can never
+ * push the on-device lockout into a penalty. A match opens no console session:
+ * it issues an {@link AdminAuthority.ShellPin} for this one call, closed before
+ * the call returns. When the PIN bridge is switched off ({@code shellpin
+ * disable}) this provider is off too.
  *
  * <p>Results carry {@code status=ok|error} and a {@code code}. The PIN is never
  * echoed, logged or stored.
@@ -66,16 +76,22 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String METHOD_SET_MULTI_SITE = "set-multi-site";
     static final String METHOD_LOCK = "lock";
     static final String METHOD_UNLOCK = "unlock";
+    static final String METHOD_GET_POLICY = "get-policy";
+    static final String METHOD_VALIDATE_POLICY = "validate-policy";
+    static final String METHOD_APPLY_POLICY = "apply-policy";
 
     static final String EXTRA_PIN = "pin";
     static final String EXTRA_LOCK = "lock";
     static final String EXTRA_EXTRA_ORIGINS = "extra-origins";
     static final String EXTRA_EXTRA_ORIGINS_B64 = "extra-origins-b64";
+    static final String EXTRA_POLICY = "policy";
+    static final String EXTRA_POLICY_B64 = "policy-b64";
     static final String SUFFIX_B64 = "-b64";
 
     static final String KEY_STATUS = "status";
     static final String KEY_CODE = "code";
     static final String KEY_ERRORS = "errors";
+    static final String KEY_STEPS = "steps";
     static final String KEY_REMAINING_MILLIS = "remainingMillis";
     static final String KEY_MODE = "mode";
     static final String KEY_STATE = "state";
@@ -88,17 +104,16 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String KEY_PROTECTION = "protection";
     static final String KEY_POLICY_ERROR = "policy-error";
     static final String KEY_READBACK = "readback";
+    static final String KEY_POLICY = "policy";
+    static final String KEY_POLICY_B64 = "policy-b64";
 
     static final String STATUS_OK = "ok";
     static final String STATUS_ERROR = "error";
 
-    /** How long a change waits for the serialized policy pass to verify it. */
-    static final long POLICY_PASS_TIMEOUT_SECONDS = 30;
-
     private static final Pattern SITE_KEY = Pattern.compile("^site([0-9]+)-(label|url)(-b64)?$");
 
     /** The device side, replaced in tests. */
-    interface Backend {
+    interface Backend extends LocalPolicyApplier.Device {
         boolean isBridgeDisabled();
 
         ShellPinGuard.Charge chargeShellAttempt();
@@ -109,28 +124,8 @@ public final class ShellKioskProvider extends ContentProvider {
 
         AdminPinStore.Verification verify(String pin);
 
-        /** A kiosk authority for a plain PIN match, or null. */
+        /** A single-use authority for a plain PIN match, or null. */
         AdminAuthority issueAuthority(AdminPinStore.Verification verification);
-
-        KioskController.Result configure(KioskConfig config, AdminAuthority authority, Consumer<Boolean> done);
-
-        KioskController.Result enter(AdminAuthority authority, Consumer<Boolean> done);
-
-        KioskController.Result exit(AdminAuthority authority, Consumer<Boolean> done);
-
-        KioskConfigStore.Settings read();
-
-        /** Waits for a policy pass; null on timeout. */
-        default Boolean await(CountDownLatch latch, AtomicBoolean verified) {
-            try {
-                return latch.await(POLICY_PASS_TIMEOUT_SECONDS, TimeUnit.SECONDS) ? verified.get() : null;
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return null;
-            }
-        }
-
-        default void startHost() {}
 
         default boolean protectionEnabled() {
             return false;
@@ -143,6 +138,14 @@ public final class ShellKioskProvider extends ContentProvider {
         /** Readback mismatches, or null when the device cannot be read. */
         default List<String> readBack() {
             return null;
+        }
+
+        default String exportPolicy() {
+            throw new UnsupportedOperationException();
+        }
+
+        default LocalPolicyDocument.Checked checkPolicy(byte[] json) {
+            throw new UnsupportedOperationException();
         }
     }
 
@@ -208,6 +211,7 @@ public final class ShellKioskProvider extends ContentProvider {
     }
 
     /** The string and boolean extras, as strings; nothing else is read. */
+    @SuppressWarnings("deprecation")
     static Map<String, String> strings(Bundle extras) {
         Map<String, String> values = new LinkedHashMap<>();
         if (extras == null) {
@@ -238,7 +242,8 @@ public final class ShellKioskProvider extends ContentProvider {
                 return Result.error("unknown-method");
             }
             switch (method) {
-                case METHOD_STATUS, METHOD_SET_MULTI_SITE, METHOD_LOCK, METHOD_UNLOCK -> { }
+                case METHOD_STATUS, METHOD_SET_MULTI_SITE, METHOD_LOCK, METHOD_UNLOCK,
+                        METHOD_GET_POLICY, METHOD_VALIDATE_POLICY, METHOD_APPLY_POLICY -> { }
                 default -> {
                     return Result.error("unknown-method");
                 }
@@ -248,6 +253,9 @@ public final class ShellKioskProvider extends ContentProvider {
             }
             return switch (method) {
                 case METHOD_STATUS -> status(backend);
+                case METHOD_GET_POLICY -> getPolicy(backend);
+                case METHOD_VALIDATE_POLICY -> validatePolicy(args, backend);
+                case METHOD_APPLY_POLICY -> applyPolicy(args, backend);
                 case METHOD_SET_MULTI_SITE -> setMultiSite(args, backend);
                 case METHOD_LOCK -> withPin(args, Set.of(EXTRA_PIN), backend,
                         authority -> lock(authority, backend));
@@ -263,9 +271,8 @@ public final class ShellKioskProvider extends ContentProvider {
     // ------------------------------------------------------------------ status
 
     static Result status(Backend backend) {
-        KioskConfigStore.Settings settings = backend.read();
         Result result = Result.ok("status");
-        describe(result, settings);
+        describe(result, backend.readKiosk());
         result.put(KEY_PROTECTION, backend.protectionEnabled() ? "enabled" : "paused");
         String policyError = backend.policyError();
         if (policyError != null && !policyError.isEmpty()) {
@@ -294,8 +301,7 @@ public final class ShellKioskProvider extends ContentProvider {
             for (KioskSite site : config.sites()) {
                 result.put("site" + index + "-label", site.label());
                 // Windows consoles mangle Hebrew; the base64 form survives any shell.
-                result.put("site" + index + "-label-b64", Base64.getEncoder()
-                        .encodeToString(site.label().getBytes(StandardCharsets.UTF_8)));
+                result.put("site" + index + "-label-b64", b64(site.label()));
                 result.put("site" + index + "-url", site.url());
                 index++;
             }
@@ -304,6 +310,91 @@ public final class ShellKioskProvider extends ContentProvider {
         if (!settings.faultReason().isEmpty()) {
             result.put(KEY_FAULT, settings.faultReason());
         }
+    }
+
+    private static String b64(String value) {
+        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    // -------------------------------------------------------------- documents
+
+    static Result getPolicy(Backend backend) {
+        String json = backend.exportPolicy();
+        return Result.ok("policy").put(KEY_POLICY, json).put(KEY_POLICY_B64, b64(json));
+    }
+
+    /** The document from {@code policy} or {@code policy-b64}, or an error result. */
+    private static Object documentBytes(Map<String, String> args) {
+        String json;
+        try {
+            json = field(args, EXTRA_POLICY);
+        } catch (FieldException exception) {
+            return Result.error(exception.getMessage());
+        }
+        if (json == null) {
+            return Result.error("policy-required");
+        }
+        return json.getBytes(StandardCharsets.UTF_8);
+    }
+
+    static Result validatePolicy(Map<String, String> args, Backend backend) {
+        Result unknown = unknownExtra(args, Set.of(EXTRA_POLICY, EXTRA_POLICY_B64));
+        if (unknown != null) {
+            return unknown;
+        }
+        Object bytes = documentBytes(args);
+        if (bytes instanceof Result error) {
+            return error;
+        }
+        LocalPolicyDocument.Checked checked = backend.checkPolicy((byte[]) bytes);
+        return checked.getValid()
+                ? Result.ok("valid")
+                : Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
+    }
+
+    static Result applyPolicy(Map<String, String> args, Backend backend) {
+        Result unknown = unknownExtra(args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64));
+        if (unknown != null) {
+            return unknown;
+        }
+        Object bytes = documentBytes(args);
+        if (bytes instanceof Result error) {
+            return error;
+        }
+        // Validated in full before the PIN is compared: a broken document never costs an attempt.
+        LocalPolicyDocument.Checked checked = backend.checkPolicy((byte[]) bytes);
+        if (!checked.getValid()) {
+            return Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
+        }
+        return withPin(args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
+                authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
+    }
+
+    private static Result unknownExtra(Map<String, String> args, Set<String> known) {
+        for (String key : args.keySet()) {
+            if (!known.contains(key)) {
+                return Result.error("unknown-extra:" + key);
+            }
+        }
+        return null;
+    }
+
+    /** An applier outcome as a result; {@code okCode} replaces the generic success code. */
+    private static Result report(LocalPolicyApplier.Outcome outcome, String okCode, Backend backend) {
+        Result result = outcome.ok()
+                ? Result.ok(okCode == null ? outcome.code() : okCode)
+                : Result.error(outcome.code());
+        if (!outcome.steps().isEmpty()) {
+            result.put(KEY_STEPS, String.join(",", outcome.steps()));
+        }
+        if (!outcome.errors().isEmpty()) {
+            result.put(KEY_ERRORS, String.join(",", outcome.errors()));
+        }
+        if (!outcome.steps().isEmpty()) {
+            result.put(KEY_VERIFIED, outcome.verified() == null ? "timeout" : String.valueOf(outcome.verified()));
+        }
+        describe(result, backend.readKiosk());
+        return result;
     }
 
     // ------------------------------------------------------------- set-multi-site
@@ -317,31 +408,39 @@ public final class ShellKioskProvider extends ContentProvider {
         if (args.containsKey(EXTRA_LOCK) && !"true".equals(lockValue) && !"false".equals(lockValue)) {
             return Result.error("invalid-extra:" + EXTRA_LOCK);
         }
-        boolean lockAfter = "true".equals(lockValue);
-        KioskConfig config = KioskConfig.multiSite(parsed.sites, parsed.extraOrigins);
+        Boolean lock = lockValue == null ? null : Boolean.valueOf(lockValue);
+        List<String> problems = new ArrayList<>();
+        KioskConfig config = LocalPolicyApplier.normalize(
+                KioskConfig.multiSite(parsed.sites, parsed.extraOrigins), problems);
+        if (config == null) {
+            Result invalid = Result.error("invalid-configuration");
+            return invalid.put(KEY_ERRORS, String.join(",", problems));
+        }
         return withPin(args, parsed.knownKeys, backend, authority -> {
-            Waiter configured = new Waiter();
-            KioskController.Result result = backend.configure(config, authority, configured);
-            if (!result.allowed() && !isSuccessReason(result.reason())) {
-                return refused(result);
-            }
-            Boolean verified = backend.await(configured.latch, configured.verified);
-            if (!lockAfter) {
-                return finish(result, verified, "configured", backend);
-            }
-            Result locked = lock(authority, backend);
-            if (STATUS_OK.equals(locked.status())) {
-                locked.values.put(KEY_CODE, "configured-and-locked");
-            }
-            return locked;
+            KioskPresentation presentation = keepTiles(backend.readPresentation(), config.sites().size());
+            LocalPolicyDocument.Plan plan = new LocalPolicyDocument.Plan(
+                    new LocalPolicyDocument.KioskPlan(config, presentation, lock), null);
+            LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(plan, authority, backend);
+            return report(outcome, outcome.steps().contains("kiosk:locked") ? "configured-and-locked"
+                    : "configured", backend);
         });
+    }
+
+    /** The stored presentation, with per-tile extras cut to the new number of tiles. */
+    private static KioskPresentation keepTiles(KioskPresentation stored, int sites) {
+        if (stored.tiles().size() <= sites) {
+            return stored;
+        }
+        return new KioskPresentation(stored.statusBar(), stored.powerMenu(), stored.siteHeader(),
+                stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(),
+                stored.tiles().subList(0, sites));
     }
 
     /** What the extras describe: up to {@link KioskSites#MAX_SITES} tiles and the extra origins. */
     static final class Parsed {
         final List<KioskSite> sites = new ArrayList<>();
         final List<String> extraOrigins = new ArrayList<>();
-        final java.util.HashSet<String> knownKeys = new java.util.HashSet<>(Set.of(EXTRA_PIN, EXTRA_LOCK,
+        final Set<String> knownKeys = new HashSet<>(Set.of(EXTRA_PIN, EXTRA_LOCK,
                 EXTRA_EXTRA_ORIGINS, EXTRA_EXTRA_ORIGINS_B64));
         Result error;
     }
@@ -471,82 +570,40 @@ public final class ShellKioskProvider extends ContentProvider {
     // --------------------------------------------------------------- lock/unlock
 
     static Result lock(AdminAuthority authority, Backend backend) {
-        Waiter entered = new Waiter();
-        KioskController.Result result = backend.enter(authority, entered);
-        if (!result.allowed() && !isSuccessReason(result.reason())) {
-            return refused(result);
+        KioskConfigStore.Settings current = backend.readKiosk();
+        if (current.config().mode() == KioskMode.OFF) {
+            return Result.error("not-configured");
         }
-        Boolean verified = backend.await(entered.latch, entered.verified);
-        // Bring the kiosk host forward, which enters lock task on the configured
-        // profile, as pressing HOME after the console's activation does.
-        String hostError = null;
-        try {
-            backend.startHost();
-        } catch (RuntimeException exception) {
-            hostError = "host-start:" + exception.getClass().getSimpleName();
+        if (current.state() == KioskState.ACTIVE) {
+            // Already locked: bring the kiosk host forward again, nothing to store.
+            try {
+                backend.startHost();
+            } catch (RuntimeException ignored) {
+                // Best effort; the lock itself is in place.
+            }
+            Result result = Result.ok("already-locked");
+            describe(result, current);
+            return result;
         }
-        Result finished = finish(result, verified, "locked", backend);
-        if (hostError != null) {
-            finished.put("host", hostError);
-        }
-        return finished;
+        return report(LocalPolicyApplier.apply(kioskOnly(current, backend, true), authority, backend),
+                "locked", backend);
     }
 
     static Result unlock(AdminAuthority authority, Backend backend) {
-        if (!KioskConfigStore.isContainmentState(backend.read().state())) {
+        KioskConfigStore.Settings current = backend.readKiosk();
+        if (!KioskConfigStore.isContainmentState(current.state())) {
             Result result = Result.ok("already-unlocked");
-            describe(result, backend.read());
+            describe(result, current);
             return result;
         }
-        Waiter exited = new Waiter();
-        KioskController.Result result = backend.exit(authority, exited);
-        if (!result.allowed() && !isSuccessReason(result.reason())) {
-            return refused(result);
-        }
-        return finish(result, backend.await(exited.latch, exited.verified), "unlocked", backend);
+        return report(LocalPolicyApplier.apply(kioskOnly(current, backend, false), authority, backend),
+                "unlocked", backend);
     }
 
-    /** The console treats these reasons as "recorded", even when a device step was unconfirmed. */
-    private static boolean isSuccessReason(String reason) {
-        return "configured".equals(reason) || "entered".equals(reason) || "exited".equals(reason);
-    }
-
-    private static Result refused(KioskController.Result result) {
-        Result refused = Result.error(result.reason() == null ? "refused" : result.reason());
-        if (!result.errors().isEmpty()) {
-            refused.put(KEY_ERRORS, String.join(",", result.errors()));
-        }
-        return refused;
-    }
-
-    /**
-     * Reports what the device did. A change that was recorded but not confirmed
-     * by the device is an error with {@code code=unverified}, exactly as the
-     * console refuses to show it as a success.
-     */
-    private static Result finish(KioskController.Result result, Boolean verified, String code, Backend backend) {
-        boolean applied = result.allowed();
-        Result out = applied && Boolean.TRUE.equals(verified)
-                ? Result.ok(code)
-                : Result.error(verified == null ? "policy-pass-timeout" : "unverified");
-        out.put(KEY_VERIFIED, verified == null ? "timeout" : String.valueOf(verified && applied));
-        if (!result.errors().isEmpty()) {
-            out.put(KEY_ERRORS, String.join(",", result.errors()));
-        }
-        describe(out, backend.read());
-        return out;
-    }
-
-    /** Receives the policy-pass verdict a kiosk request reports once. */
-    static final class Waiter implements Consumer<Boolean> {
-        final CountDownLatch latch = new CountDownLatch(1);
-        final AtomicBoolean verified = new AtomicBoolean(false);
-
-        @Override
-        public void accept(Boolean value) {
-            verified.set(Boolean.TRUE.equals(value));
-            latch.countDown();
-        }
+    private static LocalPolicyDocument.Plan kioskOnly(KioskConfigStore.Settings current, Backend backend,
+                                                     boolean locked) {
+        return new LocalPolicyDocument.Plan(new LocalPolicyDocument.KioskPlan(
+                current.config(), backend.readPresentation(), locked), null);
     }
 
     // --------------------------------------------------------------------- PIN
@@ -561,10 +618,9 @@ public final class ShellKioskProvider extends ContentProvider {
      * before the PIN is compared, so a typo never spends an attempt.
      */
     static Result withPin(Map<String, String> args, Set<String> known, Backend backend, AuthorizedAction action) {
-        for (String key : args.keySet()) {
-            if (!known.contains(key)) {
-                return Result.error("unknown-extra:" + key);
-            }
+        Result unknown = unknownExtra(args, known);
+        if (unknown != null) {
+            return unknown;
         }
         String pin = args.get(EXTRA_PIN);
         if (pin == null || pin.isEmpty()) {
@@ -698,9 +754,30 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
+        public KioskConfigStore.Settings readKiosk() {
+            return KioskConfigStore.read(context);
+        }
+
+        @Override
+        public KioskPresentation readPresentation() {
+            return KioskConfigStore.readPresentation(context);
+        }
+
+        @Override
         public KioskController.Result configure(KioskConfig config, AdminAuthority authority,
                                                 Consumer<Boolean> done) {
             return KioskController.requestConfigure(context, config, authority, done);
+        }
+
+        @Override
+        public KioskController.Result present(KioskPresentation presentation, AdminAuthority authority,
+                                              Consumer<Boolean> done) {
+            return KioskController.requestPresentation(context, presentation, authority, done);
+        }
+
+        @Override
+        public KioskController.Result clear(AdminAuthority authority, Consumer<Boolean> done) {
+            return KioskController.requestClear(context, authority, done);
         }
 
         @Override
@@ -714,8 +791,33 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
-        public KioskConfigStore.Settings read() {
-            return KioskConfigStore.read(context);
+        public String saveApps(LocalPolicyDocument.AppsPlan apps, AdminAuthority authority) {
+            if (!AuthorizedPolicyWriter.setProtectionMode(context, authority, apps.mode)) {
+                return "apps:save-failed";
+            }
+            Set<String> managed = new HashSet<>(AllowedAppsStore.getManagedPackages(context));
+            managed.addAll(apps.selection);
+            if (!AuthorizedPolicyWriter.setAllowedPackages(context, authority, apps.selection, managed,
+                    AllowedAppsStore.getAdminSelectedSystemPackages(context))) {
+                return "apps:save-failed";
+            }
+            if (apps.playCompatibility != null
+                    && !AuthorizedPolicyWriter.setPlayCompatibility(context, authority, apps.playCompatibility)) {
+                return "apps:save-failed";
+            }
+            com.example.lockdowndpc.policy.AuditLog.append(context,
+                    com.example.lockdowndpc.policy.AuditEvent.POLICY_ALLOWLIST_SAVED,
+                    context.getString(com.example.lockdowndpc.R.string.audit_apps_saved));
+            return null;
+        }
+
+        @Override
+        public boolean reconcileApps(Consumer<Boolean> done) {
+            if (!AllowedAppsStore.isProtectionEnabled(context)) {
+                return false;
+            }
+            PolicyReconciliationCoordinator.reconcileAsyncVerified(context, "local-policy-document", done);
+            return true;
         }
 
         @Override
@@ -745,6 +847,16 @@ public final class ShellKioskProvider extends ContentProvider {
         @Override
         public List<String> readBack() {
             return KioskController.readBackForStatus(context);
+        }
+
+        @Override
+        public String exportPolicy() {
+            return LocalPolicyDocument.export(context);
+        }
+
+        @Override
+        public LocalPolicyDocument.Checked checkPolicy(byte[] json) {
+            return LocalPolicyDocument.check(context, json);
         }
     }
 }

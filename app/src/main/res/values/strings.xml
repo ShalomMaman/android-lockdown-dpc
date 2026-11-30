@@ -366,6 +366,7 @@
     <string name="audit_kiosk_configured_app">Kiosk profile saved: single-app kiosk, locked app %1$s</string>
     <string name="audit_kiosk_configured_site">Kiosk profile saved: single-site kiosk, allowed origin %1$s</string>
     <string name="audit_kiosk_configured_sites">Kiosk profile saved: multi-site kiosk, allowed origins %1$s</string>
+    <string name="audit_kiosk_presentation">Kiosk appearance saved: status bar %1$s, power menu %2$s, site header %3$s</string>
     <string name="audit_kiosk_activated">Kiosk was activated</string>
     <string name="audit_kiosk_activation_failed">Kiosk activation was refused: %1$s</string>
     <string name="audit_kiosk_exited">Kiosk was exited and managed filtering was restored</string>

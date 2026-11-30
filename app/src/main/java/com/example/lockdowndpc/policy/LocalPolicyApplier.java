@@ -1,0 +1,250 @@
+package com.example.lockdowndpc.policy;
+
+import com.example.lockdowndpc.kiosk.KioskConfig;
+import com.example.lockdowndpc.kiosk.KioskConfigStore;
+import com.example.lockdowndpc.kiosk.KioskConfigValidator;
+import com.example.lockdowndpc.kiosk.KioskController;
+import com.example.lockdowndpc.kiosk.KioskMode;
+import com.example.lockdowndpc.kiosk.KioskPresentation;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+/**
+ * Applies a validated {@link LocalPolicyDocument.Plan}: the one pipeline behind
+ * the shell bridge's {@code apply-policy} and its kiosk shortcuts, and the one a
+ * server path is meant to reuse.
+ *
+ * <p>Every section was validated before this runs. Each change then goes
+ * through the console's own entry points ({@link AuthorizedPolicyWriter},
+ * {@link KioskController}) with the caller's authority, so the state machine,
+ * the writers' authority checks and the audit log are the console's. Sections
+ * apply in a fixed order: apps, kiosk profile, kiosk presentation, lock state.
+ * A step that is refused stops the steps after it. A section the plan does
+ * not carry is left as it is; an unchanged value is not written again, so
+ * re-applying the exported document changes nothing.
+ */
+public final class LocalPolicyApplier {
+    /** How long one step waits for the serialized policy pass to verify it. */
+    public static final long POLICY_PASS_TIMEOUT_SECONDS = 30;
+
+    private LocalPolicyApplier() {}
+
+    /** The device side, replaced in tests. */
+    public interface Device {
+        KioskConfigStore.Settings readKiosk();
+
+        KioskPresentation readPresentation();
+
+        KioskController.Result configure(KioskConfig config, AdminAuthority authority, Consumer<Boolean> done);
+
+        KioskController.Result present(KioskPresentation presentation, AdminAuthority authority,
+                                       Consumer<Boolean> done);
+
+        KioskController.Result clear(AdminAuthority authority, Consumer<Boolean> done);
+
+        KioskController.Result enter(AdminAuthority authority, Consumer<Boolean> done);
+
+        KioskController.Result exit(AdminAuthority authority, Consumer<Boolean> done);
+
+        /** Brings the kiosk host forward after a lock. */
+        default void startHost() {}
+
+        /** Saves the app section; null on success, else an error code. */
+        default String saveApps(LocalPolicyDocument.AppsPlan apps, AdminAuthority authority) {
+            return "apps:unsupported";
+        }
+
+        /** Starts a verified pass for the app section; false when protection is paused. */
+        default boolean reconcileApps(Consumer<Boolean> done) {
+            return false;
+        }
+
+        /** Waits for a pass; null on timeout. */
+        default Boolean await(Waiter waiter) {
+            try {
+                return waiter.latch.await(POLICY_PASS_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        ? waiter.verified.get() : null;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+    }
+
+    /** Receives the policy-pass verdict a request reports once. */
+    public static final class Waiter implements Consumer<Boolean> {
+        public final CountDownLatch latch = new CountDownLatch(1);
+        public final AtomicBoolean verified = new AtomicBoolean(false);
+
+        @Override
+        public void accept(Boolean value) {
+            verified.set(Boolean.TRUE.equals(value));
+            latch.countDown();
+        }
+    }
+
+    /**
+     * What happened. {@code code} is the first refusal, or {@code unverified} /
+     * {@code policy-pass-timeout} when every step was recorded but the device
+     * did not confirm one, or {@code applied} / {@code unchanged}.
+     */
+    public record Outcome(boolean ok, String code, List<String> steps, List<String> errors, Boolean verified) {
+        public Outcome {
+            steps = List.copyOf(steps);
+            errors = List.copyOf(errors);
+        }
+    }
+
+    /** Normalizes a kiosk profile the way {@link KioskController} stores it, or reports why not. */
+    public static KioskConfig normalize(KioskConfig config, List<String> errors) {
+        KioskConfigValidator.Validation validation = KioskConfigValidator.validate(config, null);
+        if (config.mode() == KioskMode.SINGLE_APP) {
+            return config;
+        }
+        if (!validation.valid()) {
+            errors.addAll(validation.errors());
+            return null;
+        }
+        return switch (config.mode()) {
+            case SINGLE_SITE -> KioskConfig.singleSite(validation.normalizedSiteUrl());
+            case MULTI_SITE -> KioskConfig.multiSite(
+                    validation.sites().sites(), validation.sites().extraOriginValues());
+            default -> config;
+        };
+    }
+
+    public static Outcome apply(LocalPolicyDocument.Plan plan, AdminAuthority authority, Device device) {
+        Run run = new Run(device);
+        if (plan.apps != null && !run.apps(plan.apps, authority)) {
+            return run.finish();
+        }
+        if (plan.kiosk != null) {
+            run.kiosk(plan.kiosk, authority);
+        }
+        return run.finish();
+    }
+
+    /** One application of a plan, collecting steps and the first refusal. */
+    private static final class Run {
+        private final Device device;
+        private final List<String> steps = new ArrayList<>();
+        private final List<String> errors = new ArrayList<>();
+        private String refusal;
+        private boolean timedOut;
+        private boolean unverified;
+
+        Run(Device device) {
+            this.device = device;
+        }
+
+        boolean apps(LocalPolicyDocument.AppsPlan apps, AdminAuthority authority) {
+            String error = device.saveApps(apps, authority);
+            if (error != null) {
+                refusal = error;
+                return false;
+            }
+            steps.add("apps:saved");
+            Waiter waiter = new Waiter();
+            if (device.reconcileApps(waiter)) {
+                record(device.await(waiter), List.of());
+            }
+            return true;
+        }
+
+        void kiosk(LocalPolicyDocument.KioskPlan kiosk, AdminAuthority authority) {
+            KioskConfigStore.Settings current = device.readKiosk();
+            boolean wasLocked = KioskConfigStore.isContainmentState(current.state());
+            boolean lock = kiosk.locked != null ? kiosk.locked : wasLocked;
+            if (kiosk.config.mode() == KioskMode.OFF) {
+                if (current.config().mode() != KioskMode.OFF
+                        && !step("kiosk:cleared", device.clear(authority, waiter()))) {
+                    return;
+                }
+            } else if (!kiosk.config.equals(current.config())) {
+                // Saving re-arms, exactly as in the console; the lock step below
+                // locks again when the document (or the previous state) says so.
+                if (!step("kiosk:configured", device.configure(kiosk.config, authority, waiter()))) {
+                    return;
+                }
+            }
+            if (!kiosk.presentation.equals(device.readPresentation())
+                    && !step("kiosk:presented", device.present(kiosk.presentation, authority, waiter()))) {
+                return;
+            }
+            boolean lockedNow = KioskConfigStore.isContainmentState(device.readKiosk().state());
+            if (lock && !lockedNow) {
+                if (step("kiosk:locked", device.enter(authority, waiter()))) {
+                    startHost();
+                }
+            } else if (!lock && lockedNow) {
+                step("kiosk:unlocked", device.exit(authority, waiter()));
+            }
+        }
+
+        private Waiter pending;
+
+        private Waiter waiter() {
+            pending = new Waiter();
+            return pending;
+        }
+
+        private void startHost() {
+            try {
+                device.startHost();
+            } catch (RuntimeException exception) {
+                errors.add("host-start:" + exception.getClass().getSimpleName());
+            }
+        }
+
+        /** Records one kiosk request; false when it was refused before anything was stored. */
+        private boolean step(String name, KioskController.Result result) {
+            if (!result.allowed() && !isRecorded(result.reason())) {
+                refusal = result.reason() == null ? "refused" : result.reason();
+                errors.addAll(result.errors());
+                return false;
+            }
+            steps.add(name);
+            record(device.await(pending), result.allowed() ? result.errors() : addReason(result));
+            return true;
+        }
+
+        private static List<String> addReason(KioskController.Result result) {
+            List<String> all = new ArrayList<>(result.errors());
+            all.add("unconfirmed:" + result.reason());
+            return all;
+        }
+
+        private void record(Boolean verified, List<String> stepErrors) {
+            errors.addAll(stepErrors);
+            if (verified == null) {
+                timedOut = true;
+            } else if (!verified || !stepErrors.isEmpty()) {
+                unverified = true;
+            }
+        }
+
+        Outcome finish() {
+            if (refusal != null) {
+                return new Outcome(false, refusal, steps, errors, null);
+            }
+            if (timedOut) {
+                return new Outcome(false, "policy-pass-timeout", steps, errors, null);
+            }
+            if (unverified) {
+                return new Outcome(false, "unverified", steps, errors, false);
+            }
+            return new Outcome(true, steps.isEmpty() ? "unchanged" : "applied", steps, errors, true);
+        }
+    }
+
+    /** The reasons a console treats as "recorded", even when a device step was unconfirmed. */
+    public static boolean isRecorded(String reason) {
+        return "configured".equals(reason) || "entered".equals(reason) || "exited".equals(reason)
+                || "cleared".equals(reason) || "presented".equals(reason);
+    }
+}

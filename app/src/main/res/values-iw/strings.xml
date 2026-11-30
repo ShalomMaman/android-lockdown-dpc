@@ -389,6 +389,7 @@
     <string name="audit_kiosk_configured_app">תצורת קיוסק נשמרה: קיוסק אפליקציה יחידה, האפליקציה הנעולה %1$s</string>
     <string name="audit_kiosk_configured_site">תצורת קיוסק נשמרה: קיוסק אתר יחיד, המקור המותר %1$s</string>
     <string name="audit_kiosk_configured_sites">תצורת קיוסק נשמרה: קיוסק של כמה אתרים, המקורות המותרים %1$s</string>
+    <string name="audit_kiosk_presentation">מראה הקיוסק נשמר: שורת מצב %1$s, תפריט כיבוי %2$s, כותרת אתר %3$s</string>
     <string name="audit_kiosk_activated">הקיוסק הופעל</string>
     <string name="audit_kiosk_activation_failed">הפעלת הקיוסק נדחתה: %1$s</string>
     <string name="audit_kiosk_exited">בוצעה יציאה מהקיוסק והסינון המנוהל שוחזר</string>

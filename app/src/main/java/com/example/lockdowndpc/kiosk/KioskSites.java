@@ -172,6 +172,11 @@ public final class KioskSites {
         );
     }
 
+    /** The label rule, for other administrator-entered display text: null when acceptable. */
+    public static String labelProblem(String label) {
+        return labelError(label);
+    }
+
     private static String labelError(String label) {
         if (label == null || label.isEmpty()) {
             return "sites:label-missing";

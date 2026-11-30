@@ -28,6 +28,67 @@ public final class KioskConfigStore {
     private static final String KEY_HOME_REGISTERED = "kiosk_home_registered";
     private static final String KEY_FAULT_REASON = "kiosk_fault_reason";
     private static final String KEY_ESCAPE_SURFACES_HIDDEN = "kiosk_escape_surfaces_hidden";
+    // Presentation (0.6.1). Absent keys read back as KioskPresentation.DEFAULT.
+    private static final String KEY_STATUS_BAR = "kiosk_status_bar";
+    private static final String KEY_POWER_MENU = "kiosk_power_menu";
+    private static final String KEY_SITE_HEADER = "kiosk_site_header";
+    private static final String KEY_HOME_CORNER = "kiosk_home_button_corner";
+    private static final String KEY_TITLE = "kiosk_title";
+    private static final String KEY_REMEMBER_LAST_SITE = "kiosk_remember_last_site";
+    /** Per-tile icon and colour, encoded by {@link KioskSites#encodeSites} as (icon, color) pairs. */
+    private static final String KEY_TILES = "kiosk_tiles";
+    /** Runtime, not policy: the multi-site tile last opened, or -1. */
+    private static final String KEY_LAST_SITE = "kiosk_last_site";
+
+    public static synchronized KioskPresentation readPresentation(Context context) {
+        SharedPreferences prefs = prefs(context);
+        java.util.List<KioskPresentation.Tile> tiles = new java.util.ArrayList<>();
+        for (KioskSite pair : KioskSites.decodeSites(prefs.getString(KEY_TILES, ""))) {
+            tiles.add(new KioskPresentation.Tile(pair.label(), pair.url()));
+        }
+        return new KioskPresentation(
+                tristate(prefs.getString(KEY_STATUS_BAR, "")),
+                tristate(prefs.getString(KEY_POWER_MENU, "")),
+                KioskPresentation.SiteHeader.fromWire(prefs.getString(KEY_SITE_HEADER, "")),
+                KioskPresentation.Corner.fromWire(prefs.getString(KEY_HOME_CORNER, "")),
+                prefs.getString(KEY_TITLE, ""),
+                prefs.getBoolean(KEY_REMEMBER_LAST_SITE, false),
+                tiles);
+    }
+
+    private static Boolean tristate(String stored) {
+        return "true".equals(stored) ? Boolean.TRUE : "false".equals(stored) ? Boolean.FALSE : null;
+    }
+
+    static synchronized boolean writePresentation(Context context, KioskPresentation presentation) {
+        SharedPreferences prefs = prefs(context);
+        java.util.List<KioskSite> pairs = new java.util.ArrayList<>();
+        for (KioskPresentation.Tile tile : presentation.tiles()) {
+            pairs.add(new KioskSite(tile.icon(), tile.color()));
+        }
+        SharedPreferences.Editor editor = prefs.edit()
+                .putString(KEY_STATUS_BAR, presentation.statusBar() == null ? "" : presentation.statusBar().toString())
+                .putString(KEY_POWER_MENU, presentation.powerMenu() == null ? "" : presentation.powerMenu().toString())
+                .putString(KEY_SITE_HEADER, presentation.siteHeader().wire)
+                .putString(KEY_HOME_CORNER, presentation.homeButtonCorner().wire)
+                .putString(KEY_TITLE, presentation.title())
+                .putBoolean(KEY_REMEMBER_LAST_SITE, presentation.rememberLastSite())
+                .putString(KEY_TILES, KioskSites.encodeSites(pairs));
+        if (!presentation.rememberLastSite()) {
+            editor.remove(KEY_LAST_SITE);
+        }
+        return DurablePreferences.commit(prefs, editor, KEY_STATUS_BAR, KEY_POWER_MENU, KEY_SITE_HEADER,
+                KEY_HOME_CORNER, KEY_TITLE, KEY_REMEMBER_LAST_SITE, KEY_TILES, KEY_LAST_SITE);
+    }
+
+    public static int readLastSite(Context context) {
+        return prefs(context).getInt(KEY_LAST_SITE, -1);
+    }
+
+    /** Best effort; only kept while the presentation asks for it. */
+    public static void writeLastSite(Context context, int index) {
+        prefs(context).edit().putInt(KEY_LAST_SITE, index).apply();
+    }
 
     private KioskConfigStore() {}
 
