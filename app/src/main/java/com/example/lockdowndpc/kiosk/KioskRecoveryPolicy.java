@@ -38,6 +38,23 @@ public final class KioskRecoveryPolicy {
          * hosts the administrator corner gesture, and nothing else.
          */
         RECOVERY_HOME,
+        /**
+         * A multi-site kiosk: the tile launcher, or the contained WebView on the
+         * tile the student opened. Which of the two is a per-instance choice of
+         * the host; both are this activity, so the corner gesture is always on
+         * screen.
+         */
+        SITE_LAUNCHER,
+    }
+
+    /** What the back gesture does on the kiosk host. It never leaves the host. */
+    public enum BackAction {
+        /** Step back inside the WebView's own, origin-checked history. */
+        GO_BACK,
+        /** Close the open site and show the multi-site launcher. */
+        SHOW_LAUNCHER,
+        /** Consume the gesture and do nothing. */
+        SWALLOW,
     }
 
     /**
@@ -76,8 +93,36 @@ public final class KioskRecoveryPolicy {
         }
         return switch (mode) {
             case SINGLE_SITE -> HostSurface.SITE;
+            case MULTI_SITE -> HostSurface.SITE_LAUNCHER;
             case SINGLE_APP -> targetLaunched ? HostSurface.RECOVERY_HOME : HostSurface.LAUNCH_TARGET;
             default -> HostSurface.ERROR;
         };
+    }
+
+    /**
+     * Which tile a fresh multi-site host opens on its own: the only one when
+     * exactly one site is configured, so it behaves like a single-site kiosk, and
+     * none otherwise. {@code -1} means the launcher.
+     */
+    public static int initialSiteIndex(int siteCount) {
+        return siteCount == 1 ? 0 : -1;
+    }
+
+    /**
+     * The back gesture, decided purely.
+     *
+     * <p>Inside an open site it first walks back through the WebView history; at
+     * the root of a multi-site tile it returns to the launcher. Everywhere else —
+     * the launcher itself, a single-site root, the error and recovery screens —
+     * it is swallowed, so back is never a way out of the host.
+     */
+    public static BackAction backAction(KioskMode mode, boolean siteOpen, boolean canGoBack) {
+        if (siteOpen && canGoBack) {
+            return BackAction.GO_BACK;
+        }
+        if (siteOpen && mode == KioskMode.MULTI_SITE) {
+            return BackAction.SHOW_LAUNCHER;
+        }
+        return BackAction.SWALLOW;
     }
 }

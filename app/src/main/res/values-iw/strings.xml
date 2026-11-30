@@ -249,6 +249,8 @@
     <string name="kiosk_profile_single_app_summary">המכשיר ננעל על אפליקציה אחת בלבד שתבחרו.</string>
     <string name="kiosk_profile_single_site">קיוסק אתר יחיד</string>
     <string name="kiosk_profile_single_site_summary">המכשיר ננעל על דפדפן מובנה המוגבל למקור ⁦HTTPS⁩ אחד.</string>
+    <string name="kiosk_profile_multi_site">קיוסק של כמה אתרים</string>
+    <string name="kiosk_profile_multi_site_summary">המכשיר מציג אריחים גדולים לעד ארבעה אתרים. כל אתר נפתח בדפדפן המובנה, המוגבל למקורות שהוגדרו.</string>
     <string name="kiosk_state_off">לא מוגדר</string>
     <string name="kiosk_state_armed">מוגדר, עדיין לא נעול</string>
     <string name="kiosk_state_active">פעיל — המכשיר נעול</string>
@@ -257,10 +259,12 @@
     <string name="kiosk_status_label_state">מצב</string>
     <string name="kiosk_status_label_target">האפליקציה הנעולה</string>
     <string name="kiosk_status_label_origin">המקור המותר</string>
+    <string name="kiosk_status_label_origins">המקורות המותרים</string>
     <string name="kiosk_status_none">אין</string>
     <string name="kiosk_status_detail">סיבה: %1$s</string>
     <string name="kiosk_action_choose_app">בחירת האפליקציה הנעולה</string>
     <string name="kiosk_action_choose_site">הגדרת האתר הנעול</string>
+    <string name="kiosk_action_choose_sites">הגדרת האתרים הנעולים</string>
     <string name="kiosk_action_activate">נעילת המכשיר עכשיו</string>
     <string name="kiosk_action_exit">יציאה מקיוסק ושחזור הסינון המנוהל</string>
     <string name="kiosk_action_exit_supporting">שחרור הנעילה והחזרת סינון האפליקציות המנוהל לתוקף</string>
@@ -272,6 +276,7 @@
     <string name="kiosk_recovery_body">במסך הקיוסק של מעקה יש להקיש שבע פעמים תוך שלוש שניות על פינת המסך העליונה בצד שממנו מתחיל הטקסט. פעולה זו פותחת את מסך הניהול הזה בשלב הזנת הקוד בלבד — היא אינה משחררת דבר בעצמה. יציאה מקיוסק או שינוי שלו תמיד דורשים את קוד המנהל, ולכן יש לשמור את קוד השחזור במקום בטוח. בלי קוד המנהל ובלי קוד השחזור, רק אתחול והקצאה מחדש של המכשיר יסירו את הקיוסק.</string>
     <string name="kiosk_recovery_single_app">ב־⁦Android 9⁩ ואילך לחצן הבית מחזיר לאותו מסך של מעקה, ולכן המחווה נשארת נגישה גם כאשר האפליקציה הנעולה אינה נסגרת לעולם. ב־⁦Android 8⁩ המסך נגיש רק לאחר שהאפליקציה הנעולה נסגרת מעצמה.</string>
     <string name="kiosk_recovery_single_site">בקיוסק אתר יחיד המסך הזה הוא תצוגת הדפדפן עצמה, ולכן המחווה זמינה תמיד.</string>
+    <string name="kiosk_recovery_multi_site">בקיוסק של כמה אתרים גם מסך האריחים וגם תצוגת הדפדפן הם המסך הזה, ולכן המחווה זמינה תמיד.</string>
 
     <!-- Kiosk profile: app picker -->
     <string name="kiosk_app_title">בחירת האפליקציה הנעולה</string>
@@ -290,11 +295,25 @@
     <string name="kiosk_site_boundary">קישור שיוצא מ־%1$s נחסם ומוצגת הודעה קצרה. זהו ריסון ניווט ולא חומת אש רשתית: דף במקור המותר עדיין יכול לטעון סקריפטים, תמונות ונתונים ממארחים אחרים, וכל תוכן שהוא מטמיע יכול להציג מידע מרוחק.</string>
     <string name="kiosk_site_save">שמירת האתר</string>
 
+    <!-- Kiosk profile: multi-site editor -->
+    <string name="kiosk_sites_title">הגדרת האתרים הנעולים</string>
+    <string name="kiosk_sites_subtitle">יש להוסיף בין אתר ⁦HTTPS⁩ אחד לארבעה. כל אתר הופך לאריח גדול במסך הקיוסק, בסדר הזה. דומיין בין־לאומי חייב להיות מוזן בצורת ה־⁦punycode⁩ שלו, המתחילה ב־⁦xn--⁩.</string>
+    <string name="kiosk_sites_entry_title">אתר %1$d</string>
+    <string name="kiosk_sites_label_field">שם האריח</string>
+    <string name="kiosk_sites_remove">הסרת אתר %1$d</string>
+    <string name="kiosk_sites_add">הוספת אתר</string>
+    <string name="kiosk_sites_extra_field">מקורות מותרים נוספים (לא חובה)</string>
+    <string name="kiosk_sites_extra_note">מקור ⁦HTTPS⁩ אחד בכל שורה, למשל שירות התחברות כגון ⁦https://accounts.google.com⁩. דפים יכולים לנווט אליו, אך הוא אינו מוצג כאריח.</string>
+    <string name="kiosk_sites_allowed">המקורות המותרים: %1$s</string>
+    <string name="kiosk_sites_boundary">קישור שיוצא מהמקורות האלה נחסם ומוצגת הודעה קצרה. זהו ריסון ניווט ולא חומת אש רשתית: דף במקור מותר עדיין יכול לטעון סקריפטים, תמונות ונתונים ממארחים אחרים.</string>
+    <string name="kiosk_sites_save">שמירת האתרים</string>
+
     <!-- Kiosk profile: activation confirmation -->
     <string name="kiosk_confirm_title">לנעול את המכשיר?</string>
     <string name="kiosk_confirm_subtitle">ההפעלה נכנסת לתוקף מיד, על המסך של מי שמחזיק את המכשיר ברגע זה.</string>
     <string name="kiosk_confirm_app">המכשיר יציג רק את %1$s. מסך הסקירה, מגירת ההתראות ומסך הנעילה מושבתים כל עוד הנעילה מחזיקה, וב־⁦Android 9⁩ ואילך גם תפריט ההפעלה. לחצן הבית מחזיר למסך הקיוסק של מעקה, שבו מנהל מזדהה; הוא אינו מגיע לאף אפליקציה אחרת.</string>
     <string name="kiosk_confirm_site">המכשיר יציג רק את האתר בכתובת %1$s. מסך הבית, מסך הסקירה, מגירת ההתראות ומסך הנעילה מושבתים כל עוד הנעילה מחזיקה, וב־⁦Android 9⁩ ואילך גם תפריט ההפעלה.</string>
+    <string name="kiosk_confirm_sites">המכשיר יציג רק את האתרים האלה: %1$s. מסך הבית, מסך הסקירה, מגירת ההתראות ומסך הנעילה מושבתים כל עוד הנעילה מחזיקה, וב־⁦Android 9⁩ ואילך גם תפריט ההפעלה.</string>
     <string name="kiosk_confirm_reboot">אתחול מחזיר ליעד הקיוסק ולא למסך בית רגיל, ולכן הפעלה מחדש של המכשיר אינה דרך יציאה.</string>
     <string name="kiosk_confirm_cancel">עדיין לא לנעול</string>
 
@@ -326,6 +345,12 @@
     <string name="kiosk_problem_site_host">לא ניתן להשתמש בשם המארח. יש להזין שם ב־⁦ASCII⁩ שמכיל נקודה; דומיין בין־לאומי חייב להיות מוזן בצורת ה־⁦punycode⁩ שלו.</string>
     <string name="kiosk_problem_site_port">מספר הפורט מחוץ לטווח המותר.</string>
     <string name="kiosk_problem_site_malformed">לא ניתן לקרוא את הכתובת ככתובת ⁦HTTPS⁩ מוחלטת אחת.</string>
+    <string name="kiosk_problem_sites_none">עדיין לא נוסף אתר.</string>
+    <string name="kiosk_problem_sites_too_many">אפשר להגדיר לכל היותר ארבעה אתרים.</string>
+    <string name="kiosk_problem_sites_label">לכל אתר נדרש שם אריח של עד ⁦40⁩ תווים, ללא תווי בקרה.</string>
+    <string name="kiosk_problem_sites_duplicate">אותה כתובת אתר הוזנה פעמיים.</string>
+    <string name="kiosk_problem_origin_invalid">כל מקור מותר נוסף חייב להיות מקור ⁦HTTPS⁩ אחד, כגון ⁦https://accounts.google.com⁩, ללא נתיב.</string>
+    <string name="kiosk_problem_origins_too_many">אפשר להגדיר לכל היותר שמונה מקורות מותרים נוספים.</string>
     <string name="kiosk_problem_unknown">תצורה בלתי שמישה (%1$s).</string>
 
     <!-- Kiosk profile: the locked surface -->
@@ -346,6 +371,8 @@
     <string name="kiosk_home_title">קיוסק מעקה</string>
     <string name="kiosk_home_body">המכשיר נעול על %1$s.</string>
     <string name="kiosk_home_resume">חזרה לאפליקציה</string>
+    <string name="kiosk_sites_launcher_title">בחרו אתר</string>
+    <string name="kiosk_sites_home">כל האתרים</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">קישוריות ניהול</string>
@@ -361,6 +388,7 @@
     <string name="audit_kiosk_configured_off">תצורת קיוסק נשמרה: סינון אפליקציות מנוהל בלבד</string>
     <string name="audit_kiosk_configured_app">תצורת קיוסק נשמרה: קיוסק אפליקציה יחידה, האפליקציה הנעולה %1$s</string>
     <string name="audit_kiosk_configured_site">תצורת קיוסק נשמרה: קיוסק אתר יחיד, המקור המותר %1$s</string>
+    <string name="audit_kiosk_configured_sites">תצורת קיוסק נשמרה: קיוסק של כמה אתרים, המקורות המותרים %1$s</string>
     <string name="audit_kiosk_activated">הקיוסק הופעל</string>
     <string name="audit_kiosk_activation_failed">הפעלת הקיוסק נדחתה: %1$s</string>
     <string name="audit_kiosk_exited">בוצעה יציאה מהקיוסק והסינון המנוהל שוחזר</string>

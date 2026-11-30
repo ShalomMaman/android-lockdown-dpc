@@ -22,18 +22,36 @@ public final class KioskConfigValidator {
      * @param normalizedSiteUrl normalized target URL for {@link KioskMode#SINGLE_SITE},
      *                          otherwise {@code ""}
      * @param origin            containment origin for single-site, otherwise {@code null}
+     * @param sites             the normalized tiles and containment set of a valid
+     *                          {@link KioskMode#MULTI_SITE} kiosk, otherwise {@code null}
      */
     public record Validation(
             boolean valid,
             List<String> errors,
             String normalizedSiteUrl,
-            KioskOrigin origin
+            KioskOrigin origin,
+            KioskSites.Normalized sites
     ) {
         public Validation {
             errors = List.copyOf(errors);
             if (valid && !errors.isEmpty()) {
                 throw new IllegalArgumentException("A valid kiosk configuration cannot carry errors");
             }
+        }
+
+        public Validation(boolean valid, List<String> errors, String normalizedSiteUrl, KioskOrigin origin) {
+            this(valid, errors, normalizedSiteUrl, origin, null);
+        }
+
+        /**
+         * Every origin the kiosk WebView may navigate to: the single-site origin,
+         * or the multi-site containment set. Empty when nothing is allowed.
+         */
+        public List<KioskOrigin> allowedOrigins() {
+            if (sites != null) {
+                return sites.allowedOrigins();
+            }
+            return origin == null ? List.of() : List.of(origin);
         }
     }
 
@@ -67,6 +85,13 @@ public final class KioskConfigValidator {
                         normalized.value().url(),
                         normalized.value().origin()
                 );
+            }
+            case MULTI_SITE -> {
+                KioskSites.Result sites = KioskSites.normalize(config.sites(), config.extraOrigins());
+                if (!sites.ok()) {
+                    return new Validation(false, sites.errors(), "", null);
+                }
+                return new Validation(true, List.of(), "", null, sites.value());
             }
             default -> {
                 return new Validation(false, List.of("unknown-mode"), "", null);

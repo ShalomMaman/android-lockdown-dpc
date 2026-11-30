@@ -61,6 +61,7 @@ These are unedited screen captures from the current `main` development build run
 | Managed app filtering | A restricted phone or tablet with an administrator-selected app set | Blocklist or strict allowlist, known browser/store/social-app rules, and reviewed system-app controls |
 | Single-app kiosk | School displays, check-in stations, point-of-sale, or other dedicated devices | Android Lock Task, controlled HOME behavior, escape-surface blocking, and PIN-protected administration |
 | Single-site kiosk | Dashboards, information displays, lessons, forms, or digital signage | Full-screen WebView constrained to one configured HTTPS origin |
+| Multi-site kiosk | Classroom tablets that need a few school websites and nothing else | A launcher of up to four large tiles, each opening the same hardened WebView; navigation confined to those sites plus optional sign-in origins |
 
 Kiosk mode is opt-in. Installing an update or rebooting a device never enables kiosk by itself.
 
@@ -149,7 +150,7 @@ Follow the [production roadmap](docs/production-roadmap.md), [hardware validatio
 | Product boundary and release sequence | [Production roadmap](docs/production-roadmap.md) |
 | Device Owner setup and QR/ADB paths | [Provisioning](docs/provisioning.md) |
 | Application policy and fail-closed reconciliation | [Package reconciliation](docs/package-reconciliation.md) |
-| Single-app and single-site containment | [Kiosk mode](docs/kiosk-mode.md) |
+| Single-app, single-site and multi-site containment | [Kiosk mode](docs/kiosk-mode.md) |
 | Applications that require the Google Play Store | [Play Store compatibility](docs/play-store-compatibility.md) |
 | Night and work hours suspension and its limits | [Night and work hours](docs/night-and-work-hours.md) |
 | Signed remote update design | [Secure updates](docs/secure-updates.md) |

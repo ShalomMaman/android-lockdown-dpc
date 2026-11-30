@@ -101,4 +101,44 @@ public final class KioskRecoveryPolicyTest {
                 HostSurface.ERROR,
                 KioskRecoveryPolicy.surfaceFor(null, true, false));
     }
+
+    @Test
+    public void multiSiteRendersTheLauncherSurfaceAndNeverTheHomeKey() {
+        assertEquals(
+                HostSurface.SITE_LAUNCHER,
+                KioskRecoveryPolicy.surfaceFor(KioskMode.MULTI_SITE, true, false));
+        assertEquals(
+                HostSurface.SITE_LAUNCHER,
+                KioskRecoveryPolicy.surfaceFor(KioskMode.MULTI_SITE, true, true));
+        assertEquals(
+                HostSurface.ERROR,
+                KioskRecoveryPolicy.surfaceFor(KioskMode.MULTI_SITE, false, false));
+        // The host is the foreground activity, as for single-site.
+        assertFalse(KioskRecoveryPolicy.allowHomeKey(KioskState.ACTIVE, KioskMode.MULTI_SITE, true));
+    }
+
+    @Test
+    public void aSingleTileOpensDirectlyAndSeveralStartOnTheLauncher() {
+        assertEquals(0, KioskRecoveryPolicy.initialSiteIndex(1));
+        assertEquals(-1, KioskRecoveryPolicy.initialSiteIndex(2));
+        assertEquals(-1, KioskRecoveryPolicy.initialSiteIndex(4));
+        assertEquals(-1, KioskRecoveryPolicy.initialSiteIndex(0));
+    }
+
+    @Test
+    public void backWalksHistoryThenReturnsToTheTilesAndNeverLeaves() {
+        assertEquals(KioskRecoveryPolicy.BackAction.GO_BACK,
+                KioskRecoveryPolicy.backAction(KioskMode.MULTI_SITE, true, true));
+        assertEquals(KioskRecoveryPolicy.BackAction.SHOW_LAUNCHER,
+                KioskRecoveryPolicy.backAction(KioskMode.MULTI_SITE, true, false));
+        // On the launcher itself back is swallowed: it never exits the kiosk.
+        assertEquals(KioskRecoveryPolicy.BackAction.SWALLOW,
+                KioskRecoveryPolicy.backAction(KioskMode.MULTI_SITE, false, false));
+        assertEquals(KioskRecoveryPolicy.BackAction.GO_BACK,
+                KioskRecoveryPolicy.backAction(KioskMode.SINGLE_SITE, true, true));
+        assertEquals(KioskRecoveryPolicy.BackAction.SWALLOW,
+                KioskRecoveryPolicy.backAction(KioskMode.SINGLE_SITE, true, false));
+        assertEquals(KioskRecoveryPolicy.BackAction.SWALLOW,
+                KioskRecoveryPolicy.backAction(KioskMode.SINGLE_APP, false, false));
+    }
 }

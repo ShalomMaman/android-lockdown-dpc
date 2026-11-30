@@ -26,6 +26,7 @@ public final class KioskLabels {
         return switch (mode) {
             case SINGLE_APP -> R.string.kiosk_profile_single_app;
             case SINGLE_SITE -> R.string.kiosk_profile_single_site;
+            case MULTI_SITE -> R.string.kiosk_profile_multi_site;
             default -> R.string.kiosk_profile_off;
         };
     }
@@ -39,6 +40,7 @@ public final class KioskLabels {
         return switch (mode) {
             case SINGLE_APP -> R.string.kiosk_profile_single_app_summary;
             case SINGLE_SITE -> R.string.kiosk_profile_single_site_summary;
+            case MULTI_SITE -> R.string.kiosk_profile_multi_site_summary;
             default -> R.string.kiosk_profile_off_summary;
         };
     }

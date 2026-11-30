@@ -162,7 +162,7 @@ public final class DeviceHealthReport {
             line(report, strings, R.string.health_field_kiosk_target,
                     valueOrUnknown(kiosk.targetPackage(), strings));
         }
-        if (kiosk.profile() == KioskProfile.SINGLE_SITE) {
+        if (kiosk.profile() == KioskProfile.SINGLE_SITE || kiosk.profile() == KioskProfile.MULTI_SITE) {
             // The origin, never the URL. The path and query of a kiosk target can
             // carry a one-time code, and this line is the one an administrator is
             // most likely to paste into a ticket.
@@ -478,6 +478,7 @@ public final class DeviceHealthReport {
             case NONE -> R.string.health_kiosk_profile_none;
             case SINGLE_APP -> R.string.health_kiosk_profile_single_app;
             case SINGLE_SITE -> R.string.health_kiosk_profile_single_site;
+            case MULTI_SITE -> R.string.health_kiosk_profile_multi_site;
         };
     }
 

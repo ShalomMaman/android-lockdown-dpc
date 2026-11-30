@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +64,7 @@ import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskLabels
 import com.example.lockdowndpc.kiosk.KioskMode
+import com.example.lockdowndpc.kiosk.KioskSites
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
 import com.example.lockdowndpc.policy.BuiltInExemptionsController
 import com.example.lockdowndpc.policy.AllowedAppsStore
@@ -93,6 +95,12 @@ internal data class KioskSnapshot(
     val origin: String,
     val faultReason: String,
     val problems: List<String>,
+    /** Stored tiles of a multi-site kiosk, in order; empty for every other profile. */
+    val sites: List<KioskSiteDraft> = emptyList(),
+    /** Stored extra allowed origins of a multi-site kiosk. */
+    val extraOrigins: List<String> = emptyList(),
+    /** The containment set the device enforces, when the configuration is valid. */
+    val allowedOrigins: List<String> = emptyList(),
 ) {
     val configValid: Boolean get() = problems.isEmpty()
 
@@ -110,6 +118,12 @@ internal data class KioskSnapshot(
         get() = when (mode) {
             KioskMode.SINGLE_APP -> targetLabel.ifBlank { targetPackage }.bidiIsolated()
             KioskMode.SINGLE_SITE -> origin.ifBlank { siteUrl }.ltrIsolated()
+            // Each tile as "label (origin)": the label is administrator text in any
+            // language, the origin is a Latin identifier.
+            KioskMode.MULTI_SITE -> sites.joinToString(", ") { site ->
+                val siteOrigin = kioskSitePreviewOf(site.url).origin.ifBlank { site.url }
+                "${site.label.bidiIsolated()} (${siteOrigin.ltrIsolated()})"
+            }
             else -> ""
         }
 
@@ -137,7 +151,8 @@ internal data class ManagementEntry(
     val installed: Boolean,
 )
 
-private val KIOSK_PROFILES = listOf(KioskMode.OFF, KioskMode.SINGLE_APP, KioskMode.SINGLE_SITE)
+private val KIOSK_PROFILES =
+    listOf(KioskMode.OFF, KioskMode.SINGLE_APP, KioskMode.SINGLE_SITE, KioskMode.MULTI_SITE)
 
 /**
  * Reads stored kiosk state and re-validates it against the device.
@@ -159,6 +174,9 @@ internal fun readKioskSnapshot(context: Context): KioskSnapshot {
         origin = validation.origin()?.value().orEmpty(),
         faultReason = settings.faultReason(),
         problems = validation.errors().toList(),
+        sites = settings.config().sites().map { KioskSiteDraft(it.label(), it.url()) },
+        extraOrigins = settings.config().extraOrigins().toList(),
+        allowedOrigins = validation.allowedOrigins().map { it.value() },
     )
 }
 
@@ -186,6 +204,7 @@ internal fun KioskProfileScreen(
     message: UiMessage?,
     onConfigureApp: () -> Unit,
     onConfigureSite: () -> Unit,
+    onConfigureSites: () -> Unit,
     onClear: () -> Unit,
     onActivate: () -> Unit,
     onExit: () -> Unit,
@@ -243,6 +262,13 @@ internal fun KioskProfileScreen(
                 icon = Icons.Rounded.Language,
                 enabled = !busy,
                 onClick = onConfigureSite,
+            )
+
+            KioskMode.MULTI_SITE -> PrimaryAction(
+                text = stringResource(R.string.kiosk_action_choose_sites),
+                icon = Icons.Rounded.Language,
+                enabled = !busy,
+                onClick = onConfigureSites,
             )
 
             else -> if (snapshot.mode != KioskMode.OFF) {
@@ -351,6 +377,9 @@ private fun KioskStatusCard(snapshot: KioskSnapshot) {
         KioskMode.SINGLE_SITE -> stringResource(R.string.kiosk_status_label_origin) to
             snapshot.origin.ifBlank { snapshot.siteUrl }.ifBlank { none }.ltrIsolated()
 
+        KioskMode.MULTI_SITE -> stringResource(R.string.kiosk_status_label_origins) to
+            snapshot.allowedOrigins.joinToString(", ") { it.ltrIsolated() }.ifBlank { none }
+
         else -> null
     }
     val facts = listOfNotNull(
@@ -435,6 +464,7 @@ private fun RecoveryNote(mode: KioskMode) {
             val perProfile = when (mode) {
                 KioskMode.SINGLE_APP -> R.string.kiosk_recovery_single_app
                 KioskMode.SINGLE_SITE -> R.string.kiosk_recovery_single_site
+                KioskMode.MULTI_SITE -> R.string.kiosk_recovery_multi_site
                 else -> null
             }
             if (perProfile != null) {
@@ -751,6 +781,158 @@ internal fun KioskSiteScreen(
     }
 }
 
+// --------------------------------------------------------- multi-site editor
+
+/**
+ * The multi-site editor: one to [KioskSites.MAX_SITES] tiles, each a label and an
+ * HTTPS address, plus optional extra allowed origins for sign-in flows.
+ *
+ * Like the single-site editor it validates as you type with the rule the device
+ * applies, and shows the resulting containment set before anything is stored.
+ * Saving only arms the profile; locking is the separate confirmation screen.
+ */
+@Composable
+internal fun KioskSitesScreen(
+    initialSites: List<KioskSiteDraft>,
+    initialExtraOrigins: List<String>,
+    busy: Boolean,
+    message: UiMessage?,
+    onSave: (List<KioskSiteDraft>, List<String>) -> Unit,
+    onBack: () -> Unit,
+) {
+    val drafts = remember {
+        mutableStateListOf<KioskSiteDraft>().apply {
+            addAll(initialSites.ifEmpty { listOf(KioskSiteDraft("", "")) })
+        }
+    }
+    var extra by remember { mutableStateOf(initialExtraOrigins.joinToString("\n")) }
+    val preview = kioskSitesPreviewOf(drafts.toList(), extra)
+
+    LockdownScreen(
+        title = stringResource(R.string.kiosk_sites_title),
+        subtitle = stringResource(R.string.kiosk_sites_subtitle),
+    ) {
+        drafts.forEachIndexed { index, draft ->
+            if (index > 0) Spacer(Modifier.height(20.dp))
+            SectionCard(title = stringResource(R.string.kiosk_sites_entry_title, index + 1)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    OutlinedTextField(
+                        value = draft.label,
+                        onValueChange = { value -> drafts[index] = drafts[index].copy(label = value) },
+                        label = { Text(stringResource(R.string.kiosk_sites_label_field)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        // A tile label is as likely to be Hebrew as Latin, so the
+                        // field resolves its own direction from what was typed.
+                        textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = draft.url,
+                        onValueChange = { value -> drafts[index] = drafts[index].copy(url = value) },
+                        label = { Text(stringResource(R.string.kiosk_site_field)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Next,
+                        ),
+                        // Pinned left-to-right for the same reason as the
+                        // single-site editor: a URL is mostly neutral characters.
+                        textStyle = LocalTextStyle.current.copy(
+                            textDirection = TextDirection.Ltr,
+                            textAlign = TextAlign.Start,
+                        ),
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (drafts.size > 1) {
+                        Spacer(Modifier.height(8.dp))
+                        ConsoleTextAction(
+                            text = stringResource(R.string.kiosk_sites_remove, index + 1),
+                            enabled = !busy,
+                            onClick = { if (index < drafts.size) drafts.removeAt(index) },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (drafts.size < KioskSites.MAX_SITES) {
+            Spacer(Modifier.height(16.dp))
+            SecondaryAction(
+                text = stringResource(R.string.kiosk_sites_add),
+                enabled = !busy,
+                onClick = { if (drafts.size < KioskSites.MAX_SITES) drafts.add(KioskSiteDraft("", "")) },
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            value = extra,
+            onValueChange = { extra = it },
+            label = { Text(stringResource(R.string.kiosk_sites_extra_field)) },
+            singleLine = false,
+            minLines = 2,
+            shape = MaterialTheme.shapes.small,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+            ),
+            textStyle = LocalTextStyle.current.copy(
+                textDirection = TextDirection.Ltr,
+                textAlign = TextAlign.Start,
+            ),
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.kiosk_sites_extra_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(Modifier.height(16.dp))
+        if (preview.usable) {
+            // The containment set is shown before anything is stored, for the
+            // same reason as the single-site origin: it is what the device will
+            // actually enforce.
+            Text(
+                text = stringResource(
+                    R.string.kiosk_sites_allowed,
+                    preview.allowedOrigins.joinToString(", ") { it.ltrIsolated() },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.kiosk_sites_boundary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (preview.entered) {
+            preview.problems.firstOrNull()?.let { problem ->
+                MessageBanner(UiMessage(stringResource(kioskProblemLabel(problem)), isError = true))
+            }
+        }
+
+        MessageBanner(message, Modifier.padding(top = 16.dp))
+
+        Spacer(Modifier.height(24.dp))
+        PrimaryAction(
+            text = stringResource(R.string.kiosk_sites_save),
+            icon = Icons.Rounded.Language,
+            enabled = preview.usable,
+            loading = busy,
+            onClick = { onSave(preview.sites, preview.extraOrigins) },
+        )
+        Spacer(Modifier.height(12.dp))
+        SecondaryAction(text = stringResource(R.string.action_back), onClick = onBack, enabled = !busy)
+    }
+}
+
 // -------------------------------------------------------------- confirmation
 
 @Composable
@@ -790,10 +972,10 @@ internal fun KioskConfirmScreen(
                     Spacer(Modifier.size(12.dp))
                     Text(
                         text = stringResource(
-                            if (snapshot.mode == KioskMode.SINGLE_SITE) {
-                                R.string.kiosk_confirm_site
-                            } else {
-                                R.string.kiosk_confirm_app
+                            when (snapshot.mode) {
+                                KioskMode.SINGLE_SITE -> R.string.kiosk_confirm_site
+                                KioskMode.MULTI_SITE -> R.string.kiosk_confirm_sites
+                                else -> R.string.kiosk_confirm_app
                             },
                             snapshot.targetDisplay,
                         ),
@@ -884,6 +1066,12 @@ internal fun kioskProblemLabel(problem: KioskConfigProblem): Int = when (problem
     KioskConfigProblem.SITE_HOST -> R.string.kiosk_problem_site_host
     KioskConfigProblem.SITE_PORT -> R.string.kiosk_problem_site_port
     KioskConfigProblem.SITE_MALFORMED -> R.string.kiosk_problem_site_malformed
+    KioskConfigProblem.SITES_NONE -> R.string.kiosk_problem_sites_none
+    KioskConfigProblem.SITES_TOO_MANY -> R.string.kiosk_problem_sites_too_many
+    KioskConfigProblem.SITES_LABEL -> R.string.kiosk_problem_sites_label
+    KioskConfigProblem.SITES_DUPLICATE -> R.string.kiosk_problem_sites_duplicate
+    KioskConfigProblem.ORIGIN_INVALID -> R.string.kiosk_problem_origin_invalid
+    KioskConfigProblem.ORIGINS_TOO_MANY -> R.string.kiosk_problem_origins_too_many
     KioskConfigProblem.UNKNOWN -> R.string.kiosk_problem_unknown
 }
 
