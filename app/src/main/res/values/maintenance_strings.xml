@@ -133,9 +133,10 @@
     <string name="maint_capability_usb_file_transfer_title">USB file transfer</string>
     <string name="maint_capability_usb_file_transfer_consequence">The device can be mounted as storage over a cable, so files can be copied on and off it during the visit.</string>
 
-    <!-- Capability: developer options and ADB -->
+    <!-- Capability: Wi-Fi settings (kiosk) -->
     <string name="maint_capability_wifi_settings_title">Wi-Fi settings</string>
     <string name="maint_capability_wifi_settings_consequence">Anyone holding the tablet can add, change or forget Wi-Fi networks until the window closes.</string>
+    <!-- Capability: developer options and ADB -->
     <string name="maint_capability_adb_debugging_title">Developer options and USB debugging</string>
     <string name="maint_capability_adb_debugging_consequence">Developer options and ADB become available. A cable and an authorised host can then drive this device outside everything this console enforces. This is a privileged transport rather than a feature: open it only for the task that needs it, and close the window as soon as that task is finished.</string>
 
