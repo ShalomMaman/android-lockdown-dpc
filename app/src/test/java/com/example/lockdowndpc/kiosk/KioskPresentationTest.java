@@ -96,6 +96,19 @@ public class KioskPresentationTest {
     }
 
     @Test
+    public void translatedLabelsAndTheLocaleRoundTripThroughTheStore() {
+        Context context = RuntimeEnvironment.getApplication();
+        KioskPresentation stored = new KioskPresentation(null, null, null, null, "", false, List.of(
+                new KioskPresentation.Tile("", "", java.util.Map.of("he", "מעקב: למידה", "en", "Learning Tracker")),
+                new KioskPresentation.Tile("📚", "")), "en");
+        assertTrue(KioskConfigStore.writePresentation(context, stored));
+        assertEquals(stored, KioskConfigStore.readPresentation(context));
+        assertEquals(List.of(), stored.validate(2, SCHOOL));
+        assertEquals(List.of("presentation:locale-unsupported"), new KioskPresentation(
+                null, null, null, null, "", false, List.of(), "fr").validate(0, SCHOOL));
+    }
+
+    @Test
     public void readbackChecksTheFeatureBitmaskButToleratesARefusedHome() {
         KioskConfig school = KioskConfig.multiSite(List.of(new KioskSite("a", "https://maakav-lemida.com/")),
                 List.of());
