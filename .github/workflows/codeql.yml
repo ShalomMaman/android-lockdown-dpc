@@ -6,9 +6,11 @@ name: CodeQL
 # required check.
 #
 # GitHub refuses uploads from an advanced workflow while the repository's
-# CodeQL *default setup* is enabled. Until the owner switches default setup off
-# (Settings > Code security > CodeQL analysis), the gate job below skips the
-# analysis here and default setup keeps scanning as before.
+# CodeQL *default setup* is enabled, and the workflow token cannot read that
+# setting. So this workflow stays dormant until the owner switches default
+# setup off (Settings > Code security > CodeQL analysis) and sets the
+# repository variable CODEQL_ADVANCED=true. Until then default setup keeps
+# scanning as before. See docs/ci.md.
 on:
   push:
     branches: [main]
@@ -26,33 +28,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      security-events: read
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - name: Skip while CodeQL default setup is enabled
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          state="$(gh api "repos/$REPO/code-scanning/default-setup" --jq .state 2>/dev/null || echo unknown)"
-          echo "CodeQL default setup state: $state"
-          if [[ "$state" == "configured" ]]; then
-            echo "::notice::CodeQL default setup is on; it does the scanning. This workflow takes over once it is switched off."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
   analyze:
-    needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: vars.CODEQL_ADVANCED == 'true'
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -80,8 +57,7 @@ jobs:
           category: /language:${{ matrix.language }}
 
   analyze-java-kotlin:
-    needs: gate
-    if: needs.gate.outputs.run == 'true' && github.event_name != 'pull_request'
+    if: vars.CODEQL_ADVANCED == 'true' && github.event_name != 'pull_request'
     name: Analyze (java-kotlin)
     runs-on: ubuntu-latest
     timeout-minutes: 40

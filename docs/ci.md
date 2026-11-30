@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `Android CI` (`android-ci.yml`) | Every PR to `main`, every push to `main`, and dispatch | Three parallel jobs: `unit-tests` (unit and Robolectric tests, plus the publisher tests in `tools/`), `lint` (release variant only) and `release-checks` (release hardening, remote-test isolation, and the APK built with the explicit pilot channel). The aggregate job **`verify`** is the only required check. |
 | `Device matrix` (`device-matrix.yml`) | PRs that touch `app/**`, and nightly | The instrumented smoke suite on emulators at API 26, 30, 34 and 37, with the app as device owner. |
-| `CodeQL` (`codeql.yml`) | Actions and Python: every PR. Java/Kotlin: pushes to `main`, nightly and dispatch | Code scanning. It is not required. It takes over from CodeQL *default setup* once the owner switches default setup off; until then it skips itself. |
+| `CodeQL` (`codeql.yml`) | Actions and Python: every PR. Java/Kotlin: pushes to `main`, nightly and dispatch | Code scanning. It is not required. Dormant until the owner turns CodeQL *default setup* off and sets the repository variable `CODEQL_ADVANCED=true`; until then default setup keeps scanning every PR as today. |
 | `Publish Pilot Release` | Manual dispatch on `main` | See [pilot-release-automation.md](pilot-release-automation.md). |
 
 How `Android CI` behaves:

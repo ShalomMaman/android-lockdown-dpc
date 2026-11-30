@@ -10,9 +10,12 @@ fun String.asBuildConfigString(): String =
 // is independent of both debug and the externally configured pilot signer.
 val remoteTestKeystore = rootProject.file(".gradle/device-guard-remote-test.p12")
 val generateRemoteTestSigner by tasks.registering(Exec::class) {
-    outputs.file(remoteTestKeystore)
-    onlyIf { !remoteTestKeystore.exists() }
-    doFirst { remoteTestKeystore.parentFile.mkdirs() }
+    // A local copy keeps these closures free of the script object, which the
+    // configuration cache cannot serialize.
+    val keystore = remoteTestKeystore
+    outputs.file(keystore)
+    onlyIf { !keystore.exists() }
+    doFirst { keystore.parentFile.mkdirs() }
     commandLine(
         File(System.getProperty("java.home"), "bin/keytool"), "-genkeypair",
         "-keystore", remoteTestKeystore, "-storetype", "PKCS12",
