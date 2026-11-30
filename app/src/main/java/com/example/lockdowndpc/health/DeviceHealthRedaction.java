@@ -127,7 +127,9 @@ public final class DeviceHealthRedaction {
                 // operator-supplied text — and losing it would let an export claim
                 // a milder status than the screen shows for a device whose
                 // debugging transport is deliberately open.
-                raw.maintenance()
+                raw.maintenance(),
+                // Carried: a window this app formats, enum states and a clock reading.
+                raw.systemUpdates()
         );
     }
 

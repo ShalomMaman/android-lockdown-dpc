@@ -131,6 +131,58 @@ broken, and EAP needs identity and certificate extras this tool does not model.
 The tool also refuses to write inside this repository. A provisioning payload is
 never committed.
 
+### Factory reset protection accounts
+
+`--frp-account <id>` (repeatable, up to 10) names the Google accounts that may
+finish setup after a reset from recovery mode. Use the numeric account ID:
+the `people/<id>` value from the Google People API (`people/me` for your own
+account). E-mail addresses are refused. The IDs travel as one
+`dg.frp.accounts` admin extra. On local provisioning Maakeh stores them, and
+the first policy pass applies them with
+`DevicePolicyManager.setFactoryResetProtectionPolicy` and reads them back
+([kiosk mode](kiosk-mode.md#reset-safe-boot-and-debugging-in-the-student-kiosk)).
+The option is refused together with the remote enrolment options: v1 fleet
+policies do not carry accounts. An account ID is not a credential, but keep
+the payload private as usual.
+
+**Accounts from the QR code are not applied until someone confirms them.**
+Maakeh stores them as *waiting for confirmation*. A wrong but well-formed ID
+(one mistyped digit) would otherwise lock the owner out after the next reset
+from recovery mode. Confirm, change or clear them in the console: **System
+policy → Factory reset protection**. The confirmation screen repeats every ID,
+and only that exact list can be confirmed. A local administrator session is
+required (`AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts` and
+`setFactoryResetProtectionAccounts`, where an empty list clears).
+
+To recover from a lost Google account, replace the list in the console before
+any reset. The next policy pass writes the new list and reads it back.
+
+There is no ADB shell command for FRP yet. It will come with the PIN-authorized
+shell configuration provider (#134) and will call the same two writer entry points.
+
+A device later moved to remote management keeps whatever FRP it has. Remote
+passes do not touch it, because v1 fleet policies carry no accounts.
+
+### OS update window
+
+`--update-window HH:MM-HH:MM` (24-hour, local time, may cross midnight) sets
+the daily window in which Android installs operating-system updates. It
+travels as the `dg.update.window` admin extra. Without it the device uses
+**02:00–04:00**. Every local policy pass applies the window with
+`setSystemUpdatePolicy(createWindowedInstallPolicy(...))` and reads it back.
+A mismatch makes the pass unverified and is audited as
+`policy.update.window.unverified`. A local administrator can change the
+window later through `AuthorizedPolicyWriter.setSystemUpdateWindow`, which
+the console and the authenticated ADB path use.
+
+The health report has a **System updates** section:
+- the install window, and whether it was verified;
+- whether an OTA is waiting (`getPendingSystemUpdate`), when it arrived, and
+  whether it is a security patch.
+
+The export carries the same facts under the `system-update.*` keys. Like
+`--frp-account`, this option is refused together with the remote options.
+
 ### Defaults this tool chooses, and why
 
 - `PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED` defaults to **true**. Letting
