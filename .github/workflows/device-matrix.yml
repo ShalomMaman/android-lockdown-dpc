@@ -69,7 +69,7 @@ jobs:
             system-image: "34"
           # Latest stable platform image (Android 17). Bump when a newer
           # stable google_apis x86_64 image ships.
-          - api-level: 37
+          - api-level: "37.0"
             system-image: "37.0"
     name: emulator (API ${{ matrix.api-level }})
     steps:
