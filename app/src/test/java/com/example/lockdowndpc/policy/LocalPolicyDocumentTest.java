@@ -125,6 +125,35 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
+    public void aConsoleAuthorizedSystemAppSurvivesTheExportImportRoundTrip() {
+        android.content.pm.PackageInfo oem = new android.content.pm.PackageInfo();
+        oem.packageName = "com.oem.notes";
+        oem.applicationInfo = new android.content.pm.ApplicationInfo();
+        oem.applicationInfo.packageName = oem.packageName;
+        oem.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                | android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+        org.robolectric.Shadows.shadowOf(context.getPackageManager()).installPackage(oem);
+        // What the console stores after the signer-pinned opt-in.
+        assertTrue(AllowedAppsStore.setProtectionMode(context, AllowedAppsStore.ProtectionMode.ALLOW_SELECTED));
+        assertTrue(AllowedAppsStore.setAllowedPackages(context, java.util.Set.of("com.oem.notes", "org.example.reader"),
+                java.util.Set.of("org.example.reader"), java.util.Set.of("com.oem.notes")));
+        assertTrue(AllowedAppsStore.getAdminSelectedSystemPackages(context).contains("com.oem.notes"));
+
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("com.oem.notes"));
+        LocalPolicyDocument.Checked checked = check(exported);
+        assertTrue(checked.errors.toString(), checked.getValid());
+        // Re-applying would write the same selection: a no-op for the app section.
+        java.util.Set<String> stored = new java.util.TreeSet<>(AllowedAppsStore.getAllowedPackages(context));
+        stored.remove(context.getPackageName());
+        stored.removeAll(LockdownPackages.managementPackageNames());
+        assertEquals(stored, checked.plan.apps.selection);
+        assertEquals(AllowedAppsStore.ProtectionMode.ALLOW_SELECTED, checked.plan.apps.mode);
+        // An unauthorized system package is still refused:
+        // aSystemPackageInTheAppListIsRefusedBeforeAnythingIsWritten.
+    }
+
+    @Test
     public void systemAppsAreLeftToTheConsoleForNow() {
         LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"apps\":{\"mode\":\"ALLOW_SELECTED\","
                 + "\"allowed\":[],\"systemSelection\":[{\"package\":\"com.android.chrome\","

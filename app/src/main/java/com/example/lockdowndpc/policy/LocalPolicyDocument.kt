@@ -139,7 +139,10 @@ object LocalPolicyDocument {
             return null
         }
         val selection = (apps["allowed"] as List<*>).map { it as String }
-        if (selection.any { isSystemPackage(context, it) }) {
+        // A system package the console already authorized (signer-pinned) may stay,
+        // so get-policy output re-imports unchanged; a new one may not be added here.
+        val authorized = AllowedAppsStore.getAdminSelectedSystemPackages(context)
+        if (selection.any { it !in authorized && isSystemPackage(context, it) }) {
             // A system or OEM component is only managed through the console's
             // signer-pinned risk acceptance; the document never makes it managed.
             errors += "apps:system-package-needs-console"
