@@ -140,6 +140,15 @@ public class ShellPinProviderCallTest {
     }
 
     @Test
+    public void verifyingBeforeAPinExistsDoesNotUseTheShellBudget() {
+        for (int call = 0; call <= ShellPinGuard.SHELL_ATTEMPT_LIMIT; call++) {
+            assertEquals(ShellPinProvider.STATUS_NOT_CONFIGURED, status(verify(PIN)));
+        }
+        setPin();
+        assertEquals(ShellPinProvider.STATUS_MATCH, status(verify(PIN)));
+    }
+
+    @Test
     public void shellStillHonoursTheSharedLockout() {
         setPin();
         for (int failure = 0; failure < THRESHOLD; failure++) {

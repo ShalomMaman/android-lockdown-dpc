@@ -398,6 +398,13 @@ public final class ShellPinProviderTest {
         ShellPinProvider.handleCall(SHELL_UID, ShellPinProvider.METHOD_VERIFY, null, "123456", store);
         assertEquals(2, store.charges);
         assertEquals(1, store.clears);
+
+        store.nextVerification = new AdminPinStore.Verification(AdminPinStore.Status.NOT_CONFIGURED, 0L, null);
+        ShellPinProvider.handleCall(SHELL_UID, ShellPinProvider.METHOD_VERIFY, null, "123456", store);
+        assertEquals(1, store.refunds);
+        store.nextVerification = new AdminPinStore.Verification(AdminPinStore.Status.LOCKED, 1_000L, null);
+        ShellPinProvider.handleCall(SHELL_UID, ShellPinProvider.METHOD_VERIFY, null, "123456", store);
+        assertEquals(1, store.refunds);
     }
 
     @Test
@@ -467,6 +474,7 @@ public final class ShellPinProviderTest {
         ShellPinGuard.Charge charge = ShellPinGuard.Charge.CHARGED;
         int charges;
         int clears;
+        int refunds;
         boolean bridgeDisabled;
         boolean saveBridgeState = true;
         boolean consoleSessionOpen;
@@ -481,6 +489,11 @@ public final class ShellPinProviderTest {
         @Override
         public void clearShellAttempts() {
             clears++;
+        }
+
+        @Override
+        public void refundShellAttempt() {
+            refunds++;
         }
 
         @Override

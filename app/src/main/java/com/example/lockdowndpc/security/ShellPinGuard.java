@@ -55,6 +55,19 @@ final class ShellPinGuard {
         }
     }
 
+    /** Returns an attempt that provably compared nothing (no PIN was configured). */
+    static synchronized void refund(Context context) {
+        try {
+            SharedPreferences prefs = prefs(context);
+            int used = prefs.getInt(KEY_FAILURES, 0);
+            if (used > 0 && !prefs.edit().putInt(KEY_FAILURES, used - 1).commit()) {
+                Log.w(TAG, "Could not refund a shell attempt");
+            }
+        } catch (RuntimeException exception) {
+            Log.w(TAG, "Could not refund a shell attempt", exception);
+        }
+    }
+
     /** Called after a correct PIN, from the shell or on the device. Best effort. */
     static synchronized void clear(Context context) {
         try {

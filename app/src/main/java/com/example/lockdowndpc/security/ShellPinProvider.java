@@ -99,6 +99,9 @@ public final class ShellPinProvider extends ContentProvider {
 
         default void clearShellAttempts() {}
 
+        /** Gives back a charge for an attempt that compared nothing. */
+        default void refundShellAttempt() {}
+
         default boolean isBridgeDisabled() {
             return false;
         }
@@ -300,12 +303,18 @@ public final class ShellPinProvider extends ContentProvider {
     private static Result afterShellAttempt(Result result, PinStore store) {
         if (STATUS_MATCH.equals(result.status())) {
             store.clearShellAttempts();
+        } else if (STATUS_NOT_CONFIGURED.equals(result.status())) {
+            // No PIN exists, so nothing was compared. A LOCKED result stays
+            // charged: it can follow a comparison that started a penalty.
+            store.refundShellAttempt();
         }
         return result;
     }
 
     private static Result finishPinWrite(PinStore store, boolean replaced, boolean revealRecovery) {
         store.recordAudit(replaced);
+        // A freshly written PIN starts with a full shell budget.
+        store.clearShellAttempts();
         if (!revealRecovery) {
             // No recovery code is generated, so none can end up in a terminal or
             // log. An existing recovery code stays valid.
@@ -448,6 +457,11 @@ public final class ShellPinProvider extends ContentProvider {
         @Override
         public void clearShellAttempts() {
             ShellPinGuard.clear(context);
+        }
+
+        @Override
+        public void refundShellAttempt() {
+            ShellPinGuard.refund(context);
         }
 
         @Override
