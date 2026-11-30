@@ -154,6 +154,11 @@ public record KioskPresentation(
                 errors.add(titleError.replace("sites:label", "presentation:title"));
             }
         }
+        if (homeButtonCorner == Corner.TOP_START) {
+            // The administrator corner lives there; a button on top of it would
+            // turn ordinary taps into admin-gesture taps.
+            errors.add("presentation:home-button-on-admin-corner");
+        }
         if (tiles.size() > Math.max(siteCount, 0)) {
             errors.add("presentation:too-many-tiles");
         }

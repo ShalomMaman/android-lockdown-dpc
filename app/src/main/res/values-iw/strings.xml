@@ -359,7 +359,6 @@
     <string name="kiosk_host_target_unavailable">האפליקציה שהוגדרה לקיוסק אינה זמינה. יש לפנות למנהל המכשיר.</string>
     <string name="kiosk_host_site_unavailable">לא ניתן לטעון את האתר שהוגדר. יש לבדוק את החיבור לרשת ולנסות שוב.</string>
     <string name="kiosk_host_tls">החיבור המאובטח לאתר נכשל, ולכן הגישה נחסמה.</string>
-    <string name="kiosk_host_blocked_navigation">נחסם: היעד נמצא מחוץ לאתר שהוגדר.</string>
     <string name="kiosk_host_download_blocked">הורדות חסומות במצב קיוסק.</string>
     <string name="kiosk_host_renderer_gone">תצוגת הדפדפן הפסיקה להגיב ונסגרה באופן בטוח. יש לנסות שוב.</string>
     <!--
@@ -367,12 +366,17 @@
         reads, on the locked screen, so a second-person plural imperative
         ("נסו שוב") was the most visible place for the register to slip.
     -->
-    <string name="kiosk_host_retry">ניסיון חוזר</string>
     <string name="kiosk_home_title">קיוסק מעקה</string>
     <string name="kiosk_home_body">המכשיר נעול על %1$s.</string>
     <string name="kiosk_home_resume">חזרה לאפליקציה</string>
     <string name="kiosk_sites_launcher_title">בחרו אתר</string>
     <string name="kiosk_sites_home">כל האתרים</string>
+    <string name="kiosk_offline_title">הדף לא נטען</string>
+    <string name="kiosk_offline_body">כדאי לבדוק את החיבור לרשת. הדף ייטען שוב מעצמו ברגע שהרשת תחזור.</string>
+    <string name="kiosk_try_again">נסה שוב</string>
+    <string name="kiosk_blocked_friendly">הקישור הזה מוביל אל מחוץ לאתרים המותרים, ולכן הוא לא נפתח כאן.</string>
+    <string name="kiosk_show_header">הצגת הסרגל העליון</string>
+    <string name="kiosk_battery">סוללה %1$d%%</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">קישוריות ניהול</string>

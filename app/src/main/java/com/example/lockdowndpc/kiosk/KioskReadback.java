@@ -100,13 +100,13 @@ public final class KioskReadback {
             if (!observed.homeIsHost()) {
                 errors.add(PREFIX + "home-not-host");
             }
-            int expected = observed.expectedFeatures();
-            if (expected != Observed.FEATURES_UNCHECKED && observed.lockTaskFeatures() != expected
+            int wantedFeatures = observed.expectedFeatures();
+            if (wantedFeatures != Observed.FEATURES_UNCHECKED && observed.lockTaskFeatures() != wantedFeatures
                     // HOME is dropped when the platform refuses it; that is reported
                     // by the pass itself and never widens anything.
                     && observed.lockTaskFeatures()
-                        != (expected & ~android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_HOME)) {
-                errors.add(PREFIX + "lock-task-features:" + observed.lockTaskFeatures() + "!=" + expected);
+                        != (wantedFeatures & ~android.app.admin.DevicePolicyManager.LOCK_TASK_FEATURE_HOME)) {
+                errors.add(PREFIX + "lock-task-features:" + observed.lockTaskFeatures() + "!=" + wantedFeatures);
             }
         } else {
             if (!actual.isEmpty()) {

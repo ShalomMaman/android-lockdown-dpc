@@ -341,15 +341,19 @@
     <string name="kiosk_host_target_unavailable">The app configured for kiosk mode is unavailable. Contact the device administrator.</string>
     <string name="kiosk_host_site_unavailable">The configured website could not be loaded. Check the network connection and try again.</string>
     <string name="kiosk_host_tls">The secure connection to the website failed, so access was blocked.</string>
-    <string name="kiosk_host_blocked_navigation">Blocked: that destination is outside the configured website.</string>
     <string name="kiosk_host_download_blocked">Downloads are blocked in kiosk mode.</string>
     <string name="kiosk_host_renderer_gone">The browser view stopped responding and was closed safely. Try again.</string>
-    <string name="kiosk_host_retry">Try again</string>
     <string name="kiosk_home_title">Maakeh kiosk</string>
     <string name="kiosk_home_body">This device is locked to %1$s.</string>
     <string name="kiosk_home_resume">Return to the app</string>
     <string name="kiosk_sites_launcher_title">Choose a website</string>
     <string name="kiosk_sites_home">All websites</string>
+    <string name="kiosk_offline_title">The page did not load</string>
+    <string name="kiosk_offline_body">Check the network connection. The page loads again by itself as soon as the network is back.</string>
+    <string name="kiosk_try_again">Try again</string>
+    <string name="kiosk_blocked_friendly">That link leads outside the allowed websites, so it does not open here.</string>
+    <string name="kiosk_show_header">Show the top bar</string>
+    <string name="kiosk_battery">Battery %1$d%%</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">Management connectivity</string>
