@@ -38,6 +38,9 @@ android {
         // signed update channel can perform an in-place, replay-safe update.
         versionCode = 20
         versionName = "0.6.0"
+        // Device-matrix smoke suite (src/androidTest). CI runs it on emulators with
+        // this app provisioned as device owner; see .github/workflows/device-matrix.yml.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "REMOTE_ENROLMENT_ENABLED", "false")
         // Update channels are an explicit build choice. Ordinary builds never
         // consume ambient properties or environment variables.
@@ -168,6 +171,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
     testImplementation("org.robolectric:robolectric:4.18.1")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
 
 tasks.register<Exec>("verifyRemoteTestIsolation") {
