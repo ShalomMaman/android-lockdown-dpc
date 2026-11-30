@@ -854,5 +854,40 @@ public class ShellKioskProviderTest {
         @Override public LocalPolicyDocument.Checked checkPolicy(byte[] json) {
             return LocalPolicyDocument.check(context, json);
         }
+
+        /** Whether protection is on, so a change starts a (simulated) verified pass. Off by default, as before. */
+        boolean protectionOn;
+        int passes;
+
+        @Override public boolean reconcileApps(Consumer<Boolean> done) {
+            if (!protectionOn) {
+                return false;
+            }
+            passes++;
+            if (passVerified != null) {
+                done.accept(passVerified);
+            }
+            return true;
+        }
+
+        // FRP goes through the real writer and store, so the real authority check runs.
+        @Override public ShellKioskProvider.FrpState frpState() {
+            return new ShellKioskProvider.FrpState(
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readLastOutcome(context).name(),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readAccounts(context),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.isConfirmed(context),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readOnDevice(context),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readLastDetail(context));
+        }
+
+        @Override public boolean saveFrp(List<String> accounts, AdminAuthority authority) {
+            return com.example.lockdowndpc.policy.AuthorizedPolicyWriter
+                    .setFactoryResetProtectionAccounts(context, authority, accounts);
+        }
+
+        @Override public boolean confirmFrp(List<String> accounts, AdminAuthority authority) {
+            return com.example.lockdowndpc.policy.AuthorizedPolicyWriter
+                    .confirmFactoryResetProtectionAccounts(context, authority, accounts);
+        }
     }
 }

@@ -90,7 +90,7 @@ public final class AuthorizedPolicyWriter {
      */
     public static boolean setFactoryResetProtectionAccounts(Context context, AdminAuthority authority,
                                                             java.util.List<String> accounts) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && FactoryResetProtectionStore.setAccounts(context, accounts, true);
     }
 
@@ -100,7 +100,7 @@ public final class AuthorizedPolicyWriter {
      */
     public static boolean confirmFactoryResetProtectionAccounts(Context context, AdminAuthority authority,
                                                                 java.util.List<String> expected) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && FactoryResetProtectionStore.confirmAccounts(context, expected);
     }
 

@@ -50,7 +50,7 @@ stays in force.
   recovery mode then leaves a tablet that will not finish setup without the
   owner's account. The IDs are not secrets.
   - A device moved to remote management keeps its FRP unchanged.
-  - An ADB command for FRP will come with the shell provider of #134.
+  - Over ADB, `frp-status`, `frp-confirm` and `frp-set` on the PIN-guarded shell bridge do the same.
 - **Debugging.** ADB stays available until the signed self-update drill
   passes on the firmware family (design blocker 7). The kiosk flag
   `ADB_LOCK_AFTER_DRILL` is `false` and pinned by a test. Even after it is
