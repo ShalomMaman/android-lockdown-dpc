@@ -731,7 +731,7 @@ Fleet policies and the baseline share one complete body:
 | `apps.mode`, `apps.allowed` | Refused (empty list = configured, empty) | Refused | Refused |
 | `apps.systemSelection` | Empty | Refused | Refused |
 | `apps.playCompatibility` | `false` | Refused | Refused |
-| `systemControls.<key>` | Profile default, then the Play and home-filter floors | Refused | Refused |
+| `systemControls.<key>` | Profile default, then the Play, home-filter and student kiosk floors (the remote pass keeps the kiosk off, so the last never applies there) | Refused | Refused |
 | `homeFilter` | Off | Refused | Refused (existing record constructors) |
 | `managementPins` | `MANAGEMENT_DEFAULTS` without pins (`UNPINNED`, trusted) | Refused | Refused |
 | `kiosk` | `OFF` | Refused | Refused |
@@ -817,6 +817,14 @@ signal, not proof.
 **Parity in v1:** every console action is registered as *fleet-policy*
 (changed only by signing a new fleet policy), *command* (`lock_now`,
 `reapply`), *read*, or *Later*. A JVM test fails on any unregistered action.
+
+*Implemented (9c):* `policy/ConsoleParity.java` with `ConsoleParityTest`. The
+test enumerates every `AuthorizedPolicyWriter` entry point, console screen,
+system control and maintenance capability. It also checks that every
+fleet-policy control is in the closed v1 schema and that the only commands
+are `lock_now` and `reapply`. Two more kinds keep the registry honest:
+*local by design* (the PIN and the offline recovery code, section 8) and
+*internal* (projection and bookkeeping writers that are not console actions).
 
 ---
 

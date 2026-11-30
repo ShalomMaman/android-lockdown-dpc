@@ -56,7 +56,9 @@ public enum AuditEvent {
     UPDATE_INSTALL_RESULT_IGNORED("update.install.result.ignored"),
     UPDATE_INSTALLED("update.installed"),
     UPDATE_INSTALL_FAILED("update.install.failed"),
-    HEALTH_EXPORTED("health.exported");
+    HEALTH_EXPORTED("health.exported"),
+    FRP_CHANGED("policy.frp.changed"),
+    FRP_UNVERIFIED("policy.frp.unverified");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

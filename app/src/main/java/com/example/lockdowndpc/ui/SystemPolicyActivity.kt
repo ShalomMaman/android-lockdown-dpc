@@ -199,6 +199,9 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     val profile = remember(revision) { SystemPolicyStore.effectiveProfile(context) }
     val protectionEnabled = remember(revision) { AllowedAppsStore.isProtectionEnabled(context) }
     val homeFilterEnabled = remember(revision) { HomeFilterController.isEnabled(context) }
+    val kioskContained = remember(revision) {
+        com.example.lockdowndpc.kiosk.KioskConfigStore.requiresContainment(context)
+    }
     val playCompatibilityRequested =
         remember(revision) { PlayStoreCompatibilityStore.isEnabled(context) }
     val playCompatibilityState = remember(revision) { playCompatibilityStateOf(context) }
@@ -665,6 +668,8 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                             ),
                             lockedByHomeFilter = homeFilterEnabled &&
                                 control in HomeFilterPolicy.REQUIRED_CONTROLS,
+                            lockedByKiosk = com.example.lockdowndpc.policy.StudentKioskHardening
+                                .locksControl(control, kioskContained),
                             showDivider = index > 0,
                             onToggle = { requested ->
                                 pending = PendingChange(control, requested)
@@ -970,6 +975,7 @@ private fun SystemPolicyControlRow(
     enabled: Boolean,
     lockedByPlayCompatibility: Boolean,
     lockedByHomeFilter: Boolean,
+    lockedByKiosk: Boolean,
     showDivider: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -977,7 +983,7 @@ private fun SystemPolicyControlRow(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
     val haptics = rememberHaptics()
-    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter
+    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter && !lockedByKiosk
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1024,11 +1030,14 @@ private fun SystemPolicyControlRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (lockedByPlayCompatibility || lockedByHomeFilter) {
+            if (lockedByPlayCompatibility || lockedByHomeFilter || lockedByKiosk) {
                 Text(
                     text = stringResource(
-                        if (lockedByHomeFilter) R.string.home_filter_control_required
-                        else R.string.system_policy_play_compat_locked_control,
+                        when {
+                            lockedByKiosk -> R.string.system_policy_kiosk_locked_control
+                            lockedByHomeFilter -> R.string.home_filter_control_required
+                            else -> R.string.system_policy_play_compat_locked_control
+                        },
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

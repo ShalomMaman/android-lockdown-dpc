@@ -47,6 +47,17 @@ public final class AuthorizedPolicyWriter {
                 && PlayStoreCompatibilityStore.setEnabled(context, enabled);
     }
 
+    /**
+     * Sets the owner's factory reset protection accounts. Local administrator only.
+     * Not part of the v1 fleet policy: accounts and ownership stay outside the
+     * remote pilot ({@code ConsoleParity}).
+     */
+    public static boolean setFactoryResetProtectionAccounts(Context context, AdminAuthority authority,
+                                                            java.util.List<String> accounts) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && FactoryResetProtectionStore.setAccounts(context, accounts);
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

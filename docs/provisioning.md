@@ -131,6 +131,24 @@ broken, and EAP needs identity and certificate extras this tool does not model.
 The tool also refuses to write inside this repository. A provisioning payload is
 never committed.
 
+### Factory reset protection accounts
+
+`--frp-account <id>` (repeatable, up to 10) names the Google accounts that may
+finish setup after a reset from recovery mode. Use the numeric account ID:
+the `people/<id>` value from the Google People API (`people/me` for your own
+account). E-mail addresses are refused. The IDs travel as one
+`dg.frp.accounts` admin extra. On local provisioning Maakeh stores them, and
+the first policy pass applies them with
+`DevicePolicyManager.setFactoryResetProtectionPolicy` and reads them back
+([kiosk mode](kiosk-mode.md#reset-safe-boot-and-debugging-in-the-student-kiosk)).
+The option is refused together with the remote enrolment options: v1 fleet
+policies do not carry accounts. An account ID is not a credential, but keep
+the payload private as usual.
+
+On an already provisioned device, a local administrator session sets the same
+list through `AuthorizedPolicyWriter.setFactoryResetProtectionAccounts`. The
+authenticated ADB shell configuration path calls that entry point.
+
 ### Defaults this tool chooses, and why
 
 - `PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED` defaults to **true**. Letting

@@ -134,6 +134,7 @@
     <string name="system_policy_play_compat_state_withheld">On, but a maintenance window has opened installation from unknown sources, so the Store stays hidden until that window closes</string>
     <string name="system_policy_play_compat_state_unverified">On, but this device has not confirmed the installation lock, so the Store stays hidden</string>
     <string name="system_policy_play_compat_locked_control">Kept on by Google Play compatibility</string>
+    <string name="system_policy_kiosk_locked_control">Kept on while the student kiosk is on</string>
     <string name="system_policy_play_compat_confirm_enable_title">Keep the Google Play Store available?</string>
     <string name="system_policy_play_compat_confirm_enable_body">The Google Play Store package stays available to the applications that need it. In exchange, all package installation and installation from unknown sources are switched on, kept on, and read back from the device. Maakeh cannot install its own signed updates while installation is blocked, so plan updates another way before you continue. On an ordinary launcher the Store may remain visible and can be opened; installation is what is blocked. If this device does not confirm the installation lock, the Store is hidden again and protection is reported as not verified.</string>
     <string name="system_policy_play_compat_confirm_disable_title">Hide application stores again?</string>

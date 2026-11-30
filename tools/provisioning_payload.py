@@ -123,6 +123,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=[],
         help="Repeatable non-secret entry for the admin extras bundle",
     )
+    parser.add_argument(
+        "--frp-account",
+        action="append",
+        metavar="GOOGLE_ACCOUNT_ID",
+        help=(
+            "Repeatable numeric Google account ID (People API people/<id>) allowed to "
+            "unlock the tablet after a recovery-mode factory reset; local provisioning only"
+        ),
+    )
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
     parser.add_argument("--remote-tls-pin", action="append", help="Optional SPKI pin (up to two)")
@@ -288,6 +297,8 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
         lowered = key.lower()
         if lowered.startswith("dg.remote."):
             raise ProvisioningError("--admin-extra reserves dg.remote.* for dedicated remote options")
+        if lowered.startswith("dg.frp."):
+            raise ProvisioningError("--admin-extra reserves dg.frp.* for --frp-account")
         if key in extras:
             raise ProvisioningError(f"--admin-extra key is repeated: {key}")
         if any(fragment in lowered for fragment in FORBIDDEN_ADMIN_EXTRA_FRAGMENTS):
@@ -332,6 +343,29 @@ def read_ticket_file(environment_name: str) -> list[str]:
     if not tickets:
         raise ProvisioningError("ticket file is empty")
     return tickets
+
+
+FRP_ACCOUNTS_EXTRA = "dg.frp.accounts"
+MAX_FRP_ACCOUNTS = 10
+FRP_ACCOUNT_ID = re.compile(r"[0-9]{1,32}")
+
+
+def frp_accounts(values: list[str] | None) -> dict[str, str]:
+    """The owner's factory reset protection accounts as one sorted admin extra.
+
+    The device parses the same format (FactoryResetProtection.parseAccounts).
+    """
+    if not values:
+        return {}
+    accounts = sorted({value.strip() for value in values})
+    if any(not FRP_ACCOUNT_ID.fullmatch(account) for account in accounts):
+        raise ProvisioningError(
+            "--frp-account takes a numeric Google account ID (People API people/<id>), "
+            "not an e-mail address"
+        )
+    if len(accounts) > MAX_FRP_ACCOUNTS:
+        raise ProvisioningError(f"--frp-account accepts at most {MAX_FRP_ACCOUNTS} accounts")
+    return {FRP_ACCOUNTS_EXTRA: ",".join(accounts)}
 
 
 def remote_enrolment(args: argparse.Namespace) -> tuple[dict[str, str], list[str], bool]:
@@ -496,6 +530,12 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     signer_sha256, signature_checksum = normalize_signature_digest(args.signer_sha256)
     admin_extras = parse_admin_extras(args.admin_extra or [])
     remote_extras, tickets, batch = remote_enrolment(args)
+    frp_extras = frp_accounts(getattr(args, "frp_account", None))
+    if frp_extras and remote_extras:
+        raise ProvisioningError(
+            "--frp-account applies to local provisioning only; v1 fleet policies do not "
+            "carry accounts"
+        )
     if batch and args.force:
         raise ProvisioningError("batch enrolment requires a new --output directory")
     wifi_settings = build_wifi_settings(
@@ -540,7 +580,7 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         wifi_settings,
         args.locale,
         args.time_zone,
-        admin_extras | remote_extras,
+        admin_extras | remote_extras | frp_extras,
     )
     embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload
     if tickets:

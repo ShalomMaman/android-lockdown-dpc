@@ -126,6 +126,7 @@
     <string name="system_policy_play_compat_state_withheld">פועל, אך חלון תחזוקה פתח התקנה ממקורות לא ידועים, ולכן החנות נשארת מוסתרת עד לסגירת החלון</string>
     <string name="system_policy_play_compat_state_unverified">פועל, אך המכשיר לא אישר את נעילת ההתקנה, ולכן החנות נשארת מוסתרת</string>
     <string name="system_policy_play_compat_locked_control">נשאר פעיל בגלל תאימות ל-Google Play</string>
+    <string name="system_policy_kiosk_locked_control">נשאר פעיל כל עוד קיוסק התלמידים פעיל</string>
     <string name="system_policy_play_compat_confirm_enable_title">להשאיר את חנות Google Play זמינה?</string>
     <string name="system_policy_play_compat_confirm_enable_body">חבילת חנות Google Play תישאר זמינה ליישומים שזקוקים לה. בתמורה, כל התקנת החבילות וההתקנה ממקורות לא ידועים מופעלות, נשארות פעילות ונקראות בחזרה מהמכשיר. מעקה אינו יכול להתקין עדכונים חתומים משלו כל עוד ההתקנה חסומה, ולכן תכננו נתיב עדכון אחר לפני שתמשיכו. במסך בית רגיל ייתכן שהחנות תישאר גלויה וניתן יהיה לפתוח אותה; מה שנחסם הוא ההתקנה. אם המכשיר לא יאשר את נעילת ההתקנה, החנות תוסתר שוב וההגנה תדווח כלא מאומתת.</string>
     <string name="system_policy_play_compat_confirm_disable_title">להסתיר שוב את חנויות היישומים?</string>

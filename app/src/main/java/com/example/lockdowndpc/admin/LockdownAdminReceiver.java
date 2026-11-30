@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.policy.FactoryResetProtectionStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.RemoteEnrolmentGate;
 import com.example.lockdowndpc.policy.RemoteTransport;
@@ -52,6 +53,9 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
         if (dpm != null && dpm.isDeviceOwnerApp(context.getPackageName())
                 && ManagementModeStore.selectLocal(context)) {
             dpm.setProfileName(componentName(context), context.getString(R.string.admin_profile_name));
+            // The owner's FRP accounts, if the QR payload named them. The first
+            // policy pass applies them.
+            FactoryResetProtectionStore.recordFromProvisioning(context, intent);
         }
     }
 }

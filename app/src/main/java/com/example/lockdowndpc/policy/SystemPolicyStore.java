@@ -3,6 +3,7 @@ package com.example.lockdowndpc.policy;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.security.DurablePreferences;
 
 import java.util.ArrayList;
@@ -128,7 +129,10 @@ public final class SystemPolicyStore {
         }
         var compatibleChoices = PlayStoreCompatibility.baseChoices(
                 PlayStoreCompatibilityStore.isEnabled(context), choices);
-        return HomeFilterPolicy.choicesFor(compatibleChoices, homeFilterEnabled);
+        var filteredChoices = HomeFilterPolicy.choicesFor(compatibleChoices, homeFilterEnabled);
+        // The student kiosk floor goes last, so no earlier step can lower it.
+        return StudentKioskHardening.choicesFor(
+                filteredChoices, KioskConfigStore.requiresContainment(context));
     }
 
     /** What a control resolves to right now: the base choice, or the profile default. */

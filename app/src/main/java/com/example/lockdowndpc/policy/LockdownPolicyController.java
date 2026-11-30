@@ -267,6 +267,12 @@ public final class LockdownPolicyController {
                 context, dpm, admin, enforcedFilter.enabled(), strictRemote, errors);
         if (strictRemote) verifyRemoteControls(systemPolicy.report(),
                 SystemPolicyStore.explicitChoices(context).keySet(), Build.VERSION.SDK_INT, errors);
+        // Owner accounts for factory reset protection. A local setting only:
+        // v1 fleet policies do not carry accounts, so a remote pass leaves it alone.
+        if (!strictRemote) {
+            FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
+            if (frp.faultsProtection()) errors.add("frp:" + frp.detail());
+        }
         // Resolved from this pass's read-back evidence, never from the stored
         // switch: a compatibility mode whose install lock the device did not
         // confirm leaves the Store hidden and the pass unverified.
