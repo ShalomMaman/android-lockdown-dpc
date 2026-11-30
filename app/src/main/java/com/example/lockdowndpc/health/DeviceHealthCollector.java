@@ -75,7 +75,57 @@ public final class DeviceHealthCollector {
                 readReconciliation(appContext),
                 readPlatform(),
                 readAudit(appContext),
-                readMaintenance(appContext));
+                readMaintenance(appContext),
+                readSystemUpdates(appContext));
+    }
+
+    private static DeviceHealthSnapshot.SystemUpdates readSystemUpdates(Context context) {
+        String window;
+        boolean verified;
+        try {
+            window = com.example.lockdowndpc.policy.SystemUpdateWindowStore.readWindow(context).text();
+            verified = com.example.lockdowndpc.policy.SystemUpdateWindowStore.readLastOutcome(context)
+                    == com.example.lockdowndpc.policy.SystemUpdateWindow.Outcome.APPLIED;
+        } catch (RuntimeException exception) {
+            return DeviceHealthSnapshot.SystemUpdates.unknown();
+        }
+        try {
+            android.app.admin.DevicePolicyManager dpm =
+                    context.getSystemService(android.app.admin.DevicePolicyManager.class);
+            if (dpm == null) {
+                return new DeviceHealthSnapshot.SystemUpdates(window, verified,
+                        DeviceHealthSnapshot.PendingUpdate.UNKNOWN, 0L, DeviceHealthSnapshot.PatchState.UNKNOWN);
+            }
+            android.app.admin.SystemUpdateInfo info = dpm.getPendingSystemUpdate(
+                    com.example.lockdowndpc.admin.LockdownAdminReceiver.componentName(context));
+            return systemUpdatesFrom(window, verified, info == null ? -1L : info.getReceivedTime(),
+                    info == null ? -1 : info.getSecurityPatchState());
+        } catch (RuntimeException exception) {
+            // Not the device owner, or the platform refused: say so rather than "none".
+            return new DeviceHealthSnapshot.SystemUpdates(window, verified,
+                    DeviceHealthSnapshot.PendingUpdate.UNKNOWN, 0L, DeviceHealthSnapshot.PatchState.UNKNOWN);
+        }
+    }
+
+    /**
+     * Maps the platform's pending-update facts. {@code receivedAt < 0} means no
+     * update is pending.
+     */
+    static DeviceHealthSnapshot.SystemUpdates systemUpdatesFrom(
+            String window, boolean verified, long receivedAt, int securityPatchState) {
+        if (receivedAt < 0) {
+            return new DeviceHealthSnapshot.SystemUpdates(window, verified,
+                    DeviceHealthSnapshot.PendingUpdate.NONE, 0L, DeviceHealthSnapshot.PatchState.UNKNOWN);
+        }
+        DeviceHealthSnapshot.PatchState patch = switch (securityPatchState) {
+            case android.app.admin.SystemUpdateInfo.SECURITY_PATCH_STATE_TRUE ->
+                    DeviceHealthSnapshot.PatchState.SECURITY_PATCH;
+            case android.app.admin.SystemUpdateInfo.SECURITY_PATCH_STATE_FALSE ->
+                    DeviceHealthSnapshot.PatchState.NOT_SECURITY_PATCH;
+            default -> DeviceHealthSnapshot.PatchState.UNKNOWN;
+        };
+        return new DeviceHealthSnapshot.SystemUpdates(window, verified,
+                DeviceHealthSnapshot.PendingUpdate.PENDING, receivedAt, patch);
     }
 
     private static List<DeviceHealthSnapshot.AuditEvent> readAudit(Context context) {

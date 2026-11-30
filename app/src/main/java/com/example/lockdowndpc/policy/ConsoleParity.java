@@ -87,6 +87,7 @@ public final class ConsoleParity {
                 "kiosk: a remote pass accepts only OFF (remote-kiosk-unsupported); #129 keeps it local");
         put(r, "writer:confirmFactoryResetProtectionAccounts", Kind.LATER,
                 "accounts and ownership stay outside the pilot (#129)");
+        put(r, "writer:setSystemUpdateWindow", Kind.LATER, "system update policy, 14.8");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,
@@ -128,6 +129,7 @@ public final class ConsoleParity {
         put(r, "maintenance:local_apk_install", Kind.LATER, "remote maintenance windows, 14.4");
         put(r, "maintenance:selected_settings", Kind.LATER, "remote maintenance windows, 14.4");
         put(r, "maintenance:usb_file_transfer", Kind.LATER, "remote maintenance windows, 14.4");
+        put(r, "maintenance:wifi_settings", Kind.LATER, "remote maintenance windows, 14.4");
         put(r, "maintenance:adb_debugging", Kind.LATER,
                 "remote maintenance windows, 14.4; reachable remotely is not a reason to open ADB");
 

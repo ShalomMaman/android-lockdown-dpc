@@ -163,6 +163,26 @@ shell configuration provider (#134) and will call the same two writer entry poin
 A device later moved to remote management keeps whatever FRP it has. Remote
 passes do not touch it, because v1 fleet policies carry no accounts.
 
+### OS update window
+
+`--update-window HH:MM-HH:MM` (24-hour, local time, may cross midnight) sets
+the daily window in which Android installs operating-system updates. It
+travels as the `dg.update.window` admin extra. Without it the device uses
+**02:00–04:00**. Every local policy pass applies the window with
+`setSystemUpdatePolicy(createWindowedInstallPolicy(...))` and reads it back.
+A mismatch makes the pass unverified and is audited as
+`policy.update.window.unverified`. A local administrator can change the
+window later through `AuthorizedPolicyWriter.setSystemUpdateWindow`, which
+the console and the authenticated ADB path use.
+
+The health report has a **System updates** section:
+- the install window, and whether it was verified;
+- whether an OTA is waiting (`getPendingSystemUpdate`), when it arrived, and
+  whether it is a security patch.
+
+The export carries the same facts under the `system-update.*` keys. Like
+`--frp-account`, this option is refused together with the remote options.
+
 ### Defaults this tool chooses, and why
 
 - `PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED` defaults to **true**. Letting

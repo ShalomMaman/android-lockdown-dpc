@@ -47,8 +47,19 @@ public final class StudentKioskHardening {
      */
     public static final boolean ADB_LOCK_AFTER_DRILL = false;
 
-    private static final Set<SystemPolicyControl> ALWAYS = Collections.unmodifiableSet(
+    /** Held on in the kiosk, and no maintenance window can open them. */
+    public static final Set<SystemPolicyControl> NEVER_RELAXABLE = Collections.unmodifiableSet(
             EnumSet.of(SystemPolicyControl.FACTORY_RESET, SystemPolicyControl.SAFE_BOOT));
+
+    /**
+     * Wi-Fi settings ({@code no_config_wifi}) are held on in the kiosk only. On
+     * other profiles the control stays opt-in. The {@code WIFI_SETTINGS} maintenance
+     * window lets an administrator change networks, for example after the school
+     * changes its password.
+     */
+    private static final Set<SystemPolicyControl> ALWAYS = Collections.unmodifiableSet(
+            EnumSet.of(SystemPolicyControl.FACTORY_RESET, SystemPolicyControl.SAFE_BOOT,
+                    SystemPolicyControl.WIFI_CONFIGURATION));
 
     private StudentKioskHardening() {}
 

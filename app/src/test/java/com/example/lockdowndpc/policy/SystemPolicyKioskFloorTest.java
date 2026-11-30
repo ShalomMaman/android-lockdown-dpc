@@ -37,6 +37,7 @@ public class SystemPolicyKioskFloorTest {
         var choices = SystemPolicyStore.baseChoices(context, false);
         assertTrue(choices.get(SystemPolicyControl.FACTORY_RESET));
         assertTrue(choices.get(SystemPolicyControl.SAFE_BOOT));
+        assertTrue(choices.get(SystemPolicyControl.WIFI_CONFIGURATION));
         assertTrue(SystemPolicyStore.isRequested(context, SystemPolicyControl.FACTORY_RESET));
     }
 

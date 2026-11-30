@@ -616,6 +616,9 @@ public final class LockdownPolicyController {
         }
         FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
         if (frp.faultsProtection()) errors.add("frp:" + frp.detail());
+        // OS updates install only inside the daily window (default 02:00-04:00).
+        SystemUpdateWindow.Result window = SystemUpdateWindowStore.reconcile(context, dpm, admin);
+        if (window.faultsProtection()) errors.add("system-update-window:" + window.detail());
     }
 
     static void verifyRemoteControls(SystemPolicyReport report, Set<SystemPolicyControl> explicit,

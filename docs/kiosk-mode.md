@@ -593,6 +593,7 @@ does (`StudentKioskHardening`):
 | --- | --- | --- |
 | `factory_reset` (`DISALLOW_FACTORY_RESET`) | Always on | No. No capability relaxes it |
 | `safe_boot` (`DISALLOW_SAFE_BOOT`) | Always on | No |
+| `wifi_configuration` (`DISALLOW_CONFIG_WIFI`) | Always on, in the kiosk only. Other profiles keep it opt-in | Yes. The `wifi_settings` window, for example after the school changes its Wi-Fi password. The network itself comes from the QR provisioning Wi-Fi extras |
 | `developer_options_and_adb` (`DISALLOW_DEBUGGING_FEATURES`) | On only when `StudentKioskHardening.ADB_LOCK_AFTER_DRILL` is `true`. It is `false` today | Yes. The `adb_debugging` maintenance window (PIN, bounded, audited, closed on reboot) is the only way to reopen it |
 
 The console shows the floored controls as locked, with "Kept on while the

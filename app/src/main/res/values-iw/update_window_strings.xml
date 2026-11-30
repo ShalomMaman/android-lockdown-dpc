@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- חלון עדכוני מערכת, עדכון מערכת ממתין, ויכולת התחזוקה של Wi-Fi בקיוסק. -->
+<resources>
+    <string name="audit_update_window_saved">חלון עדכוני המערכת נשמר: %1$s</string>
+    <string name="audit_update_window_provisioning_invalid">חלון עדכוני המערכת בקוד ההקצאה לא היה תקין, והמערכת התעלמה ממנו</string>
+    <string name="audit_update_window_unverified">חלון עדכוני המערכת לא אומת: %1$s</string>
+    <string name="health_section_system_updates">עדכוני מערכת</string>
+    <string name="health_system_update_window">חלון התקנה: %1$s</string>
+    <string name="health_system_update_window_unverified">חלון התקנה: %1$s (לא אומת)</string>
+    <string name="health_system_update_pending_none">עדכון מערכת ממתין: אין</string>
+    <string name="health_system_update_pending_unknown">עדכון מערכת ממתין: לא ידוע</string>
+    <string name="health_system_update_pending">עדכון מערכת ממתין התקבל ב-%1$s. תיקון אבטחה: %2$s</string>
+    <string name="health_system_update_patch_yes">כן</string>
+    <string name="health_system_update_patch_no">לא</string>
+    <string name="health_system_update_patch_unknown">לא ידוע</string>
+    <string name="maint_capability_wifi_settings_title">הגדרות Wi-Fi</string>
+    <string name="maint_capability_wifi_settings_consequence">כל מי שמחזיק בטאבלט יוכל להוסיף, לשנות או לשכוח רשתות Wi-Fi עד שהחלון ייסגר.</string>
+</resources>

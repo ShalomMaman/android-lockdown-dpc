@@ -47,6 +47,7 @@ def _namespace(**overrides: object) -> argparse.Namespace:
         "enrolment_ticket_env": None,
         "enrolment_tickets_file_env": None,
         "frp_account": None,
+        "update_window": None,
     }
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -476,6 +477,20 @@ class ProvisioningPayloadTest(unittest.TestCase):
                 provisioning_payload.create(_namespace(
                     output=Path(directory) / "remote.json", frp_account=["111"],
                     enrolment_ticket_env="TEST_ENROLMENT_TICKET", **_remote_options()))
+
+    def test_update_window_travels_as_an_admin_extra(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(output=output, update_window="23:30-01:00"))
+            bundle = json.loads(output.read_bytes())[provisioning_payload.EXTRA_ADMIN_EXTRAS_BUNDLE]
+            self.assertEqual({"dg.update.window": "23:30-01:00"}, bundle)
+
+    def test_update_window_refuses_malformed_or_empty_windows(self) -> None:
+        for value in ("2:00-4:00", "24:00-01:00", "02:00-02:00", "02:00 04:00", ""):
+            with self.subTest(value=value), self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.update_window(value)
+        with self.assertRaises(provisioning_payload.ProvisioningError):
+            provisioning_payload.parse_admin_extras(["dg.update.window=02:00-04:00"])
 
     def test_rendered_payload_is_ascii_compact_json_without_a_trailing_newline(self) -> None:
         payload = provisioning_payload.build_payload(

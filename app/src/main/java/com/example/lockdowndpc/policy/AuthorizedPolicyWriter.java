@@ -70,6 +70,16 @@ public final class AuthorizedPolicyWriter {
                 && FactoryResetProtectionStore.confirmAccounts(context, expected);
     }
 
+    /**
+     * Sets the daily OS update install window. Local administrator only. The
+     * system update policy is design section 14.8 (Later) for fleet policies.
+     */
+    public static boolean setSystemUpdateWindow(Context context, AdminAuthority authority,
+                                                SystemUpdateWindow.Window window) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && SystemUpdateWindowStore.setWindow(context, window);
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

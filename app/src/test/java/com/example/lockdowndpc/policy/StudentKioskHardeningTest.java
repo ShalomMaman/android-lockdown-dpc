@@ -31,6 +31,7 @@ public class StudentKioskHardeningTest {
         Map<SystemPolicyControl, Boolean> raised = StudentKioskHardening.choicesFor(everythingOff(), true);
         assertTrue(raised.get(SystemPolicyControl.FACTORY_RESET));
         assertTrue(raised.get(SystemPolicyControl.SAFE_BOOT));
+        assertTrue(raised.get(SystemPolicyControl.WIFI_CONFIGURATION));
         // Nothing else is touched.
         assertFalse(raised.get(SystemPolicyControl.USB_FILE_TRANSFER));
         assertFalse(raised.get(SystemPolicyControl.DEVELOPER_OPTIONS_AND_ADB));
@@ -51,7 +52,8 @@ public class StudentKioskHardeningTest {
     @Test
     public void adbLockStaysOffUntilTheSelfUpdateDrillIsRecorded() {
         assertFalse(StudentKioskHardening.ADB_LOCK_AFTER_DRILL);
-        assertEquals(EnumSet.of(SystemPolicyControl.FACTORY_RESET, SystemPolicyControl.SAFE_BOOT),
+        assertEquals(EnumSet.of(SystemPolicyControl.FACTORY_RESET, SystemPolicyControl.SAFE_BOOT,
+                        SystemPolicyControl.WIFI_CONFIGURATION),
                 StudentKioskHardening.requiredControls());
     }
 
@@ -76,10 +78,32 @@ public class StudentKioskHardeningTest {
         assertTrue(plan.effectiveChoices().get(SystemPolicyControl.FACTORY_RESET));
     }
 
+    /** The kiosk keeps students out of Wi-Fi settings; the PIN-gated Wi-Fi window lets an admin in. */
+    @Test
+    public void wifiMaintenanceWindowOpensTheKioskWifiLock() {
+        Map<SystemPolicyControl, Boolean> base = StudentKioskHardening.choicesFor(everythingOff(), true);
+        MaintenanceWindow window = new MaintenanceWindow(
+                EnumSet.of(MaintenanceCapability.WIFI_SETTINGS),
+                30 * 60_000L, 1_700_000_000_000L, 60_000L, 1_700_000_000_000L, 60_000L);
+        MaintenancePlan plan = MaintenancePlan.forWindow(SystemPolicyProfile.PILOT, base, window);
+        assertFalse(plan.effectiveChoices().get(SystemPolicyControl.WIFI_CONFIGURATION));
+        assertEquals(EnumSet.of(SystemPolicyControl.WIFI_CONFIGURATION), plan.relaxed());
+        assertTrue(plan.effectiveChoices().get(SystemPolicyControl.FACTORY_RESET));
+        assertTrue(plan.effectiveChoices().get(SystemPolicyControl.SAFE_BOOT));
+    }
+
+    /** Outside the kiosk, Wi-Fi settings keep their opt-in default. */
+    @Test
+    public void wifiLockIsKioskOnly() {
+        assertFalse(SystemPolicyControl.WIFI_CONFIGURATION.defaultRequested(SystemPolicyProfile.PILOT));
+        assertFalse(StudentKioskHardening.locksControl(SystemPolicyControl.WIFI_CONFIGURATION, false));
+        assertTrue(StudentKioskHardening.locksControl(SystemPolicyControl.WIFI_CONFIGURATION, true));
+    }
+
     /** No maintenance capability may ever open the kiosk's reset and boot floor. */
     @Test
     public void noMaintenanceCapabilityRelaxesResetOrSafeBoot() {
-        Set<SystemPolicyControl> floor = StudentKioskHardening.requiredControls(false);
+        Set<SystemPolicyControl> floor = StudentKioskHardening.NEVER_RELAXABLE;
         for (MaintenanceCapability capability : MaintenanceCapability.values()) {
             for (SystemPolicyControl relaxed : capability.relaxes()) {
                 assertFalse(capability + " relaxes " + relaxed, floor.contains(relaxed));

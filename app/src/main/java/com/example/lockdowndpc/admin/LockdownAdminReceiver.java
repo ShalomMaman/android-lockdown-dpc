@@ -10,6 +10,7 @@ import android.util.Log;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.policy.FactoryResetProtectionStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
+import com.example.lockdowndpc.policy.SystemUpdateWindowStore;
 import com.example.lockdowndpc.policy.RemoteEnrolmentGate;
 import com.example.lockdowndpc.policy.RemoteTransport;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
@@ -56,6 +57,7 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
             // The owner's FRP accounts, if the QR payload named them. The first
             // policy pass applies them.
             FactoryResetProtectionStore.recordFromProvisioning(context, intent);
+            SystemUpdateWindowStore.recordFromProvisioning(context, intent);
         }
     }
 }

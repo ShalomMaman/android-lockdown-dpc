@@ -47,7 +47,7 @@ public final class FactoryResetProtectionLabels {
     private static final String PDI = new String(Character.toChars(0x2069));
 
     /** Wraps a left-to-right code so it keeps its own direction inside a Hebrew sentence. */
-    static String isolate(String code) {
+    public static String isolate(String code) {
         return code == null || code.isEmpty() ? "" : LRI + code + PDI;
     }
 }

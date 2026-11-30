@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    OS update window, pending OTA health and the kiosk Wi-Fi maintenance
+    capability. English is the default locale; every key has a Hebrew
+    counterpart in values-iw.
+-->
+<resources>
+    <string name="audit_update_window_saved">System update window saved: %1$s</string>
+    <string name="audit_update_window_provisioning_invalid">The system update window in the provisioning code was invalid and was ignored</string>
+    <string name="audit_update_window_unverified">System update window not verified: %1$s</string>
+    <string name="health_section_system_updates">System updates</string>
+    <string name="health_system_update_window">Install window: %1$s</string>
+    <string name="health_system_update_window_unverified">Install window: %1$s (not verified)</string>
+    <string name="health_system_update_pending_none">Pending system update: none</string>
+    <string name="health_system_update_pending_unknown">Pending system update: unknown</string>
+    <string name="health_system_update_pending">Pending system update received %1$s. Security patch: %2$s</string>
+    <string name="health_system_update_patch_yes">yes</string>
+    <string name="health_system_update_patch_no">no</string>
+    <string name="health_system_update_patch_unknown">unknown</string>
+    <string name="maint_capability_wifi_settings_title">Wi-Fi settings</string>
+    <string name="maint_capability_wifi_settings_consequence">Anyone holding the tablet can add, change or forget Wi-Fi networks until the window closes.</string>
+</resources>

@@ -177,6 +177,9 @@ public class AuthorizedPolicyWriterTest {
         assertEquals(java.util.List.of(), FactoryResetProtectionStore.readAccounts(context));
         assertFalse(AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts(
                 context, authority, java.util.List.of("123")));
+        assertFalse(AuthorizedPolicyWriter.setSystemUpdateWindow(
+                context, authority, SystemUpdateWindow.parse("22:00-23:00")));
+        assertEquals(SystemUpdateWindow.DEFAULT, SystemUpdateWindowStore.readWindow(context));
         assertThrows(SecurityException.class, () -> HomeFilterController.retry(context, authority));
         assertEquals(AllowedAppsStore.ProtectionMode.BLOCK_SELECTED, AllowedAppsStore.getProtectionMode(context));
         assertFalse(AllowedAppsStore.isAllowlistConfigured(context));
@@ -202,7 +205,7 @@ public class AuthorizedPolicyWriterTest {
             case "ManagementModeStore" -> method.equals("selectLocal");
             case "AllowedAppsStore" -> method.equals("rememberPackageLabel");
             // The owner's QR provisioning payload, read once in onProfileProvisioningComplete.
-            case "FactoryResetProtectionStore" -> method.equals("recordFromProvisioning");
+            case "FactoryResetProtectionStore", "SystemUpdateWindowStore" -> method.equals("recordFromProvisioning");
             case "BuiltInBlockExemptionsStore" -> Set.of("record", "chromeFlag", "readback").contains(method);
             case "PlayStoreCompatibilityStore" -> method.equals("changedAt");
             case "SystemPolicyStore" -> Set.of("effectiveProfile", "explicitChoices", "baseChoices",
