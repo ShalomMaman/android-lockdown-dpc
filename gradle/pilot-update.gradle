@@ -93,7 +93,7 @@ plugins.withId('com.android.application') {
             || configuredVersionName == null || configuredVersionName.trim().isEmpty()) {
         throw new GradleException('Pilot identity/version is invalid for the configured channel')
     }
-    if (releaseSigningName != 'debug') {
+    if (!(releaseSigningName in ['pilot', 'unpublishedRelease'])) {
         throw new GradleException('Pilot release no longer uses the pilot-compatible signing configuration')
     }
 
