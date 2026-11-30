@@ -72,7 +72,7 @@ public final class KioskSitesTest {
 
     @Test
     public void refusesEverySiteAddressASingleSiteKioskWouldRefuse() {
-        assertEquals(List.of("site:not-https"), KioskSites.normalize(
+        assertEquals(List.of("site:scheme-not-https"), KioskSites.normalize(
                 List.of(new KioskSite("A", "http://maakav-lemida.com/")), List.of()).errors());
         assertFalse(KioskSites.normalize(
                 List.of(new KioskSite("A", "https://user:pw@maakav-lemida.com/")), List.of()).ok());
@@ -111,7 +111,7 @@ public final class KioskSitesTest {
                 KioskSites.normalize(one, List.of("https://accounts.google.com/signin")).errors());
         assertEquals(List.of("origin:not-an-origin"),
                 KioskSites.normalize(one, List.of("https://accounts.google.com/?a=b")).errors());
-        assertEquals(List.of("origin:not-https"),
+        assertEquals(List.of("origin:scheme-not-https"),
                 KioskSites.normalize(one, List.of("http://accounts.google.com")).errors());
         // Blank entries are ignored rather than refused.
         assertTrue(KioskSites.normalize(one, List.of("", "  ")).ok());
