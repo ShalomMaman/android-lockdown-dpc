@@ -433,7 +433,7 @@ public final class ShellKioskProvider extends ContentProvider {
         }
         return new KioskPresentation(stored.statusBar(), stored.powerMenu(), stored.siteHeader(),
                 stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(),
-                stored.tiles().subList(0, sites));
+                stored.tiles().subList(0, sites), stored.locale());
     }
 
     /** What the extras describe: up to {@link KioskSites#MAX_SITES} tiles and the extra origins. */

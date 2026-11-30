@@ -372,6 +372,11 @@
         "apps"
       ]
     },
+    "kioskLabel": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 40
+    },
     "kiosk": {
       "type": "object",
       "additionalProperties": false,
@@ -400,9 +405,23 @@
             "additionalProperties": false,
             "properties": {
               "label": {
-                "type": "string",
-                "pattern": "\\S",
-                "maxLength": 40
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/kioskLabel"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "he": {
+                        "$ref": "#/$defs/kioskLabel"
+                      },
+                      "en": {
+                        "$ref": "#/$defs/kioskLabel"
+                      }
+                    }
+                  }
+                ]
               },
               "url": {
                 "$ref": "#/$defs/kioskUrl"
@@ -459,6 +478,12 @@
         "rememberLastSite": {
           "type": "boolean"
         },
+        "locale": {
+          "enum": [
+            "he",
+            "en"
+          ]
+        },
         "locked": {
           "type": "boolean"
         }
@@ -486,6 +511,7 @@
               "const": "SINGLE_APP"
             },
             "targetPackage": {},
+            "locale": {},
             "statusBar": {},
             "powerMenu": {},
             "locked": {}
@@ -508,6 +534,7 @@
             "homeButtonCorner": {},
             "title": {},
             "rememberLastSite": {},
+            "locale": {},
             "locked": {}
           },
           "required": [
@@ -529,6 +556,7 @@
             "homeButtonCorner": {},
             "title": {},
             "rememberLastSite": {},
+            "locale": {},
             "locked": {}
           },
           "required": [

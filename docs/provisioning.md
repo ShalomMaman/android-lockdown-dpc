@@ -643,7 +643,8 @@ server path pushes the same document through the same pipeline
 | --- | --- | --- | --- |
 | `kiosk.mode` | `OFF`, `SINGLE_APP`, `SINGLE_SITE`, `MULTI_SITE` | — | As in the console. `OFF` clears the kiosk. |
 | `kiosk.targetPackage` / `kiosk.siteUrl` | package / HTTPS URL | — | Single-app / single-site target. |
-| `kiosk.sites[]` | `label` (≤ 40), `url` (HTTPS), optional `icon`, optional `color` | — | One to four tiles. |
+| `kiosk.sites[]` | `label` (≤ 40, or a translation map such as `{"he": "מעקב למידה", "en": "Learning Tracker"}`), `url` (HTTPS), optional `icon`, optional `color` | — | One to four tiles. A map stores its Hebrew label (else English) as the site label and shows the translation for the kiosk language. |
+| `kiosk.locale` | `he`, `en` | the device / console language | Language and direction of the kiosk screens (Hebrew right-to-left, English left-to-right), including the clock and date format. |
 | `kiosk.sites[].icon` | an HTTPS URL on an allowed origin, or a short glyph (an emoji) | the site's own `apple-touch-icon`/`favicon`, fetched once and cached, else a letter | Tile icon. |
 | `kiosk.sites[].color` | `#RRGGBB` | a built-in palette | Tile colour. |
 | `kiosk.allowedOrigins` | bare HTTPS origins, ≤ 8 | none | Extra navigable origins (sign-in). |
@@ -668,7 +669,10 @@ document's values are never echoed.
 Not in the document yet, still console-only: system-app opt-ins
 (`apps.systemSelection`), system restrictions, the home filter/VPN, schedules,
 maintenance windows, the display language, and turning managed filtering on
-or off. These are the follow-ups for the same document model.
+or off. These are the follow-ups for the same document model. Arabic and Russian
+screens are prepared (language-agnostic keys, label maps, the RTL switch) but
+not shipped: the build refuses a partial translation of the console strings,
+so they come with a complete one.
 
 Apply from PowerShell (the document is base64-encoded so no quoting survives
 the device shell):

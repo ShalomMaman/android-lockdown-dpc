@@ -73,11 +73,25 @@ object LocalPolicyDocument {
 
     private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
         val sites = (kiosk["sites"] as List<*>?).orEmpty().map { it.asObject() }
+        // A label is a plain string, or a map of translations; the stored label
+        // (what the console shows, and the fallback) is the Hebrew one, else English.
+        val translations = sites.map { site ->
+            (site["label"] as? Map<*, *>)?.entries?.associate { (k, v) -> k as String to v as String }.orEmpty()
+        }
+        translations.forEachIndexed { index, labels ->
+            if ((sites[index]["label"] is Map<*, *>) && labels.isEmpty()) {
+                errors += "kiosk:sites:label-missing:$index"
+            }
+        }
+        if (errors.isNotEmpty()) return null
+        fun canonical(index: Int): String = (sites[index]["label"] as? String)
+            ?: KioskPresentation.LOCALES.firstNotNullOfOrNull { translations[index][it] }
+            ?: translations[index].values.first()
         val raw = when (kiosk["mode"]) {
             "SINGLE_APP" -> KioskConfig.singleApp(kiosk["targetPackage"] as String)
             "SINGLE_SITE" -> KioskConfig.singleSite(kiosk["siteUrl"] as String)
             "MULTI_SITE" -> KioskConfig.multiSite(
-                sites.map { KioskSite(it["label"] as String, it["url"] as String) },
+                sites.indices.map { KioskSite(canonical(it), sites[it]["url"] as String) },
                 (kiosk["allowedOrigins"] as List<*>?).orEmpty().map { it as String })
             else -> KioskConfig.OFF
         }
@@ -100,8 +114,10 @@ object LocalPolicyDocument {
             KioskPresentation.Corner.fromWire(kiosk["homeButtonCorner"] as String?),
             kiosk["title"] as String?,
             kiosk["rememberLastSite"] == true,
-            sites.map { KioskPresentation.Tile(it["icon"] as String?, it["color"] as String?) }
-                .dropLastWhile { it == KioskPresentation.Tile.NONE },
+            sites.mapIndexed { index, site ->
+                KioskPresentation.Tile(site["icon"] as String?, site["color"] as String?, translations[index])
+            }.dropLastWhile { it == KioskPresentation.Tile.NONE },
+            kiosk["locale"] as String?,
         )
         val problems = KioskController.presentationProblems(context, config, presentation)
         if (problems.isNotEmpty()) {
@@ -156,7 +172,8 @@ object LocalPolicyDocument {
             else -> {
                 kiosk["sites"] = config.sites().mapIndexed { index, site ->
                     val tile = presentation.tile(index)
-                    linkedMapOf<String, Any?>("label" to site.label(), "url" to site.url()).apply {
+                    val label: Any = tile.labels().ifEmpty { null } ?: site.label()
+                    linkedMapOf<String, Any?>("label" to label, "url" to site.url()).apply {
                         if (tile.icon().isNotEmpty()) this["icon"] = tile.icon()
                         if (tile.color().isNotEmpty()) this["color"] = tile.color()
                     }
@@ -164,6 +181,7 @@ object LocalPolicyDocument {
                 if (config.extraOrigins().isNotEmpty()) kiosk["allowedOrigins"] = config.extraOrigins()
             }
         }
+        if (presentation.locale().isNotEmpty()) kiosk["locale"] = presentation.locale()
         kiosk["statusBar"] = presentation.statusBarEnabled(mode)
         kiosk["powerMenu"] = presentation.powerMenuEnabled(mode)
         if (mode != KioskMode.SINGLE_APP) {

@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
  * @param statusBar        null for the mode default (on for site kiosks)
  * @param powerMenu        null for the mode default (on for site kiosks)
  * @param tiles            per-site extras, by site index; may be shorter than the sites
+ * @param locale           "" to follow the device, or one of {@link #LOCALES}
  */
 public record KioskPresentation(
         Boolean statusBar,
@@ -31,10 +32,19 @@ public record KioskPresentation(
         Corner homeButtonCorner,
         String title,
         boolean rememberLastSite,
-        List<Tile> tiles
+        List<Tile> tiles,
+        String locale
 ) {
+    /**
+     * Languages the kiosk screens ship in. Arabic and Russian are not listed:
+     * the build refuses a partial translation of the console, so they arrive
+     * with a full one (the policy keys, the label maps and the RTL switch are
+     * already language-agnostic).
+     */
+    public static final List<String> LOCALES = List.of("he", "en");
+
     public static final KioskPresentation DEFAULT =
-            new KioskPresentation(null, null, SiteHeader.AUTO_HIDE, Corner.BOTTOM_END, "", false, List.of());
+            new KioskPresentation(null, null, SiteHeader.AUTO_HIDE, Corner.BOTTOM_END, "", false, List.of(), "");
 
     public static final int MAX_TITLE_LENGTH = KioskSites.MAX_LABEL_LENGTH;
     public static final int MAX_ICON_LENGTH = 2048;
@@ -45,6 +55,22 @@ public record KioskPresentation(
         homeButtonCorner = homeButtonCorner == null ? Corner.BOTTOM_END : homeButtonCorner;
         title = title == null ? "" : title.trim();
         tiles = tiles == null ? List.of() : List.copyOf(tiles);
+        locale = locale == null ? "" : locale.trim();
+    }
+
+    /** Without a locale override. */
+    public KioskPresentation(Boolean statusBar, Boolean powerMenu, SiteHeader siteHeader, Corner homeButtonCorner,
+                             String title, boolean rememberLastSite, List<Tile> tiles) {
+        this(statusBar, powerMenu, siteHeader, homeButtonCorner, title, rememberLastSite, tiles, "");
+    }
+
+    /**
+     * The label of site {@code index} for {@code language}: its translation when
+     * one is configured, else the site's own label.
+     */
+    public String label(int index, KioskSite site, String language) {
+        String translated = tile(index).labels().get(language);
+        return translated == null || translated.isEmpty() ? site.label() : translated;
     }
 
     /** How the site view shows its "all sites" bar. */
@@ -94,12 +120,21 @@ public record KioskPresentation(
      *              origin, or a short glyph such as an emoji
      * @param color "" or {@code #RRGGBB}
      */
-    public record Tile(String icon, String color) {
+    public record Tile(String icon, String color, java.util.Map<String, String> labels) {
         public static final Tile NONE = new Tile("", "");
 
         public Tile {
             icon = icon == null ? "" : icon.trim();
             color = color == null ? "" : color.trim().toUpperCase(Locale.ROOT);
+            java.util.TreeMap<String, String> sorted = new java.util.TreeMap<>();
+            if (labels != null) {
+                labels.forEach((language, text) -> sorted.put(language, text == null ? "" : text.trim()));
+            }
+            labels = java.util.Collections.unmodifiableMap(sorted);
+        }
+
+        public Tile(String icon, String color) {
+            this(icon, color, java.util.Map.of());
         }
 
         public boolean iconIsUrl() {
@@ -154,6 +189,9 @@ public record KioskPresentation(
                 errors.add(titleError.replace("sites:label", "presentation:title"));
             }
         }
+        if (!locale.isEmpty() && !LOCALES.contains(locale)) {
+            errors.add("presentation:locale-unsupported");
+        }
         if (homeButtonCorner == Corner.TOP_START) {
             // The administrator corner lives there; a button on top of it would
             // turn ordinary taps into admin-gesture taps.
@@ -165,6 +203,15 @@ public record KioskPresentation(
         for (Tile tile : tiles) {
             if (!tile.color().isEmpty() && !COLOR.matcher(tile.color()).matches()) {
                 addOnce(errors, "presentation:color-invalid");
+            }
+            for (java.util.Map.Entry<String, String> label : tile.labels().entrySet()) {
+                if (!LOCALES.contains(label.getKey())) {
+                    addOnce(errors, "presentation:label-locale-unsupported");
+                } else if (KioskSites.labelProblem(label.getValue()) != null
+                        || label.getValue().codePointCount(0, label.getValue().length())
+                            > KioskSites.MAX_LABEL_LENGTH) {
+                    addOnce(errors, "presentation:label-invalid");
+                }
             }
             if (tile.icon().isEmpty()) {
                 continue;

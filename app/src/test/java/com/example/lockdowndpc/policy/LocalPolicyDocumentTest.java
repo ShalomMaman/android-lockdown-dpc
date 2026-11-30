@@ -50,6 +50,54 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
+    public void labelsMayBeTranslatedAndTheKioskLanguageSet() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + "\"sites\":[{\"label\":{\"he\":\"מעקב למידה\",\"en\":\"Learning Tracker\"},"
+                + "\"url\":\"https://maakav-lemida.com\"},"
+                + "{\"label\":{\"en\":\"Reading\"},\"url\":\"https://kidumlemida.com\"}],"
+                + "\"locale\":\"en\"}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        // The stored label (console, fallback) is the Hebrew one, else the English one.
+        assertEquals("מעקב למידה", checked.plan.kiosk.config.sites().get(0).label());
+        assertEquals("Reading", checked.plan.kiosk.config.sites().get(1).label());
+        KioskPresentation look = checked.plan.kiosk.presentation;
+        assertEquals("en", look.locale());
+        assertEquals("Learning Tracker", look.label(0, checked.plan.kiosk.config.sites().get(0), "en"));
+        assertEquals("מעקב למידה", look.label(0, checked.plan.kiosk.config.sites().get(0), "he"));
+        assertEquals("Reading", look.label(1, checked.plan.kiosk.config.sites().get(1), "he"));
+    }
+
+    @Test
+    public void unsupportedLanguagesAndEmptyLabelMapsAreRefused() {
+        String site = ",\"url\":\"https://maakav-lemida.com\"}]";
+        assertEquals(List.of("doc-field-invalid:/kiosk/locale"),
+                check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\",\"sites\":[{\"label\":\"a\""
+                        + site + ",\"locale\":\"fr\"}}").errors);
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\",\"sites\":[{\"label\":"
+                + "{\"fr\":\"x\"}" + site + "}}").getValid());
+        assertEquals(List.of("kiosk:sites:label-missing:0"),
+                check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\",\"sites\":[{\"label\":{}"
+                        + site + "}}").errors);
+    }
+
+    @Test
+    public void translatedLabelsRoundTripThroughTheStoreAndTheExport() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + "\"sites\":[{\"label\":{\"he\":\"מעקב למידה\",\"en\":\"Learning Tracker\"},"
+                + "\"url\":\"https://maakav-lemida.com\"}],\"locale\":\"he\"}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertTrue(KioskConfigStore.writePresentation(context, checked.plan.kiosk.presentation));
+        assertEquals(checked.plan.kiosk.presentation, KioskConfigStore.readPresentation(context));
+        java.util.Map<String, ?> kiosk = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        checked.plan.kiosk.config, ""),
+                KioskConfigStore.readPresentation(context));
+        assertEquals("he", kiosk.get("locale"));
+        Object label = ((java.util.Map<?, ?>) ((List<?>) kiosk.get("sites")).get(0)).get("label");
+        assertEquals(java.util.Map.of("he", "מעקב למידה", "en", "Learning Tracker"), label);
+    }
+
+    @Test
     public void schemaErrorsCarryAPointerAndNeverTheValue() {
         assertEquals(List.of("doc-field-invalid:/schemaVersion"), check("{\"schemaVersion\":2}").errors);
         assertEquals(List.of("doc-field-invalid:"), check("{not json").errors);

@@ -40,11 +40,32 @@ public final class KioskConfigStore {
     /** Runtime, not policy: the multi-site tile last opened, or -1. */
     private static final String KEY_LAST_SITE = "kiosk_last_site";
 
+    /** Translated tile labels, encoded by {@link KioskSites#encodeValues} as "index:language:label". */
+    private static final String KEY_TILE_LABELS = "kiosk_tile_labels";
+    /** "" to follow the device, else a {@link KioskPresentation#LOCALES} tag. */
+    private static final String KEY_LOCALE = "kiosk_locale";
+
     public static synchronized KioskPresentation readPresentation(Context context) {
         SharedPreferences prefs = prefs(context);
+        java.util.List<KioskSite> pairs = KioskSites.decodeSites(prefs.getString(KEY_TILES, ""));
+        java.util.List<java.util.Map<String, String>> labels = new java.util.ArrayList<>();
+        for (int index = 0; index < pairs.size(); index++) {
+            labels.add(new java.util.TreeMap<>());
+        }
+        for (String entry : KioskSites.decodeValues(prefs.getString(KEY_TILE_LABELS, ""))) {
+            String[] parts = entry.split(":", 3);
+            try {
+                int index = Integer.parseInt(parts[0]);
+                if (parts.length == 3 && index >= 0 && index < labels.size()) {
+                    labels.get(index).put(parts[1], parts[2]);
+                }
+            } catch (NumberFormatException damaged) {
+                // A damaged entry is dropped; the site's own label still shows.
+            }
+        }
         java.util.List<KioskPresentation.Tile> tiles = new java.util.ArrayList<>();
-        for (KioskSite pair : KioskSites.decodeSites(prefs.getString(KEY_TILES, ""))) {
-            tiles.add(new KioskPresentation.Tile(pair.label(), pair.url()));
+        for (int index = 0; index < pairs.size(); index++) {
+            tiles.add(new KioskPresentation.Tile(pairs.get(index).label(), pairs.get(index).url(), labels.get(index)));
         }
         return new KioskPresentation(
                 tristate(prefs.getString(KEY_STATUS_BAR, "")),
@@ -53,7 +74,8 @@ public final class KioskConfigStore {
                 KioskPresentation.Corner.fromWire(prefs.getString(KEY_HOME_CORNER, "")),
                 prefs.getString(KEY_TITLE, ""),
                 prefs.getBoolean(KEY_REMEMBER_LAST_SITE, false),
-                tiles);
+                tiles,
+                prefs.getString(KEY_LOCALE, ""));
     }
 
     private static Boolean tristate(String stored) {
@@ -63,8 +85,13 @@ public final class KioskConfigStore {
     static synchronized boolean writePresentation(Context context, KioskPresentation presentation) {
         SharedPreferences prefs = prefs(context);
         java.util.List<KioskSite> pairs = new java.util.ArrayList<>();
-        for (KioskPresentation.Tile tile : presentation.tiles()) {
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (int index = 0; index < presentation.tiles().size(); index++) {
+            KioskPresentation.Tile tile = presentation.tiles().get(index);
             pairs.add(new KioskSite(tile.icon(), tile.color()));
+            for (java.util.Map.Entry<String, String> label : tile.labels().entrySet()) {
+                labels.add(index + ":" + label.getKey() + ":" + label.getValue());
+            }
         }
         SharedPreferences.Editor editor = prefs.edit()
                 .putString(KEY_STATUS_BAR, presentation.statusBar() == null ? "" : presentation.statusBar().toString())
@@ -73,12 +100,15 @@ public final class KioskConfigStore {
                 .putString(KEY_HOME_CORNER, presentation.homeButtonCorner().wire)
                 .putString(KEY_TITLE, presentation.title())
                 .putBoolean(KEY_REMEMBER_LAST_SITE, presentation.rememberLastSite())
-                .putString(KEY_TILES, KioskSites.encodeSites(pairs));
+                .putString(KEY_TILES, KioskSites.encodeSites(pairs))
+                .putString(KEY_TILE_LABELS, KioskSites.encodeValues(labels))
+                .putString(KEY_LOCALE, presentation.locale());
         if (!presentation.rememberLastSite()) {
             editor.remove(KEY_LAST_SITE);
         }
         return DurablePreferences.commit(prefs, editor, KEY_STATUS_BAR, KEY_POWER_MENU, KEY_SITE_HEADER,
-                KEY_HOME_CORNER, KEY_TITLE, KEY_REMEMBER_LAST_SITE, KEY_TILES, KEY_LAST_SITE);
+                KEY_HOME_CORNER, KEY_TITLE, KEY_REMEMBER_LAST_SITE, KEY_TILES, KEY_LAST_SITE,
+                KEY_TILE_LABELS, KEY_LOCALE);
     }
 
     public static int readLastSite(Context context) {

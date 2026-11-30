@@ -805,6 +805,7 @@ public final class KioskController {
     }
 
     /** Sets {@code features} and reads the bitmask back; reports a mismatch. */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
     private static boolean setLockTaskFeaturesVerified(
             DevicePolicyManager dpm, ComponentName admin, int features, List<String> errors) {
         try {

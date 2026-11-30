@@ -354,6 +354,13 @@
     <string name="kiosk_blocked_friendly">That link leads outside the allowed websites, so it does not open here.</string>
     <string name="kiosk_show_header">Show the top bar</string>
     <string name="kiosk_battery">Battery %1$d%%</string>
+    <string name="kiosk_glyph_sites" translatable="false">▦</string>
+    <string name="kiosk_glyph_offline" translatable="false">📶</string>
+    <string name="kiosk_glyph_battery" translatable="false">🔋</string>
+    <string name="kiosk_glyph_charging" translatable="false">⚡</string>
+    <string name="kiosk_glyph_ellipsis" translatable="false">…</string>
+    <string name="kiosk_site_home_label" translatable="false">%1$s  %2$s</string>
+    <string name="kiosk_battery_line" translatable="false">%1$s %2$s</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">Management connectivity</string>
