@@ -305,13 +305,14 @@ public class ShellKioskProviderTest {
         assertEquals(1, backend.hostStarts);
         assertEquals("1 PIN comparison for both steps", 1, backend.verifications);
 
-        // Saving re-arms; without a lock extra the previous (locked) state is restored.
+        // A locked kiosk is changed in place: it never passes through ARMED.
         Map<String, String> changed = schoolSites();
         changed.put("site1-label", "מעקב");
         ShellKioskProvider.Result again = call("set-multi-site", changed, backend);
         assertEquals("ok", again.status());
         assertEquals(KioskState.ACTIVE, backend.settings.state());
-        assertEquals("kiosk:configured,kiosk:locked", again.get("steps"));
+        assertEquals("kiosk:reconfigured", again.get("steps"));
+        assertFalse("never unlocked", backend.states.subList(1, backend.states.size()).contains(KioskState.ARMED));
 
         Map<String, String> bad = schoolSites();
         bad.put("lock", "yes");
@@ -395,7 +396,7 @@ public class ShellKioskProviderTest {
 
         assertEquals("ok", result.status());
         assertEquals("applied", result.code());
-        assertEquals("kiosk:configured,kiosk:presented,kiosk:locked", result.get("steps"));
+        assertEquals("kiosk:configured,kiosk:locked", result.get("steps"));
         assertEquals(schoolConfig(), backend.configured);
         assertEquals(KioskState.ACTIVE, backend.settings.state());
         assertEquals("בית הספר", backend.presentation.title());
@@ -481,6 +482,96 @@ public class ShellKioskProviderTest {
         assertEquals("valid", call("validate-policy", args, backend).code());
     }
 
+    // ------------------------------------------- review: no escape on re-config
+
+    /** A locked school kiosk whose second tile has an icon on its own origin. */
+    private static FakeBackend lockedSchoolWithIcon() {
+        FakeBackend backend = new FakeBackend();
+        backend.setState(KioskState.ACTIVE, schoolConfig());
+        backend.presentation = new KioskPresentation(null, null, null, null, "", false, List.of(
+                KioskPresentation.Tile.NONE,
+                new KioskPresentation.Tile("https://kidumlemida.com/icon.png", "#0B6E4F")));
+        backend.states.clear();
+        return backend;
+    }
+
+    @Test
+    public void replacingASiteWhileLockedNeverUnlocksAndDropsThatTilesOldIcon() {
+        FakeBackend backend = lockedSchoolWithIcon();
+        Map<String, String> args = schoolSites();
+        args.put("site2-label", "ספרייה");
+        args.put("site2-url", "https://library.example.org");
+        ShellKioskProvider.Result result = call("set-multi-site", args, backend);
+
+        assertEquals(String.valueOf(result.values), "ok", result.status());
+        assertEquals("kiosk:reconfigured", result.get("steps"));
+        assertEquals(List.of(KioskState.ACTIVE), backend.states);
+        assertEquals(KioskState.ACTIVE, backend.settings.state());
+        // The icon belonged to the replaced site: dropped, not carried onto the new origin.
+        assertEquals(KioskPresentation.Tile.NONE, backend.presentation.tile(1));
+        assertEquals(0, backend.enters);
+        assertEquals(1, backend.hostStarts);
+    }
+
+    @Test
+    public void anApplyThatCannotValidateIsRefusedBeforeThePinAndLeavesTheKioskLocked() {
+        FakeBackend backend = lockedSchoolWithIcon();
+        Map<String, String> args = pin();
+        args.put("policy", schoolDocument(true).replace("📚", "https://elsewhere.example/icon.png"));
+        assertEquals("invalid-policy", call("apply-policy", args, backend).code());
+        assertEquals(0, backend.charges);
+        assertEquals(List.of(), backend.states);
+        assertEquals(KioskState.ACTIVE, backend.settings.state());
+    }
+
+    @Test
+    public void aFailureAfterTheKioskWasReArmedIsFollowedByARelock() {
+        FakeBackend backend = lockedSchoolWithIcon();
+        // Force the old re-arming path and a failure after it, as a damaged
+        // device might: the applier must still leave the kiosk locked.
+        backend.failAfterConfigure = "kiosk-save-failed";
+        backend.forceRearm = true;
+        Map<String, String> args = schoolSites();
+        args.put("site1-label", "מעקב");
+        ShellKioskProvider.Result result = call("set-multi-site", args, backend);
+
+        assertEquals("error", result.status());
+        assertEquals("kiosk-save-failed", result.code());
+        assertTrue(String.valueOf(result.get("steps")), String.valueOf(result.get("steps")).contains("kiosk:relocked"));
+        assertEquals(KioskState.ACTIVE, backend.settings.state());
+        assertEquals(1, backend.enters);
+    }
+
+    @Test
+    public void everyShellMutationAndFailedPinIsAuditedWithoutThePin() {
+        FakeBackend backend = new FakeBackend();
+        Map<String, String> wrong = schoolSites();
+        wrong.put("pin", "000000");
+        call("set-multi-site", wrong, backend);
+        call("set-multi-site", schoolSites(), backend);
+        call("lock", pin(), backend);
+        backend.charge = ShellPinGuard.Charge.EXHAUSTED;
+        call("unlock", pin(), backend);
+        assertEquals(List.of(
+                "set-multi-site error:pin-mismatch",
+                "set-multi-site configured",
+                "lock locked",
+                "unlock error:shell-locked"), backend.audits);
+        for (String line : backend.audits) {
+            assertFalse(line.contains(PIN) || line.contains("000000"));
+        }
+    }
+
+    @Test
+    public void statusReportsWhatAndroidSaysAboutLockTask() {
+        FakeBackend backend = new FakeBackend();
+        backend.setState(KioskState.ACTIVE, schoolConfig());
+        backend.lockTaskMode = "none";
+        ShellKioskProvider.Result result = call("status", Map.of(), backend);
+        assertEquals("none", result.get("lock-task"));
+        assertEquals("kiosk-readback:lock-task-not-running", result.get("readback"));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static ShellKioskProvider.Result call(String method, Map<String, String> args, FakeBackend backend) {
@@ -550,7 +641,28 @@ public class ShellKioskProviderTest {
         int enters;
         int exits;
         int hostStarts;
+        /** Every state this fake device passed through, in order. */
+        final List<KioskState> states = new ArrayList<>();
+        /** When set, configure stores and re-arms, then fails with this reason. */
+        String failAfterConfigure;
+        /** When set, configure re-arms even when asked to keep the kiosk locked. */
+        boolean forceRearm;
+        final List<String> audits = new ArrayList<>();
+        String lockTaskMode = "locked";
         private final Context context = RuntimeEnvironment.getApplication();
+
+        void setState(KioskState state, KioskConfig config) {
+            settings = new KioskConfigStore.Settings(state, config, "");
+            states.add(state);
+        }
+
+        @Override public void auditShell(String method, String outcome) {
+            audits.add(method + " " + outcome);
+        }
+
+        @Override public String lockTaskMode() {
+            return lockTaskMode;
+        }
 
         @Override public boolean isBridgeDisabled() {
             return bridgeDisabled;
@@ -596,17 +708,31 @@ public class ShellKioskProviderTest {
             return presentation;
         }
 
-        @Override public KioskController.Result configure(KioskConfig config, AdminAuthority authority,
+        @Override public KioskController.Result configure(KioskConfig config, KioskPresentation next,
+                                                          boolean keepLocked, AdminAuthority authority,
                                                           Consumer<Boolean> done) {
             KioskConfigValidator.Validation validation = KioskConfigValidator.validate(config, null);
+            boolean inPlace = keepLocked && !forceRearm && KioskConfigStore.isContainmentState(settings.state());
             KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
-                    settings.state(), KioskAction.CONFIGURE, authorized(authority), validation.valid()));
+                    settings.state(), inPlace ? KioskAction.RECONFIGURE_LOCKED : KioskAction.CONFIGURE,
+                    authorized(authority), validation.valid()));
             if (!outcome.allowed()) {
                 done.accept(false);
                 return new KioskController.Result(false, settings.state(), outcome.reason(), validation.errors());
             }
+            List<String> problems = next.validate(config.sites().size(), validation.allowedOrigins());
+            if (!problems.isEmpty()) {
+                done.accept(false);
+                return new KioskController.Result(false, settings.state(), "invalid-presentation", problems);
+            }
+            presentation = next;
             configured = KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
-            settings = new KioskConfigStore.Settings(outcome.state(), configured, "");
+            setState(outcome.state(), configured);
+            if (failAfterConfigure != null) {
+                // A failure after the profile was stored and the kiosk re-armed.
+                done.accept(false);
+                return new KioskController.Result(false, settings.state(), failAfterConfigure, List.of());
+            }
             return pass(outcome, done);
         }
 
@@ -644,8 +770,7 @@ public class ShellKioskProviderTest {
                 done.accept(false);
                 return new KioskController.Result(false, settings.state(), outcome.reason(), List.of());
             }
-            settings = new KioskConfigStore.Settings(outcome.state(),
-                    action == KioskAction.CLEAR ? KioskConfig.OFF : settings.config(), "");
+            setState(outcome.state(), action == KioskAction.CLEAR ? KioskConfig.OFF : settings.config());
             return pass(outcome, done);
         }
 

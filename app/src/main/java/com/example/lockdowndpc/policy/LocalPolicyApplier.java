@@ -40,7 +40,12 @@ public final class LocalPolicyApplier {
 
         KioskPresentation readPresentation();
 
-        KioskController.Result configure(KioskConfig config, AdminAuthority authority, Consumer<Boolean> done);
+        /**
+         * Stores a profile together with its presentation. With {@code keepLocked}
+         * a locked kiosk is changed in place and stays locked.
+         */
+        KioskController.Result configure(KioskConfig config, KioskPresentation presentation, boolean keepLocked,
+                                         AdminAuthority authority, Consumer<Boolean> done);
 
         KioskController.Result present(KioskPresentation presentation, AdminAuthority authority,
                                        Consumer<Boolean> done);
@@ -160,16 +165,46 @@ public final class LocalPolicyApplier {
             KioskConfigStore.Settings current = device.readKiosk();
             boolean wasLocked = KioskConfigStore.isContainmentState(current.state());
             boolean lock = kiosk.locked != null ? kiosk.locked : wasLocked;
+            try {
+                kioskSteps(kiosk, authority, current, lock);
+            } finally {
+                // Whatever happened above, a kiosk that was locked and is meant to
+                // stay locked is never left open: re-lock and report it.
+                if (wasLocked && lock && !KioskConfigStore.isContainmentState(device.readKiosk().state())) {
+                    KioskController.Result relock = device.enter(authority, waiter());
+                    if (relock.allowed() || isRecorded(relock.reason())) {
+                        steps.add("kiosk:relocked");
+                        startHost();
+                    } else {
+                        errors.add("relock-failed:" + relock.reason());
+                        if (refusal == null) {
+                            refusal = "relock-failed";
+                        }
+                    }
+                }
+            }
+        }
+
+        private void kioskSteps(LocalPolicyDocument.KioskPlan kiosk, AdminAuthority authority,
+                                KioskConfigStore.Settings current, boolean lock) {
+            boolean wasLocked = KioskConfigStore.isContainmentState(current.state());
             if (kiosk.config.mode() == KioskMode.OFF) {
                 if (current.config().mode() != KioskMode.OFF
                         && !step("kiosk:cleared", device.clear(authority, waiter()))) {
                     return;
                 }
             } else if (!kiosk.config.equals(current.config())) {
-                // Saving re-arms, exactly as in the console; the lock step below
-                // locks again when the document (or the previous state) says so.
-                if (!step("kiosk:configured", device.configure(kiosk.config, authority, waiter()))) {
+                // Profile and presentation are written together, the presentation
+                // first. A locked kiosk that stays locked is changed in place:
+                // lock task is never released, so there is no unlocked window.
+                boolean inPlace = wasLocked && lock;
+                if (!step(inPlace ? "kiosk:reconfigured" : "kiosk:configured",
+                        device.configure(kiosk.config, kiosk.presentation, inPlace, authority, waiter()))) {
                     return;
+                }
+                if (inPlace) {
+                    // The host re-reads the new sites when it comes forward.
+                    startHost();
                 }
             }
             if (!kiosk.presentation.equals(device.readPresentation())
@@ -245,6 +280,6 @@ public final class LocalPolicyApplier {
     /** The reasons a console treats as "recorded", even when a device step was unconfirmed. */
     public static boolean isRecorded(String reason) {
         return "configured".equals(reason) || "entered".equals(reason) || "exited".equals(reason)
-                || "cleared".equals(reason) || "presented".equals(reason);
+                || "cleared".equals(reason) || "presented".equals(reason) || "reconfigured".equals(reason);
     }
 }

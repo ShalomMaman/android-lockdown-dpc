@@ -35,3 +35,26 @@ keep working. The shell path is narrower than the on-device PIN prompt:
   it back on. To re-enable, unlock the administrator console on the device and,
   while it is unlocked, run `--method enable`; otherwise `enable` answers
   `status=console-session-required`.
+
+## Keeping the PIN out of history and logs
+
+Every `--extra pin:s:<PIN>` (on `shellpin` and on `shellkiosk`) passes the PIN as
+a command-line argument. Typed literally, it lands in the computer's shell
+history, and while the call runs it is visible in the device's process list
+(`ps -A` over the same ADB connection). To avoid both:
+
+- Never type the PIN into the command. Read it into a variable first, from a
+  prompt or from the operating system's credential store, and pass the
+  variable. The history then records `$pin`, not the value.
+- PowerShell, from a prompt:
+
+  ```powershell
+  $pin = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR((Read-Host -AsSecureString 'Admin PIN')))
+  ```
+
+  or from Windows Credential Manager, as shown in
+  [provisioning.md](provisioning.md#example-the-two-school-sites-from-powershell).
+  Run `Remove-Variable pin` when done.
+- bash: `read -rs -p 'Admin PIN: ' PIN; echo`, then `unset PIN` when done.
+- Run these calls over USB on a trusted computer only, and never paste a
+  command containing the PIN into a ticket, chat or log. Results never echo it.

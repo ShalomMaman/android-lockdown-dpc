@@ -63,7 +63,8 @@ public final class AuditEventTest {
             entry(AuditEvent.UPDATE_INSTALL_RESULT_IGNORED, "update.install.result.ignored"),
             entry(AuditEvent.UPDATE_INSTALLED, "update.installed"),
             entry(AuditEvent.UPDATE_INSTALL_FAILED, "update.install.failed"),
-            entry(AuditEvent.HEALTH_EXPORTED, "health.exported"));
+            entry(AuditEvent.HEALTH_EXPORTED, "health.exported"),
+            entry(AuditEvent.SHELL_COMMAND, "shell.command"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

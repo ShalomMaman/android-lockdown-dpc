@@ -373,7 +373,7 @@
     <string name="kiosk_sites_home">כל האתרים</string>
     <string name="kiosk_offline_title">הדף לא נטען</string>
     <string name="kiosk_offline_body">כדאי לבדוק את החיבור לרשת. הדף ייטען שוב מעצמו ברגע שהרשת תחזור.</string>
-    <string name="kiosk_try_again">נסה שוב</string>
+    <string name="kiosk_try_again">לנסות שוב</string>
     <string name="kiosk_blocked_friendly">הקישור הזה מוביל אל מחוץ לאתרים המותרים, ולכן הוא לא נפתח כאן.</string>
     <string name="kiosk_show_header">הצגת הסרגל העליון</string>
     <string name="kiosk_battery">סוללה %1$d%%</string>
@@ -394,9 +394,17 @@
     <string name="audit_kiosk_configured_site">תצורת קיוסק נשמרה: קיוסק אתר יחיד, המקור המותר %1$s</string>
     <string name="audit_kiosk_configured_sites">תצורת קיוסק נשמרה: קיוסק של כמה אתרים, המקורות המותרים %1$s</string>
     <string name="audit_kiosk_presentation">מראה הקיוסק נשמר: שורת מצב %1$s, תפריט כיבוי %2$s, כותרת אתר %3$s</string>
+    <string name="audit_value_on">פעיל</string>
+    <string name="audit_value_off">כבוי</string>
+    <string name="audit_header_compact">מצומצמת</string>
+    <string name="audit_header_auto_hide">מוסתרת אוטומטית</string>
+    <string name="audit_header_hidden">מוסתרת</string>
+    <string name="audit_shell_command">מעטפת ADB ‏%1$s: %2$s</string>
     <string name="audit_kiosk_activated">הקיוסק הופעל</string>
     <string name="audit_kiosk_activation_failed">הפעלת הקיוסק נדחתה: %1$s</string>
     <string name="audit_kiosk_exited">בוצעה יציאה מהקיוסק והסינון המנוהל שוחזר</string>
+    <string name="audit_kiosk_exit_recorded">היציאה מהקיוסק נרשמה; נעילת המשימה משתחררת</string>
+    <string name="audit_kiosk_exit_unverified">היציאה מהקיוסק נרשמה, אך המכשיר לא אישר שהסינון המנוהל שוחזר</string>
     <string name="audit_kiosk_cleared">תצורת הקיוסק הוסרה</string>
     <string name="audit_kiosk_restored">הקיוסק שוחזר לאחר הפעלה מחדש</string>
     <string name="audit_kiosk_restore_failed">לא ניתן היה לשחזר את הקיוסק: %1$s</string>

@@ -81,7 +81,7 @@ internal fun kioskFailureOf(reason: String?): KioskFailure = when (reason?.trim(
  * because "refused" and "applied but unverified" need opposite next steps.
  */
 private val KIOSK_SUCCESS_REASONS =
-    setOf("configured", "entered", "exited", "cleared", "restored", "presented")
+    setOf("configured", "entered", "exited", "cleared", "restored", "presented", "reconfigured")
 
 internal fun isKioskSuccessReason(reason: String?): Boolean =
     reason?.trim() in KIOSK_SUCCESS_REASONS

@@ -43,6 +43,7 @@ public enum AuditEvent {
     KIOSK_RESTORE_FAILED("kiosk.restore.failed"),
     KIOSK_RESTORE_CRASHED("kiosk.restore.crashed"),
     KIOSK_FAULTED("kiosk.faulted"),
+    SHELL_COMMAND("shell.command"),
     MAINTENANCE_OPENED("maintenance.opened"),
     MAINTENANCE_OPEN_FAILED("maintenance.open.failed"),
     MAINTENANCE_CLOSED("maintenance.closed"),

@@ -109,7 +109,20 @@ public final class KioskHostActivity extends AppCompatActivity {
     private static final long NOTICE_MILLIS = 4_500L;
     private static final long HEADER_HIDE_MILLIS = 3_000L;
     private static final long FADE_MILLIS = 180L;
+    private static final long PAGE_DIALOG_INTERVAL_MILLIS = 3_000L;
     private static final int NO_SITE = -1;
+
+    /**
+     * A remote change to a locked kiosk brings this screen forward again; it
+     * re-reads the stored sites, as on any return to the foreground.
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        siteChoiceInitialised = false;
+        siteUrl = "";
+        render();
+    }
 
     private final AdminEntryGesture adminEntryGesture = new AdminEntryGesture();
     private final int[] rootLocation = new int[2];
@@ -1235,16 +1248,35 @@ public final class KioskHostActivity extends AppCompatActivity {
             }
         }
 
+        /** A page may show one dialog or notice per interval; a loop cannot cover the screen. */
+        private long lastPageDialog;
+        private AlertDialog openConfirm;
+
+        private boolean pageDialogAllowed() {
+            long now = SystemClock.elapsedRealtime();
+            if ((openConfirm != null && openConfirm.isShowing()) || now - lastPageDialog < PAGE_DIALOG_INTERVAL_MILLIS) {
+                return false;
+            }
+            lastPageDialog = now;
+            return true;
+        }
+
         @Override
         public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-            showNotice(pageMessage(message));
+            if (pageDialogAllowed()) {
+                showNotice(pageMessage(message));
+            }
             result.confirm();
             return true;
         }
 
         @Override
         public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-            new AlertDialog.Builder(KioskHostActivity.this)
+            if (!pageDialogAllowed()) {
+                result.cancel();
+                return true;
+            }
+            openConfirm = new AlertDialog.Builder(KioskHostActivity.this)
                     .setMessage(pageMessage(message))
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> result.confirm())
                     .setNegativeButton(android.R.string.cancel, (dialog, which) -> result.cancel())

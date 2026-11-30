@@ -47,6 +47,34 @@ public final class AuthorizedPolicyWriter {
                 && PlayStoreCompatibilityStore.setEnabled(context, enabled);
     }
 
+    /**
+     * The app section of a local policy document, all or nothing: protection
+     * mode, the selection for that mode and, when given, Play compatibility.
+     * Both stores are snapshotted first and put back when any write fails.
+     */
+    public static synchronized boolean setAppSection(Context context, AdminAuthority authority,
+                                                     AllowedAppsStore.ProtectionMode mode, Set<String> selection,
+                                                     Boolean playCompatibility) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+            return false;
+        }
+        Map<String, ?> apps = AllowedAppsStore.snapshot(context);
+        boolean play = PlayStoreCompatibilityStore.isEnabled(context);
+        Set<String> managed = new java.util.HashSet<>(AllowedAppsStore.getManagedPackages(context));
+        managed.addAll(selection);
+        boolean saved = AllowedAppsStore.setProtectionMode(context, mode)
+                && AllowedAppsStore.setAllowedPackages(context, selection, managed,
+                        AllowedAppsStore.getAdminSelectedSystemPackages(context))
+                && (playCompatibility == null || PlayStoreCompatibilityStore.setEnabled(context, playCompatibility));
+        if (!saved) {
+            AllowedAppsStore.restore(context, apps);
+            if (PlayStoreCompatibilityStore.isEnabled(context) != play) {
+                PlayStoreCompatibilityStore.setEnabled(context, play);
+            }
+        }
+        return saved;
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

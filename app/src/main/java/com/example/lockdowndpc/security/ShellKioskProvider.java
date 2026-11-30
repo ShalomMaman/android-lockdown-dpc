@@ -104,6 +104,7 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String KEY_PROTECTION = "protection";
     static final String KEY_POLICY_ERROR = "policy-error";
     static final String KEY_READBACK = "readback";
+    static final String KEY_LOCK_TASK = "lock-task";
     static final String KEY_POLICY = "policy";
     static final String KEY_POLICY_B64 = "policy-b64";
 
@@ -138,6 +139,14 @@ public final class ShellKioskProvider extends ContentProvider {
         /** Readback mismatches, or null when the device cannot be read. */
         default List<String> readBack() {
             return null;
+        }
+
+        /** Audits one shell command and its outcome code. Never the PIN. */
+        default void auditShell(String method, String outcome) {}
+
+        /** What ActivityManager reports: "locked", "pinned", "none", or "unknown". */
+        default String lockTaskMode() {
+            return "unknown";
         }
 
         default String exportPolicy() {
@@ -257,9 +266,9 @@ public final class ShellKioskProvider extends ContentProvider {
                 case METHOD_VALIDATE_POLICY -> validatePolicy(args, backend);
                 case METHOD_APPLY_POLICY -> applyPolicy(args, backend);
                 case METHOD_SET_MULTI_SITE -> setMultiSite(args, backend);
-                case METHOD_LOCK -> withPin(args, Set.of(EXTRA_PIN), backend,
+                case METHOD_LOCK -> withPin(METHOD_LOCK, args, Set.of(EXTRA_PIN), backend,
                         authority -> lock(authority, backend));
-                case METHOD_UNLOCK -> withPin(args, Set.of(EXTRA_PIN), backend,
+                case METHOD_UNLOCK -> withPin(METHOD_UNLOCK, args, Set.of(EXTRA_PIN), backend,
                         authority -> unlock(authority, backend));
                 default -> Result.error("unknown-method");
             };
@@ -278,7 +287,15 @@ public final class ShellKioskProvider extends ContentProvider {
         if (policyError != null && !policyError.isEmpty()) {
             result.put(KEY_POLICY_ERROR, policyError);
         }
+        // "locked" is the stored intent; "lock-task" is what Android reports now.
+        String lockTask = backend.lockTaskMode();
+        result.put(KEY_LOCK_TASK, lockTask);
         List<String> readBack = backend.readBack();
+        if (readBack != null && "none".equals(lockTask)
+                && KioskConfigStore.isContainmentState(backend.readKiosk().state())) {
+            readBack = new ArrayList<>(readBack);
+            readBack.add("kiosk-readback:lock-task-not-running");
+        }
         result.put(KEY_READBACK, readBack == null ? "unavailable"
                 : readBack.isEmpty() ? "ok" : String.join(",", readBack));
         return result;
@@ -366,7 +383,7 @@ public final class ShellKioskProvider extends ContentProvider {
         if (!checked.getValid()) {
             return Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
         }
-        return withPin(args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
+        return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
                 authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
     }
 
@@ -416,8 +433,17 @@ public final class ShellKioskProvider extends ContentProvider {
             Result invalid = Result.error("invalid-configuration");
             return invalid.put(KEY_ERRORS, String.join(",", problems));
         }
-        return withPin(args, parsed.knownKeys, backend, authority -> {
-            KioskPresentation presentation = keepTiles(backend.readPresentation(), config.sites().size());
+        // Per-tile extras (icon, colour, translations) belong to a site: they are
+        // kept only where the same site stays in the same place. Checked before
+        // the PIN, so nothing is written for a presentation that cannot apply.
+        KioskPresentation presentation = keepTiles(
+                backend.readPresentation(), backend.readKiosk().config().sites(), config.sites());
+        List<String> presentationProblems = presentation.validate(config.sites().size(),
+                com.example.lockdowndpc.kiosk.KioskConfigValidator.validate(config, null).allowedOrigins());
+        if (!presentationProblems.isEmpty()) {
+            return Result.error("invalid-presentation").put(KEY_ERRORS, String.join(",", presentationProblems));
+        }
+        return withPin(METHOD_SET_MULTI_SITE, args, parsed.knownKeys, backend, authority -> {
             LocalPolicyDocument.Plan plan = new LocalPolicyDocument.Plan(
                     new LocalPolicyDocument.KioskPlan(config, presentation, lock), null);
             LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(plan, authority, backend);
@@ -426,14 +452,18 @@ public final class ShellKioskProvider extends ContentProvider {
         });
     }
 
-    /** The stored presentation, with per-tile extras cut to the new number of tiles. */
-    private static KioskPresentation keepTiles(KioskPresentation stored, int sites) {
-        if (stored.tiles().size() <= sites) {
-            return stored;
+    /** The stored presentation with tile extras kept only for sites that did not change. */
+    static KioskPresentation keepTiles(KioskPresentation stored, List<KioskSite> before, List<KioskSite> after) {
+        List<KioskPresentation.Tile> tiles = new ArrayList<>();
+        for (int index = 0; index < after.size(); index++) {
+            boolean same = index < before.size() && before.get(index).equals(after.get(index));
+            tiles.add(same ? stored.tile(index) : KioskPresentation.Tile.NONE);
+        }
+        while (!tiles.isEmpty() && tiles.get(tiles.size() - 1).equals(KioskPresentation.Tile.NONE)) {
+            tiles.remove(tiles.size() - 1);
         }
         return new KioskPresentation(stored.statusBar(), stored.powerMenu(), stored.siteHeader(),
-                stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(),
-                stored.tiles().subList(0, sites), stored.locale());
+                stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(), tiles, stored.locale());
     }
 
     /** What the extras describe: up to {@link KioskSites#MAX_SITES} tiles and the extra origins. */
@@ -617,7 +647,25 @@ public final class ShellKioskProvider extends ContentProvider {
      * runs {@code action} with a single-use authority. Unknown extras are refused
      * before the PIN is compared, so a typo never spends an attempt.
      */
-    static Result withPin(Map<String, String> args, Set<String> known, Backend backend, AuthorizedAction action) {
+    static Result withPin(String method, Map<String, String> args, Set<String> known, Backend backend,
+                          AuthorizedAction action) {
+        Result result = pinThen(args, known, backend, action);
+        String code = result.code();
+        // Every attempt that reached the PIN check is audited with its source and
+        // outcome, failed PIN attempts and a spent shell budget included. A typo in
+        // an extra or a missing PIN compared nothing and changed nothing.
+        if (code != null && !code.startsWith("unknown-extra") && !code.equals("pin-required")) {
+            try {
+                backend.auditShell(method, STATUS_OK.equals(result.status()) ? code : "error:" + code);
+            } catch (RuntimeException ignored) {
+                // Best effort; never fails the command or logs anything sensitive.
+            }
+        }
+        return result;
+    }
+
+    private static Result pinThen(Map<String, String> args, Set<String> known, Backend backend,
+                                  AuthorizedAction action) {
         Result unknown = unknownExtra(args, known);
         if (unknown != null) {
             return unknown;
@@ -764,9 +812,31 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
-        public KioskController.Result configure(KioskConfig config, AdminAuthority authority,
+        public KioskController.Result configure(KioskConfig config, KioskPresentation presentation,
+                                                boolean keepLocked, AdminAuthority authority,
                                                 Consumer<Boolean> done) {
-            return KioskController.requestConfigure(context, config, authority, done);
+            return KioskController.requestReconfigure(context, config, presentation, keepLocked, authority, done);
+        }
+
+        @Override
+        public void auditShell(String method, String outcome) {
+            com.example.lockdowndpc.policy.AuditLog.append(context,
+                    com.example.lockdowndpc.policy.AuditEvent.SHELL_COMMAND,
+                    context.getString(com.example.lockdowndpc.R.string.audit_shell_command, method, outcome));
+        }
+
+        @Override
+        public String lockTaskMode() {
+            android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
+            if (manager == null) {
+                return "unknown";
+            }
+            return switch (manager.getLockTaskModeState()) {
+                case android.app.ActivityManager.LOCK_TASK_MODE_LOCKED -> "locked";
+                case android.app.ActivityManager.LOCK_TASK_MODE_PINNED -> "pinned";
+                case android.app.ActivityManager.LOCK_TASK_MODE_NONE -> "none";
+                default -> "unknown";
+            };
         }
 
         @Override
@@ -792,17 +862,10 @@ public final class ShellKioskProvider extends ContentProvider {
 
         @Override
         public String saveApps(LocalPolicyDocument.AppsPlan apps, AdminAuthority authority) {
-            if (!AuthorizedPolicyWriter.setProtectionMode(context, authority, apps.mode)) {
-                return "apps:save-failed";
-            }
-            Set<String> managed = new HashSet<>(AllowedAppsStore.getManagedPackages(context));
-            managed.addAll(apps.selection);
-            if (!AuthorizedPolicyWriter.setAllowedPackages(context, authority, apps.selection, managed,
-                    AllowedAppsStore.getAdminSelectedSystemPackages(context))) {
-                return "apps:save-failed";
-            }
-            if (apps.playCompatibility != null
-                    && !AuthorizedPolicyWriter.setPlayCompatibility(context, authority, apps.playCompatibility)) {
+            // All or nothing: the writer snapshots both stores and restores them
+            // when any of the three writes fails.
+            if (!AuthorizedPolicyWriter.setAppSection(context, authority, apps.mode, apps.selection,
+                    apps.playCompatibility)) {
                 return "apps:save-failed";
             }
             com.example.lockdowndpc.policy.AuditLog.append(context,

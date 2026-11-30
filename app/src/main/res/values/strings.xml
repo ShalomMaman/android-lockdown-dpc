@@ -378,9 +378,17 @@
     <string name="audit_kiosk_configured_site">Kiosk profile saved: single-site kiosk, allowed origin %1$s</string>
     <string name="audit_kiosk_configured_sites">Kiosk profile saved: multi-site kiosk, allowed origins %1$s</string>
     <string name="audit_kiosk_presentation">Kiosk appearance saved: status bar %1$s, power menu %2$s, site header %3$s</string>
+    <string name="audit_value_on">on</string>
+    <string name="audit_value_off">off</string>
+    <string name="audit_header_compact">compact</string>
+    <string name="audit_header_auto_hide">auto-hide</string>
+    <string name="audit_header_hidden">hidden</string>
+    <string name="audit_shell_command">ADB shell %1$s: %2$s</string>
     <string name="audit_kiosk_activated">Kiosk was activated</string>
     <string name="audit_kiosk_activation_failed">Kiosk activation was refused: %1$s</string>
     <string name="audit_kiosk_exited">Kiosk was exited and managed filtering was restored</string>
+    <string name="audit_kiosk_exit_recorded">Kiosk exit was recorded; lock task is being released</string>
+    <string name="audit_kiosk_exit_unverified">Kiosk exit was recorded, but the device did not confirm that managed filtering was restored</string>
     <string name="audit_kiosk_cleared">The kiosk configuration was removed</string>
     <string name="audit_kiosk_restored">Kiosk was restored after a restart</string>
     <string name="audit_kiosk_restore_failed">Kiosk could not be restored: %1$s</string>

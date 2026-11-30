@@ -121,6 +121,53 @@ public final class KioskController {
         return applyNow(app, outcome.state(), outcome.reason(), onPolicyReconciled);
     }
 
+    /**
+     * Stores a profile and its presentation together, for remote configuration.
+     *
+     * <p>Both are validated before anything is written, and the presentation is
+     * written first. With {@code keepLocked} on a locked kiosk the state stays
+     * {@code ACTIVE} ({@link KioskAction#RECONFIGURE_LOCKED}): lock task, the
+     * HOME preference and the host are never released, so a remote change has
+     * no unlocked window. Otherwise it arms exactly like {@link #requestConfigure}.
+     */
+    public static synchronized Result requestReconfigure(
+            Context context,
+            KioskConfig config,
+            KioskPresentation presentation,
+            boolean keepLocked,
+            AdminAuthority authority,
+            Consumer<Boolean> onPolicyReconciled
+    ) {
+        Context app = context.getApplicationContext();
+        KioskConfigValidator.Validation validation =
+                KioskConfigValidator.validate(config, resolveTarget(app, config.targetPackage()));
+        KioskState from = KioskConfigStore.readState(app);
+        boolean inPlace = keepLocked && KioskConfigStore.isContainmentState(from);
+        KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
+                from,
+                inPlace ? KioskAction.RECONFIGURE_LOCKED : KioskAction.CONFIGURE,
+                AdminAuthority.permitsKiosk(app, authority),
+                validation.valid()
+        ));
+        if (!outcome.allowed()) {
+            return settle(new Result(false, from, outcome.reason(), validation.errors()), onPolicyReconciled);
+        }
+        KioskConfig stored = validation.sites() == null
+                ? config
+                : KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
+        List<String> problems = presentationProblems(app, stored, presentation);
+        if (!problems.isEmpty()) {
+            return settle(new Result(false, from, "invalid-presentation", problems), onPolicyReconciled);
+        }
+        if (!AuthorizedPolicyWriter.commitKioskChange(app, authority,
+                () -> KioskConfigStore.writePresentation(app, presentation)
+                        && KioskConfigStore.writeConfig(app, stored, validation.normalizedSiteUrl(), outcome.state()))) {
+            return settle(Result.denied(from, "kiosk-save-failed"), onPolicyReconciled);
+        }
+        auditConfigured(app, config, validation);
+        return applyNow(app, outcome.state(), outcome.reason(), onPolicyReconciled);
+    }
+
     /** Enters lock task. Requires an unlocked admin session and a valid config. */
     public static synchronized Result requestEnter(
             Context context,
@@ -296,9 +343,15 @@ public final class KioskController {
         if (action == KioskAction.ENTER) {
             AuditLog.append(app, AuditEvent.KIOSK_STARTED, app.getString(R.string.audit_kiosk_activated));
         }
+        if (action == KioskAction.EXIT) {
+            // Recorded when the exit is committed, so a pass that fails or never
+            // finishes still leaves the exit in the log.
+            AuditLog.append(app, AuditEvent.KIOSK_EXITED, app.getString(R.string.audit_kiosk_exit_recorded));
+        }
         Consumer<Boolean> completion = verified -> {
-            if (action == KioskAction.EXIT && verified) {
-                AuditLog.append(app, AuditEvent.KIOSK_EXITED, app.getString(R.string.audit_kiosk_exited));
+            if (action == KioskAction.EXIT) {
+                AuditLog.append(app, AuditEvent.KIOSK_EXITED, app.getString(verified
+                        ? R.string.audit_kiosk_exited : R.string.audit_kiosk_exit_unverified));
             }
             if (onPolicyReconciled != null) {
                 onPolicyReconciled.accept(verified);
@@ -849,9 +902,13 @@ public final class KioskController {
         }
         AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED, app.getString(
                 R.string.audit_kiosk_presentation,
-                String.valueOf(presentation.statusBarEnabled(settings.config().mode())),
-                String.valueOf(presentation.powerMenuEnabled(settings.config().mode())),
-                presentation.siteHeader().wire));
+                app.getString(presentation.statusBarEnabled(settings.config().mode()) ? R.string.audit_value_on : R.string.audit_value_off),
+                app.getString(presentation.powerMenuEnabled(settings.config().mode()) ? R.string.audit_value_on : R.string.audit_value_off),
+                app.getString(switch (presentation.siteHeader()) {
+                    case COMPACT -> R.string.audit_header_compact;
+                    case HIDDEN -> R.string.audit_header_hidden;
+                    default -> R.string.audit_header_auto_hide;
+                })));
         return applyNow(app, settings.state(), "presented", onPolicyReconciled);
     }
 

@@ -701,7 +701,7 @@ decode it, edit it, and apply it.
   and one large rounded card per site with its icon, in a responsive grid, in
   light or dark mode.
 - A thin progress line while a page loads; a Hebrew "the page did not load"
-  page with a large "נסה שוב" (try again) button, which also retries by itself
+  page with a large "לנסות שוב" (try again) button, which also retries by itself
   when the network comes back; a short friendly notice when a link leads
   outside the allowed sites.
 - Sign-ins survive app restarts and reboots: cookies are flushed to disk and
