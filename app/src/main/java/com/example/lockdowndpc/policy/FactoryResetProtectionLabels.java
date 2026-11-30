@@ -39,8 +39,13 @@ public final class FactoryResetProtectionLabels {
         };
     }
 
-    /** U+2066 LEFT-TO-RIGHT ISOLATE … U+2069 POP DIRECTIONAL ISOLATE. */
+    // Built from code points so no bidi control character appears in source
+    // (lint BidiSpoofing). U+2066 LEFT-TO-RIGHT ISOLATE, U+2069 POP DIRECTIONAL ISOLATE.
+    private static final String LRI = new String(Character.toChars(0x2066));
+    private static final String PDI = new String(Character.toChars(0x2069));
+
+    /** Wraps a left-to-right code so it keeps its own direction inside a Hebrew sentence. */
     static String isolate(String code) {
-        return code == null || code.isEmpty() ? "" : "⁦" + code + "⁩";
+        return code == null || code.isEmpty() ? "" : LRI + code + PDI;
     }
 }
