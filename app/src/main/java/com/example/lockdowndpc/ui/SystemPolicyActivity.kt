@@ -692,6 +692,20 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
             }
         }
 
+        // Read-only: the owner's accounts come from provisioning or the ADB path.
+        Spacer(Modifier.height(20.dp))
+        SectionCard(title = stringResource(R.string.frp_section_title)) {
+            val frpStatus = remember(revision) {
+                com.example.lockdowndpc.policy.FactoryResetProtectionStore.readStatusText(context)
+            }
+            Text(
+                text = frpStatus,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+        }
+
         Spacer(Modifier.height(20.dp))
         SectionCard(title = stringResource(R.string.system_policy_section_schedule)) {
             key(revision) {

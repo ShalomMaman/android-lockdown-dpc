@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- הגנה מפני איפוס לנתוני יצרן עם חשבונות הבעלים (#129). -->
+<resources>
+    <string name="frp_section_title">הגנה מפני איפוס לנתוני יצרן</string>
+    <string name="frp_status_not_configured">לא הוגדרו חשבונות בעלים. אחרי איפוס ממצב שחזור, כל אחד יוכל להגדיר את הטאבלט.</string>
+    <string name="frp_status_applied">פעילה. חשבונות בעלים: %1$d. אחרי איפוס ממצב שחזור, השלמת ההגדרה תדרוש אחד מהם.</string>
+    <string name="frp_status_cleared">הוסרה. ההגנה המובנית של המכשיר חלה שוב.</string>
+    <string name="frp_status_unsupported">המכשיר אינו תומך במדיניות הגנה מפני איפוס לנתוני יצרן.</string>
+    <string name="frp_status_failed">לא אומתה: %1$s</string>
+    <string name="audit_frp_accounts_saved">חשבונות ההגנה מפני איפוס נשמרו: %1$d</string>
+    <string name="audit_frp_provisioning_invalid">חשבונות ההגנה מפני איפוס בקוד ההקצאה לא היו תקינים, והמערכת התעלמה מהם</string>
+    <string name="audit_frp_status">הגנה מפני איפוס לנתוני יצרן: %1$s</string>
+</resources>

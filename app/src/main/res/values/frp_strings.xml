@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Factory reset protection with the owner's accounts (#129). English is the
+    default locale; every key has a Hebrew counterpart in values-iw.
+-->
+<resources>
+    <string name="frp_section_title">Factory reset protection</string>
+    <string name="frp_status_not_configured">No owner accounts are set. After a reset from recovery mode, anyone could set up this tablet.</string>
+    <string name="frp_status_applied">On. Owner accounts: %1$d. After a reset from recovery mode, setup needs one of them.</string>
+    <string name="frp_status_cleared">Removed. The device\'s own protection applies again.</string>
+    <string name="frp_status_unsupported">This device does not support a factory reset protection policy.</string>
+    <string name="frp_status_failed">Not verified: %1$s</string>
+    <string name="audit_frp_accounts_saved">Factory reset protection accounts saved: %1$d</string>
+    <string name="audit_frp_provisioning_invalid">The factory reset protection accounts in the provisioning code were invalid and were ignored</string>
+    <string name="audit_frp_status">Factory reset protection: %1$s</string>
+</resources>
