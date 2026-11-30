@@ -99,6 +99,11 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    name: unit-tests (${{ matrix.task }})
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [testDebugUnitTest, testReleaseUnitTest, testRemoteTestUnitTest]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -118,9 +123,12 @@ jobs:
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
 
       - name: Unit and Robolectric tests
-        run: ./gradlew $GRADLE_FLAGS testDebugUnitTest testReleaseUnitTest testRemoteTestUnitTest
+        env:
+          TASK: ${{ matrix.task }}
+        run: ./gradlew $GRADLE_FLAGS "$TASK"
 
       - name: Test release publisher
+        if: matrix.task == 'testDebugUnitTest'
         run: python3 -m unittest discover -s tools -p 'test_*.py'
 
   lint:

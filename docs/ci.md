@@ -4,7 +4,7 @@
 
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
-| `Android CI` (`android-ci.yml`) | Every PR to `main`, every push to `main`, and dispatch | Four parallel jobs: `unit-tests` (unit and Robolectric tests, plus the publisher tests in `tools/`), `lint` (release variant only), `release-checks` (release hardening and remote-test isolation) and `pilot-channel` (the APK built with the explicit pilot update channel). The aggregate job **`verify`** is the only required check. |
+| `Android CI` (`android-ci.yml`) | Every PR to `main`, every push to `main`, and dispatch | Parallel jobs: `unit-tests` (unit and Robolectric tests, one job per variant, plus the publisher tests in `tools/`), `lint` (release variant only), `release-checks` (release hardening and remote-test isolation) and `pilot-channel` (the APK built with the explicit pilot update channel). The aggregate job **`verify`** is the only required check. |
 | `Device matrix` (`device-matrix.yml`) | PRs that touch `app/**`, and nightly | The instrumented smoke suite on emulators at API 26, 30, 34 and 37, with the app as device owner. |
 | `CodeQL` (`codeql.yml`) | Actions and Python: every PR. Java/Kotlin: pushes to `main`, nightly and dispatch | Code scanning. It is not required. Dormant until the owner turns CodeQL *default setup* off and sets the repository variable `CODEQL_ADVANCED=true`; until then default setup keeps scanning every PR as today. |
 | `Publish Pilot Release` | Manual dispatch on `main` | See [pilot-release-automation.md](pilot-release-automation.md). |
