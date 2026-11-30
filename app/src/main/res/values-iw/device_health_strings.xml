@@ -102,6 +102,7 @@
     <string name="health_kiosk_profile_none">אין</string>
     <string name="health_kiosk_profile_single_app">אפליקציה יחידה</string>
     <string name="health_kiosk_profile_single_site">אתר יחיד</string>
+    <string name="health_kiosk_profile_multi_site">כמה אתרים</string>
 
     <!-- Update state -->
     <string name="health_update_state_not_configured">אין ערוץ עדכונים</string>

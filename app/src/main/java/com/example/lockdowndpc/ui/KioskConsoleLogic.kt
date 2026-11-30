@@ -1,6 +1,8 @@
 package com.example.lockdowndpc.ui
 
 import com.example.lockdowndpc.kiosk.KioskController
+import com.example.lockdowndpc.kiosk.KioskSite
+import com.example.lockdowndpc.kiosk.KioskSites
 import com.example.lockdowndpc.kiosk.KioskUrl
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -101,6 +103,12 @@ internal enum class KioskConfigProblem {
     SITE_HOST,
     SITE_PORT,
     SITE_MALFORMED,
+    SITES_NONE,
+    SITES_TOO_MANY,
+    SITES_LABEL,
+    SITES_DUPLICATE,
+    ORIGIN_INVALID,
+    ORIGINS_TOO_MANY,
     UNKNOWN,
 }
 
@@ -129,8 +137,18 @@ private fun classifyProblem(code: String): KioskConfigProblem = when (code) {
     "target:not-enabled" -> KioskConfigProblem.TARGET_NOT_ENABLED
     "target:not-launchable" -> KioskConfigProblem.TARGET_NOT_LAUNCHABLE
     "missing-config", "unknown-mode" -> KioskConfigProblem.UNKNOWN
-    else -> if (code.startsWith("site:")) siteProblem(code.removePrefix("site:")) else
-        KioskConfigProblem.UNKNOWN
+    "sites:none" -> KioskConfigProblem.SITES_NONE
+    "sites:too-many" -> KioskConfigProblem.SITES_TOO_MANY
+    "sites:label-missing", "sites:label-too-long", "sites:label-invalid" ->
+        KioskConfigProblem.SITES_LABEL
+    "sites:duplicate-url" -> KioskConfigProblem.SITES_DUPLICATE
+    "origins:too-many" -> KioskConfigProblem.ORIGINS_TOO_MANY
+    else -> when {
+        code.startsWith("site:") -> siteProblem(code.removePrefix("site:"))
+        // Every extra-origin refusal reads the same: "one HTTPS origin, no path".
+        code.startsWith("origin:") -> KioskConfigProblem.ORIGIN_INVALID
+        else -> KioskConfigProblem.UNKNOWN
+    }
 }
 
 private fun siteProblem(code: String): KioskConfigProblem = when (code) {
@@ -180,5 +198,62 @@ internal fun kioskSitePreviewOf(raw: String): KioskSitePreview {
         normalizedUrl = result.value().url(),
         origin = result.value().origin().value(),
         problem = null,
+    )
+}
+
+/** One row of the multi-site editor, exactly as typed. */
+internal data class KioskSiteDraft(val label: String, val url: String) {
+    val blank: Boolean get() = label.isBlank() && url.isBlank()
+}
+
+/**
+ * What the multi-site editor shows under its fields, and what Save would store.
+ *
+ * [sites] drops rows left completely empty, so an operator can keep a spare row
+ * open without it counting as a site. [allowedOrigins] is the containment set the
+ * device would enforce, in order; it is only filled when the whole configuration
+ * passes, because a partial set would suggest a containment that is not there.
+ */
+internal data class KioskSitesPreview(
+    val entered: Boolean,
+    val sites: List<KioskSiteDraft>,
+    val extraOrigins: List<String>,
+    val allowedOrigins: List<String>,
+    val problems: List<KioskConfigProblem>,
+) {
+    val usable: Boolean get() = entered && problems.isEmpty()
+}
+
+/** Extra origins as typed: one per line, commas and spaces also accepted. */
+internal fun splitExtraOrigins(raw: String): List<String> =
+    raw.split('\n', '\r', ',', ' ', '\t').map { it.trim() }.filter { it.isNotEmpty() }
+
+/**
+ * Validates the multi-site editor with the same [KioskSites.normalize] rule the
+ * device applies, so nothing is accepted here that the device would refuse.
+ */
+internal fun kioskSitesPreviewOf(drafts: List<KioskSiteDraft>, extraOrigins: String): KioskSitesPreview {
+    val sites = drafts.filterNot { it.blank }
+    val extras = splitExtraOrigins(extraOrigins)
+    if (sites.isEmpty() && extras.isEmpty()) {
+        return KioskSitesPreview(
+            entered = false,
+            sites = sites,
+            extraOrigins = extras,
+            allowedOrigins = emptyList(),
+            problems = emptyList(),
+        )
+    }
+    val result = KioskSites.normalize(sites.map { KioskSite(it.label, it.url) }, extras)
+    return KioskSitesPreview(
+        entered = true,
+        sites = sites,
+        extraOrigins = extras,
+        allowedOrigins = if (result.ok()) {
+            result.value().allowedOrigins().map { it.value() }
+        } else {
+            emptyList()
+        },
+        problems = result.errors().map { kioskConfigProblemOf(it) }.distinct(),
     )
 }

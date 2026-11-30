@@ -228,15 +228,17 @@ public record DeviceHealthSnapshot(
     public enum KioskProfile {
         NONE,
         SINGLE_APP,
-        SINGLE_SITE
+        SINGLE_SITE,
+        MULTI_SITE
     }
 
     /**
      * @param targetResolved whether the configured target still resolves on this
      *                       device; an armed kiosk pointing at an uninstalled
      *                       application is a fault waiting for the next activation
-     * @param siteUrl        the configured single-site URL as stored. The export
-     *                       never carries more than its origin.
+     * @param siteUrl        the configured single-site URL as stored, or the first
+     *                       tile of a multi-site kiosk. The export never carries
+     *                       more than its origin.
      */
     public record Kiosk(
             KioskPresence state,

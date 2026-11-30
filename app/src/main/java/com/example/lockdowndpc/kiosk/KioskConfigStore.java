@@ -21,6 +21,10 @@ public final class KioskConfigStore {
     private static final String KEY_STATE = "kiosk_state";
     private static final String KEY_TARGET_PACKAGE = "kiosk_target_package";
     private static final String KEY_SITE_URL = "kiosk_site_url";
+    /** Multi-site tiles, encoded by {@link KioskSites#encodeSites}. Absent before 0.6. */
+    private static final String KEY_SITES = "kiosk_sites";
+    /** Multi-site extra allowed origins, encoded by {@link KioskSites#encodeValues}. */
+    private static final String KEY_EXTRA_ORIGINS = "kiosk_extra_origins";
     private static final String KEY_HOME_REGISTERED = "kiosk_home_registered";
     private static final String KEY_FAULT_REASON = "kiosk_fault_reason";
     private static final String KEY_ESCAPE_SURFACES_HIDDEN = "kiosk_escape_surfaces_hidden";
@@ -37,10 +41,14 @@ public final class KioskConfigStore {
             // A mode that failed to load must never present as a locked device.
             state = KioskState.OFF;
         }
+        // A store written before multi-site existed has neither site key, which
+        // decodes to empty lists: every older profile reads back exactly as it was.
         KioskConfig config = new KioskConfig(
                 mode,
                 prefs.getString(KEY_TARGET_PACKAGE, ""),
-                prefs.getString(KEY_SITE_URL, "")
+                prefs.getString(KEY_SITE_URL, ""),
+                KioskSites.decodeSites(prefs.getString(KEY_SITES, "")),
+                KioskSites.decodeValues(prefs.getString(KEY_EXTRA_ORIGINS, ""))
         );
         return new Settings(state, config, prefs.getString(KEY_FAULT_REASON, ""));
     }
@@ -79,10 +87,13 @@ public final class KioskConfigStore {
                 .putString(KEY_MODE, config.mode().name())
                 .putString(KEY_TARGET_PACKAGE, config.targetPackage())
                 .putString(KEY_SITE_URL, normalizedSiteUrl == null ? "" : normalizedSiteUrl)
+                .putString(KEY_SITES, KioskSites.encodeSites(config.sites()))
+                .putString(KEY_EXTRA_ORIGINS, KioskSites.encodeValues(config.extraOrigins()))
                 .putString(KEY_STATE, state.name())
                 .putString(KEY_FAULT_REASON, "");
         return DurablePreferences.commit(prefs, editor,
-                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_STATE, KEY_FAULT_REASON);
+                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS,
+                KEY_STATE, KEY_FAULT_REASON);
     }
 
     static synchronized boolean writeState(Context context, KioskState state, String faultReason) {
@@ -100,9 +111,12 @@ public final class KioskConfigStore {
                 .putString(KEY_STATE, KioskState.OFF.name())
                 .remove(KEY_TARGET_PACKAGE)
                 .remove(KEY_SITE_URL)
+                .remove(KEY_SITES)
+                .remove(KEY_EXTRA_ORIGINS)
                 .remove(KEY_FAULT_REASON);
         return DurablePreferences.commit(prefs, editor,
-                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_STATE, KEY_FAULT_REASON);
+                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS,
+                KEY_STATE, KEY_FAULT_REASON);
     }
 
     /**

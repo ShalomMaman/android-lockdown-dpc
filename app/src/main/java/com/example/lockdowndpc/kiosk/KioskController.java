@@ -105,8 +105,13 @@ public final class KioskController {
                     onPolicyReconciled
             );
         }
+        // A multi-site kiosk is stored normalized, exactly like a single-site URL:
+        // what the device later reads back is what the validator accepted.
+        KioskConfig stored = validation.sites() == null
+                ? config
+                : KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
         if (!AuthorizedPolicyWriter.commitKioskChange(app, authority,
-                () -> KioskConfigStore.writeConfig(app, config, validation.normalizedSiteUrl(), outcome.state()))) {
+                () -> KioskConfigStore.writeConfig(app, stored, validation.normalizedSiteUrl(), outcome.state()))) {
             return settle(Result.denied(from, "kiosk-save-failed"), onPolicyReconciled);
         }
         auditConfigured(app, config, validation);
@@ -172,9 +177,20 @@ public final class KioskController {
             case SINGLE_SITE -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED, app.getString(
                     R.string.audit_kiosk_configured_site,
                     validation.origin() == null ? "" : validation.origin().value()));
+            case MULTI_SITE -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED, app.getString(
+                    R.string.audit_kiosk_configured_sites, originList(validation.allowedOrigins())));
             default -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED,
                     app.getString(R.string.audit_kiosk_configured_off));
         }
+    }
+
+    /** Origins only, comma separated: never a path, a query or a tile label. */
+    private static String originList(List<KioskOrigin> origins) {
+        List<String> values = new ArrayList<>();
+        for (KioskOrigin origin : origins) {
+            values.add(origin.value());
+        }
+        return String.join(", ", values);
     }
 
     /**
