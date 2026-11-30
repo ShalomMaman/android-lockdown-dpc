@@ -33,27 +33,27 @@ adb install -r -t "$APP_APK"
 adb install -r -t "$TEST_APK"
 
 adb shell dumpsys account > "$OUT/accounts-before.txt" || true
+adb shell pm list users > "$OUT/users.txt" || true
 
 # Same provisioning path the runbook uses for bench devices. Device Owner needs
-# a device with no accounts. Some newer emulator images pre-create one (seen on
-# the API 37 google_apis image). On a throwaway emulator, disabling the
-# authenticator that owns each account hides it from the platform's check.
-adb shell dpm set-device-owner "$ADMIN" > "$OUT/set-device-owner.txt" 2>&1 || true
+# a device with no accounts. Newer images (seen on API 37 google_apis) refuse
+# with "already some accounts" for a while after boot even when `dumpsys
+# account` lists none, so retry for up to two minutes before failing.
+owner_set=false
+for attempt in $(seq 1 12); do
+  adb shell dpm set-device-owner "$ADMIN" > "$OUT/set-device-owner.txt" 2>&1 || true
+  if grep -q '^Success' "$OUT/set-device-owner.txt"; then
+    owner_set=true
+    break
+  fi
+  echo "set-device-owner attempt ${attempt} refused: $(grep -m1 -E 'Exception|Error' "$OUT/set-device-owner.txt" || true)"
+  sleep 10
+done
 cat "$OUT/set-device-owner.txt"
-if ! grep -q "^Success" "$OUT/set-device-owner.txt"; then
-  types=$(grep -oE 'Account \{name=[^,]*, type=[^}]*\}' "$OUT/accounts-before.txt" \
-    | sed -E 's/.*type=([^}]*)\}/\1/' | sort -u)
-  for type in $types; do
-    pkg=$(grep -F "AuthenticatorDescription {type=${type}}" "$OUT/accounts-before.txt" \
-      | grep -oE 'ComponentInfo\{[^/]+' | head -1 | sed 's/ComponentInfo{//')
-    echo "Emulator has an account of type ${type} (authenticator: ${pkg:-unknown})"
-    if [ -n "$pkg" ] && [ "$pkg" != "android" ]; then
-      adb shell pm disable-user --user 0 "$pkg" || true
-    fi
-  done
-  adb shell dumpsys account > "$OUT/accounts-after.txt" || true
-  adb shell dpm set-device-owner "$ADMIN" 2>&1 | tee "$OUT/set-device-owner-retry.txt"
-  grep -q "^Success" "$OUT/set-device-owner-retry.txt"
+adb shell dumpsys account > "$OUT/accounts-after.txt" || true
+if [ "$owner_set" != true ]; then
+  echo "::error::Could not provision the app as device owner on API ${sdk}."
+  exit 1
 fi
 adb shell dumpsys device_policy > "$OUT/device_policy.txt" || true
 
