@@ -577,7 +577,10 @@ tile labels, and because driving the console over ADB is fragile.
 | Method | Extras | Does |
 | --- | --- | --- |
 | `status` | none | Mode, state, `locked`, tiles (`siteN-label`, `siteN-label-b64`, `siteN-url`), `extra-origins`, `protection`, and `readback` (`ok` or the mismatches between the device and the stored profile). Never a PIN. |
-| `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `extra-origins`, optional `lock:b:true` | Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`, with the same audit entry. Like the console, saving re-arms a locked kiosk; `lock:b:true` locks again in the same call. |
+| `get-policy` | none | The whole local policy as one JSON document (`policy`, and `policy-b64`). See [the local policy document](#the-local-policy-document). |
+| `validate-policy` | `policy` or `policy-b64` | Dry run: the schema and the console's rules, nothing is written, no PIN. |
+| `apply-policy` | `pin`, `policy` or `policy-b64` | Validates the whole document first, then applies it section by section through the console's own writers and audit log. |
+| `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `extra-origins`, optional `lock:b:true` or `lock:b:false` | Shortcut for a kiosk-only `apply-policy`. Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`. Saving re-arms a locked kiosk, as in the console; without a `lock` extra the previous lock state is restored in the same call. |
 | `lock` | `pin` | Same as the console's "lock the device now": enters kiosk and brings the kiosk host forward. |
 | `unlock` | `pin` | Same as the console's exit. |
 
@@ -605,6 +608,106 @@ Rules:
   `not-configured`, `unverified` or `policy-pass-timeout` (the change was stored
   but the device did not confirm it within 30 s; check `status`).
 - `shellpin disable` turns this provider off too (`code=disabled`).
+
+### The local policy document
+
+`get-policy` returns, and `apply-policy` takes, the `localPolicy` shape of the
+bundled v1 contract (`app/src/main/assets/v1.schema.json`). Its `kiosk` and
+`apps` sections are exactly the shapes a fleet policy carries, so a future
+server path pushes the same document through the same pipeline
+(`LocalPolicyApplier`).
+
+```json
+{
+  "schemaVersion": 1,
+  "kiosk": {
+    "mode": "MULTI_SITE",
+    "sites": [
+      {"label": "מעקב למידה", "url": "https://maakav-lemida.com", "icon": "📚"},
+      {"label": "קידום קריאה", "url": "https://kidumlemida.com", "color": "#0B6E4F"}
+    ],
+    "allowedOrigins": ["https://kvofzfquirmrvuvmyceu.supabase.co"],
+    "title": "בית הספר",
+    "statusBar": true,
+    "powerMenu": true,
+    "siteHeader": "autoHide",
+    "homeButtonCorner": "bottomEnd",
+    "rememberLastSite": true,
+    "locked": true
+  },
+  "apps": {"mode": "BLOCK_SELECTED", "allowed": [], "playCompatibility": false}
+}
+```
+
+| Key | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `kiosk.mode` | `OFF`, `SINGLE_APP`, `SINGLE_SITE`, `MULTI_SITE` | — | As in the console. `OFF` clears the kiosk. |
+| `kiosk.targetPackage` / `kiosk.siteUrl` | package / HTTPS URL | — | Single-app / single-site target. |
+| `kiosk.sites[]` | `label` (≤ 40), `url` (HTTPS), optional `icon`, optional `color` | — | One to four tiles. |
+| `kiosk.sites[].icon` | an HTTPS URL on an allowed origin, or a short glyph (an emoji) | the site's own `apple-touch-icon`/`favicon`, fetched once and cached, else a letter | Tile icon. |
+| `kiosk.sites[].color` | `#RRGGBB` | a built-in palette | Tile colour. |
+| `kiosk.allowedOrigins` | bare HTTPS origins, ≤ 8 | none | Extra navigable origins (sign-in). |
+| `kiosk.title` | text, ≤ 40 | "בחרו אתר" / "Choose a website" | Launcher title. |
+| `kiosk.statusBar` | boolean | `true` for site kiosks, `false` for single-app | Read-only status bar (clock, battery, Wi-Fi): `LOCK_TASK_FEATURE_SYSTEM_INFO`. |
+| `kiosk.powerMenu` | boolean | `true` for site kiosks, `false` for single-app | Power long-press menu (power off, restart): `LOCK_TASK_FEATURE_GLOBAL_ACTIONS`. |
+| `kiosk.siteHeader` | `compact`, `autoHide`, `hidden` | `autoHide` | The "all websites" header on an open site. `compact`: a 40 dp bar with an icon-only button. `autoHide`: slides away after 3 s and comes back with a swipe down from the top edge or a tap on the small pill. `hidden`: only a floating round button. With a single site there is no header at all. |
+| `kiosk.homeButtonCorner` | `topEnd`, `bottomStart`, `bottomEnd` | `bottomEnd` | Corner of the floating button in `hidden` mode. `topStart` is refused: it is the administrator corner. |
+| `kiosk.rememberLastSite` | boolean | `false` | Reopen the last open tile after a reboot or restart. |
+| `kiosk.locked` | boolean | keep the current state | Lock (enter kiosk) or unlock. |
+| `apps.mode` | `ALLOW_SELECTED`, `BLOCK_SELECTED` | — | App filtering mode. |
+| `apps.allowed` | package names | — | The selection for that mode. |
+| `apps.playCompatibility` | boolean | keep | Play Store compatibility. |
+
+Notifications, Overview and the keyguard always stay off in lock task. A
+section that is absent is left exactly as it is; a value equal to the stored
+one is not written again, so applying the document `get-policy` returned
+changes nothing. Rejections come back as `code=invalid-policy` with
+`errors=<code>:<JSON pointer>` (schema) or `kiosk:<rule>` (console rules); the
+document's values are never echoed.
+
+Not in the document yet, still console-only: system-app opt-ins
+(`apps.systemSelection`), system restrictions, the home filter/VPN, schedules,
+maintenance windows, the display language, and turning managed filtering on
+or off. These are the follow-ups for the same document model.
+
+Apply from PowerShell (the document is base64-encoded so no quoting survives
+the device shell):
+
+```powershell
+$json = Get-Content -Raw -Encoding UTF8 .\school-policy.json
+```
+
+```powershell
+adb shell content call --uri $uri --method validate-policy --extra "policy-b64:s:$(B64 $json)"
+```
+
+```powershell
+adb shell content call --uri $uri --method apply-policy --extra "pin:s:$pin" --extra "policy-b64:s:$(B64 $json)"
+```
+
+To start from the device's current state, save `get-policy`'s `policy-b64`,
+decode it, edit it, and apply it.
+
+### What students see in a site kiosk
+
+- The navigation bar is hidden (it does nothing in lock task); the status bar
+  stays unless `statusBar` is `false`. A swipe from the edge shows the bars
+  briefly.
+- The tile screen shows a large clock and date, the battery level, the title,
+  and one large rounded card per site with its icon, in a responsive grid, in
+  light or dark mode.
+- A thin progress line while a page loads; a Hebrew "the page did not load"
+  page with a large "נסה שוב" (try again) button, which also retries by itself
+  when the network comes back; a short friendly notice when a link leads
+  outside the allowed sites.
+- Sign-ins survive app restarts and reboots: cookies are flushed to disk and
+  WebView storage is never cleared.
+- Page alerts appear as an in-app notice; confirmations as an in-app dialog;
+  camera, microphone and location requests are refused; no system dialog
+  reaches the student screen.
+- The administrator corner (seven taps within 3 s in the 56 dp top corner on the side the text
+  starts from: top-right in Hebrew) works on every screen and in every header
+  mode.
 
 ### Example: the two school sites, from PowerShell
 

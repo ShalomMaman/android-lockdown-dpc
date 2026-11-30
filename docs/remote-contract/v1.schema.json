@@ -401,7 +401,7 @@
             "properties": {
               "label": {
                 "type": "string",
-                "pattern": "\S",
+                "pattern": "\\S",
                 "maxLength": 40
               },
               "url": {
@@ -428,7 +428,7 @@
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/kioskUrl",
-            "pattern": "^https://[^/?#\s]+/?(?![\s\S])"
+            "pattern": "^https://[^/?#\\s]+/?(?![\\s\\S])"
           }
         },
         "statusBar": {
