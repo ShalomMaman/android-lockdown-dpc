@@ -43,6 +43,34 @@ public class ShellKioskProviderTest {
     private static final String KIDUM = "קידום קריאה";
     private static final String SUPABASE = "https://kvofzfquirmrvuvmyceu.supabase.co";
 
+    private final java.security.Provider keystore = new ShellPinProviderCallTest.TestKeyStoreProvider();
+
+    /** A configured PIN is what puts the device in local PIN management, which the authority requires. */
+    @org.junit.Before
+    public void localPinManagement() {
+        java.security.Security.addProvider(keystore);
+        Context context = RuntimeEnvironment.getApplication();
+        assertTrue(android.provider.Settings.Global.putInt(
+                context.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT, 1));
+        assertTrue(AdminPinStore.setInitialPin(context, PIN));
+    }
+
+    @org.junit.After
+    public void resetProcess() {
+        java.security.Security.removeProvider(keystore.getName());
+        AdminPinStore.clearRecoveryGrant();
+        AdminSession.lock();
+    }
+
+    @Test
+    public void withoutLocalPinManagementNoAuthorityIsIssued() {
+        Context context = RuntimeEnvironment.getApplication();
+        AdminPinStore.Verification match = new AdminPinStore.Verification(AdminPinStore.Status.SUCCESS, 0L, null);
+        assertTrue(AdminAuthority.ShellPin.fromVerifiedPin(context, match) != null);
+        assertNull(AdminAuthority.ShellPin.fromVerifiedPin(context,
+                new AdminPinStore.Verification(AdminPinStore.Status.INVALID, 0L, null)));
+    }
+
     @Test
     public void onlyTheShellUidIsServed() {
         FakeBackend backend = new FakeBackend();
