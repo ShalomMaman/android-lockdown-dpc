@@ -22,7 +22,7 @@ Example using an existing external key:
 ./tools/publish_update.py \
   --apk /secure/releases/device-guard.apk \
   --apk-url https://updates.example.test/device-guard.apk \
-  --expected-package com.example.lockdowndpc \
+  --expected-package il.co.shalommaman.deviceguard \
   --expected-signer-sha256 25507e47f49cbacc8cad66ee4967b2bae3f22bbd26fbb4587e9326626669014b \
   --private-key /secure/offline/device-guard-update-ec.pem \
   --expected-metadata-key-sha256 APPROVED_PUBLIC_KEY_DER_SHA256 \
@@ -94,9 +94,15 @@ remain the working recovery path until that half has been completed on hardware.
 for a Device Owner enrolment: the administrator component, the download
 location, the package checksum, and the optional network and locale extras. It
 refuses a non-HTTPS download location, a malformed component name and an invalid
-checksum, and it never takes a Wi-Fi password on the command line — only the
-name of an environment variable to read, exactly as `publish_update.py` does for
-the key passphrase. The operator runbook is
+checksum, and it never takes a Wi-Fi password on the command line — only a
+no-echo prompt (`--wifi-password-prompt`) or the name of an environment variable
+to read, exactly as `publish_update.py` does for the key passphrase.
+`--pilot-channel` and `--github-release TAG` fill the component, signer and
+download location from the committed pilot channel and a published release,
+`--kiosk-policy FILE` adds the initial kiosk profile as `dg.kiosk.*` admin
+extras, and `--qr-png FILE` renders and reads back the QR image with the pinned
+`segno` dependency in `requirements-provisioning.txt` (BSD-3-Clause). The
+operator runbook is
 [`../docs/provisioning.md`](../docs/provisioning.md).
 
 ## Offline fleet administration

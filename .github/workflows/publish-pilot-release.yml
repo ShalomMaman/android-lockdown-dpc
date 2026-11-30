@@ -189,8 +189,32 @@ jobs:
           RELEASE_URL: ${{ steps.plan.outputs.release_url }}
           PUBLIC_KEY: ${{ steps.plan.outputs.metadata_public_key }}
           ASSET_NAME: ${{ steps.plan.outputs.asset_name }}
+          IDENTITY_RESET: ${{ steps.plan.outputs.identity_reset }}
+          CURRENT_PACKAGE_NAME: ${{ steps.plan.outputs.current_package_name }}
         run: |
           set -euo pipefail
+          if [[ "$IDENTITY_RESET" == "true" ]]; then
+            # First release under a new application ID (docs/app-id-migration.md).
+            # The previous APK is a different application, so there is no
+            # in-place update to rehearse: devices enrolled under the old ID
+            # reject this envelope and must be re-enrolled. Record that instead.
+            echo "::warning::Identity reset from $CURRENT_PACKAGE_NAME to $PACKAGE_NAME: no in-place update; devices on the old ID must be re-enrolled."
+            python3 - "$RUNNER_TEMP/pilot-release/update-drill.json" <<'PY'
+          import json, os, sys
+          record = {
+              "result": "identity-reset",
+              "inPlaceUpdate": False,
+              "fromPackage": os.environ["CURRENT_PACKAGE_NAME"],
+              "toPackage": os.environ["PACKAGE_NAME"],
+              "fromVersionCode": int(os.environ["CURRENT_VERSION_CODE"]),
+              "reason": "application ID changed; devices on the old ID must be re-enrolled",
+          }
+          with open(sys.argv[1], "x", encoding="utf-8") as output:
+              json.dump(record, output, indent=2, sort_keys=True)
+              output.write("\n")
+          PY
+            exit 0
+          fi
           current_apk="$RUNNER_TEMP/pilot-release/current.apk"
           curl --fail --location --max-redirs 3 --proto '=https' --tlsv1.2 \
             --output "$current_apk" "$CURRENT_APK_URL"

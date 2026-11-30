@@ -84,7 +84,7 @@ are not the normal pilot publication procedure.
 ./tools/publish_update.py \
   --apk /secure/releases/device-guard.apk \
   --apk-url https://HOST/releases/download/v0.4.2/device-guard.apk \
-  --expected-package com.example.lockdowndpc \
+  --expected-package il.co.shalommaman.deviceguard \
   --expected-signer-sha256 CERTIFICATE_SHA256 \
   --private-key /secure/offline/device-guard-update-ec.pem \
   --expected-metadata-key-sha256 APPROVED_PUBLIC_KEY_DER_SHA256 \
@@ -100,7 +100,7 @@ exact APK to the intended channel before replacing `updates/pilot/latest.json`:
 ```bash
 python3 tools/verify_pilot_apk.py \
   --apk app/build/outputs/apk/release/app-release.apk \
-  --expected-package com.example.lockdowndpc \
+  --expected-package il.co.shalommaman.deviceguard \
   --expected-version-code 14 --expected-version-name 0.5.4 \
   --expected-signer-sha256 25507e47f49cbacc8cad66ee4967b2bae3f22bbd26fbb4587e9326626669014b \
   --expected-manifest-url https://raw.githubusercontent.com/ShalomMaman/android-lockdown-dpc/main/updates/pilot/latest.json \
@@ -129,6 +129,6 @@ The device also records the highest authorized version code it has accepted. A c
 
 A device running a version without the updater needs one bootstrap installation through ADB. Routine updates no longer need a computer after that, provided the device has network access and can reach the HTTPS channel.
 
-Android does not allow a normal update to replace an application ID or unrelated APK signer. The pilot remains `com.example.lockdowndpc` with its existing pilot signer. New customer devices must be provisioned with the production identity and key. Ship a corrective release or rollback as a new, higher `versionCode`, never as a downgrade.
+Android does not allow a normal update to replace an application ID or unrelated APK signer. The pilot channel now publishes `il.co.shalommaman.deviceguard` with its existing pilot signer; devices still on the retired `com.example.lockdowndpc` cannot take that update and must be re-enrolled ([app-id-migration](app-id-migration.md)). New customer devices must be provisioned with the production identity and key. Ship a corrective release or rollback as a new, higher `versionCode`, never as a downgrade.
 
 On Android 9 and newer, the client accepts certificate rotation only when the new APK contains a platform-verified signing lineage that includes the currently installed signer. Multi-signer packages require an exact signer set and cannot use this rotation path. Rehearse every signer rotation on a test device before customer release: `tools/update_drill.py` deliberately reports any signer change as an unrecoverable in-place-update failure, because it compares digests and cannot see the lineage the platform would accept. A rotation that the drill refuses may still be legitimate — and must then be proven on hardware, following [`update-drill.md`](update-drill.md), rather than assumed.

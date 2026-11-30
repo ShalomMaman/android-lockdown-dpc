@@ -216,7 +216,7 @@ public final class KioskController {
      * they routinely carry tokens, and the audit log is readable from the
      * console by anyone holding the administrator PIN.
      */
-    private static void auditConfigured(
+    static void auditConfigured(
             Context app,
             KioskConfig config,
             KioskConfigValidator.Validation validation

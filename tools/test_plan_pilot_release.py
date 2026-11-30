@@ -10,12 +10,14 @@ import plan_pilot_release
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANNEL = ROOT / "updates" / "pilot" / "channel.json"
+PACKAGE = "il.co.shalommaman.deviceguard"
+RETIRED_PACKAGE = "com.example.lockdowndpc"
 
 
 def current_payload(**overrides):
     payload = {
         "schemaVersion": 1,
-        "packageName": "com.example.lockdowndpc",
+        "packageName": PACKAGE,
         "versionCode": 12,
         "versionName": "0.5.2",
         "apkUrl": (
@@ -34,7 +36,7 @@ def current_payload(**overrides):
 class PlanPilotReleaseTest(unittest.TestCase):
     def test_repository_channel_configuration_is_valid(self):
         channel, public_key = plan_pilot_release.load_channel(CHANNEL)
-        self.assertEqual("com.example.lockdowndpc", channel["packageName"])
+        self.assertEqual(PACKAGE, channel["packageName"])
         self.assertTrue(public_key.is_file())
 
     def test_channel_rejects_extra_fields(self):
@@ -46,7 +48,7 @@ class PlanPilotReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(plan_pilot_release.ReleasePlanError, "unsupported schema"):
                 plan_pilot_release.load_channel(path)
 
-    def run_plan(self, identity=("com.example.lockdowndpc", 13, "0.5.3"), payload=None):
+    def run_plan(self, identity=(PACKAGE, 13, "0.5.3"), payload=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         apk = Path(temporary.name) / "candidate.apk"
@@ -81,15 +83,40 @@ class PlanPilotReleaseTest(unittest.TestCase):
 
     def test_plan_rejects_reused_version_code(self):
         with self.assertRaisesRegex(plan_pilot_release.ReleasePlanError, "must be newer"):
-            self.run_plan(identity=("com.example.lockdowndpc", 12, "0.5.3"))
+            self.run_plan(identity=(PACKAGE, 12, "0.5.3"))
 
     def test_plan_rejects_unsafe_version_name(self):
         with self.assertRaisesRegex(plan_pilot_release.ReleasePlanError, "not safe"):
-            self.run_plan(identity=("com.example.lockdowndpc", 13, "../escape"))
+            self.run_plan(identity=(PACKAGE, 13, "../escape"))
 
     def test_plan_rejects_package_drift(self):
         with self.assertRaisesRegex(plan_pilot_release.ReleasePlanError, "package identity"):
             self.run_plan(identity=("example.other", 13, "0.5.3"))
+
+    def test_plan_marks_an_ordinary_release_as_in_place(self):
+        result = self.run_plan()
+        self.assertEqual("false", result["identity_reset"])
+        self.assertEqual(PACKAGE, result["current_package_name"])
+
+    def test_plan_accepts_one_reset_from_the_retired_template_identity(self):
+        result = self.run_plan(payload=current_payload(packageName=RETIRED_PACKAGE))
+        self.assertEqual("true", result["identity_reset"])
+        self.assertEqual(RETIRED_PACKAGE, result["current_package_name"])
+        self.assertEqual(PACKAGE, result["package_name"])
+        # The version floor still applies across the identity reset.
+        with self.assertRaisesRegex(plan_pilot_release.ReleasePlanError, "must be newer"):
+            self.run_plan(
+                identity=(PACKAGE, 12, "0.5.3"),
+                payload=current_payload(packageName=RETIRED_PACKAGE),
+            )
+
+    def test_plan_rejects_a_reset_from_an_unknown_identity(self):
+        with self.assertRaisesRegex(plan_pilot_release.ReleasePlanError, "package identity"):
+            self.run_plan(payload=current_payload(packageName="example.other"))
+
+    def test_repository_channel_never_names_a_retired_identity(self):
+        channel, _ = plan_pilot_release.load_channel(CHANNEL)
+        self.assertNotIn(channel["packageName"], plan_pilot_release.RETIRED_PILOT_PACKAGES)
 
     def test_plan_rejects_unknown_signed_payload_fields(self):
         payload = current_payload(unexpected=True)

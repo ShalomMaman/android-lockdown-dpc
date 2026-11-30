@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.kiosk.KioskProvisioningSeed;
 import com.example.lockdowndpc.policy.FactoryResetProtectionStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.SystemUpdateWindowStore;
@@ -58,6 +59,15 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
             // policy pass applies them.
             FactoryResetProtectionStore.recordFromProvisioning(context, intent);
             SystemUpdateWindowStore.recordFromProvisioning(context, intent);
+            // Normally PolicyComplianceActivity has already seeded the QR code's
+            // kiosk profile and this is SKIPPED. Where the platform never ran the
+            // compliance step, seed here and let a policy pass enforce it.
+            KioskProvisioningSeed.Result seed = KioskProvisioningSeed.seedFrom(context, intent);
+            if (seed.refused()) {
+                Log.w("LockdownAdminReceiver", seed.code());
+            } else if (seed.outcome() == KioskProvisioningSeed.Outcome.SEEDED) {
+                PolicyReconciliationCoordinator.reconcileAsync(context, "kiosk-provisioning", null);
+            }
         }
     }
 }

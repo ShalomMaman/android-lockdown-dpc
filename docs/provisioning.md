@@ -36,29 +36,29 @@ Maakeh requires Android 8.0 (API 26) or newer.
 
 ## The identity being provisioned
 
+Every build has the application ID `il.co.shalommaman.deviceguard`: debug and
+ordinary release builds, every published `pilot-v*` APK, and production builds.
+It replaced the template ID `com.example.lockdowndpc`; a device enrolled under
+the old ID cannot be updated to the new one and must be re-enrolled (see
+[`app-id-migration.md`](app-id-migration.md)).
+
 | Build | How it is built | Application ID | Provisioning component |
 | --- | --- | --- | --- |
-| Pilot / development (every published `pilot-v*` APK, debug and ordinary release builds) | `./gradlew assembleRelease`, `-I gradle/pilot-update.init.gradle.kts`, or the `publish-pilot-release` workflow | `com.example.lockdowndpc` | `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
-| Production (not published yet) | only with `-I gradle/production.init.gradle.kts` | `il.co.shalommaman.deviceguard` | `il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
+| Pilot / development | `./gradlew assembleRelease`, `-I gradle/pilot-update.init.gradle.kts`, or the `publish-pilot-release` workflow | `il.co.shalommaman.deviceguard` | `il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
+| Production (not published yet) | only with `-I gradle/production.init.gradle.kts` | `il.co.shalommaman.deviceguard` | same |
+| Retired (0.6.0 and earlier) | — | `com.example.lockdowndpc` | `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
 
-**Use the row that matches the APK you installed.** The pilot APK is
-`com.example.lockdowndpc`; running `dpm set-device-owner
-il.co.shalommaman.deviceguard/...` against it fails with "Unknown admin",
-because no package by that name is installed. Check with
+Pilot and production differ by signing certificate and by
+`BuildConfig.PRODUCTION_PROFILE`, not by ID. Check what is installed with
 `adb shell pm list packages | grep -E 'lockdowndpc|deviceguard'` if unsure.
 
-The source namespace stays `com.example.lockdowndpc` while the production
-application ID differs, so the receiver class lives in a **different package
-name from the application ID**. The abbreviated `package/.Class` form would
-resolve to `il.co.shalommaman.deviceguard.admin.LockdownAdminReceiver`, which
-does not exist, and provisioning would fail after the wizard has already wiped
-the device. `tools/provisioning_payload.py` refuses the abbreviated form for
-this reason. Always write the component in full.
-
-The production identity is still provisional; see
-[`docs/production-release.md`](production-release.md). Do not enrol a customer
-device before it is fixed, because changing the application ID later is a
-migration and a factory reset, not an update.
+The source namespace stays `com.example.lockdowndpc` while the application ID
+differs, so the receiver class lives in a **different package name from the
+application ID**. The abbreviated `package/.Class` form would resolve to
+`il.co.shalommaman.deviceguard.admin.LockdownAdminReceiver`, which does not
+exist, and provisioning would fail after the wizard has already wiped the
+device. `tools/provisioning_payload.py` refuses the abbreviated form for this
+reason. Always write the component in full.
 
 ## Build the provisioning payload
 
@@ -69,14 +69,32 @@ write anything if either disagrees with the operator's input.
 
 ```bash
 python3 tools/provisioning_payload.py \
-  --apk /secure/releases/device-guard-pilot-v0.6.0.apk \
-  --admin-component com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver \
-  --download-location https://updates.example.test/device-guard-pilot-v0.6.0.apk \
+  --apk /secure/releases/device-guard-pilot-v0.6.1.apk \
+  --admin-component il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver \
+  --download-location https://updates.example.test/device-guard-pilot-v0.6.1.apk \
   --signer-sha256 25507e47f49cbacc8cad66ee4967b2bae3f22bbd26fbb4587e9326626669014b \
   --locale iw_IL \
   --time-zone Asia/Jerusalem \
   --output /secure/provisioning/device-guard-payload.json
 ```
+
+For a published pilot release, `--pilot-channel` takes the component and the
+signer from `updates/pilot/channel.json` (the record the signed update channel
+trusts), and `--github-release` points the download location at that
+release's APK asset:
+
+```bash
+python3 tools/provisioning_payload.py \
+  --pilot-channel --github-release pilot-v0.6.1 \
+  --apk /secure/releases/device-guard-pilot-v0.6.1.apk \
+  --locale iw_IL --time-zone Asia/Jerusalem \
+  --output /secure/provisioning/class.json
+```
+
+`android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM` is the
+SHA-256 of the APK **signing certificate**, written as unpadded base64url. The
+tool converts the hex fingerprint from `channel.json` or `apksigner` into that
+form.
 
 The tool prints a JSON summary containing the resolved component, the package
 read from the APK, the signature checksum in the web-safe Base64 form Android
@@ -112,15 +130,18 @@ The wizard needs network access before the DPC exists. Cabled Ethernet or a
 manually joined network is preferred. When the payload must carry the network:
 
 ```bash
-# Inject DEVICE_GUARD_WIFI_PASSPHRASE through the operator's secret manager first.
 python3 tools/provisioning_payload.py \
   ... \
-  --wifi-ssid DeviceGuard-Enrolment \
+  --wifi-ssid School-Enrolment \
   --wifi-security-type WPA \
-  --wifi-password-env DEVICE_GUARD_WIFI_PASSPHRASE
+  --wifi-password-prompt
 ```
 
-The passphrase is never accepted as an argument and never echoed, but it is
+`--wifi-password-prompt` asks for the passphrase on the terminal without echo.
+For scripted use, `--wifi-password-env NAME` reads it from an environment
+variable your secret manager filled instead. The passphrase is never accepted
+as an argument, never echoed and never written to any file except the
+payload, but it is
 necessarily written into the payload, because Android reads it from there. The
 tool therefore writes that file with owner-only permissions and reports
 `"wifiPasswordEmbedded": true`. **The payload file and any QR image made from it
@@ -230,10 +251,27 @@ The export carries the same facts under the `system-update.*` keys. Like
 
 ## Turn the payload into a QR code, offline
 
-This project deliberately does **not** implement a QR encoder. A silently
-malformed symbol would only be discovered on a wiped device in front of a
-customer, and an encoder without a decoder cannot prove itself. Use an
-established offline encoder and then read the symbol back.
+The fastest path is `--qr-png`, which renders the exact payload bytes with the
+established [segno](https://github.com/heuer/segno) encoder (BSD-3-Clause,
+pinned with its hash in `tools/requirements-provisioning.txt`) and then reads
+the image back:
+
+```bash
+python3 -m pip install --require-hashes -r tools/requirements-provisioning.txt
+python3 tools/provisioning_payload.py ... \
+  --output /secure/provisioning/class.json \
+  --qr-png /secure/provisioning/class.png
+```
+
+The summary reports `"qrReadback": "verified"` when an offline decoder
+(`zbarimg`, or the `zxing-cpp` and `Pillow` packages) reproduced the payload.
+It reports `"not-verified"` with a warning when none is installed; then scan
+the PNG once with a phone and compare before enrolling a class. This project
+still implements no QR encoder of its own: a silently malformed symbol would
+only be discovered on a wiped device in front of a class.
+
+Without Python packages, use an established offline encoder and read the
+symbol back:
 
 ```bash
 # Encode. -8 forces byte mode; the payload file has no trailing newline.
@@ -260,6 +298,208 @@ passphrase.
 
 Print at a size that scans from roughly 15–20 cm with the module edges intact,
 and keep the quiet zone (`-m 4`) around the symbol.
+
+## Initial kiosk profile in the QR code
+
+`--kiosk-policy FILE` puts a kiosk profile into the payload's admin-extras
+bundle, so a tablet goes from factory reset straight to a locked kiosk with no
+console step:
+
+```json
+{
+  "mode": "MULTI_SITE",
+  "sites": [
+    {"label": "מתמטיקה", "url": "https://math.example.org/class"},
+    {"label": "קריאה", "url": "https://read.example.org/"}
+  ],
+  "extraOrigins": ["https://login.example.org"],
+  "enter": true
+}
+```
+
+`mode` is `SINGLE_SITE` (with `url`), `MULTI_SITE` (with 1–4 `sites` and up to
+8 `extraOrigins`) or `SINGLE_APP` (with `app`, only for an app that is already
+on a factory-reset tablet). `enter` defaults to `true`, which locks the
+kiosk at once; `false` only arms it. The tool writes the profile as `dg.kiosk.*`
+string extras and refuses unknown fields, and plain `--admin-extra` cannot set
+`dg.kiosk.*` keys.
+
+On the device, `PolicyComplianceActivity` (`ADMIN_POLICY_COMPLIANCE`) reads the
+bundle before its verified baseline pass. `KioskProvisioningExtras` parses it,
+the console's own `KioskConfigValidator` checks it, and the profile is stored
+as the kiosk state. The `provisioning-compliance` pass then enforces it like any
+other kiosk state: lock task, HOME and escape surfaces. `PROFILE_PROVISIONING_COMPLETE`
+is a fallback for platforms that skip the compliance step. The seed is written
+once, only on a device that has no administrator PIN and no kiosk yet, so it
+can never overwrite a device someone has administered. A malformed or unusable
+profile (an unknown key, an `http://` site) stops setup with a code such as
+`kiosk-provisioning-extras-invalid:unexpected-key`. The tablet must then be
+reset and scanned with a corrected QR code. Test a new QR code on one tablet
+before you enrol the class.
+
+The admin extras are part of the printed QR code. Do not put anything private
+in them.
+
+## Administrator PIN: set at the first administrator entry
+
+The administrator PIN **never** travels in the QR code, in plaintext or in any
+other form. The kiosk grammar has no PIN field, and the tool refuses
+admin-extras keys that look like credentials. A hash would not help either: a
+6–12 digit PIN can be brute-forced offline in seconds, and a class QR code is
+printed, photographed and shared.
+
+The design choice is **PIN at the first administrator entry**. This is the
+console's existing behaviour: while no PIN exists, opening the console shows
+PIN setup first. A one-time enrolment code was considered and not chosen. It
+would need a new first-entry screen and a second secret to distribute, and it
+would add little for a tablet that never leaves the operator's hands before
+its PIN is set.
+
+The consequence is a short window. Between the kiosk appearing and the PIN
+being set, anyone who performs the
+[administrator entry gesture](kiosk-mode.md#administrator-entry-from-inside-kiosk)
+could choose the PIN. Close it at the enrolment table:
+
+1. As soon as the kiosk appears, perform the administrator entry gesture.
+2. Set the PIN (6–12 digits) and store the recovery code it shows in the
+   school's password manager. Never write either one on the QR sheet.
+3. Open the administrator entry once more and confirm the console now **asks
+   for** the PIN instead of offering to set one. Only then hand the tablet out.
+
+The tool prints a reminder whenever a payload carries a kiosk profile.
+
+## Samsung Galaxy Tab A11: whole-class QR enrolment
+
+Target: Galaxy Tab A11 (SM-X230, Wi-Fi), Android 16. One QR code enrols the
+whole class. No computer, ADB or account workaround is needed at the tablet.
+
+### Prepare once (operator computer)
+
+1. Pick the published pilot release, for example `pilot-v0.6.1`, and download
+   its `device-guard-pilot-v0.6.1.apk` asset to verify it.
+2. Write the class kiosk profile (`kiosk.json`, see above).
+3. Build the payload and the QR image. The Wi-Fi passphrase is asked for at the
+   prompt, and nothing else stores it:
+
+   ```bash
+   python3 -m pip install --require-hashes -r tools/requirements-provisioning.txt
+   python3 tools/provisioning_payload.py \
+     --pilot-channel --github-release pilot-v0.6.1 \
+     --apk ~/Downloads/device-guard-pilot-v0.6.1.apk \
+     --kiosk-policy kiosk.json \
+     --wifi-ssid School-Enrolment --wifi-security-type WPA --wifi-password-prompt \
+     --locale iw_IL --time-zone Asia/Jerusalem \
+     --output /secure/class/class.json --qr-png /secure/class/class.png
+   ```
+
+4. Print `class.png`, or show it on a second screen. Because it contains the
+   Wi-Fi passphrase, treat the sheet as a key and shred it after the session.
+5. The tablets download the APK from `github.com`, which redirects to
+   `objects.githubusercontent.com`. Allow both on the enrolment network.
+
+### Per tablet
+
+1. **Remove the accounts before the reset.** Open Settings → Accounts and
+   backup → Manage accounts. Remove the **Samsung account** (it asks for its
+   password) and every Google account. Otherwise, factory reset protection
+   (and Samsung's reactivation lock) asks for that account after the reset,
+   and the tablet cannot be enrolled.
+2. **Factory reset:** Settings → General management → Reset → Factory data
+   reset.
+3. **At the first welcome screen, tap the same empty spot six times.** The QR
+   setup screen opens. Some builds ask for Wi-Fi or for the terms first; agree
+   only to what the screen needs. Do not sign in to any account.
+4. **Scan the class QR code.** The tablet joins the enrolment Wi-Fi, downloads
+   Maakeh and checks its signing certificate against the QR code.
+5. **Accept the management notice.** Then wait on the "Applying device policy"
+   screen. If it shows a code (`MQ-…`) instead, note the code, tap Finish, and
+   reset the tablet.
+6. The wizard finishes and **the tablet opens straight into the kiosk**.
+7. **Set the administrator PIN now**, as described in the previous section, and
+   confirm the console asks for it.
+8. Record the serial, the Android build, the time and the result. Never record
+   the PIN, the recovery code or the Wi-Fi passphrase.
+
+### Samsung-specific notes
+
+- The hidden `com.samsung.android.mobileservice` account and the
+  `pm uninstall --user 0` workaround in Runbook B **do not apply** here. After a
+  factory reset no account exists, so QR provisioning needs no ADB, no USB
+  debugging and no package removal. Those workarounds are only for ADB
+  enrolment of a tablet that is already set up.
+- The Samsung account must still be removed **before** the reset (step 1),
+  because of reactivation lock and factory reset protection, not because of
+  Device Owner.
+- Keep `PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED` at its default `true`.
+  Disabling system apps during provisioning can remove Samsung Keyboard or the
+  WebView provider that the kiosk needs.
+- If the six taps do nothing, you are not on the very first welcome screen, or
+  setup has already started. Reset again.
+
+## הרשמת כיתה שלמה בקוד QR ב־Samsung Galaxy Tab A11
+
+<div dir="rtl">
+
+יעד: Galaxy Tab A11 ‏(SM-X230, Wi‑Fi) עם Android 16. קוד QR אחד רושם את כל
+הכיתה. ליד הטאבלט לא צריך מחשב, ADB או עקיפות של חשבונות.
+
+### הכנה חד־פעמית (במחשב של המפעיל)
+
+1. בוחרים גרסת פיילוט שפורסמה, למשל `pilot-v0.6.1`, ומורידים את הקובץ
+   `device-guard-pilot-v0.6.1.apk` שלה לצורך אימות.
+2. כותבים את פרופיל הקיוסק של הכיתה (`kiosk.json`, ראו למעלה).
+3. בונים את המטען ואת תמונת ה־QR לפי הפקודה בגרסה האנגלית שלמעלה. סיסמת
+   ה־Wi‑Fi נשאלת בהנחיה, ואף רכיב אחר לא שומר אותה.
+4. מדפיסים את `class.png` או מציגים אותו במסך שני. התמונה מכילה את סיסמת
+   ה־Wi‑Fi, לכן מתייחסים לדף כאל מפתח וגורסים אותו בסוף המפגש.
+5. הטאבלטים מורידים את ה־APK מ־`github.com`, שמפנה אל
+   `objects.githubusercontent.com`. יש לאפשר את שניהם ברשת ההרשמה.
+
+### לכל טאבלט
+
+1. **מסירים את החשבונות לפני האיפוס.** פותחים הגדרות ← חשבונות וגיבוי ←
+   ניהול חשבונות. מסירים את **חשבון Samsung** (הוא מבקש את הסיסמה שלו) ואת
+   כל חשבונות Google. אחרת הגנת האיפוס (ונעילת ההפעלה מחדש של Samsung) תבקש
+   את החשבון אחרי האיפוס, ואי אפשר יהיה לרשום את הטאבלט.
+2. **איפוס להגדרות היצרן:** הגדרות ← ניהול כללי ← איפוס ← איפוס נתוני
+   היצרן.
+3. **במסך הפתיחה הראשון מקישים שש פעמים על אותה נקודה ריקה.** נפתח מסך
+   ההגדרה בקוד QR. בחלק מהגרסאות המכשיר מבקש קודם Wi‑Fi או אישור תנאים.
+   מאשרים רק את מה שהמסך דורש. לא נכנסים לשום חשבון.
+4. **סורקים את קוד ה־QR של הכיתה.** הטאבלט מתחבר ל־Wi‑Fi של ההרשמה, מוריד
+   את מעקה ובודק את תעודת החתימה שלה מול הקוד.
+5. **מאשרים את הודעת הניהול.** ממתינים במסך "מחיל מדיניות מכשיר". אם במקום
+   זאת מופיע קוד (`MQ-…`), רושמים אותו, מקישים "סיום" ומאפסים את הטאבלט.
+6. האשף מסתיים, ו**הטאבלט נפתח ישר אל הקיוסק**.
+7. **קובעים עכשיו קוד PIN של מנהל**, כמתואר בסעיף "Administrator PIN"
+   למעלה, ומוודאים שהמסוף מבקש אותו.
+8. רושמים מספר סידורי, גרסת Android, שעה ותוצאה. לעולם לא רושמים את קוד
+   ה־PIN, את קוד השחזור או את סיסמת ה־Wi‑Fi.
+
+### קוד ה־PIN של המנהל
+
+קוד ה־PIN לעולם לא נמצא בקוד ה־QR. הוא נקבע בכניסת המנהל הראשונה. מרגע
+שהקיוסק מופיע ועד שנקבע PIN, כל מי שמבצע את מחוות כניסת המנהל יכול לבחור
+PIN. לכן קובעים אותו מיד ליד שולחן ההרשמה, שומרים את קוד השחזור במנהל
+הסיסמאות של בית הספר, ומוסרים את הטאבלט לתלמיד רק אחרי שהמסוף מבקש את
+ה־PIN.
+
+### הערות ייחודיות ל־Samsung
+
+- החשבון הנסתר של `com.samsung.android.mobileservice` והעקיפה
+  `pm uninstall --user 0` שב־Runbook B **אינם רלוונטיים כאן**. אחרי איפוס
+  להגדרות היצרן אין שום חשבון, ולכן הרשמה ב־QR לא צריכה ADB, ניפוי באגים
+  ב־USB או הסרת חבילות. העקיפות האלה מיועדות רק להרשמה ב־ADB של טאבלט שכבר
+  הוגדר.
+- עדיין חובה להסיר את חשבון Samsung **לפני** האיפוס (שלב 1), בגלל נעילת
+  ההפעלה מחדש והגנת האיפוס, ולא בגלל ה־Device Owner.
+- משאירים את `PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED` על ברירת המחדל
+  `true`. השבתת אפליקציות מערכת בזמן ההרשמה עלולה להסיר את מקלדת Samsung או
+  את ספק ה־WebView שהקיוסק צריך.
+- אם שש ההקשות לא עושות דבר, המכשיר כבר לא במסך הפתיחה הראשון או שההגדרה
+  כבר התחילה. מאפסים שוב.
+
+</div>
 
 ## Runbook A — QR enrolment on the setup wizard
 
@@ -546,14 +786,7 @@ during a rehearsal at a bench.
    adb install /secure/releases/device-guard-pilot-v0.6.0.apk
    ```
 
-4. Set the device owner. For the pilot APK:
-
-   ```bash
-   adb shell dpm set-device-owner \
-     com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver
-   ```
-
-   Only for a production build made with `production.init.gradle.kts`:
+4. Set the device owner (pilot and production builds alike):
 
    ```bash
    adb shell dpm set-device-owner \
@@ -579,7 +812,7 @@ adb shell pm uninstall -k --user 0 com.samsung.android.mobileservice
 
 ```bash
 adb shell dpm set-device-owner \
-  com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver
+  il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver
 ```
 
 ```bash
@@ -598,8 +831,8 @@ self-update drill in the production roadmap has passed on real hardware.
 Whenever USB debugging is allowed, anyone with an authorized ADB connection (or
 a tool running as the shell UID) can set, verify, or replace the local
 administrator PIN over ADB through Maakeh's shell-only provider
-(`<applicationId>.shellpin`, e.g. `com.example.lockdowndpc.shellpin` on pilot
-builds or `il.co.shalommaman.deviceguard.shellpin` on production builds).
+(`<applicationId>.shellpin`, i.e. `il.co.shalommaman.deviceguard.shellpin`;
+`com.example.lockdowndpc.shellpin` only on devices still on the retired ID).
 
 ```bash
 # Set the initial administrator PIN (6 to 12 digits; refuses if a PIN already exists)

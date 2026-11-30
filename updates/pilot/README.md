@@ -2,6 +2,10 @@
 
 This directory is the stable metadata endpoint for the existing Device Guard pilot installation.
 
+The channel's `packageName` is `il.co.shalommaman.deviceguard`. Devices still
+enrolled as the retired `com.example.lockdowndpc` cannot follow it and must be
+re-enrolled; see [`docs/app-id-migration.md`](../../docs/app-id-migration.md).
+
 `channel.json` is the non-secret machine-readable trust record shared by the
 Gradle release gate and protected publication workflow. It pins the package,
 stable manifest URL, APK certificate, metadata-key fingerprint, and public-key

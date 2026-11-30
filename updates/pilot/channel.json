@@ -3,6 +3,6 @@
   "manifestUrl": "https://raw.githubusercontent.com/ShalomMaman/android-lockdown-dpc/main/updates/pilot/latest.json",
   "metadataPublicKeyFile": "public-key.pub",
   "metadataPublicKeySha256": "c83816c000a61a600d90b8d4dab4a63aa27585292d605938ba8104b6559955cc",
-  "packageName": "com.example.lockdowndpc",
+  "packageName": "il.co.shalommaman.deviceguard",
   "schemaVersion": 1
 }

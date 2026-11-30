@@ -63,7 +63,7 @@ python3 tools/update_drill.py \
   --envelope /secure/releases/latest.json \
   --metadata-public-key updates/pilot/public-key.pub \
   --expected-metadata-key-sha256 c83816c000a61a600d90b8d4dab4a63aa27585292d605938ba8104b6559955cc \
-  --expected-package com.example.lockdowndpc \
+  --expected-package il.co.shalommaman.deviceguard \
   --expected-signer-sha256 25507e47f49cbacc8cad66ee4967b2bae3f22bbd26fbb4587e9326626669014b \
   --expected-apk-url https://HOST/releases/download/pilot-v0.6.0/device-guard-pilot-v0.6.0.apk \
   --highest-authorized-version-code 10 \

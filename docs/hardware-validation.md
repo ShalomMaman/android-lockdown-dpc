@@ -149,7 +149,7 @@ fail action, and the evidence beyond the standard five.
    vendor sign-in.
 2. Join Wi-Fi (PRE-7).
 3. `adb install -t app-debug.apk` (or the release APK under test).
-4. `adb shell dpm set-device-owner com.example.lockdowndpc/.admin.LockdownAdminReceiver`
+4. `adb shell dpm set-device-owner il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver`
 
 **Expected:** the command prints success and names Maakeh as the active
 device owner. Opening the app shows the console rather than a "not provisioned"
@@ -1333,7 +1333,7 @@ finding, not just an incident note.
    the device.
 4. **ADB break-glass.** Only while `DISALLOW_DEBUGGING_FEATURES` is off (PRE-5).
    With the device connected, attempt
-   `adb shell dpm remove-active-admin com.example.lockdowndpc/.admin.LockdownAdminReceiver`.
+   `adb shell dpm remove-active-admin il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver`.
    A Device Owner may refuse removal, and `DISALLOW_FACTORY_RESET` and the other
    applied restrictions can also block shell routes; if the command is refused,
    record the exact refusal and go to rung 5. Do not spend more than a few minutes
@@ -1367,7 +1367,7 @@ authenticated `AdminSession`. Retrieve the device and restart at rung 1.
 Hardware validation is pending. Use a factory-reset lab device and a
 setup wizard covered by Group Q. Build `assembleRemoteTest` and run
 `verifyRemoteTestIsolation` in Android CI. The artifact has package
-`com.example.lockdowndpc.remotetest` and a separately generated test signer.
+`il.co.shalommaman.deviceguard.remotetest` and a separately generated test signer.
 Use the same test signer throughout the drill.
 
 1. Configure the reference test server for that package and the APK signer
@@ -1378,7 +1378,7 @@ Use the same test signer throughout the drill.
    set the upstream Host expected by the loopback server.
 2. Build the [QR payload](provisioning.md#runbook-a--qr-enrolment-on-the-setup-wizard)
    with the exact APK, the component
-   `com.example.lockdowndpc.remotetest/com.example.lockdowndpc.admin.LockdownAdminReceiver`,
+   `il.co.shalommaman.deviceguard.remotetest/com.example.lockdowndpc.admin.LockdownAdminReceiver`,
    the HTTPS base URL, root fingerprint and optional TLS pins. With the
    server running, confirm the setup wizard completes after the baseline is
    verified. Check the accepted attestation in the server's enrolment record
