@@ -606,9 +606,10 @@ a reviewed release flips the flag and updates `StudentKioskHardeningTest`.
 
 **A reset from recovery mode** cannot be blocked by a device owner. Factory
 reset protection with the owner's accounts makes such a reset useless to a
-student. The tablet will not finish setup without one of those accounts. Set
-the accounts at provisioning with
-[`--frp-account`](provisioning.md#factory-reset-protection-accounts). The
+student. The tablet will not finish setup without one of those accounts.
+Deliver the accounts at provisioning with
+[`--frp-account`](provisioning.md#factory-reset-protection-accounts), then
+confirm them in the console. Nothing is applied before that confirmation. The
 policy pass writes them with `setFactoryResetProtectionPolicy` (Android 11+),
 reads them back, and records `policy.frp.changed` or
 `policy.frp.unverified` in the audit log. A failed read-back makes the pass

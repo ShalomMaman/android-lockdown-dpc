@@ -43,11 +43,14 @@ stays in force.
   factory reset from Settings and Safe Boot are forced on, whatever the
   stored choice. No maintenance window can relax them
   (`StudentKioskHardening`).
-- **Factory reset protection.** The owner's Google account IDs, delivered in
-  the QR payload (`--frp-account`) or set by a local administrator, are
+- **Factory reset protection.** The owner's Google account IDs arrive in the
+  QR payload (`--frp-account`). They are applied only after an administrator
+  confirms that exact list in the console, or sets a list there. They are then
   written with `setFactoryResetProtectionPolicy` and read back. A reset from
   recovery mode then leaves a tablet that will not finish setup without the
   owner's account. The IDs are not secrets.
+  - A device moved to remote management keeps its FRP unchanged.
+  - An ADB command for FRP will come with the shell provider of #134.
 - **Debugging.** ADB stays available until the signed self-update drill
   passes on the firmware family (design blocker 7). The kiosk flag
   `ADB_LOCK_AFTER_DRILL` is `false` and pinned by a test. Even after it is

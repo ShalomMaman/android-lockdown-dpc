@@ -85,6 +85,8 @@ public final class ConsoleParity {
         put(r, "writer:setHomeFilter", Kind.FLEET_POLICY, "homeFilter");
         put(r, "writer:commitKioskChange", Kind.LATER,
                 "kiosk: a remote pass accepts only OFF (remote-kiosk-unsupported); #129 keeps it local");
+        put(r, "writer:confirmFactoryResetProtectionAccounts", Kind.LATER,
+                "accounts and ownership stay outside the pilot (#129)");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,

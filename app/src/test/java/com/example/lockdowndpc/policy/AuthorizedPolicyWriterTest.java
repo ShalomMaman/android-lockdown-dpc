@@ -175,6 +175,8 @@ public class AuthorizedPolicyWriterTest {
         assertFalse(AuthorizedPolicyWriter.setFactoryResetProtectionAccounts(
                 context, authority, java.util.List.of("123")));
         assertEquals(java.util.List.of(), FactoryResetProtectionStore.readAccounts(context));
+        assertFalse(AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts(
+                context, authority, java.util.List.of("123")));
         assertThrows(SecurityException.class, () -> HomeFilterController.retry(context, authority));
         assertEquals(AllowedAppsStore.ProtectionMode.BLOCK_SELECTED, AllowedAppsStore.getProtectionMode(context));
         assertFalse(AllowedAppsStore.isAllowlistConfigured(context));

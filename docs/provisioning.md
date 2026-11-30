@@ -145,9 +145,23 @@ The option is refused together with the remote enrolment options: v1 fleet
 policies do not carry accounts. An account ID is not a credential, but keep
 the payload private as usual.
 
-On an already provisioned device, a local administrator session sets the same
-list through `AuthorizedPolicyWriter.setFactoryResetProtectionAccounts`. The
-authenticated ADB shell configuration path calls that entry point.
+**Accounts from the QR code are not applied until someone confirms them.**
+Maakeh stores them as *waiting for confirmation*. A wrong but well-formed ID
+(one mistyped digit) would otherwise lock the owner out after the next reset
+from recovery mode. Confirm, change or clear them in the console: **System
+policy → Factory reset protection**. The confirmation screen repeats every ID,
+and only that exact list can be confirmed. A local administrator session is
+required (`AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts` and
+`setFactoryResetProtectionAccounts`, where an empty list clears).
+
+To recover from a lost Google account, replace the list in the console before
+any reset. The next policy pass writes the new list and reads it back.
+
+There is no ADB shell command for FRP yet. It will come with the PIN-authorized
+shell configuration provider (#134) and will call the same two writer entry points.
+
+A device later moved to remote management keeps whatever FRP it has. Remote
+passes do not touch it, because v1 fleet policies carry no accounts.
 
 ### Defaults this tool chooses, and why
 

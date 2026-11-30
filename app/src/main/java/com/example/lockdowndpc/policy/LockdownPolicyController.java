@@ -267,12 +267,7 @@ public final class LockdownPolicyController {
                 context, dpm, admin, enforcedFilter.enabled(), strictRemote, errors);
         if (strictRemote) verifyRemoteControls(systemPolicy.report(),
                 SystemPolicyStore.explicitChoices(context).keySet(), Build.VERSION.SDK_INT, errors);
-        // Owner accounts for factory reset protection. A local setting only:
-        // v1 fleet policies do not carry accounts, so a remote pass leaves it alone.
-        if (!strictRemote) {
-            FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
-            if (frp.faultsProtection()) errors.add("frp:" + frp.detail());
-        }
+        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, errors);
         // Resolved from this pass's read-back evidence, never from the stored
         // switch: a compatibility mode whose install lock the device did not
         // confirm leaves the Store hidden and the pass unverified.
@@ -607,6 +602,20 @@ public final class LockdownPolicyController {
             errors.add("system-policy:" + fault.summary());
         }
         return new SystemPolicyPass(report, plan == null ? Set.of() : plan.relaxed());
+    }
+
+    /**
+     * Device-wide owner settings that are local only. v1 fleet policies do not
+     * carry them, so a remote pass leaves them alone, and a device moved to remote
+     * management keeps whatever FRP it had. A failure here makes the pass unverified.
+     */
+    static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                             boolean strictRemote, List<String> errors) {
+        if (strictRemote) {
+            return;
+        }
+        FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
+        if (frp.faultsProtection()) errors.add("frp:" + frp.detail());
     }
 
     static void verifyRemoteControls(SystemPolicyReport report, Set<SystemPolicyControl> explicit,

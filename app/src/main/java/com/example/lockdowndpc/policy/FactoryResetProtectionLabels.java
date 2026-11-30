@@ -18,6 +18,7 @@ public final class FactoryResetProtectionLabels {
     public static int status(FactoryResetProtection.Outcome outcome) {
         return switch (outcome) {
             case NOT_CONFIGURED -> R.string.frp_status_not_configured;
+            case AWAITING_CONFIRMATION -> R.string.frp_status_awaiting;
             case APPLIED -> R.string.frp_status_applied;
             case CLEARED -> R.string.frp_status_cleared;
             case UNSUPPORTED -> R.string.frp_status_unsupported;
@@ -27,14 +28,15 @@ public final class FactoryResetProtectionLabels {
 
     /**
      * The status sentence. {@code accounts} fills the APPLIED count. {@code detail}
-     * is a locale-neutral code that fills FAILED, wrapped in Unicode isolates so it
+     * is a locale-neutral code that fills FAILED (or the pending IDs for
+     * AWAITING_CONFIRMATION), wrapped in Unicode isolates so it
      * keeps its own direction inside a Hebrew sentence.
      */
     public static String statusText(Context context, FactoryResetProtection.Outcome outcome,
                                     int accounts, String detail) {
         return switch (outcome) {
             case APPLIED -> context.getString(status(outcome), accounts);
-            case FAILED -> context.getString(status(outcome), isolate(detail));
+            case FAILED, AWAITING_CONFIRMATION -> context.getString(status(outcome), isolate(detail));
             default -> context.getString(status(outcome));
         };
     }

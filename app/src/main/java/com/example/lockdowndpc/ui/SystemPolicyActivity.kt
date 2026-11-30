@@ -192,6 +192,7 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var pending by remember { mutableStateOf<PendingChange?>(null) }
     var pendingPlayCompatibility by remember { mutableStateOf<Boolean?>(null) }
+    var pendingFrp by remember { mutableStateOf<FrpChange?>(null) }
     var working by remember { mutableStateOf(false) }
     var clearingApprovals by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<UiMessage?>(null) }
@@ -265,6 +266,32 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
      * on, so nothing here can leave the rows asserting an enforcement that no
      * longer describes the policy being asked for.
      */
+    /** Saves FRP accounts the administrator just saw on the confirmation screen. Applied on the next pass. */
+    fun commitFrp(change: FrpChange) {
+        if (!requireSession()) {
+            return
+        }
+        val authority = AdminAuthority.localSession(context)
+        val saved = if (change.confirmOnly) {
+            AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts(context, authority, change.accounts)
+        } else {
+            AuthorizedPolicyWriter.setFactoryResetProtectionAccounts(context, authority, change.accounts)
+        }
+        if (!saved) {
+            haptics.reject()
+            message = UiMessage(resources.getString(R.string.policy_settings_save_failed), isError = true)
+            return
+        }
+        revision++
+        message = UiMessage(
+            resources.getString(
+                if (protectionEnabled) R.string.system_policy_pending_note else R.string.system_policy_paused_note
+            ),
+            isError = false,
+        )
+        haptics.confirm()
+    }
+
     fun commitPlayCompatibility(requested: Boolean) {
         if (!requireSession()) {
             return
@@ -610,6 +637,19 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
         return
     }
 
+    pendingFrp?.let { change ->
+        FrpConfirmScreen(
+            change = change,
+            onConfirm = confirm@{
+                if (pendingFrp != change) return@confirm
+                pendingFrp = null
+                commitFrp(change)
+            },
+            onDismiss = { pendingFrp = null },
+        )
+        return
+    }
+
     pendingPlayCompatibility?.let { requested ->
         PlayCompatibilityConfirmScreen(
             requested = requested,
@@ -692,17 +732,13 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
             }
         }
 
-        // Read-only: the owner's accounts come from provisioning or the ADB path.
+        // Owner accounts: confirm what provisioning delivered, or change or clear them.
         Spacer(Modifier.height(20.dp))
         SectionCard(title = stringResource(R.string.frp_section_title)) {
-            val frpStatus = remember(revision) {
-                com.example.lockdowndpc.policy.FactoryResetProtectionStore.readStatusText(context)
-            }
-            Text(
-                text = frpStatus,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 12.dp),
+            FactoryResetProtectionSection(
+                revision = revision,
+                enabled = !working,
+                onRequestChange = { change -> pendingFrp = change },
             )
         }
 

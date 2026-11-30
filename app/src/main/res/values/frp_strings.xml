@@ -13,4 +13,16 @@
     <string name="audit_frp_accounts_saved">Factory reset protection accounts saved: %1$d</string>
     <string name="audit_frp_provisioning_invalid">The factory reset protection accounts in the provisioning code were invalid and were ignored</string>
     <string name="audit_frp_status">Factory reset protection: %1$s</string>
+    <string name="frp_status_awaiting">Waiting for confirmation: %1$s. Not applied until an administrator confirms these account IDs.</string>
+    <string name="audit_frp_accounts_confirmed">Factory reset protection accounts confirmed: %1$d</string>
+    <string name="frp_action_confirm">Confirm these accounts</string>
+    <string name="frp_action_edit">Change accounts</string>
+    <string name="frp_edit_label">Google account IDs, separated by commas</string>
+    <string name="frp_edit_invalid">Enter numeric Google account IDs (up to 10), not e-mail addresses.</string>
+    <string name="frp_action_save">Review</string>
+    <string name="frp_confirm_title">Apply these owner accounts?</string>
+    <string name="frp_confirm_body">After a reset from recovery mode, setup will need one of these accounts. Check every digit: a wrong ID can leave the tablet unusable after a reset.</string>
+    <string name="frp_confirm_clear_title">Remove the owner accounts?</string>
+    <string name="frp_confirm_clear_body">After a reset from recovery mode, anyone could set up this tablet.</string>
+    <string name="frp_confirm_apply">Apply</string>
 </resources>

@@ -46,6 +46,21 @@ public class SystemPolicyKioskFloorTest {
         assertTrue(SystemPolicyStore.baseChoices(context, false).get(SystemPolicyControl.FACTORY_RESET));
     }
 
+    /** Review finding: leaving the kiosk actually withdraws the restrictions the floor added. */
+    @Test
+    public void kioskExitClearsFactoryResetAndSafeBootOnTheDevice() {
+        SystemPolicyEnforcerTest.FakeGateway device = new SystemPolicyEnforcerTest.FakeGateway();
+        kioskState("ACTIVE");
+        SystemPolicyEnforcer.enforce(34, SystemPolicyProfile.PILOT, SystemPolicyStore.baseChoices(context, false), device);
+        assertTrue(device.inForce.contains(android.os.UserManager.DISALLOW_FACTORY_RESET));
+        assertTrue(device.inForce.contains(android.os.UserManager.DISALLOW_SAFE_BOOT));
+
+        kioskState("OFF");
+        SystemPolicyEnforcer.enforce(34, SystemPolicyProfile.PILOT, SystemPolicyStore.baseChoices(context, false), device);
+        assertFalse(device.inForce.contains(android.os.UserManager.DISALLOW_FACTORY_RESET));
+        assertFalse(device.inForce.contains(android.os.UserManager.DISALLOW_SAFE_BOOT));
+    }
+
     @Test
     public void withoutAKioskTheAdministratorChoiceStands() {
         kioskState("OFF");

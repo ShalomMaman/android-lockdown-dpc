@@ -48,14 +48,26 @@ public final class AuthorizedPolicyWriter {
     }
 
     /**
-     * Sets the owner's factory reset protection accounts. Local administrator only.
-     * Not part of the v1 fleet policy: accounts and ownership stay outside the
-     * remote pilot ({@code ConsoleParity}).
+     * Sets, or with an empty list clears, the owner's factory reset protection
+     * accounts, confirmed. Local administrator only. Callers must first have shown
+     * the administrator every ID and had them accept it (the console's confirmation
+     * screen, or the shell's echo). Not part of the v1 fleet policy: accounts and
+     * ownership stay outside the remote pilot ({@code ConsoleParity}).
      */
     public static boolean setFactoryResetProtectionAccounts(Context context, AdminAuthority authority,
                                                             java.util.List<String> accounts) {
         return AdminAuthority.permitsLocal(context, authority)
-                && FactoryResetProtectionStore.setAccounts(context, accounts);
+                && FactoryResetProtectionStore.setAccounts(context, accounts, true);
+    }
+
+    /**
+     * Confirms accounts that arrived unconfirmed (from the QR payload). {@code expected}
+     * must equal the stored list exactly. Local administrator only.
+     */
+    public static boolean confirmFactoryResetProtectionAccounts(Context context, AdminAuthority authority,
+                                                                java.util.List<String> expected) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && FactoryResetProtectionStore.confirmAccounts(context, expected);
     }
 
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
