@@ -1,0 +1,121 @@
+name: Device matrix
+
+# Instrumented smoke suite (app/src/androidTest) on emulators across the API
+# range the app supports, with the app provisioned as device owner. Free on
+# this public repository: standard ubuntu runners with KVM, no paid minutes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/device-matrix.yml"
+      - ".github/scripts/device-matrix-tests.sh"
+  schedule:
+    # Nightly, 01:30 UTC (03:30/04:30 Israel time), outside school hours.
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Build app and instrumented test APKs
+        run: ./gradlew --no-daemon --max-workers=2 assembleDebug assembleDebugAndroidTest
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: device-matrix-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported (minSdk 26).
+          - api-level: 26
+            system-image: "26"
+          - api-level: 30
+            system-image: "30"
+          - api-level: 34
+            system-image: "34"
+          # Latest stable platform image (Android 17). Bump when a newer
+          # stable google_apis x86_64 image ships.
+          - api-level: 37
+            system-image: "37.0"
+    name: emulator (API ${{ matrix.api-level }})
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: device-matrix-apks
+          path: app/build/outputs/apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # reactivecircus/android-emulator-runner, Apache-2.0.
+      - name: Run instrumented tests on emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          system-image-api-level: ${{ matrix.system-image }}
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 3072M
+          disk-size: 4096M
+          emulator-boot-timeout: 900
+          script: bash .github/scripts/device-matrix-tests.sh device-matrix-output
+
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "### API ${{ matrix.api-level }}"
+            cat device-matrix-output/timing.txt 2>/dev/null || echo "no timing recorded"
+            grep -E '^(OK|FAILURES|Tests run)' device-matrix-output/instrument.txt 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload device output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: device-matrix-api-${{ matrix.api-level }}
+          path: device-matrix-output
+          if-no-files-found: ignore
+          retention-days: 14
