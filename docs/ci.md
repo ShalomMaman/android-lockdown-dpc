@@ -4,7 +4,7 @@
 
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
-| `Android CI` (`android-ci.yml`) | Every PR to `main`, every push to `main`, and dispatch | Parallel jobs: `unit-tests` (unit and Robolectric tests, one job per variant, plus the publisher tests in `tools/`), `lint` (release variant only), `release-checks` (release hardening and remote-test isolation) and `pilot-channel` (the APK built with the explicit pilot update channel). The aggregate job **`verify`** is the only required check. |
+| `Android CI` (`android-ci.yml`) | Every PR to `main`, every push to `main`, and dispatch | Parallel jobs: `unit-tests` (unit and Robolectric tests, one job per variant, plus the publisher tests in `tools/`), `lint` (release variant only), `release-checks` (release hardening and remote-test isolation) and `pilot-channel` (the APK built with the explicit pilot update channel). The aggregate job **`verify`** still runs on every PR as a backup, but it is not required (see below). |
 | `Device matrix` (`device-matrix.yml`) | PRs that touch `app/**`, and nightly | The instrumented smoke suite on emulators at API 26, 30, 34 and 37, with the app as device owner. |
 | `CodeQL` (`codeql.yml`) | Actions and Python: every PR. Java/Kotlin: pushes to `main`, nightly and dispatch | Code scanning. It is not required. Dormant until the owner turns CodeQL *default setup* off and sets the repository variable `CODEQL_ADVANCED=true`; until then default setup keeps scanning every PR as today. |
 | `Publish Pilot Release` | Manual dispatch on `main` | See [pilot-release-automation.md](pilot-release-automation.md). |
@@ -64,10 +64,15 @@ Windows notes:
 - **Shared machine.** The script never runs `gradlew --stop`, because other
   sessions on the same machine use the same Gradle daemons. Do not add it.
 
-## When GitHub Actions is unavailable: `local-verified`
+## The required check: `local-verified`
 
-Actions can be unavailable, for example because of an outage or a billing
-block. The local check can then record an **honest, separate** commit status:
+Since 2026-12-01, by the owner's decision, the only required status check on
+`main` is **`local-verified`**. It is posted by the local check, not by
+GitHub Actions. `verify` from Actions still runs on every PR, but it does not
+block merging. `strict` is off, and linear history and conversation
+resolution stay required.
+
+Before merging a PR, run on its branch:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\check.ps1 -PublishStatus
@@ -77,30 +82,41 @@ powershell -ExecutionPolicy Bypass -File tools\check.ps1 -PublishStatus
 tools/check.sh --publish-status
 ```
 
-- The status context is `local-verified`. It is **never** `verify`, which only
-  CI reports, and the required check stays `verify`.
 - The script posts only when the working tree is clean, `HEAD` is already
-  pushed to GitHub, and `HEAD` is unchanged at the end of the run. The status
-  goes on that exact SHA, and its description names the machine, the duration
-  and the SHA.
-- **It is trust-based.** Anyone with write access and a `gh` login can post a
-  status, and nothing proves which code the machine actually ran. That is
-  acceptable only because this is a single-owner repository. It is evidence,
-  not enforcement.
+  pushed, and `HEAD` is unchanged at the end of the run. The status goes on
+  that exact SHA, and its description names the machine, the duration and the
+  SHA. A new push needs a new run.
+- On Windows the description says that the `tools/` Python tests did not run.
+  `verify` covers them; look at it before merging a change to `tools/`.
+- **It is trust-based.** Anyone with write access, and any token that can write
+  commit statuses (including a workflow given `statuses: write`), can post
+  `local-verified`, and nothing proves which code ran. Do not give a workflow
+  `statuses: write`. If `verify` is red on a PR, do not merge it until you
+  understand why, even when `local-verified` is green.
+- To go back to CI-enforced merging, set the required check to `verify` with
+  app "GitHub Actions" in the branch protection for `main`.
 
-The fallback, for the owner only:
+### בעברית
 
-1. Confirm that Actions is really unavailable, not just slow.
-2. On the PR's **exact head SHA**, `local-verified` must be green. A green
-   status on an older SHA does not count.
-3. The owner may then admin-merge. The PR records it, in a comment such as:
-   `Admin-merged without CI: Actions unavailable (<reason>). local-verified
-   green on <sha> (<machine>, <duration>).`
-4. When Actions returns, re-run `Android CI` on `main` and fix anything it
-   finds first.
+מאז 1 בדצמבר 2026, בהחלטת הבעלים, הבדיקה החובה היחידה ב-`main` היא
+**`local-verified`**. את הסטטוס הזה מפרסמת הבדיקה המקומית, ולא GitHub Actions.
+`verify` של Actions ממשיך לרוץ על כל PR כגיבוי, אבל לא חוסם מיזוג. `strict` כבוי,
+והיסטוריה לינארית ופתרון שיחות עדיין נדרשים.
 
-Actions remains the safety net whenever it is available. Branch-protection
-settings are not changed by this repository.
+לפני מיזוג, מריצים על הענף של ה-PR:
+`tools\check.ps1 -PublishStatus` ב-Windows, או `tools/check.sh --publish-status`
+ב-macOS וב-Linux.
+
+- הסקריפט מפרסם רק אם עץ העבודה נקי, ה-`HEAD` כבר נדחף ולא השתנה במהלך הריצה.
+  הסטטוס נרשם על ה-SHA המדויק, עם שם המחשב, משך הריצה וה-SHA. אחרי כל דחיפה
+  צריך ריצה חדשה.
+- ב-Windows התיאור מציין שבדיקות ה-Python של `tools/` לא רצו. `verify` מכסה
+  אותן, אז לפני מיזוג שינוי ב-`tools/` כדאי להסתכל עליו.
+- **זה מבוסס אמון.** כל מי שיש לו הרשאת כתיבה, וכל טוקן שיכול לכתוב סטטוסים, יכול
+  לפרסם `local-verified`, ושום דבר לא מוכיח איזה קוד רץ. לא נותנים ל-workflow
+  הרשאת `statuses: write`. אם `verify` אדום, לא ממזגים לפני שמבינים למה, גם כש-`local-verified` ירוק.
+- כדי לחזור למיזוג שנאכף על ידי CI: בהגנת הענף `main` קובעים את הבדיקה החובה
+  ל-`verify` של האפליקציה "GitHub Actions".
 
 ## Self-hosted runners
 
