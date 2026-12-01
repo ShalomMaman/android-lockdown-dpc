@@ -258,7 +258,13 @@ public final class KioskController {
             return Result.denied(KioskConfigStore.readState(context), "already-restored");
         }
         bootRestoreAttempted = true;
-        return restoreAfterBoot(context);
+        Result result = restoreAfterBoot(context);
+        if (REMOTE_RECOVERY_UNAVAILABLE.equals(result.reason())
+                && !PolicyReconciliationCoordinator.isPolicyThread()) {
+            // Not settled off the policy thread: the queued policy-thread restore may still try.
+            bootRestoreAttempted = false;
+        }
+        return result;
     }
 
     public static synchronized Result restoreAfterBoot(Context context) {
@@ -731,8 +737,16 @@ public final class KioskController {
      */
     static boolean remoteKioskRecoverable(Context context) {
         Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
-        return !ManagementModeStore.hasCommittedRemoteIntent(app)
-                || com.example.lockdowndpc.policy.RemotePolicyRuntime.kioskRecoveryAvailable(app);
+        if (!ManagementModeStore.hasCommittedRemoteIntent(app)) {
+            return true;
+        }
+        if (!PolicyReconciliationCoordinator.isPolicyThread()) {
+            // Never wait for the policy thread here: callers may hold this class's monitor
+            // (which a queued policy-thread restore also takes) or be the main thread. Only
+            // a cached yes counts; the queued restore and the next pass settle the rest.
+            return Boolean.TRUE.equals(com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery());
+        }
+        return com.example.lockdowndpc.policy.RemotePolicyRuntime.kioskRecoveryAvailable(app);
     }
 
     /** Releases lock task, the kiosk HOME preference and the host, and reports why. */
