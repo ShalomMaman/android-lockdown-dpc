@@ -70,7 +70,7 @@ VENV=.gradle/check-python-posix
 
 DEVICE_GUARD_UPDATE_MANIFEST_URL=http://attacker.invalid/latest.json \
   ./gradlew -I gradle/pilot-update.init.gradle.kts "${FLAGS[@]}" \
-  verifyPilotChannelForCi verifyReleaseHardening
+  verifyPilotChannelForCi verifyReleaseHardening test lintRelease
 
 echo "Local verify check passed in $(( $(date +%s) - started ))s."
 

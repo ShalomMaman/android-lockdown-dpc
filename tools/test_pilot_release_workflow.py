@@ -65,6 +65,28 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("gh workflow run", self.workflow)
         self.assertNotIn("actions: write", self.workflow)
 
+    def test_release_reuses_a_green_check_or_runs_tests_itself(self):
+        gate = self.workflow.index("Reuse a green check on this exact commit")
+        keys = self.workflow.index("Restore release keys into the ephemeral runner")
+        build = self.workflow.index("Build and verify the enrolled pilot APK")
+        self.assertLess(gate, keys)
+        step = self.workflow[gate:keys]
+        # Only the verify check or local-verified on the exact SHA count.
+        self.assertIn("commits/$GITHUB_SHA/check-runs?check_name=verify", step)
+        self.assertIn('select(.context == "local-verified")', step)
+        self.assertNotIn("device-matrix", step)
+        # No signal, a failure or a timeout falls back to the full old path.
+        self.assertIn('echo "build_tasks=verifyPilotRelease"', step)
+        self.assertIn('echo "build_tasks=pilotChannelRelease"', step)
+        self.assertLess(step.index("reuse=false"), step.index("for _ in"))
+        self.assertIn("checks: read", self.workflow)
+        build_step = self.workflow[build:]
+        self.assertIn("BUILD_TASKS: ${{ steps.reuse.outputs.build_tasks }}", build_step)
+        self.assertIn("verifyPilotRelease|pilotChannelRelease", build_step)
+        android_ci = ANDROID_CI.read_text(encoding="utf-8")
+        for leg in ("testDebugUnitTest", "testReleaseUnitTest", "testRemoteTestUnitTest", "lintRelease"):
+            self.assertIn(f"tasks: {leg}", android_ci)
+
     def test_release_build_never_writes_shared_gradle_caches(self):
         setup = self.workflow.index("Set up Gradle")
         self.assertIn("cache-read-only: true", self.workflow[setup : setup + 400])

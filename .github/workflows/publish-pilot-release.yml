@@ -9,6 +9,8 @@ on:
         type: string
 
 permissions:
+  # Read the `verify` check on the released SHA, to reuse it.
+  checks: read
   contents: write
   pull-requests: write
   # Only to post `local-verified` on the exact generated metadata commit after
@@ -45,6 +47,43 @@ jobs:
           if [[ "$GITHUB_SHA" != "$(git rev-parse origin/main)" ]]; then
             echo "The selected commit is no longer current main." >&2
             exit 1
+          fi
+
+      # Tests and lint already ran on this exact commit when either the
+      # `verify` check (Android CI) or the `local-verified` status succeeded on
+      # it. Then the release only builds and verifies the signed APK. While
+      # `verify` is still running, wait for it (up to 15 minutes). In every
+      # other case (no signal, a failure, a timeout) the release runs the
+      # tests and lint itself, so it never waits on nothing. Emulator jobs are
+      # a separate workflow and never gate a release.
+      - name: Reuse a green check on this exact commit, if there is one
+        id: reuse
+        timeout-minutes: 20
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          reuse=false
+          for _ in {1..30}; do
+            verify="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=verify&per_page=20"               --jq '[.check_runs[] | .status + ":" + (.conclusion // "")] | join(" ")')"
+            local_verified="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status"               --jq '[.statuses[] | select(.context == "local-verified") | .state] | join(" ")')"
+            echo "verify: ${verify:-none}; local-verified: ${local_verified:-none}"
+            if [[ " $verify " == *" completed:success "* || " $local_verified " == *" success "* ]]; then
+              reuse=true
+              break
+            fi
+            if [[ " $verify " != *" queued:"* && " $verify " != *" in_progress:"* ]]; then
+              break
+            fi
+            sleep 30
+          done
+          if [[ "$reuse" == "true" ]]; then
+            echo "Reusing the green check on $GITHUB_SHA: tests and lint are not repeated."
+            echo "build_tasks=verifyPilotRelease" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No green check on $GITHUB_SHA; the release runs tests and lint itself."
+            echo "build_tasks=pilotChannelRelease" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up JDK 17
@@ -100,13 +139,15 @@ jobs:
           DEVICE_GUARD_PILOT_STORE_PASSWORD: ${{ secrets.PILOT_SIGNING_STORE_PASSWORD }}
           DEVICE_GUARD_PILOT_KEY_ALIAS: ${{ secrets.PILOT_SIGNING_KEY_ALIAS }}
           DEVICE_GUARD_PILOT_KEY_PASSWORD: ${{ secrets.PILOT_SIGNING_KEY_PASSWORD }}
+          BUILD_TASKS: ${{ steps.reuse.outputs.build_tasks }}
         run: |
           set -euo pipefail
+          case "$BUILD_TASKS" in verifyPilotRelease|pilotChannelRelease) ;; *) echo "Unexpected build tasks" >&2; exit 1 ;; esac
           : "${DEVICE_GUARD_PILOT_STORE_PASSWORD:?PILOT_SIGNING_STORE_PASSWORD is not configured}"
           : "${DEVICE_GUARD_PILOT_KEY_ALIAS:?PILOT_SIGNING_KEY_ALIAS is not configured}"
           : "${DEVICE_GUARD_PILOT_KEY_PASSWORD:?PILOT_SIGNING_KEY_PASSWORD is not configured}"
           ./gradlew -I gradle/pilot-update.init.gradle.kts \
-            --no-daemon --max-workers=2 --build-cache clean pilotChannelRelease
+            --no-daemon --max-workers=2 --build-cache clean "$BUILD_TASKS"
 
       - name: Create a fail-closed release plan
         id: plan

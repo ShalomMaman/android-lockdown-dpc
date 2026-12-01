@@ -37,9 +37,12 @@ class ReleaseLocalTest(unittest.TestCase):
         workflow_tools = set(re.findall(r"tools/(\w+)\.py", WORKFLOW))
         local_tools = set(re.findall(r"tools/(\w+)\.py", LOCAL)) - {"release_local"}
         self.assertEqual(workflow_tools, local_tools)
-        for gradle_task in ("pilot-update.init.gradle.kts", "pilotChannelRelease"):
-            self.assertIn(gradle_task, WORKFLOW)
-            self.assertIn(gradle_task, LOCAL)
+        self.assertIn("pilot-update.init.gradle.kts", WORKFLOW)
+        self.assertIn("pilot-update.init.gradle.kts", LOCAL)
+        # The workflow reuses green Android CI on the same SHA for tests and
+        # lint; the local fallback, used when CI is unavailable, runs them.
+        self.assertIn("verifyPilotRelease", WORKFLOW)
+        self.assertIn("pilotChannelRelease", LOCAL)
 
     def test_release_is_published_before_metadata_is_merged(self):
         publish = LOCAL.index('"gh", "release", "edit"')

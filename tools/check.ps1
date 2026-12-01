@@ -81,7 +81,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Warning 'Skipping the tools/ Python tests: they need POSIX (CI and tools/check.sh run them).'
 
 $env:DEVICE_GUARD_UPDATE_MANIFEST_URL = 'http://attacker.invalid/latest.json'
-& "$root\gradlew.bat" -I gradle/pilot-update.init.gradle.kts @flags verifyPilotChannelForCi verifyReleaseHardening
+& "$root\gradlew.bat" -I gradle/pilot-update.init.gradle.kts @flags verifyPilotChannelForCi verifyReleaseHardening test lintRelease
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host ("Local verify check passed in {0:N0}s." -f $timer.Elapsed.TotalSeconds)
