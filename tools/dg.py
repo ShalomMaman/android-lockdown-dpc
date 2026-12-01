@@ -12,7 +12,7 @@
 Transport: ADB today, through the PIN-guarded shell bridge
 (content://<applicationId>.shellkiosk). The remote path is a signed fleet policy
 built offline with fleet_admin.py; `dg.py fleet-body FILE` prints the part of a
-local document a fleet policy can carry. The server only relays it (ADR 43).
+local document a fleet policy can carry, the kiosk included. The server only relays it (ADR 43).
 
 The administrator PIN comes from Windows Credential Manager or the macOS Keychain,
 under the name DeviceGuard/<model>/admin-pin (for example DeviceGuard/SM-X230/admin-pin).
@@ -324,8 +324,8 @@ def fleet_body(document: dict) -> dict:
             body[section] = document[section]
     if "apps" not in body:
         raise DgError("a fleet policy needs an apps section")
-    if isinstance(body.get("kiosk"), dict):
-        body["kiosk"] = {key: value for key, value in body["kiosk"].items() if key != "locked"}
+    # kiosk.locked is kept: in a fleet policy a kiosk profile is entered unless it says
+    # locked: false, so dropping a false would turn an armed kiosk into a locked one.
     if local_only:
         print(f"Not in a v1 fleet policy, left out: {', '.join(local_only)}", file=sys.stderr)
     return body

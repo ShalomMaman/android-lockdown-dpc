@@ -144,7 +144,8 @@ py tools\dg.py set-pin
 The remote path is a signed fleet policy, built offline: `dg.py fleet-body
 class.json` prints the part of a local document a v1 fleet policy carries, for
 `fleet_admin.py policy --body`. The server only relays the signed envelope
-(ADR 43). Fleet policies cannot carry a kiosk until the remote-kiosk change lands.
+(ADR 43). The kiosk is carried as is, `locked` included: a fleet kiosk is
+entered unless it says `locked: false`.
 
 ## Offline fleet administration
 

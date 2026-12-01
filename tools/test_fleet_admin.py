@@ -367,6 +367,17 @@ class FleetAdminTest(unittest.TestCase):
                 with self.assertRaisesRegex(attestation.AttestationError, error):
                     attestation.verify_android_fields(certificates, challenge, PACKAGE, SIGNER_DIGEST)
 
+    def test_policy_body_carries_a_kiosk(self):
+        # Blocker 10: the kiosk is a fleet policy field; the device checks it with the console's rules.
+        for kiosk in ({"mode": "MULTI_SITE", "locked": True,
+                       "sites": [{"label": "TEST ONLY", "url": "https://kiosk.example.org/"}]},
+                      {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/", "locked": False},
+                      {"mode": "OFF"}):
+            with self.subTest(mode=kiosk["mode"]):
+                fleet_admin.validate_policy_body({"kiosk": kiosk})
+        with self.assertRaisesRegex(fleet_admin.FleetError, "routing"):
+            fleet_admin.validate_policy_body({"kiosk": {"mode": "OFF"}, "homeFilter": {"enabled": True}})
+
     def test_policy_guards_trust_diff_and_signature(self):
         self.run_cli("keyset", *self.keyset_args())
         record, trust = self.enrolment()

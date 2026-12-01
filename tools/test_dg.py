@@ -199,7 +199,10 @@ class DocumentTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             body = dg.fleet_body(POLICY)
         self.assertEqual({"managementMode", "protection", "apps", "kiosk"}, set(body))
-        self.assertNotIn("locked", body["kiosk"])
+        self.assertEqual(POLICY["kiosk"], body["kiosk"])
+        armed = dict(POLICY, kiosk=dict(POLICY["kiosk"], locked=False))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIs(False, dg.fleet_body(armed)["kiosk"]["locked"])
         self.assertIn("systemUpdateWindow", err.getvalue())
         with self.assertRaisesRegex(dg.DgError, "apps"):
             dg.fleet_body({"locale": "he"})

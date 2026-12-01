@@ -44,17 +44,16 @@ Numbers 10 and 11 were found in this audit.
 | 7 | Signed self-update drill before anything disables ADB | 0.6.1 self-updated in the field on 2026-12-01 | The remote baseline keeps ADB on (`RemoteProvisioning.baseline()` uses the pilot defaults), so activation does not depend on it. Run Group R R-8 before any fleet policy sets `developer_options_and_adb: false` | Owner |
 | 8 | A1–A7 on the activation candidate, plus an independent review | Pending | After 1–7 and 10–11: rerun the A1–A7 regression tests on the candidate and ask for a review of this tracker and the PR 9 diff | Reviewer |
 | 9 | Consent, revocation, view-only phase, runbook rehearsal, owner-facing recovery flow | **Recovery code entry implemented** (this PR). Other items pending | Group R R-7 rehearses the one-use code. Start the pilot read-only (MCP read tools), then the app allow/block pilot, then commands after a separate approval | Owner |
-| 10 | **Remote kiosk.** A fleet policy may only carry `kiosk.mode: OFF`, and remote mode turns the kiosk off | Open; needs its own PR | See section 3. **Until then, do not enrol student kiosk tablets in remote mode** | Next PR |
+| 10 | **Remote kiosk.** A fleet policy carries the kiosk, and `kiosk-off` is its local way out | **Implemented** (remote-kiosk PR) | See section 3. Hardware evidence is Group R R-4; do not enrol school tablets in remote mode until R-4 has passed on the lab SM-X230 | Owner runs R-4 |
 | 11 | Release transport | **Seam implemented** (this PR) | `remoteEnrolmentInRelease` in `app/build.gradle.kts` selects both the compiled gate and the transport source set, so activation cannot ship the flag without the transport, or the transport without the flag | Done |
 
 ## 3. Remote kiosk (blocker 10)
 
-The school tablets exist to run the two-site kiosk. Today a fleet policy cannot
-set it. `RemotePolicyProjection` refuses any `kiosk.mode` other than `OFF`,
-because a kiosk needs a local way out. The [contract](remote-contract/README.md)
-says remote kiosk comes back once the console has a recovery entry. This PR adds
-that entry, but neither existing override leaves a kiosk. The remote-kiosk PR
-needs:
+The school tablets exist to run the two-site kiosk. **Status: implemented in
+the remote-kiosk PR**; what is left is the hardware check R-4. Before it, a
+fleet policy could not set a kiosk: `RemotePolicyProjection` refused any
+`kiosk.mode` other than `OFF`, because a kiosk needs a local way out. The
+remote-kiosk PR adds, as planned:
 
 1. **A third recovery override, `kiosk-off`.** It goes into the fixed override
    enumeration, the schema, the vectors (reviewed by a second agent before any
@@ -72,6 +71,20 @@ needs:
 5. **The student kiosk floor** (`StudentKioskHardening`) applies in a remote
    pass the same way it does locally.
 6. **Group R R-4** changes from a refusal check to the full kiosk check.
+
+Decisions made in that PR:
+
+- A fleet kiosk has the shape of `localPolicy.kiosk`, `locked` included. A
+  kiosk profile is entered unless the policy says `locked: false`, which only
+  arms it. `dg.py fleet-body` keeps `locked`.
+- The kiosk is validated by the same code as the local document
+  (`LocalPolicyDocument.kioskPlan`), so a kiosk the console would refuse is
+  refused before commit with `doc-field-invalid` at `/policy/kiosk`.
+- A remote pass enters a committed kiosk before its other steps and brings the
+  kiosk host forward. It leaves a kiosk without waiting for the network
+  read-back, so `kiosk-off` works while the filter cannot be verified.
+- Still open outside this repository: the server's report parsing must accept
+  `kiosk-off` in the `overrides` list (private server repository).
 
 This is a contract change, so it gets its own design note and review. It does
 not change who can sign: a kiosk still comes only from an offline-signed fleet
@@ -132,9 +145,10 @@ reset, because bench enrolment refuses a device with local state.
   (Group R R-0 step 6) to collect the evidence.
 - **After remote kiosk and activation:** move the class to remote mode in one
   more QR reset. A remote QR is built with the same `provisioning_payload.py`
-  and cannot carry `--kiosk-policy`.
+  and cannot carry `--kiosk-policy`: the kiosk comes with the first signed
+  fleet policy instead.
 - A single reset straight to remote mode is possible only if the class waits
-  for blockers 1–11. Until then, a remote-mode tablet has no kiosk.
+  for blockers 1–11, R-4 included.
 
 ## 6. The activation diff (do not merge without the owner's explicit OK)
 

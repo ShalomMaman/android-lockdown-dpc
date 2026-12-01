@@ -458,8 +458,8 @@ def display_value(value: object) -> str:
 
 
 def validate_policy_body(body: dict) -> None:
-    if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
-        raise FleetError("the v1 device cannot accept remote kiosk mode")
+    # A kiosk is accepted (blocker 10): the device validates it with the console's
+    # rules before commit, and its kiosk-off recovery override is the local way out.
     home_filter = body.get("homeFilter", {})
     if home_filter.get("enabled") and "routing" not in home_filter:
         raise FleetError("an enabled home filter requires routing for device read-back")

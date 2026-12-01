@@ -1454,7 +1454,7 @@ holds the printed recovery code from R-0 and the abort ladder.
    - `ALLOW_SELECTED` with the allow-list the class needs;
    - `systemControls` with `developer_options_and_adb: true`, so ADB stays on
      (blocker 7);
-   - `kiosk` `OFF` (see R-4);
+   - `kiosk` `OFF` (R-4 adds the kiosk with policy v3);
    - `locale` `he`.
 
    Review the printed diff before signing.
@@ -1521,26 +1521,34 @@ retry.
 
 ### R-4 Kiosk sites through a fleet policy
 
-Today a fleet policy whose `kiosk.mode` is not `OFF` is refused before commit
-(`doc-field-invalid` at `/policy/kiosk/mode`), because a remote kiosk has no
-local way out yet. Until the remote-kiosk work in the activation tracker
-merges, run this case as a **refusal** check:
+A fleet policy carries the kiosk (activation blocker 10), and the `kiosk-off`
+recovery override is its local way out. This needs the one-use recovery code
+from R-1 step 4 (or a fresh one from `fleet_admin.py recovery`).
 
-1. Sign a policy with
-   `kiosk: {"mode": "MULTI_SITE", "sites": [maakav-lemida.com, kidumlemida.com]}`
-   and upload it.
-2. The report refuses it with `doc-field-invalid` at `/policy/kiosk/mode`. The
-   previous generation stays verified, and nothing on screen changes.
+1. Sign **policy v3** with
+   `kiosk: {"mode": "MULTI_SITE", "locked": true, "sites": [maakav-lemida.com, kidumlemida.com]}`
+   (`dg.py fleet-body` of a local document gives the same section) and upload
+   it. Within one sync the tablet shows the two-site kiosk, and the report has
+   v3 verified.
+2. Only those two sites load. A link to any other origin stays blocked.
+3. Home, Recents and the status bar behave as in K-8. Settings and the
+   launcher are not reachable.
+4. Reboot. The tablet returns to the kiosk, not to a launcher, and the next
+   report has v3 verified again.
+5. Factory reset and Safe Boot stay blocked (the student kiosk floor), even
+   though policy v3 does not list them.
+6. Tap the kiosk administrator corner seven times. The **recovery code entry**
+   opens, not the PIN screen. Choose only **Leave the kiosk**, enter the code.
+   The kiosk ends, the tablet shows the launcher, the app restrictions and the
+   filter stay as in v3, and the report lists `kiosk-off` with v3.
+7. Sign and upload **policy v4** (same kiosk). The override clears, the tablet
+   is back in the kiosk, and the report lists no override.
+8. Sign a policy with a single-app kiosk on a package that is not installed.
+   The report refuses it with `doc-field-invalid` at `/policy/kiosk`, and the
+   previous generation stays verified.
 
-After the remote-kiosk PR lands, replace this case with these checks:
-
-- the policy puts the tablet into the two-site kiosk;
-- only those two sites load;
-- Home, Recents and the status bar behave as in K-8;
-- the kiosk exit path to the emergency recovery entry works.
-
-**Do not enrol school tablets in remote mode before then.** Remote mode turns
-the kiosk off.
+**Do not enrol school tablets in remote mode until R-4 has passed** on the lab
+SM-X230. Rotate the recovery code after step 6.
 
 ### R-5 `lock_now` with and without a secure lock
 

@@ -161,6 +161,10 @@ when a vector file or section is added without a Kotlin test that replays it.
   durable transaction. After a failed `DONE` commit, a call-made flag on
   the live policy thread is evidence that the call executed. The live
   thread cancels a `DISPATCHING` entry if it knows the call has yet to run.
+  The fixed override codes are `commands-off`, `kiosk-off` and `network-off`.
+  `kiosk-off` projects `{"mode": "OFF"}` in place of the committed `kiosk`,
+  as `network-off` does for `homeFilter`, and the student kiosk floor on
+  controls falls away with the kiosk.
   After restart the flag is gone and a stranded `DISPATCHING` entry has an
   unknown outcome. Only a successful commit of a newer fleet policy clears
   the active overrides. The command sequence floor survives recovery.
@@ -175,12 +179,20 @@ never verify or safely leave:
   the routing settings;
 - a `homeFilter.vpnPackage` or `apps.systemSelection` entry that names a
   built-in blocked or protected package;
-- any `kiosk.mode` other than `OFF`. A kiosk needs a local way out. The
-  remote console now has a recovery code entry, but no override leaves a
-  kiosk. Remote kiosk comes back with a `kiosk-off` override
-  ([activation tracker, blocker 10](../remote-v1-activation.md#3-remote-kiosk-blocker-10));
+- a `kiosk` section the console's own rules refuse (`KioskConfigValidator`
+  and the presentation rules, through `LocalPolicyDocument.kioskPlan`), for
+  example a single-app target that is not installed or a tile label map with
+  no language. The path is `/policy/kiosk`;
 - a `locale` or kiosk mode this build does not know. Nothing unknown is read as
   the default.
+
+A kiosk in a fleet policy ([blocker 10](../remote-v1-activation.md#3-remote-kiosk-blocker-10))
+has the same shape as `localPolicy.kiosk`. A kiosk profile is entered unless
+the policy says `locked: false`, which only arms it; there is no "keep the
+current lock state" in a fleet policy. Its local way out is the `kiosk-off`
+recovery override: the kiosk administrator gesture opens the recovery code
+entry in remote mode. The student kiosk floor (factory reset, Safe Boot, Wi-Fi
+settings) applies in a remote pass as it does locally.
 
 On Android 10–12 the device refuses an explicit `locale` with
 `remote-locale-sdk-unsupported` before commit. Only Android 13 and later keep

@@ -731,7 +731,7 @@ Fleet policies and the baseline share one complete body:
 | `apps.mode`, `apps.allowed` | Refused (empty list = configured, empty) | Refused | Refused |
 | `apps.systemSelection` | Empty | Refused | Refused |
 | `apps.playCompatibility` | `false` | Refused | Refused |
-| `systemControls.<key>` | Profile default, then the Play, home-filter and student kiosk floors (the remote pass keeps the kiosk off, so the last never applies there) | Refused | Refused |
+| `systemControls.<key>` | Profile default, then the Play, home-filter and student kiosk floors | Refused | Refused |
 | `homeFilter` | Off | Refused | Refused (existing record constructors) |
 | `managementPins` | `MANAGEMENT_DEFAULTS` without pins (`UNPINNED`, trusted) | Refused | Refused |
 | `kiosk` | `OFF` | Refused | Refused |
@@ -748,7 +748,7 @@ Fleet policies and the baseline share one complete body:
 | `systemControls` | `SystemPolicyStore` | A missing key clears the stored choice |
 | `homeFilter` | `HomeFilterStore` via `HomeFilterController` | Validated before writing |
 | `managementPins` | `AllowedAppsStore.setManagementCertificatePins` | — |
-| `kiosk` | `KioskConfigStore` via `KioskController` | — |
+| `kiosk` | `KioskConfigStore` via `KioskController.projectRemote` | Validated by `LocalPolicyDocument.kioskPlan` (the console's `KioskConfigValidator` and presentation rules) before commit. Entered unless `locked: false`. Read back through `KioskReadback` (lock task packages, features, HOME resolution) |
 | `locale` | `AppLocales` | — |
 
 Because fleet policies come only from the offline key, v1 needs no
@@ -875,6 +875,7 @@ actions, once.
 | --- | --- | --- |
 | `network-off` | The projected `homeFilter` becomes off (VPN lockdown, proxy and CA cleared). **Every other field keeps the committed fleet policy's value**, so app restrictions and controls are unchanged, except the home-filter floor on controls, which falls away with the filter | A newer fleet policy is committed |
 | `commands-off` | Every command is refused (`commands-suspended-by-recovery`). With this override, a compromised server key can no longer lock the screen and is left with withholding documents and reading reports | A newer fleet policy is committed |
+| `kiosk-off` | The projected `kiosk` becomes `OFF`: lock task released, the kiosk host disabled and the HOME preference removed. **Every other field keeps the committed fleet policy's value**, except the student kiosk floor on controls, which falls away with the kiosk. The kiosk administrator gesture opens this entry in remote mode, so a remote kiosk has a local way out. Leaving the kiosk does not wait for the network read-back | A newer fleet policy is committed |
 
 Overrides are part of the target generation (5.5), so projection always
 equals the fleet policy plus the active overrides. They are a fixed
@@ -985,8 +986,8 @@ notes describe the device and protocol boundary from revision 4.
   and Android keeps Device Owner restrictions and hidden packages across a
   reboot, so the device stays as the last pass left it (verify per firmware,
   as a hardware check).
-- **Leaked recovery code.** One use on one device, limited to `network-off`
-  and `commands-off`.
+- **Leaked recovery code.** One use on one device, limited to `network-off`,
+  `commands-off` and `kiosk-off`.
 - **Malicious MCP agent.** Limited to reads, `lock_now` and `reapply`.
 
 ---
@@ -1063,10 +1064,10 @@ the baseline is applied through its journal.
    runbooks](remote-v1-runbooks.md) on supported hardware, including the
    owner-facing one-use recovery flow.
 
-10. Remote kiosk. A fleet policy may carry only `kiosk.mode: OFF`, so a
-    remote-mode tablet has no kiosk. Remote kiosk needs a `kiosk-off` recovery
-    override, kiosk projection and read-back in the remote pass, and the kiosk
-    admin gesture leading to the recovery entry.
+10. Remote kiosk. **Implemented**: a fleet policy carries the kiosk, with the
+    `kiosk-off` recovery override, projection and read-back in the remote
+    pass, and the kiosk admin gesture leading to the recovery entry. Hardware
+    evidence is Group R R-4.
 11. The release build compiles the remote transport only when the gate is on
     (`remoteEnrolmentInRelease` in `app/build.gradle.kts`).
 
