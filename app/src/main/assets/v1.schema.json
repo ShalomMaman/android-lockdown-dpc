@@ -751,6 +751,17 @@
               "pattern": "^(UTC|[A-Za-z][A-Za-z0-9+_-]*(/[A-Za-z0-9+_.-]+){1,2})(?![\\s\\S])"
             }
           }
+        },
+        "updateRing": {
+          "enum": [
+            "pilot",
+            "general"
+          ]
+        },
+        "updateDelayHours": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 336
         }
       }
     },

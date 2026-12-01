@@ -726,6 +726,7 @@ private fun AdminConsole(
                         UpdateCheckResult.UP_TO_DATE -> R.string.update_up_to_date
                         UpdateCheckResult.INSTALLING -> R.string.update_installing_title
                         UpdateCheckResult.FAILED -> R.string.update_failed_title
+                        UpdateCheckResult.DEFERRED -> R.string.update_deferred_title
                     }
                     val isError = result == UpdateCheckResult.FAILED ||
                         result == UpdateCheckResult.DISABLED || result == UpdateCheckResult.BUSY

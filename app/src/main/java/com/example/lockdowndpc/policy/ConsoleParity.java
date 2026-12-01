@@ -150,6 +150,9 @@ public final class ConsoleParity {
         put(r, "writer:openOutsideSchoolHours", Kind.LATER,
                 "temporary opening outside classroom.schoolHours: the PIN at the tablet; no remote command in v1",
                 "doc:classroom.schoolHours");
+        put(r, "writer:setUpdateRollout", Kind.LATER,
+                "classroom.updateRing, classroom.updateDelayHours: localPolicy over ADB and the QR "
+                        + "(dg.class.update.*); update windows are 14.5", "doc:classroom.updateRing");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass",
                 "doc:schedule.enabled");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body",

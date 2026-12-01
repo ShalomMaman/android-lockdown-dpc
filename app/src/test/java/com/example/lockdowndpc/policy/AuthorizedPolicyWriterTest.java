@@ -225,7 +225,9 @@ public class AuthorizedPolicyWriterTest {
                     "clearRestorePending", "clearWindow", "clearForRemoteIntent").contains(method);
             case "UpdateStateStore" -> Set.of("recordChecking", "recordRetryPending", "recordDownloading",
                     "recordInstalling", "recordUpToDate", "recordInstalled", "recordFailure",
-                    "highestAuthorizedVersion", "recordAuthorizedVersion").contains(method);
+                    "highestAuthorizedVersion", "recordAuthorizedVersion",
+                    // Staged updates: a verified version's earliest signed issuedAt, and the wait.
+                    "recordRolloutSighting", "recordDeferred").contains(method);
             default -> false;
         };
     }

@@ -591,4 +591,14 @@
     <string name="system_policy_section_setup">הקמת המכשיר</string>
     <string name="system_policy_setup_defer_row">להסתיר אפליקציות רק אחרי סוף ההקמה</string>
     <string name="system_policy_setup_defer_body">כל עוד ההקמה של Android עדיין רצה, שום דבר לא מוסתר: לא אשף ההקמה, לא חנות Play, לא אפליקציית Google ולא אף אפליקציה אחרת. הכול מוסתר מיד כשההקמה מסתיימת. כדאי לכבות רק אם חייבים להסתיר אפליקציות כבר בזמן ההקמה; אשף ההקמה עצמו אף פעם לא מוסתר בזמן ההקמה.</string>
+    <string name="update_deferred_title">עדכון ממתין לקבוצת העדכון של הטאבלט</string>
+    <string name="update_state_deferred">העדכון %1$s אומת ויותקן החל מ-%2$s (עדכונים מדורגים).</string>
+    <string name="classroom_updates_section">עדכונים מדורגים</string>
+    <string name="classroom_updates_body">טאבלטים בקבוצת הפיילוט מתקינים עדכון מאומת מיד כשהוא מתפרסם. האחרים ממתינים, כך שגרסה בעייתית מגיעה קודם לטאבלטי הפיילוט. בדיקות החתימה זהות לשתי הקבוצות.</string>
+    <string name="classroom_updates_pilot">פיילוט: התקנה מיידית</string>
+    <string name="classroom_updates_general">כללי: המתנה אחרי הפרסום</string>
+    <string name="classroom_updates_delay">שעות המתנה (0 עד 336)</string>
+    <string name="classroom_updates_delay_invalid">יש להזין מספר שעות בין 0 ל-336.</string>
+    <string name="classroom_updates_save">שמירת העדכונים המדורגים</string>
+    <string name="audit_classroom_update_ring_saved">העדכונים המדורגים הוגדרו: %1$s</string>
 </resources>

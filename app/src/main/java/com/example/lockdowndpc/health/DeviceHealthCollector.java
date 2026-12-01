@@ -346,6 +346,8 @@ public final class DeviceHealthCollector {
                 case CHECKING, DOWNLOADING, INSTALLING -> DeviceHealthSnapshot.UpdateState.IN_PROGRESS;
                 case UP_TO_DATE, INSTALLED -> DeviceHealthSnapshot.UpdateState.UP_TO_DATE;
                 case FAILED -> DeviceHealthSnapshot.UpdateState.FAILED;
+                // Verified, and waiting for this tablet's staged-update ring.
+                case DEFERRED -> DeviceHealthSnapshot.UpdateState.UPDATE_PENDING;
                 case IDLE -> lastChecked == 0L
                         ? DeviceHealthSnapshot.UpdateState.NEVER_CHECKED
                         : DeviceHealthSnapshot.UpdateState.UP_TO_DATE;

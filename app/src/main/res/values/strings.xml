@@ -578,4 +578,14 @@
     <string name="system_policy_section_setup">Device setup</string>
     <string name="system_policy_setup_defer_row">Hide apps only after setup finishes</string>
     <string name="system_policy_setup_defer_body">While Android\'s setup is still running, nothing is hidden: not the setup wizard, the Play Store, the Google app or any other app. Everything is hidden as soon as setup finishes. Turn off only if apps must be hidden during setup; the setup wizard itself is always left alone.</string>
+    <string name="update_deferred_title">An update is waiting for this tablet\'s ring</string>
+    <string name="update_state_deferred">Update %1$s is verified and installs from %2$s (staged updates).</string>
+    <string name="classroom_updates_section">Staged updates</string>
+    <string name="classroom_updates_body">Pilot tablets install a verified update as soon as it is published. The others wait, so a bad release reaches the pilot tablets first. Signature checks are the same for both.</string>
+    <string name="classroom_updates_pilot">Pilot: install at once</string>
+    <string name="classroom_updates_general">General: wait after publication</string>
+    <string name="classroom_updates_delay">Hours to wait (0 to 336)</string>
+    <string name="classroom_updates_delay_invalid">Enter a number of hours from 0 to 336.</string>
+    <string name="classroom_updates_save">Save staged updates</string>
+    <string name="audit_classroom_update_ring_saved">Staged updates set to %1$s</string>
 </resources>

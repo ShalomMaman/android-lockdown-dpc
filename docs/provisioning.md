@@ -302,6 +302,8 @@ default.
 | `--session-reset-time HH:MM` | `dg.class.reset.time` | `02:30` | Local time of the nightly clear. |
 | `--school-hours "DAYS HH:MM-HH:MM"` or `off` | `dg.class.hours` | off (`sun-fri 07:30-16:00` when turned on) | Outside these hours a site kiosk rests. Days are `sun` … `sat`, as a list or a forward range (`sun-fri`, `sun,tue-thu`); the tool sends the device a plain list. Closing must be after opening on the same day. |
 | `--school-hours-zone ZONE` | `dg.class.hours.zone` | `Asia/Jerusalem` | Time zone of the school hours. |
+| `--update-ring pilot\|general` | `dg.class.update.ring` | `general` | Staged updates on the signed update channel: `pilot` installs a verified update at once, `general` waits. See [secure-updates.md](secure-updates.md#staged-updates-pilot-and-general-rings). |
+| `--update-delay-hours N` | `dg.class.update.delay` | `24` | How long a `general` tablet waits after the update's signed `issuedAt` (0–336). |
 
 **School hours.** While they are on and the time is outside them, a site
 kiosk (single or multi-site) shows a calm "הטאבלט במנוחה" (the tablet is
@@ -1386,6 +1388,8 @@ its stored value.
 | `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |
 | `classroom.sessionReset` | `off`, `button`, `nightly`, `both` | `both` | When the kiosk clears site sign-ins and data between students. |
 | `classroom.sessionResetTime` | `HH:MM` | `02:30` | Local time of the nightly clear. |
+| `classroom.updateRing` | `pilot`, `general` | `general` | Staged-update ring. |
+| `classroom.updateDelayHours` | integer, 0–336 | `24` | Wait of a `general` tablet after publication. |
 | `classroom.schoolHours` | `enabled` (boolean), `days` (`sun` … `sat`), `start`, `end` (`HH:MM`), `timeZone` (IANA) | off, `sun`–`fri`, `07:30`–`16:00`, `Asia/Jerusalem` | When a site kiosk is open. Absent fields keep their stored values; the result must close after it opens. |
 
 #### Pre-configured Wi-Fi networks
