@@ -105,6 +105,42 @@ public final class AuthorizedPolicyWriter {
     }
 
     /**
+     * Turns the light family filter on or off, or changes its resolver. A console
+     * session or a PIN-proven shell call. Refused while the home filter is on,
+     * which owns DNS and Chrome. Not part of the v1 fleet policy.
+     */
+    public static boolean setFamilyFilter(Context context, AdminAuthority authority,
+                                          FamilyFilter.Settings settings) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && !(settings.enabled() && HomeFilterController.isEnabled(context)
+                        && !HomeFilterController.isDnsOnly(context))
+                // LIGHT hides nothing; without the filter it would be no protection at all.
+                && !(!settings.enabled() && LightProfileStore.isEnabled(context))
+                && FamilyFilterStore.write(context, settings);
+    }
+
+    /**
+     * The light filter's route to the Mac: a DNS-only home filter (Tailscale lockdown
+     * VPN, tailnet DNS forced on). A console session or a PIN-proven shell call. Only
+     * creates the route or re-asserts the same one; anything else is the console's.
+     */
+    public static boolean setDnsOnlyHomeFilter(Context context, AdminAuthority authority,
+                                               HomeFilterPolicy.Config route) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && FamilyFilterStore.installDnsOnlyRoute(context, route);
+    }
+
+    /**
+     * Turns the LIGHT protection profile on or off: no app hiding, only the family
+     * filter and its floor. A console session or a PIN-proven shell call.
+     */
+    public static boolean setLightProfile(Context context, AdminAuthority authority, boolean light) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && (!light || FamilyFilterStore.isEnabled(context))
+                && LightProfileStore.write(context, light);
+    }
+
+    /**
      * Sets the daily OS update install window. Local administrator only. The
      * system update policy is design section 14.8 (Later) for fleet policies.
      */

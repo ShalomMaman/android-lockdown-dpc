@@ -47,8 +47,20 @@ object LocalPolicyDocument {
         @JvmField val playCompatibility: Boolean?,
     )
 
+    /** A validated filter section: the light family filter, and its Tailscale route to the Mac. */
+    class FilterPlan @JvmOverloads constructor(
+        @JvmField val familyDns: FamilyFilter.Settings,
+        @JvmField val tailscale: HomeFilterPolicy.Config? = null,
+    )
+
     /** What a document asks for; a missing section is left exactly as it is. */
-    class Plan(@JvmField val kiosk: KioskPlan?, @JvmField val apps: AppsPlan?)
+    class Plan @JvmOverloads constructor(
+        @JvmField val kiosk: KioskPlan?,
+        @JvmField val apps: AppsPlan?,
+        @JvmField val filter: FilterPlan? = null,
+        /** null: keep the current profile. */
+        @JvmField val light: Boolean? = null,
+    )
 
     /** Either a plan or the reasons there is none. Error codes never echo document values. */
     class Checked(@JvmField val plan: Plan?, @JvmField val errors: List<String>) {
@@ -69,7 +81,15 @@ object LocalPolicyDocument {
         val errors = mutableListOf<String>()
         val kiosk = (document["kiosk"] as Map<*, *>?)?.let { kioskPlan(context, it.asObject(), errors) }
         val apps = (document["apps"] as Map<*, *>?)?.let { appsPlan(context, it.asObject(), errors) }
-        return if (errors.isEmpty()) Checked(Plan(kiosk, apps), errors) else Checked(null, errors)
+        val filter = (document["filter"] as Map<*, *>?)?.let { filterPlan(context, it.asObject(), errors) }
+        val light = (document["profile"] as String?)?.let { it == LightProfileStore.LIGHT }
+        // LIGHT hides nothing, so it is only valid with the family filter on afterwards.
+        val lightAfter = light ?: LightProfileStore.isEnabled(context)
+        val filterAfter = filter?.familyDns?.enabled() ?: FamilyFilterStore.isEnabled(context)
+        if (errors.isEmpty() && lightAfter && !filterAfter) {
+            errors += "profile:light-needs-family-filter"
+        }
+        return if (errors.isEmpty()) Checked(Plan(kiosk, apps, filter, light), errors) else Checked(null, errors)
     }
 
     private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
@@ -160,6 +180,33 @@ object LocalPolicyDocument {
             apps["playCompatibility"] as Boolean?)
     }
 
+    private fun filterPlan(context: Context, filter: Map<String, Any?>, errors: MutableList<String>): FilterPlan? {
+        val family = (filter["familyDns"] as Map<*, *>?)?.asObject() ?: return null
+        val enabled = family["enabled"] as Boolean
+        val settings = try {
+            FamilyFilter.Settings(enabled, family["host"] as String?, family["macDns"] as String?,
+                FamilyFilter.OnMacDown.parse(family["onMacDown"] as String?))
+        } catch (_: IllegalArgumentException) {
+            errors += "filter:familyDns:host-invalid"
+            return null
+        }
+        val tailscale = (family["tailscale"] as Map<*, *>?)?.asObject()?.let {
+            try {
+                FamilyFilter.tailscaleRoute(it["tailnet"] as String, it["loginUrl"] as String,
+                    it["organization"] as String, it["vpnSignerSha256"] as String?)
+            } catch (_: IllegalArgumentException) {
+                errors += "filter:familyDns:tailscale-invalid"
+                return null
+            }
+        }
+        if (enabled && HomeFilterController.isEnabled(context) && !HomeFilterController.isDnsOnly(context)) {
+            // The full home filter (proxy) owns DNS and Chrome; the two are exclusive.
+            errors += "filter:familyDns:home-filter-enabled"
+            return null
+        }
+        return FilterPlan(settings, tailscale)
+    }
+
     /** The current local policy as a document that [check] accepts. */
     @JvmStatic
     fun export(context: Context): String {
@@ -171,6 +218,22 @@ object LocalPolicyDocument {
             "allowed" to (AllowedAppsStore.getAllowedPackages(context) - own).sorted(),
             "playCompatibility" to PlayStoreCompatibilityStore.isEnabled(context),
         )
+        val family = FamilyFilterStore.read(context)
+        val familyDns = linkedMapOf<String, Any?>("enabled" to family.enabled(), "host" to family.host())
+        if (family.throughMac()) {
+            familyDns["macDns"] = family.macDns()
+            familyDns["onMacDown"] = family.onMacDown().name.lowercase()
+        }
+        val route = HomeFilterController.readStored(context)
+        if (route != null && route.configured() && route.config().dnsOnly() && route.config().routing() != null) {
+            val routing = route.config().routing()
+            familyDns["tailscale"] = linkedMapOf<String, Any?>(
+                "tailnet" to routing.tailnetId(), "loginUrl" to routing.loginUrl(),
+                "organization" to routing.organizationName(),
+            ).apply { if (route.config().signerPin().isNotEmpty()) this["vpnSignerSha256"] = route.config().signerPin() }
+        }
+        document["filter"] = linkedMapOf("familyDns" to familyDns)
+        document["profile"] = if (LightProfileStore.isEnabled(context)) LightProfileStore.LIGHT else LightProfileStore.STANDARD
         return String(WireJson.canonical(document), Charsets.UTF_8)
     }
 

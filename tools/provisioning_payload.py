@@ -184,6 +184,29 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         metavar="HH:MM-HH:MM",
         help="Daily OS update install window in local time (device default 02:00-04:00); local provisioning only",
     )
+    parser.add_argument(
+        "--family-dns",
+        metavar="adult|family|off|HOST",
+        help=(
+            "Light family filter: pin Private DNS to CleanBrowsing's adult filter (adult), "
+            "its family filter (family), or a DNS-over-TLS HOST; local provisioning only"
+        ),
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("standard", "light"),
+        help="light: hide no apps; only the family filter and its anti-bypass locks (local provisioning only)",
+    )
+    parser.add_argument("--mac-dns", metavar="TAILSCALE_IP",
+                        help="The Mac filter's Tailscale IPv4 (100.64.0.0/10) for --family-dns")
+    parser.add_argument("--on-mac-down", choices=("fallback", "closed"),
+                        help="When the Mac's DNS does not answer: public family filter (default) or no internet")
+    parser.add_argument("--tailnet", metavar="TAILNET_ID",
+                        help="Tailscale tailnet ID (T...) for the DNS-only route to the Mac")
+    parser.add_argument("--tailscale-login-url", metavar="URL", help="Tailscale login URL (https)")
+    parser.add_argument("--tailscale-org", metavar="NAME", help="Organization name shown by Tailscale")
+    parser.add_argument("--tailscale-signer", metavar="SHA256",
+                        help="Optional Tailscale APK signing-certificate SHA-256 to pin")
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
     parser.add_argument("--remote-tls-pin", action="append", help="Optional SPKI pin (up to two)")
@@ -360,8 +383,10 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
         lowered = key.lower()
         if lowered.startswith("dg.remote."):
             raise ProvisioningError("--admin-extra reserves dg.remote.* for dedicated remote options")
-        if lowered.startswith(("dg.frp.", "dg.update.")):
-            raise ProvisioningError("--admin-extra reserves dg.frp.* and dg.update.* for their dedicated options")
+        if lowered.startswith(("dg.frp.", "dg.update.", "dg.filter.", "dg.profile")):
+            raise ProvisioningError(
+                "--admin-extra reserves dg.frp.*, dg.update.* and dg.filter.* for their dedicated options"
+            )
         if lowered.startswith(KIOSK_EXTRA_PREFIX):
             raise ProvisioningError("--admin-extra reserves dg.kiosk.* for --kiosk-policy")
         if key in extras:
@@ -654,6 +679,55 @@ def update_window(value: str | None) -> dict[str, str]:
     return {UPDATE_WINDOW_EXTRA: value.strip()}
 
 
+FAMILY_DNS_EXTRA = "dg.filter.familyDns"
+FAMILY_DNS_HOST = re.compile(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
+
+def family_dns(value: str | None) -> dict[str, str]:
+    """The family filter as an admin extra, in the format FamilyFilter.parseProvisioning reads."""
+    if value is None:
+        return {}
+    normalized = value.strip().lower()
+    if normalized not in ("adult", "family", "off") and (
+        len(normalized) > 253 or not FAMILY_DNS_HOST.fullmatch(normalized)
+    ):
+        raise ProvisioningError("--family-dns takes adult, family, off or a DNS-over-TLS hostname")
+    return {FAMILY_DNS_EXTRA: normalized}
+
+
+TAILNET_IP = re.compile(r"100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.([0-9]{1,3})\.([0-9]{1,3})")
+
+
+def light_filter(args: argparse.Namespace) -> dict[str, str]:
+    """The LIGHT profile, the Mac's DNS and the Tailscale route as admin extras."""
+    extras: dict[str, str] = {}
+    profile = getattr(args, "profile", None)
+    if profile:
+        extras["dg.profile"] = profile
+    mac = getattr(args, "mac_dns", None)
+    tailnet = getattr(args, "tailnet", None)
+    if (mac or tailnet or getattr(args, "on_mac_down", None)) and not getattr(args, "family_dns", None):
+        raise ProvisioningError("--mac-dns, --on-mac-down and --tailnet need --family-dns")
+    if mac:
+        match = TAILNET_IP.fullmatch(mac.strip())
+        if not match or any(int(octet) > 255 for octet in match.groups()[1:]):
+            raise ProvisioningError("--mac-dns takes the Mac's Tailscale IPv4 address (100.64.0.0/10)")
+        extras["dg.filter.macDns"] = mac.strip()
+    if getattr(args, "on_mac_down", None):
+        extras["dg.filter.onMacDown"] = args.on_mac_down
+    if tailnet:
+        login = getattr(args, "tailscale_login_url", None) or ""
+        org = (getattr(args, "tailscale_org", None) or "").strip()
+        if not re.fullmatch(r"T[A-Za-z0-9]+", tailnet) or not login.startswith("https://") or not org:
+            raise ProvisioningError("--tailnet needs a T... ID, an https --tailscale-login-url and --tailscale-org")
+        extras.update({"dg.filter.tailnet": tailnet, "dg.filter.loginUrl": login, "dg.filter.org": org})
+        signer = getattr(args, "tailscale_signer", None)
+        if signer:
+            digest, _ = normalize_signature_digest(signer)
+            extras["dg.filter.vpnSigner"] = digest
+    return extras
+
+
 def remote_enrolment(args: argparse.Namespace) -> tuple[dict[str, str], list[str], bool]:
     server = getattr(args, "remote_server", None)
     root = getattr(args, "remote_root", None)
@@ -828,9 +902,11 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     remote_extras, tickets, batch = remote_enrolment(args)
     frp_extras = frp_accounts(getattr(args, "frp_account", None))
     frp_extras |= update_window(getattr(args, "update_window", None))
+    frp_extras |= family_dns(getattr(args, "family_dns", None))
+    frp_extras |= light_filter(args)
     if frp_extras and remote_extras:
         raise ProvisioningError(
-            "--frp-account and --update-window apply to local provisioning only; v1 fleet "
+            "--frp-account, --update-window and --family-dns apply to local provisioning only; v1 fleet "
             "policies do not carry them"
         )
     if kiosk_extras and remote_extras:

@@ -545,6 +545,196 @@ passphrase, the administrator PIN or a recovery code.
 > read-back as described below. QR enrolment on physical devices is pending in
 > [Group Q](hardware-validation.md#group-q--android-12-qr-enrolment).
 
+## Light family filter (personal phone)
+
+A profile for a personal phone, such as a Xiaomi POCO enrolled after a factory
+reset. All apps keep working and the Play Store stays open. Web content is
+filtered by **the Mac's DNS filter (ai-filter), reached over Tailscale**, so it
+works away from home too. A public family resolver takes over while the Mac is
+down.
+
+### The LIGHT protection profile
+
+`dg.profile=light` (QR) or `"profile":"light"` (PIN-proven policy document)
+switches the device to LIGHT (`LightProfileStore`). A policy pass then works as
+follows:
+
+- **No app is hidden.** That includes the built-in browser, store and social
+  catalogues and unselected apps. Links open in the default browser.
+  - To hide specific apps anyway, select them in `BLOCK_SELECTED` mode, for
+    example a browser with its own DoH.
+  - An active kiosk keeps its containment.
+- **Only controls an administrator chose explicitly** apply, plus the
+  anti-bypass floor, which is always held:
+  - VPN settings and Private DNS settings
+  - factory reset and Safe Boot
+  - unknown-source installs
+  - adding users and profiles
+  - date and time
+
+  Accounts can be added, and the Play Store installs.
+- **The owner settings still apply:** factory reset protection accounts, the OS
+  update window, and the family filter below.
+
+LIGHT relaxes Maakeh's core "hide by default" guarantee, so only the owner's QR
+code, or a policy document applied with the administrator PIN, can turn it on.
+
+- **The family filter is required.** LIGHT is refused while the family filter is
+  off, and the family filter can't be turned off while LIGHT is on.
+- **ADB stays as it was.** Developer options and ADB keep the profile default;
+  LIGHT never opens them.
+
+The simplest setup needs **no Mac and no Tailscale**: LIGHT plus the public
+filter pinned as Private DNS. See [Without a Mac](#without-a-mac).
+
+### DNS through the Mac over Tailscale
+
+`ai-filter` already serves DNS on `0.0.0.0:53` and accepts tailnet clients
+(`100.64.0.0/10`). Its blocked names answer `0.0.0.0`, and it answers the
+Firefox DoH canary `use-application-dns.net` with NXDOMAIN.
+
+**What Maakeh does on the phone** (the home filter's DNS-only mode, decided on
+every policy pass):
+
+- **Tailscale VPN:** pins Tailscale as the always-on VPN (signer pin optional).
+  **Lockdown is on only while the Tailscale tunnel is up.**
+  - Before sign-in, lockdown would block the sign-in browser and leave the phone
+    with no network.
+  - After a logout or an expired node key, it would do the same.
+  - In both cases, Maakeh turns lockdown off and pins Private DNS to the public
+    filter instead, so the phone stays on a filtered network.
+  - In the Tailscale admin console, **disable key expiry** for this node.
+
+  It configures Tailscale through managed config:
+  - `ForceEnabled`;
+  - the tailnet and login URL;
+  - `UseTailscaleDNSSettings=always`;
+  - no exit node, PAC proxy or CA.
+- **Private DNS:** set to automatic, so Android uses the VPN's resolver (the
+  Mac), only while the tunnel is up **and** the watchdog has confirmed the Mac
+  filtering. Otherwise Private DNS is pinned to the public filter, and
+  Tailscale's DNS is switched off (`UseTailscaleDNSSettings=never`). That way
+  the public filter's hostname resolves through the underlying network, never
+  through a Mac that isn't answering.
+- **Chrome:** its own DoH is turned off (`DnsOverHttpsMode=off`).
+- **Anti-bypass floor:** locked as listed above.
+
+**Prerequisite, outside the phone: tailnet DNS.** Tailscale's Android app has
+no per-device DNS-server setting. Its managed-config keys are listed in
+`app_restrictions.xml`, and none sets a resolver. Android's Private DNS accepts
+only DNS-over-TLS hostnames, not `100.x:53`. So the tailnet itself must point
+DNS at the Mac:
+
+- In the Tailscale admin console, open DNS → Global nameservers, add the Mac's
+  Tailscale IP (`<mac-tailscale-ip>`, from `tailscale ip -4` on the Mac), and
+  turn on "Override local DNS".
+- This applies to **every** device on the tailnet that accepts Tailscale DNS,
+  not just this phone. It's a household decision. Devices that should not be
+  filtered (the Mac itself, admin laptops) can opt out with
+  `tailscale set --accept-dns=false`.
+- Don't add a public second nameserver there. Tailscale may race the two, and
+  then the phone would sometimes bypass the Mac.
+
+The phone checks the prerequisite and reports it. The console's **Family
+filter** row (he/en) and the health export show:
+
+- `family-filter.vpn-connected`: whether the tunnel is up;
+- `family-filter.system-dns-filtered`: whether the canary looked up through the
+  phone's own resolver path comes back filtered, which is the end-to-end check
+  that the phone's DNS really reaches a filter;
+- `family-filter.mac-dns`: the direct check of the Mac, one of:
+
+- `UP`: the Mac answered the canary with NXDOMAIN, so it's filtering;
+- `UNFILTERED`: something answered, but not as the filter would;
+- `DOWN`: no answer.
+
+### When the Mac is down
+
+A watchdog job (`MacDnsWatch`) runs every 15 minutes, the JobScheduler minimum.
+It asks the Mac's resolver directly (`<macDns>:53`, over Tailscale) for
+`use-application-dns.net`, with two tries per run. The state changes only when
+**two consecutive runs agree**, so one lost packet never flips the phone's DNS.
+The behaviour is configurable with `onMacDown`:
+
+- **`fallback` (default, recommended for this phone):** Private DNS uses the
+  public filter in `host` until the Mac is confirmed filtering (`UP`). That
+  covers the time after setup, when the Mac hasn't been checked yet, and the
+  times it is `DOWN` or answering without filtering (`UNFILTERED`). The host
+  defaults to `adult-filter-dns.cleanbrowsing.org` (DoT), which blocks adult
+  content and enforces SafeSearch. Switching back to the Mac takes two
+  agreeing runs, so up to about 30 minutes plus a policy pass.
+- **`closed`:** with the tunnel up, nothing switches while the Mac is down, so
+  DNS fails and there's no internet. With the tunnel down (before sign-in, or
+  after a logout or key expiry), the public filter is still pinned, because a
+  phone without the tunnel would otherwise be unfiltered.
+
+**To verify on the device before relying on it** (not covered by unit tests):
+
+- With the Mac switched off, confirm that the phone moves to the public filter.
+- Confirm that Tailscale honours `UseTailscaleDNSSettings=never` and that
+  `adult-filter-dns.cleanbrowsing.org` resolves.
+- Confirm that pages still load.
+
+### Without a Mac
+
+Leave out `macDns` and the Tailscale route, and the phone uses the public filter
+directly: Private DNS is pinned to `host` (CleanBrowsing adult, family, or any
+DoT host). This needs no tailnet DNS change and no Tailscale at all. The rest is
+the same: LIGHT, the floor and Chrome's DoH off.
+
+```text
+tools/provisioning_payload.py ... --profile light --family-dns adult
+```
+
+### Turn it on
+
+**QR code**, so the phone comes up filtered straight from the setup wizard:
+
+```text
+tools/provisioning_payload.py ... --profile light --family-dns adult \
+  --mac-dns <mac-tailscale-ip> --on-mac-down fallback \
+  --tailnet T<id> --tailscale-login-url https://login.tailscale.com --tailscale-org "Family"
+```
+
+- These travel as the `dg.profile`, `dg.filter.familyDns`, `dg.filter.macDns`,
+  `dg.filter.onMacDown`, `dg.filter.tailnet`, `dg.filter.loginUrl` and
+  `dg.filter.org` admin extras.
+- They're refused together with the remote options.
+- Install Tailscale from the Play Store and sign in. Until the tunnel is up, the
+  phone is on the public filter with lockdown off. The next watchdog run after
+  sign-in (within 15 minutes) turns lockdown on.
+
+**ADB**, through the policy document (`apply-policy`, see
+[Remote kiosk configuration over ADB](#remote-kiosk-configuration-over-adb)):
+
+```json
+{"schemaVersion":1,"profile":"light","filter":{"familyDns":{"enabled":true,
+ "host":"adult-filter-dns.cleanbrowsing.org","macDns":"<mac-tailscale-ip>","onMacDown":"fallback",
+ "tailscale":{"tailnet":"T<id>","loginUrl":"https://login.tailscale.com","organization":"Family"}}}}
+```
+
+What the QR code and the document cannot do:
+
+- They only *create* the DNS-only Tailscale route, or re-assert the same one.
+- A full (proxy) home filter, a different route, and turning the route off stay
+  with the console's home filter screen. That screen keeps its teardown checks.
+
+**Known bypass: browsers with built-in DoH.** Firefox honours the canary, and
+the Mac answers it with NXDOMAIN, so Firefox turns its DoH off unless the user
+forced it on. Other browsers may not honour it. Hide them with the policy
+document's app section:
+
+```json
+"apps":{"mode":"BLOCK_SELECTED","allowed":["org.mozilla.firefox"]}
+```
+
+In `BLOCK_SELECTED`, the listed packages are the ones hidden.
+
+**Xiaomi / HyperOS.** Enrol with the QR code from the welcome screen (tap it six
+times). That route needs neither Xiaomi's "USB debugging (Security settings)"
+toggle nor a Mi account, both of which the ADB route requires on MIUI and
+HyperOS.
+
 ## Home filter
 
 1. Use Android 10 (API 29) or later. Complete **Runbook A** to enroll

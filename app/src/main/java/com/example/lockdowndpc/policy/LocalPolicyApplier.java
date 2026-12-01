@@ -65,6 +65,16 @@ public final class LocalPolicyApplier {
             return "apps:unsupported";
         }
 
+        /** Saves the profile (LIGHT or standard); null on success, else an error code. */
+        default String saveProfile(boolean light, AdminAuthority authority) {
+            return "profile:unsupported";
+        }
+
+        /** Saves the filter section; null on success, else an error code. */
+        default String saveFilter(LocalPolicyDocument.FilterPlan filter, AdminAuthority authority) {
+            return "filter:unsupported";
+        }
+
         /** Starts a verified pass for the app section; false when protection is paused. */
         default boolean reconcileApps(Consumer<Boolean> done) {
             return false;
@@ -127,6 +137,17 @@ public final class LocalPolicyApplier {
 
     public static Outcome apply(LocalPolicyDocument.Plan plan, AdminAuthority authority, Device device) {
         Run run = new Run(device);
+        // LIGHT needs the filter on: turning LIGHT on goes after the filter, turning it
+        // off goes before the filter may be turned off.
+        if (Boolean.FALSE.equals(plan.light) && !run.profile(false, authority)) {
+            return run.finish();
+        }
+        if (plan.filter != null && !run.filter(plan.filter, authority)) {
+            return run.finish();
+        }
+        if (Boolean.TRUE.equals(plan.light) && !run.profile(true, authority)) {
+            return run.finish();
+        }
         if (plan.apps != null && !run.apps(plan.apps, authority)) {
             return run.finish();
         }
@@ -147,6 +168,30 @@ public final class LocalPolicyApplier {
 
         Run(Device device) {
             this.device = device;
+        }
+
+        boolean profile(boolean light, AdminAuthority authority) {
+            String error = device.saveProfile(light, authority);
+            if (error != null) {
+                refusal = error;
+                return false;
+            }
+            steps.add(light ? "profile:light" : "profile:standard");
+            return true;
+        }
+
+        boolean filter(LocalPolicyDocument.FilterPlan filter, AdminAuthority authority) {
+            String error = device.saveFilter(filter, authority);
+            if (error != null) {
+                refusal = error;
+                return false;
+            }
+            steps.add("filter:saved");
+            Waiter waiter = new Waiter();
+            if (device.reconcileApps(waiter)) {
+                record(device.await(waiter), List.of());
+            }
+            return true;
         }
 
         boolean apps(LocalPolicyDocument.AppsPlan apps, AdminAuthority authority) {

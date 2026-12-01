@@ -245,4 +245,61 @@ public class LocalPolicyDocumentTest {
         assertTrue(exported, exported.contains("\"title\":\"בית הספר\""));
         assertTrue(checked.plan.apps != null);
     }
+
+    @Test
+    public void theFamilyFilterSectionValidatesAndRoundTrips() {
+        LocalPolicyDocument.Checked checked = check(
+                "{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,\"host\":\"family\"}}}");
+        // "family" is not a hostname: the schema refuses it, so documents name the host itself.
+        assertFalse(checked.getValid());
+
+        checked = check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"host\":\"family-filter-dns.cleanbrowsing.org\"}}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertTrue(checked.plan.filter.familyDns.enabled());
+        assertEquals(FamilyFilter.FAMILY_FILTER_HOST, checked.plan.filter.familyDns.host());
+
+        checked = check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true}}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertEquals(FamilyFilter.DEFAULT_HOST, checked.plan.filter.familyDns.host());
+
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"host\":\"https://dns.example.org\"}}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"host\":\"a.org\"}}}")
+                .getValid());
+
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"filter\":{\"familyDns\":{\"enabled\":false,"
+                + "\"host\":\"adult-filter-dns.cleanbrowsing.org\"}}"));
+        assertTrue(check(exported).getValid());
+    }
+
+    @Test
+    public void theLightPhoneDocumentCarriesProfileMacAndTailscaleRoute() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"profile\":\"light\","
+                + "\"filter\":{\"familyDns\":{\"enabled\":true,\"macDns\":\"100.101.102.103\","
+                + "\"onMacDown\":\"fallback\",\"tailscale\":{\"tailnet\":\"T123456CNTRL\","
+                + "\"loginUrl\":\"https://login.tailscale.com\",\"organization\":\"Family\"}}}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertEquals(Boolean.TRUE, checked.plan.light);
+        assertTrue(checked.plan.filter.familyDns.throughMac());
+        assertEquals(FamilyFilter.OnMacDown.FALLBACK, checked.plan.filter.familyDns.onMacDown());
+        assertTrue(checked.plan.filter.tailscale.dnsOnly());
+        assertEquals("always", checked.plan.filter.tailscale.routing().restrictions().get("UseTailscaleDNSSettings"));
+
+        // Only a Tailscale address names the Mac; only fallback or closed are outage choices.
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"macDns\":\"192.168.1.177\"}}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"onMacDown\":\"open\"}}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"profile\":\"lite\"}").getValid());
+        // LIGHT needs the family filter on afterwards.
+        LocalPolicyDocument.Checked alone = check("{\"schemaVersion\":1,\"profile\":\"light\"}");
+        assertFalse(alone.getValid());
+        assertTrue(alone.errors.toString(), alone.errors.contains("profile:light-needs-family-filter"));
+
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"profile\":\"standard\""));
+        assertTrue(check(exported).getValid());
+    }
 }

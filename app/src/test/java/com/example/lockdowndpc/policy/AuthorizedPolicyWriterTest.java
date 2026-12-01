@@ -205,7 +205,9 @@ public class AuthorizedPolicyWriterTest {
             case "ManagementModeStore" -> method.equals("selectLocal");
             case "AllowedAppsStore" -> method.equals("rememberPackageLabel");
             // The owner's QR provisioning payload, read once in onProfileProvisioningComplete.
-            case "FactoryResetProtectionStore", "SystemUpdateWindowStore" -> method.equals("recordFromProvisioning");
+            case "FactoryResetProtectionStore", "SystemUpdateWindowStore", "FamilyFilterStore",
+                    "LightProfileStore" ->
+                    method.equals("recordFromProvisioning");
             case "BuiltInBlockExemptionsStore" -> Set.of("record", "chromeFlag", "readback").contains(method);
             case "PlayStoreCompatibilityStore" -> method.equals("changedAt");
             // The tile a student last opened: runtime state the kiosk host keeps only

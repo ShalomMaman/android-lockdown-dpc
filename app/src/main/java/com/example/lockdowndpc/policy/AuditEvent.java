@@ -61,7 +61,10 @@ public enum AuditEvent {
     FRP_CHANGED("policy.frp.changed"),
     FRP_UNVERIFIED("policy.frp.unverified"),
     UPDATE_WINDOW_CHANGED("policy.update.window.changed"),
-    UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified");
+    UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified"),
+    FAMILY_FILTER_CHANGED("policy.family.filter.changed"),
+    FAMILY_FILTER_UNVERIFIED("policy.family.filter.unverified"),
+    LIGHT_PROFILE_CHANGED("policy.light.profile.changed");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

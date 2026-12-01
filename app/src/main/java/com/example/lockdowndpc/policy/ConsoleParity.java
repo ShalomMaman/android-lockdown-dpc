@@ -90,6 +90,9 @@ public final class ConsoleParity {
         put(r, "writer:confirmFactoryResetProtectionAccounts", Kind.LATER,
                 "accounts and ownership stay outside the pilot (#129)");
         put(r, "writer:setSystemUpdateWindow", Kind.LATER, "system update policy, 14.8");
+        put(r, "writer:setFamilyFilter", Kind.LATER, "family DNS filter; not in the v1 fleet body");
+        put(r, "writer:setDnsOnlyHomeFilter", Kind.LATER, "light filter's Tailscale DNS route; not in the v1 fleet body");
+        put(r, "writer:setLightProfile", Kind.LATER, "LIGHT protection profile; not in the v1 fleet body");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,

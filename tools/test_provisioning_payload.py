@@ -48,6 +48,14 @@ def _namespace(**overrides: object) -> argparse.Namespace:
         "enrolment_tickets_file_env": None,
         "frp_account": None,
         "update_window": None,
+        "family_dns": None,
+        "profile": None,
+        "mac_dns": None,
+        "on_mac_down": None,
+        "tailnet": None,
+        "tailscale_login_url": None,
+        "tailscale_org": None,
+        "tailscale_signer": None,
     }
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -491,6 +499,58 @@ class ProvisioningPayloadTest(unittest.TestCase):
                 provisioning_payload.update_window(value)
         with self.assertRaises(provisioning_payload.ProvisioningError):
             provisioning_payload.parse_admin_extras(["dg.update.window=02:00-04:00"])
+
+    def test_family_dns_travels_as_an_admin_extra(self) -> None:
+        for value, expected in (("adult", "adult"), (" Family ", "family"), ("off", "off"),
+                                ("DNS.Example.org", "dns.example.org")):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "payload.json"
+                provisioning_payload.create(_namespace(output=output, family_dns=value))
+                bundle = json.loads(output.read_bytes())[provisioning_payload.EXTRA_ADMIN_EXTRAS_BUNDLE]
+                self.assertEqual({"dg.filter.familyDns": expected}, bundle)
+
+    def test_family_dns_refuses_urls_bad_hosts_and_remote_enrolment(self) -> None:
+        for value in ("https://dns.example.org", "bad host.org", "x", "-a.org", ""):
+            with self.subTest(value=value), self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.family_dns(value)
+        with self.assertRaises(provisioning_payload.ProvisioningError):
+            provisioning_payload.parse_admin_extras(["dg.filter.familyDns=adult"])
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {"TEST_ENROLMENT_TICKET": secrets.token_urlsafe(24)}
+        ):
+            with self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.create(_namespace(
+                    output=Path(directory) / "remote.json", family_dns="adult",
+                    enrolment_ticket_env="TEST_ENROLMENT_TICKET", **_remote_options()))
+
+    def test_light_profile_mac_dns_and_tailscale_route_travel_as_extras(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(
+                output=output, profile="light", family_dns="adult", mac_dns="100.101.102.103",
+                on_mac_down="fallback", tailnet="Tabc123", tailscale_login_url="https://login.tailscale.com",
+                tailscale_org="Family"))
+            bundle = json.loads(output.read_bytes())[provisioning_payload.EXTRA_ADMIN_EXTRAS_BUNDLE]
+            self.assertEqual({
+                "dg.profile": "light", "dg.filter.familyDns": "adult", "dg.filter.macDns": "100.101.102.103",
+                "dg.filter.onMacDown": "fallback", "dg.filter.tailnet": "Tabc123",
+                "dg.filter.loginUrl": "https://login.tailscale.com", "dg.filter.org": "Family",
+            }, bundle)
+
+    def test_light_filter_options_are_validated(self) -> None:
+        bad = (
+            {"mac_dns": "100.101.102.103"},  # needs --family-dns
+            {"family_dns": "adult", "mac_dns": "192.168.1.177"},
+            {"family_dns": "adult", "mac_dns": "100.200.1.1"},
+            {"family_dns": "adult", "tailnet": "abc", "tailscale_login_url": "https://x", "tailscale_org": "F"},
+            {"family_dns": "adult", "tailnet": "Tabc", "tailscale_login_url": "http://x", "tailscale_org": "F"},
+            {"family_dns": "adult", "tailnet": "Tabc", "tailscale_login_url": "https://x"},
+        )
+        for overrides in bad:
+            with self.subTest(overrides=overrides), self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.light_filter(_namespace(**overrides))
+        with self.assertRaises(provisioning_payload.ProvisioningError):
+            provisioning_payload.parse_admin_extras(["dg.profile=light"])
 
     def test_rendered_payload_is_ascii_compact_json_without_a_trailing_newline(self) -> None:
         payload = provisioning_payload.build_payload(
