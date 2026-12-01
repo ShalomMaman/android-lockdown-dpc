@@ -218,6 +218,7 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     val scheduleExact = remember(revision) { ScheduleAlarm.exactPermitted(context) }
     val scheduleClockLocked = remember(revision) { ScheduleClock.locked(context) }
     var pendingSchedule by remember { mutableStateOf<Boolean?>(null) }
+    val deferHides = remember(revision) { com.example.lockdowndpc.policy.SetupPolicyStore.readDeferHides(context) }
 
     fun requireSession(): Boolean {
         if (AdminSession.isUnlocked()) {
@@ -293,6 +294,19 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
             ),
             isError = false,
         )
+        haptics.confirm()
+    }
+
+    fun commitDeferHides(requested: Boolean) {
+        if (!requireSession()) {
+            return
+        }
+        if (!AuthorizedPolicyWriter.setSetupDeferHides(context, AdminAuthority.localSession(context), requested)) {
+            haptics.reject()
+            message = UiMessage(resources.getString(R.string.policy_settings_save_failed), isError = true)
+            return
+        }
+        revision++
         haptics.confirm()
     }
 
@@ -776,6 +790,15 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(20.dp))
+        SectionCard(title = stringResource(R.string.system_policy_section_setup)) {
+            SetupDeferHidesRow(
+                requested = deferHides,
+                enabled = !working,
+                onToggle = { requested -> commitDeferHides(requested) },
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
         key(revision) {
             BuiltInExemptionsSection(
                 view = exemptionsView,
@@ -870,6 +893,50 @@ private fun PlayCompatibilityRow(
     }
     Text(
         text = stringResource(R.string.system_policy_play_compat_body),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
+
+/**
+ * The owner's setup.deferHides switch: nothing is hidden until Android's setup has
+ * finished. The same switch as the policy document's setup.deferHides and the QR code.
+ */
+@Composable
+private fun SetupDeferHidesRow(
+    requested: Boolean,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val haptics = rememberHaptics()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .toggleable(
+                value = requested,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { requested ->
+                    haptics.toggle(requested)
+                    onToggle(requested)
+                },
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.system_policy_setup_defer_row),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.size(16.dp))
+        Switch(checked = requested, onCheckedChange = null, enabled = enabled)
+    }
+    Text(
+        text = stringResource(R.string.system_policy_setup_defer_body),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

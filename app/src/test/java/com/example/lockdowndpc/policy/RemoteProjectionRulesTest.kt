@@ -1,14 +1,15 @@
 package com.example.lockdowndpc.policy
 
-import android.app.ActivityManager
 import android.app.Application
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
 import android.provider.Settings
 import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskHostActivity
+import com.example.lockdowndpc.kiosk.KioskMode
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
 import com.example.lockdowndpc.remote.DocumentType
 import com.example.lockdowndpc.remote.JournalState
@@ -16,12 +17,15 @@ import com.example.lockdowndpc.remote.JsonObject
 import com.example.lockdowndpc.remote.Refused
 import com.example.lockdowndpc.remote.RemoteClientWire
 import com.example.lockdowndpc.remote.RemoteCrypto
+import com.example.lockdowndpc.remote.RecoveryVerifier
 import com.example.lockdowndpc.remote.RemoteDocument
+import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteFailure
 import com.example.lockdowndpc.remote.RemoteOverride
 import com.example.lockdowndpc.remote.WireJson
 import com.example.lockdowndpc.remote.asObject
 import com.example.lockdowndpc.remote.obj
+import com.example.lockdowndpc.remote.text
 import java.io.File
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -44,54 +48,245 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         RemotePolicyRuntime.setPinMacForTests(null)
     }
 
-    /** A kiosk state in the store is never fleet intent. The pass does not enter lock task on it. */
-    @Test fun storedKioskIsNeverEnteredAndProjectionKeepsItOff() {
-        assertTrue(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
-            .putString("kiosk_state", "ACTIVE").putString("kiosk_mode", "SINGLE_SITE")
-            .putString("kiosk_site_url", "https://example.com/").commit())
-        val errors = mutableListOf<String>()
-        assertFalse(KioskController.reconcileRemote(context, dpm, admin, errors))
-        assertEquals(listOf("remote-kiosk-unsupported"), errors)
-        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+    /** The two-site school kiosk, as a signed fleet policy carries it. */
+    private val school: JsonObject = mapOf(
+        "mode" to "MULTI_SITE",
+        "sites" to listOf(
+            mapOf("label" to mapOf("he" to "TEST ONLY he", "en" to "TEST ONLY en"), "url" to "https://maakav-lemida.com/"),
+            mapOf("label" to "TEST ONLY", "url" to "https://kiosk.example.org/")),
+        "statusBar" to false,
+    )
 
-        commit(policy())
+    /** What the kiosk HOME preference makes the platform resolve; Robolectric does not apply it. */
+    private fun hostResolvesHome() {
+        val info = ResolveInfo()
+        info.activityInfo = ActivityInfo().apply {
+            packageName = context.packageName
+            name = KioskHostActivity::class.java.name
+        }
+        Shadows.shadowOf(context.packageManager).addResolveInfoForIntent(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), info)
+    }
+
+    private fun overrides(vararg values: RemoteOverride) =
+        assertTrue(harness.journal.save(harness.engine.state.copy(overrides = values.toSet())))
+
+    /**
+     * Blocker 10: a signed fleet policy carries the kiosk. The pass stores it with the
+     * console's rules, enters lock task, reads it back, brings the host forward and
+     * raises the student kiosk floor.
+     */
+    @Test fun fleetKioskIsProjectedEnteredAndReadBack() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school,
+            "systemControls" to mapOf("factory_reset" to false, "safe_boot" to false))))
         assertVerified()
-        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
+        val settings = KioskConfigStore.read(context)
+        assertEquals(KioskState.ACTIVE, settings.state())
+        assertEquals(KioskMode.MULTI_SITE, settings.config().mode())
+        assertEquals(listOf("https://maakav-lemida.com/", "https://kiosk.example.org/"),
+            settings.config().sites().map { it.url() })
+        val presentation = KioskConfigStore.readPresentation(context)
+        assertEquals(mapOf("en" to "TEST ONLY en", "he" to "TEST ONLY he"), presentation.tile(0).labels())
+        assertEquals(false, presentation.statusBar())
+        assertEquals(listOf(context.packageName), dpm.getLockTaskPackages(admin).toList())
+        assertEquals(emptyList<String>(), KioskController.readBackForStatus(context))
+        // The student kiosk floor holds factory reset and Safe Boot although the policy leaves them open.
+        assertTrue(SystemPolicyStore.isRequested(context, SystemPolicyControl.FACTORY_RESET))
+        assertTrue(SystemPolicyStore.isRequested(context, SystemPolicyControl.SAFE_BOOT))
+        assertEquals(KioskHostActivity::class.java.name,
+            Shadows.shadowOf(context as Application).nextStartedActivity?.component?.className)
+
+        // A policy that only arms the kiosk stores it without entering lock task.
+        replace(policy(extra = mapOf("kiosk" to school + ("locked" to false))))
+        assertVerified()
+        assertEquals(KioskState.ARMED, KioskConfigStore.readState(context))
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
     }
 
     /**
-     * A device with remote intent and a kiosk left in its store starts: nothing
-     * restores that kiosk, and the kiosk HOME screen neither locks the task nor
-     * starts the target, ahead of the journal pass that turns the kiosk off.
+     * #150 app tiles in a fleet kiosk: projected next to the site tiles. A tile app
+     * removed after the commit is stored as is (the host reports it), like a
+     * single-app target, instead of the committed policy being refused every pass.
      */
-    @Test fun storedKioskIsNotReEnteredAtBootWhileRemoteIntentIsSet() {
+    @Test fun fleetKioskKeepsItsAppTilesAndATileAppRemovedLater() {
+        hostResolvesHome()
+        installLaunchable(READER)
+        val tiles = school + ("apps" to listOf(mapOf("label" to "TEST ONLY app", "package" to READER)))
+        commit(policy(allowed = listOf(READER), extra = mapOf("kiosk" to tiles)))
+        assertVerified()
+        assertEquals(listOf(READER), KioskConfigStore.read(context).config().apps().map { it.packageName() })
+
+        Shadows.shadowOf(context.packageManager).removePackage(READER)
+        val pass = pass()
+        assertFalse("${pass.failure}", pass.failure.toString().contains("doc-field-invalid"))
+        assertEquals(listOf(READER), KioskConfigStore.read(context).config().apps().map { it.packageName() })
+    }
+
+    private fun installLaunchable(name: String) {
+        install(name)
+        val packages = Shadows.shadowOf(context.packageManager)
+        val info = context.packageManager.getPackageInfo(name, 0)
+        info.applicationInfo!!.flags = info.applicationInfo!!.flags or android.content.pm.ApplicationInfo.FLAG_INSTALLED
+        packages.installPackage(info)
+        val main = android.content.ComponentName(name, "$name.Main")
+        packages.addActivityIfNotPresent(main)
+        packages.addIntentFilterForActivity(main, android.content.IntentFilter(Intent.ACTION_MAIN)
+            .apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+    }
+
+    /**
+     * The kiosk administrator gesture opens the recovery entry, and its kiosk-off
+     * override leaves the kiosk while every other field keeps the committed value.
+     * Only a newer fleet policy commit clears the override (contract vectors); here
+     * the cleared journal brings the kiosk back.
+     */
+    @Test fun kioskOffOverrideLeavesTheKioskUntilTheOverrideIsCleared() {
+        hostResolvesHome()
+        commit(policy(allowed = listOf(READER), extra = mapOf("kiosk" to school)))
+        install(READER)
+        assertVerified()
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+
+        overrides(RemoteOverride.KIOSK_OFF)
+        assertVerified()
+        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        assertEquals(emptyList<String>(), KioskController.readBackForStatus(context))
+        assertEquals(setOf(READER), AllowedAppsStore.getAllowedPackages(context) intersect setOf(READER))
+        assertEquals(VPN, dpm.getAlwaysOnVpnPackage(admin))
+
+        overrides()
+        assertVerified()
+        assertEquals(KioskState.ACTIVE, KioskConfigStore.readState(context))
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+    }
+
+    /** kiosk-off is the local way out, so it releases lock task even while the network cannot be verified. */
+    @Test fun kioskOffReleasesLockTaskWhileTheFilterIsUnverified() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
+        // A filter change the device refuses, with kiosk-off chosen on top of it.
+        install(OTHER_VPN)
+        device.refuseVpn = true
+        assertTrue(harness.journal.save(harness.engine.state.copy(
+            policy = committed(policy(filter = filter(OTHER_VPN), extra = mapOf("kiosk" to school))),
+            overrides = setOf(RemoteOverride.KIOSK_OFF))))
+        assertFalse(pass().verified)
+        assertTrue(errors().toString(), errors().any { it.startsWith("home-filter:") })
+        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        device.refuseVpn = false
+        assertVerified()
+    }
+
+    /** P1-1: kiosk-off needs a verifier, so a kiosk policy is refused before commit while none is held. */
+    @Test fun kioskPolicyNeedsARecoveryVerifier() {
+        val kioskPolicy = policy(extra = mapOf("kiosk" to school))
+        val bare = f.harness(JournalState(), projection)
+        assertEquals(RemoteEngine.KIOSK_NEEDS_RECOVERY, bare.engine.commitBaseline(kioskPolicy))
+        assertNull(bare.engine.state.policy)
+        // A kiosk-free policy needs no verifier.
+        assertNull(f.harness(JournalState(), projection).engine.commitBaseline(policy()))
+        val doc = f.doc("recovery-2")
+        val salt = doc.text("salt")
+        val held = RecoveryVerifier(salt,
+            RemoteCrypto.encode(f.mac(RemoteCrypto.decode(salt) + RemoteCrypto.decode(doc.text("verifier")))))
+        val ready = f.harness(JournalState(recovery = held), projection)
+        assertNull(ready.engine.commitBaseline(kioskPolicy))
+        assertTrue(ready.engine.kioskRecoveryAvailable)
+    }
+
+    /** P1-2: where kiosk-off cannot run, a remote kiosk is neither entered nor restored at boot; it is released. */
+    @Test fun unrecoverableRemoteKioskIsReleased() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+
+        RemotePolicyRuntime.setKioskRecoveryForTests { false }
+        assertFalse(pass().verified)
+        assertTrue(errors().toString(), KioskController.REMOTE_RECOVERY_UNAVAILABLE in errors())
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        val restored = onPolicyThread { KioskController.restoreAfterBoot(context) }
+        assertFalse(restored.allowed())
+        assertEquals(KioskController.REMOTE_RECOVERY_UNAVAILABLE, restored.reason())
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+
+        RemotePolicyRuntime.setKioskRecoveryForTests { true }
+        assertVerified()
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+    }
+
+    /**
+     * A restore off the policy thread (the kiosk host's onCreate on the main thread)
+     * never waits for the policy thread while holding the KioskController monitor,
+     * which a queued policy-thread restore also takes. It uses only a cached answer.
+     */
+    @Test fun restoreOffThePolicyThreadNeverWaitsForIt() {
+        hostResolvesHome()
+        val askedOnPolicyThread = mutableListOf<Boolean>()
+        RemotePolicyRuntime.setKioskRecoveryForTests {
+            askedOnPolicyThread += PolicyReconciliationCoordinator.isPolicyThread()
+            true
+        }
         assertTrue(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
             .putString("kiosk_state", "ACTIVE").putString("kiosk_mode", "SINGLE_SITE")
             .putString("kiosk_site_url", "https://example.com/").commit())
-        val activityManager = context.getSystemService(ActivityManager::class.java)
 
+        KioskController::class.java.getDeclaredField("bootRestoreAttempted").apply { isAccessible = true }.set(null, false)
+        // Nothing cached yet: denied, and the runtime was not asked from this thread.
+        val offThread = KioskController.restoreAfterBootOnce(context)
+        assertFalse(offThread.allowed())
+        assertEquals(KioskController.REMOTE_RECOVERY_UNAVAILABLE, offThread.reason())
+        assertEquals(emptyList<Boolean>(), askedOnPolicyThread)
+
+        // The queued policy-thread restore asks, and is not blocked by the earlier attempt.
+        assertTrue(onPolicyThread { KioskController.restoreAfterBootOnce(context) }.allowed())
+        assertEquals(listOf(true), askedOnPolicyThread)
+        // With a cached yes, an off-thread restore proceeds without asking again.
+        assertTrue(KioskController.restoreAfterBoot(context).allowed())
+        assertEquals(listOf(true), askedOnPolicyThread)
+    }
+
+    /** P2-2: a committed single-app target that is removed later is stored and reported, not refused. */
+    @Test fun removedSingleAppTargetIsReportedNotRefused() {
+        hostResolvesHome()
+        install(READER)
+        val singleApp = policy(allowed = listOf(READER),
+            extra = mapOf("kiosk" to mapOf("mode" to "SINGLE_APP", "targetPackage" to READER)))
+        commit(singleApp)
+        pass()
+        Shadows.shadowOf(context.packageManager).deletePackage(READER)
+        // The commit-time check refuses a new policy naming it...
+        assertEquals(RemoteFailure("doc-field-invalid", "/policy/kiosk"), try {
+            projection.validate(singleApp)
+            null
+        } catch (refused: Refused) {
+            refused.failure
+        })
+        // ...but the committed one is still projected; the read-back reports the bad target.
+        val result = pass()
+        assertNull(result.failure)
+        assertFalse(result.verified)
+        assertEquals(READER, KioskConfigStore.readConfig(context).targetPackage())
+        assertTrue(errors().toString(), errors().any { it.startsWith("kiosk-readback:config-invalid") })
+    }
+
+    /** A remote kiosk is restored at boot like a local one, and the host takes lock task again. */
+    @Test fun remoteKioskIsRestoredAtBoot() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
         // What the boot receiver queues on the policy thread.
         val restored = onPolicyThread { KioskController.restoreAfterBoot(context) }
-        assertFalse(restored.allowed())
-        assertEquals("remote-kiosk-unsupported", restored.reason())
-        assertFalse(dpm.isLockTaskPermitted(context.packageName))
-
-        // What the system does at boot when the kiosk screen is HOME.
-        context.packageManager.setComponentEnabledSetting(ComponentName(context, KioskHostActivity::class.java),
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        assertTrue(restored.reason(), restored.allowed())
+        assertEquals(KioskState.ACTIVE, KioskConfigStore.readState(context))
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
         Robolectric.buildActivity(KioskHostActivity::class.java).setup().use { host ->
-            assertEquals(ActivityManager.LOCK_TASK_MODE_NONE, activityManager.lockTaskModeState)
-            assertNull(Shadows.shadowOf(context as Application).nextStartedActivity)
             assertFalse(host.get().isFinishing)
         }
-        assertFalse(dpm.isLockTaskPermitted(context.packageName))
-        assertEquals(KioskState.ACTIVE, KioskConfigStore.readState(context))
-
-        // The journal pass is what removes it.
-        commit(policy())
-        assertVerified()
-        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
     }
 
     /** A value outside what this build knows is refused. It is never read as the default. */
@@ -107,6 +302,7 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         assertEquals(RemoteFailure("doc-field-invalid", "/policy/kiosk/mode"),
             refusal(mapOf("kiosk" to mapOf("mode" to "MULTI_APP"))))
         assertNull(refusal(mapOf("locale" to "iw", "kiosk" to mapOf("mode" to "OFF"))))
+        assertNull(refusal(mapOf("kiosk" to school)))
     }
 
     /**
@@ -365,7 +561,11 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
             assertEquals(binding.deviceId, body["deviceId"])
             assertEquals(keySetVersion, body["keySetVersion"])
             assertEquals(commandFloor, body["lastCommandSequence"])
-            val packages = body.obj("report").obj("health").obj("packages")
+            val health = body.obj("report").obj("health")
+            assertEquals(setOf("enabled", "host", "outcome", "privateDnsMode", "privateDnsHost", "light", "macDnsState",
+                "systemDnsFiltered", "vpnConnected", "macDownMode"), health.obj("familyFilter").keys)
+            assertEquals(setOf("enabled", "mode"), health.obj("homeFilter").keys)
+            val packages = health.obj("packages")
             assertEquals(AllowedAppsStore.getAllowedPackages(context).size.toLong(), packages["allowed"])
             assertEquals(0L, packages["blocked"])
         }

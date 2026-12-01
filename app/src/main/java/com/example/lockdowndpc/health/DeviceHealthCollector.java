@@ -77,7 +77,22 @@ public final class DeviceHealthCollector {
                 readAudit(appContext),
                 readMaintenance(appContext),
                 readSystemUpdates(appContext),
-                readFamilyFilter(appContext));
+                readFamilyFilter(appContext),
+                readWifiNetworks(appContext));
+    }
+
+    /** The networks the device owner saved, as the last pass read them back. Never a password. */
+    private static List<DeviceHealthSnapshot.WifiNetwork> readWifiNetworks(Context context) {
+        List<DeviceHealthSnapshot.WifiNetwork> networks = new java.util.ArrayList<>();
+        try {
+            for (com.example.lockdowndpc.wifi.WifiNetworkStore.Entry entry
+                    : com.example.lockdowndpc.wifi.WifiNetworkStore.read(context)) {
+                networks.add(new DeviceHealthSnapshot.WifiNetwork(entry.ssid(), entry.state().name(), entry.code()));
+            }
+        } catch (RuntimeException unreadable) {
+            return List.of();
+        }
+        return networks;
     }
 
     private static DeviceHealthSnapshot.FamilyFilter readFamilyFilter(Context context) {

@@ -136,6 +136,7 @@ public final class DeviceHealthReport {
         appendUpdates(report, device.updates(), strings, timestamps);
         appendSystemUpdates(report, device.systemUpdates(), strings, timestamps);
         appendFamilyFilter(report, device.familyFilter(), strings);
+        appendWifiNetworks(report, device.wifiNetworks(), strings);
         appendManagement(report, device, strings);
         appendReconciliation(report, device.reconciliation(), strings, timestamps);
         appendPlatform(report, device.platform(), strings);
@@ -257,6 +258,27 @@ public final class DeviceHealthReport {
         report.append(strings.get(com.example.lockdowndpc.policy.FamilyFilterLabels.status(outcome),
                         com.example.lockdowndpc.policy.FactoryResetProtectionLabels.isolate(detail)))
                 .append(NEW_LINE).append(NEW_LINE);
+    }
+
+    /** The device owner's saved Wi-Fi networks, one line each. Nothing when there are none. */
+    static void appendWifiNetworks(StringBuilder report, java.util.List<DeviceHealthSnapshot.WifiNetwork> networks,
+                                   Strings strings) {
+        if (networks.isEmpty()) {
+            return;
+        }
+        report.append(strings.get(R.string.health_section_wifi)).append(NEW_LINE);
+        for (DeviceHealthSnapshot.WifiNetwork network : networks) {
+            String ssid = com.example.lockdowndpc.wifi.WifiNetworks.isolate(network.ssid());
+            String line = switch (network.state()) {
+                case "CONFIGURED" -> strings.get(R.string.health_wifi_configured, ssid);
+                case "MISSING" -> strings.get(R.string.health_wifi_missing, ssid);
+                case "FAILED" -> strings.get(R.string.health_wifi_failed, ssid,
+                        com.example.lockdowndpc.policy.FactoryResetProtectionLabels.isolate(network.code()));
+                default -> strings.get(R.string.health_wifi_unverified, ssid);
+            };
+            report.append(line).append(NEW_LINE);
+        }
+        report.append(NEW_LINE);
     }
 
     public static int patchRes(DeviceHealthSnapshot.PatchState patch) {
@@ -405,6 +427,11 @@ public final class DeviceHealthReport {
         entry(out, "family-filter.mac-dns", family.macDnsState());
         entry(out, "family-filter.system-dns-filtered", family.systemDnsFiltered());
         entry(out, "family-filter.vpn-connected", family.vpnConnected());
+
+        for (DeviceHealthSnapshot.WifiNetwork network : device.wifiNetworks()) {
+            // State first: an SSID may contain spaces.
+            entry(out, "wifi.network", network.state() + " " + network.ssid());
+        }
 
         for (ManagementIdentity identity : device.managementIdentities()) {
             entry(out, "management.identity",

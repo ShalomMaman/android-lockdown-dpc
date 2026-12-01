@@ -1423,6 +1423,76 @@
       }
     },
     {
+      "id": "kiosk-multi-site-locked",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "TEST ONLY",
+            "url": "https://kiosk.example.org/"
+          }
+        ],
+        "locked": true
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-single-site-armed",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_SITE",
+        "siteUrl": "https://kiosk.example.org/",
+        "locked": false
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-off-locked",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "OFF",
+        "locked": true
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk"
+      }
+    },
+    {
+      "id": "kiosk-locked-not-boolean",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_SITE",
+        "siteUrl": "https://kiosk.example.org/",
+        "locked": "true"
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/locked"
+      }
+    },
+    {
       "id": "kiosk-multi-site-missing-sites",
       "section": "6",
       "document": "policy-5",
@@ -1738,6 +1808,637 @@
         "outcome": "refused",
         "failureCode": "doc-field-invalid",
         "path": "/deviceIds"
+      }
+    },
+    {
+      "id": "family-dns-public-resolver",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "host": "family-dns.example.org"
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-through-mac-with-route",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.101.102.103",
+          "onMacDown": "closed",
+          "tailscale": {
+            "tailnet": "Ttest1",
+            "loginUrl": "https://login.example.org",
+            "organization": "TEST ONLY"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-off",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": false
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-empty-filter-section",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {},
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-filter-null",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": null,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter"
+      }
+    },
+    {
+      "id": "family-dns-unknown-field",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "dohServer": "x"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-unknown",
+        "path": "/policy/filter/familyDns/dohServer"
+      }
+    },
+    {
+      "id": "family-dns-missing-enabled",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "host": "family-dns.example.org"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/enabled"
+      }
+    },
+    {
+      "id": "family-dns-mac-below-tailnet-range",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.63.255.255"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/macDns"
+      }
+    },
+    {
+      "id": "family-dns-host-is-an-address",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "host": "192.0.2.53"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/host"
+      }
+    },
+    {
+      "id": "family-dns-on-mac-down-unknown",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "onMacDown": "open"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/onMacDown"
+      }
+    },
+    {
+      "id": "family-dns-route-missing-tailnet",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "loginUrl": "https://login.example.org",
+            "organization": "TEST ONLY"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/tailscale/tailnet"
+      }
+    },
+    {
+      "id": "profile-standard",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/profile",
+      "value": "standard",
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "profile-light-shape",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/profile",
+      "value": "light",
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "profile-unknown",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/profile",
+      "value": "strict",
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/profile"
+      }
+    },
+    {
+      "id": "family-dns-mac-lowest-tailnet-address",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.64.0.0"
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-mac-highest-tailnet-address",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.127.255.255"
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-mac-above-tailnet-range",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.128.0.1"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/macDns"
+      }
+    },
+    {
+      "id": "family-dns-mac-octet-over-255",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.64.999.1"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/macDns"
+      }
+    },
+    {
+      "id": "family-dns-mac-leading-zero",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.64.01.1"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/macDns"
+      }
+    },
+    {
+      "id": "family-dns-mac-trailing-newline",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "macDns": "100.64.0.1\n"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/macDns"
+      }
+    },
+    {
+      "id": "family-dns-null",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": null
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns"
+      }
+    },
+    {
+      "id": "family-dns-enabled-not-boolean",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": "true"
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/enabled"
+      }
+    },
+    {
+      "id": "family-dns-filter-not-object",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": "on",
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter"
+      }
+    },
+    {
+      "id": "family-dns-host-trailing-dot",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "host": "family-dns.example.org."
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/host"
+      }
+    },
+    {
+      "id": "family-dns-on-mac-down-without-mac",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "onMacDown": "fallback"
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-off-keeps-settings",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": false,
+          "host": "family-dns.example.org",
+          "macDns": "100.101.102.103"
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-route-null",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": null
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/tailscale"
+      }
+    },
+    {
+      "id": "family-dns-route-unknown-field",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "tailnet": "Ttest1",
+            "loginUrl": "https://login.example.org",
+            "organization": "TEST ONLY",
+            "exitNodeId": "x"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-unknown",
+        "path": "/policy/filter/familyDns/tailscale/exitNodeId"
+      }
+    },
+    {
+      "id": "family-dns-route-http-login",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "tailnet": "Ttest1",
+            "loginUrl": "http://login.example.org",
+            "organization": "TEST ONLY"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/tailscale/loginUrl"
+      }
+    },
+    {
+      "id": "family-dns-route-tailnet-without-t",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "tailnet": "test1",
+            "loginUrl": "https://login.example.org",
+            "organization": "TEST ONLY"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/tailscale/tailnet"
+      }
+    },
+    {
+      "id": "family-dns-route-empty-organization",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "tailnet": "Ttest1",
+            "loginUrl": "https://login.example.org",
+            "organization": ""
+          }
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/tailscale/organization"
+      }
+    },
+    {
+      "id": "family-dns-route-missing-login",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "tailnet": "Ttest1",
+            "organization": "TEST ONLY"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/tailscale/loginUrl"
+      }
+    },
+    {
+      "id": "family-dns-route-signer",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "tailnet": "Ttest1",
+            "loginUrl": "https://login.example.org",
+            "organization": "TEST ONLY",
+            "vpnSignerSha256": "abababababababababababababababababababababababababababababababab"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "family-dns-route-signer-uppercase",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/filter",
+      "value": {
+        "familyDns": {
+          "enabled": true,
+          "tailscale": {
+            "tailnet": "Ttest1",
+            "loginUrl": "https://login.example.org",
+            "organization": "TEST ONLY",
+            "vpnSignerSha256": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"
+          }
+        }
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/filter/familyDns/tailscale/vpnSignerSha256"
+      }
+    },
+    {
+      "id": "profile-null",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/profile",
+      "value": null,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/profile"
+      }
+    },
+    {
+      "id": "profile-not-string",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/profile",
+      "value": 1,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/profile"
       }
     }
   ],

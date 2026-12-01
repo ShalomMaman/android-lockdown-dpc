@@ -228,7 +228,10 @@ internal object RemotePolicyRuntime {
         return mapOf(
             "mode" to ManagementModeStore.read(context).name,
             "health" to mapOf("verification" to policy.verification().name, "ownership" to policy.ownership().name,
-                "packages" to mapOf("allowed" to counts.allowed().toLong(), "blocked" to counts.blocked().toLong())),
+                "packages" to mapOf("allowed" to counts.allowed().toLong(), "blocked" to counts.blocked().toLong()),
+                "familyFilter" to RemoteHealthReport.familyFilter(health.familyFilter(),
+                    RemoteHealthReport.macDownMode(context)),
+                "homeFilter" to RemoteHealthReport.homeFilter(context)),
             "passErrors" to policy.verificationErrors(),
             "syncErrors" to current.syncErrors,
             "commands" to state.commands.values.filter { it.state.finished }.sortedBy { it.sequence }.map {
@@ -253,7 +256,35 @@ internal object RemotePolicyRuntime {
     }
 
     private fun isInlinePolicyRefusal(code: String) =
-        code == RemotePolicyProjection.LOCALE_UNSUPPORTED || code == RemotePolicyProjection.FILTER_CLEANUP_LIMIT
+        code == RemotePolicyProjection.LOCALE_UNSUPPORTED || code == RemotePolicyProjection.FILTER_CLEANUP_LIMIT ||
+            code == RemotePolicyProjection.LIGHT_UNSUPPORTED ||
+            code == RemoteEngine.KIOSK_NEEDS_RECOVERY_CODE
+
+    @Volatile private var kioskRecovery: Boolean? = null
+    private var kioskRecoveryForTests: ((Context) -> Boolean)? = null
+
+    /**
+     * Whether a remote kiosk may hold this device: the build gate is on, the journal
+     * has no failure, it has converged after any re-anchor, and it holds a recovery
+     * verifier, so the kiosk administrator gesture can reach a working kiosk-off.
+     * Runs on the policy thread (inline when already there) and refreshes the cache.
+     */
+    @JvmStatic
+    fun kioskRecoveryAvailable(context: Context): Boolean {
+        val available = kioskRecoveryForTests?.invoke(context)
+            ?: onRemoteThread(context, false, resumeMode = false, revoke = false) { engine.kioskRecoveryAvailable }
+        kioskRecovery = available
+        return available
+    }
+
+    /** The last answer of [kioskRecoveryAvailable], or null before one; safe on the main thread. */
+    @JvmStatic
+    fun cachedKioskRecovery(): Boolean? = kioskRecovery
+
+    internal fun setKioskRecoveryForTests(available: ((Context) -> Boolean)?) {
+        kioskRecoveryForTests = available
+        kioskRecovery = null
+    }
 
     fun recover(context: Context, choices: Set<RemoteOverride>, code: String): RemoteEngine.RecoveryResult =
         onRemoteThread(context, RemoteEngine.RecoveryResult(RemoteEngine.RecoveryOutcome.REFUSED, DISABLED),

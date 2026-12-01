@@ -458,9 +458,14 @@ def display_value(value: object) -> str:
 
 
 def validate_policy_body(body: dict) -> None:
-    if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
-        raise FleetError("the v1 device cannot accept remote kiosk mode")
+    # A kiosk is accepted (blocker 10): the device validates it with the console's
+    # rules before commit, and its kiosk-off recovery override is the local way out.
     home_filter = body.get("homeFilter", {})
+    if body.get("profile") == "light":
+        raise FleetError("the v1 device refuses profile light (remote-light-unsupported); use standard")
+    family = body.get("filter", {}).get("familyDns", {})
+    if family.get("enabled") and home_filter.get("enabled"):
+        raise FleetError("the family DNS filter and the full home filter are exclusive; turn one off")
     if home_filter.get("enabled") and "routing" not in home_filter:
         raise FleetError("an enabled home filter requires routing for device read-back")
     ca = home_filter.get("caCertificate")
@@ -540,6 +545,11 @@ def policy(args: argparse.Namespace) -> None:
     print(f"Verified enrolment records: {len(verified)}. Untrusted targets: {len(untrusted)}.")
     if controls.get("app_stores_and_installers") is False:
         print("GLOBAL INSTALL EXPOSURE: app stores and installers are allowed.")
+    if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
+        print("KIOSK NEEDS A RECOVERY CODE: a device that holds no recovery verifier refuses this "
+              "policy (remote-kiosk-needs-recovery), and a used code leaves none. Deliver a fresh "
+              "`fleet_admin.py recovery` verifier to every target before or with this policy.",
+              file=sys.stderr)
     if previous is None:
         print("Policy fields:")
         comparison = {}

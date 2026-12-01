@@ -278,5 +278,60 @@ class ClassEnrolmentPayloadTest(unittest.TestCase):
             self.assertEqual(str(image.resolve()), summary["qrPng"])
 
 
+class ProvisioningWifiPersistTest(unittest.TestCase):
+    """The QR network also reaches the device owner (dg.wifi.*), so it outlives setup."""
+
+    def build(self, directory: Path, **overrides: object) -> tuple[dict, dict]:
+        output = directory / "payload.json"
+        summary = provisioning_payload.create(_namespace(output, **overrides))
+        return summary, json.loads(output.read_text(encoding="ascii"))
+
+    def test_the_network_is_repeated_for_the_device_owner(self):
+        with tempfile.TemporaryDirectory() as directory,                 mock.patch.dict(os.environ, {"DG_TEST_WIFI": "school-pass-1"}):
+            summary, payload = self.build(
+                Path(directory), wifi_ssid="School", wifi_security_type="WPA",
+                wifi_password_env="DG_TEST_WIFI", wifi_hidden=True)
+            self.assertEqual(
+                {"dg.wifi.ssid": "School", "dg.wifi.type": "WPA", "dg.wifi.hidden": "true",
+                 "dg.wifi.key": "school-pass-1"},
+                {k: v for k, v in payload[ADMIN_EXTRAS].items() if k.startswith("dg.wifi.")})
+            self.assertEqual("school-pass-1", payload[WIFI_PASSWORD])
+            self.assertTrue(summary["wifiPasswordEmbedded"])
+            self.assertTrue(summary["wifiPersisted"])
+            # The summary that is printed never holds the passphrase.
+            self.assertNotIn("school-pass-1", json.dumps(summary))
+
+    def test_an_open_network_carries_no_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary, payload = self.build(Path(directory), wifi_ssid="Guest", wifi_security_type="NONE")
+            self.assertEqual({"dg.wifi.ssid": "Guest", "dg.wifi.type": "NONE"}, payload[ADMIN_EXTRAS])
+            self.assertFalse(summary["wifiPasswordEmbedded"])
+
+    def test_setup_only_keeps_the_network_out_of_the_admin_extras(self):
+        with tempfile.TemporaryDirectory() as directory,                 mock.patch.dict(os.environ, {"DG_TEST_WIFI": "school-pass-1"}):
+            summary, payload = self.build(
+                Path(directory), wifi_ssid="School", wifi_security_type="WPA",
+                wifi_password_env="DG_TEST_WIFI", wifi_setup_only=True)
+            self.assertNotIn(ADMIN_EXTRAS, payload)
+            self.assertFalse(summary["wifiPersisted"])
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "needs --wifi-ssid"):
+                self.build(Path(directory), wifi_setup_only=True)
+
+    def test_generic_admin_extras_cannot_set_the_network(self):
+        for key in ("dg.wifi.ssid", "DG.WIFI.key", "dg.wifi.anything"):
+            with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "dg.wifi"):
+                provisioning_payload.parse_admin_extras([f"{key}=x"])
+
+    def test_a_passphrase_android_would_refuse_is_refused_here(self):
+        for bad in ("סיסמה-ארוכה-מאוד", "tab	in-pass", "x" * 64):
+            with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "printable ASCII"):
+                provisioning_payload.build_wifi_settings(
+                    "School", "WPA", None, False, prompt=True, read_secret=lambda _, value=bad: value)
+        settings = provisioning_payload.build_wifi_settings(
+            "School", "WPA", None, False, prompt=True, read_secret=lambda _: "a" * 64)
+        self.assertEqual("a" * 64, settings[WIFI_PASSWORD])
+
+
 if __name__ == "__main__":
     unittest.main()

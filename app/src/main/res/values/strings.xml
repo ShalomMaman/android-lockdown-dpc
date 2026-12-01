@@ -16,6 +16,8 @@
     <string name="remote_policy_unavailable">Managed policy unavailable</string>
     <string name="remote_policy_locale_unsupported">This policy asks to change the app language. That requires Android 13 or later.</string>
     <string name="remote_policy_filter_cleanup_limit">Too many previous filters are waiting to be removed. Finish the pending filter setup or send a policy that turns the filter off.</string>
+    <string name="remote_policy_light_unsupported">This device refused the policy: a managed policy cannot set the light profile. Send a policy with the standard profile.</string>
+    <string name="remote_policy_kiosk_needs_recovery">This device refused a kiosk policy because it holds no recovery code. Send a new recovery code first; the kiosk policy follows on the next sync.</string>
     <string name="remote_policy_journal_lost">The device could not read its saved policy record. The existing restrictions are still in effect.</string>
     <string name="remote_policy_reenrolment_needed">The saved policy uses an older storage format. The existing restrictions are still in effect.</string>
     <string name="remote_policy_guard_blocked">The device could not verify its saved policy. The existing restrictions are still in effect.</string>
@@ -40,6 +42,24 @@
     <string name="remote_reanchor_floors_invalid">The document lists policy or management versions older than those saved on the device. Request an updated document.</string>
     <string name="remote_reanchor_write_failed">The recovery could not be saved. Check the code shown above before requesting a new document.</string>
     <string name="remote_reanchor_document_invalid">The recovery document is invalid. Paste the full signed document from the fleet administrator.</string>
+    <string name="remote_recovery_entry">Emergency recovery code</string>
+    <string name="remote_recovery_title">Emergency recovery</string>
+    <string name="remote_recovery_instructions">Use the recovery code from the device owner. First choose what to switch off, then enter the code. Each code works once.</string>
+    <string name="remote_recovery_network_off">Turn off the network filter</string>
+    <string name="remote_recovery_network_off_detail">Removes the filter VPN, proxy and certificate, and the family DNS filter. App restrictions stay as they are.</string>
+    <string name="remote_recovery_commands_off">Refuse remote commands</string>
+    <string name="remote_recovery_commands_off_detail">The server can no longer lock this screen or force a reapply.</string>
+    <string name="remote_recovery_kiosk_off">Leave the kiosk</string>
+    <string name="remote_recovery_kiosk_off_detail">Ends the kiosk on this tablet. App restrictions and the network filter stay as they are.</string>
+    <string name="remote_recovery_code">Recovery code (20 characters)</string>
+    <string name="remote_recovery_submit">Apply with this code</string>
+    <string name="remote_recovery_committed">Done. The chosen actions stay in effect until the next fleet policy arrives. Ask the owner for a new recovery code.</string>
+    <string name="remote_recovery_not_set_up">No unused recovery code is on this device. Ask the owner to send a new one. Without one, recovery needs a factory reset.</string>
+    <string name="remote_recovery_wrong_code">The code is not correct.</string>
+    <string name="remote_recovery_locked">Too many attempts.</string>
+    <string name="remote_recovery_write_failed">The recovery could not be saved. Nothing was changed. Try again.</string>
+    <string name="remote_recovery_policy_unavailable">Recovery becomes available after this device receives its fleet policy.</string>
+    <string name="remote_recovery_unavailable">Recovery is not available right now. Reopen the console and try again.</string>
     <string name="admin_profile_name">Protected device</string>
     <string name="provisioning_compliance_progress">Applying device protection…</string>
     <string name="provisioning_failure_title">Maakeh setup could not finish</string>
@@ -365,12 +385,54 @@
     <string name="kiosk_tiles_launcher_title">What would you like to open?</string>
     <string name="kiosk_app_tile_description">Open the app %1$s</string>
     <string name="kiosk_app_tile_unavailable">This app is not available right now.</string>
-    <string name="kiosk_offline_title">The page did not load</string>
+    <string name="kiosk_offline_title">No internet connection – please call your teacher</string>
     <string name="kiosk_offline_body">Check the network connection. The page loads again by itself as soon as the network is back.</string>
+    <string name="kiosk_offline_body_site">The website is not answering right now. It will load again by itself.</string>
+    <string name="kiosk_offline_status_waiting">Waiting for the network…</string>
+    <string name="kiosk_offline_status_retrying">Trying again automatically…</string>
+    <string name="kiosk_offline_banner">No internet connection</string>
     <string name="kiosk_try_again">Try again</string>
     <string name="kiosk_blocked_friendly">That link leads outside the allowed websites, so it does not open here.</string>
     <string name="kiosk_show_header">Show the top bar</string>
     <string name="kiosk_battery">Battery %1$d%%</string>
+    <string name="kiosk_admin_open">Kiosk settings</string>
+    <string name="kiosk_admin_pin_title">Administrator PIN</string>
+    <string name="kiosk_admin_pin_body">Enter the administrator PIN to change Wi-Fi, brightness and volume.</string>
+    <string name="kiosk_admin_unlock">Open</string>
+    <string name="kiosk_admin_cancel">Cancel</string>
+    <string name="kiosk_admin_recovery">A recovery code opens the PIN reset in the management console.</string>
+    <string name="kiosk_admin_title">Kiosk settings</string>
+    <string name="kiosk_admin_wifi">Wi-Fi network</string>
+    <string name="kiosk_admin_wifi_connected">Connected to %1$s</string>
+    <string name="kiosk_admin_wifi_connected_unnamed">Connected to Wi-Fi</string>
+    <string name="kiosk_admin_wifi_disconnected">Not connected to Wi-Fi</string>
+    <string name="kiosk_admin_wifi_off">Wi-Fi is off. Joining a network turns it on.</string>
+    <string name="kiosk_admin_wifi_none">No networks are visible. You can still add a network by name.</string>
+    <string name="kiosk_admin_wifi_refresh">Refresh</string>
+    <string name="kiosk_admin_wifi_add">Add a network</string>
+    <string name="kiosk_admin_wifi_name">Network name (SSID)</string>
+    <string name="kiosk_admin_wifi_password">Password</string>
+    <string name="kiosk_admin_wifi_security_open">Open (no password)</string>
+    <string name="kiosk_admin_wifi_security_wpa2">WPA2 (personal)</string>
+    <string name="kiosk_admin_wifi_security_wpa3">WPA3 (personal)</string>
+    <string name="kiosk_admin_wifi_join">Join</string>
+    <string name="kiosk_admin_wifi_join_title">Join %1$s</string>
+    <string name="kiosk_admin_wifi_unsupported">This network uses a security type the kiosk cannot join (enterprise or WEP).</string>
+    <string name="kiosk_admin_wifi_joining">Joining %1$s…</string>
+    <string name="kiosk_admin_wifi_failed">The network could not be added (%1$s).</string>
+    <string name="kiosk_admin_wifi_invalid_ssid">Enter a network name of 1 to 32 characters.</string>
+    <string name="kiosk_admin_wifi_invalid_password">The password must be 8 to 63 characters.</string>
+    <string name="kiosk_admin_brightness">Screen brightness</string>
+    <string name="kiosk_admin_brightness_auto">Automatic</string>
+    <string name="kiosk_admin_volume">Media volume</string>
+    <string name="kiosk_admin_close">Close</string>
+    <string name="kiosk_admin_session_ended">The administrator session ended. Enter the PIN again.</string>
+    <string name="kiosk_admin_not_applied">Saved, but the device did not apply it yet.</string>
+    <string name="kiosk_admin_failed">The change was not saved.</string>
+    <string name="kiosk_network_online">Connected</string>
+    <string name="kiosk_network_offline">No network</string>
+    <string name="kiosk_glyph_admin" translatable="false">⚙</string>
+    <string name="kiosk_level_percent" translatable="false">%1$d%%</string>
     <string name="kiosk_glyph_sites" translatable="false">▦</string>
     <string name="kiosk_glyph_offline" translatable="false">📶</string>
     <string name="kiosk_glyph_battery" translatable="false">🔋</string>
@@ -404,6 +466,7 @@
     <string name="audit_shell_command">ADB shell %1$s: %2$s</string>
     <string name="audit_kiosk_activated">Kiosk was activated</string>
     <string name="audit_kiosk_provisioned">Kiosk profile applied from the provisioning QR code</string>
+    <string name="audit_policy_provisioned">Local policy applied from the provisioning QR code</string>
     <string name="audit_kiosk_activation_failed">Kiosk activation was refused: %1$s</string>
     <string name="audit_kiosk_exited">Kiosk was exited and managed filtering was restored</string>
     <string name="audit_kiosk_exit_recorded">Kiosk exit was recorded; lock task is being released</string>
@@ -413,6 +476,13 @@
     <string name="audit_kiosk_restore_failed">Kiosk could not be restored: %1$s</string>
     <string name="audit_kiosk_fault">Kiosk cannot be honoured: %1$s</string>
     <string name="audit_kiosk_admin_entry">Administrator entry was requested from the kiosk screen</string>
+    <string name="audit_kiosk_admin_controls_opened">The kiosk settings were opened with the administrator PIN</string>
+    <string name="audit_kiosk_admin_controls_refused">A wrong administrator PIN was entered at the kiosk settings icon</string>
+    <string name="audit_kiosk_brightness">Kiosk screen brightness set to %1$s</string>
+    <string name="audit_value_auto">automatic</string>
+    <string name="audit_kiosk_volume">Kiosk media volume set to %1$d%%</string>
+    <string name="audit_kiosk_wifi_added">Wi-Fi network %1$s (%2$s) was added from the kiosk settings</string>
+    <string name="audit_kiosk_wifi_failed">Adding Wi-Fi network %1$s (%2$s) from the kiosk settings failed: %3$s</string>
     <string name="audit_pin_set">The administrator PIN was set</string>
     <string name="audit_pin_replaced">The administrator PIN was replaced</string>
     <string name="audit_pin_set_shell">The administrator PIN was set from a computer (ADB)</string>
@@ -431,6 +501,17 @@
     <string name="home_filter_apply_success">Home filter changes verified on this device.</string>
     <string name="home_filter_apply_unverified">The device has not confirmed the home filter changes. Review the status and reapply if needed.</string>
     <string name="status_refresh_failed">Could not refresh the device status.</string>
+    <!-- Wi-Fi networks the device owner saved. %1$s is a network name (SSID), never a password. -->
+    <string name="audit_wifi_saved">Wi-Fi network saved by the device owner: %1$s (%2$s)</string>
+    <string name="audit_wifi_failed">Wi-Fi network could not be saved: %1$s (%2$s)</string>
+    <string name="audit_wifi_missing">A saved Wi-Fi network is no longer on the device: %1$s</string>
+    <string name="audit_wifi_restored">A saved Wi-Fi network is back on the device: %1$s</string>
+    <string name="audit_wifi_removed">Saved Wi-Fi network removed by the policy document: %1$s</string>
+    <string name="health_section_wifi">Wi-Fi networks</string>
+    <string name="health_wifi_configured">%1$s: saved, joins automatically</string>
+    <string name="health_wifi_unverified">%1$s: saved, but this Android version cannot read it back</string>
+    <string name="health_wifi_missing">%1$s: no longer saved on the device. Send its password again (a policy document or a Wi-Fi maintenance window).</string>
+    <string name="health_wifi_failed">%1$s: could not be saved (%2$s)</string>
 
     <!-- Classroom switches: tablet name, end of lesson, school hours, staged updates. -->
     <string name="console_title_named">%1$s · %2$s</string>
@@ -494,6 +575,9 @@
     <string name="audit_classroom_hours_saved">School hours set to %1$s</string>
     <string name="audit_classroom_hours_override_started">The administrator opened the kiosk outside school hours</string>
     <string name="audit_classroom_hours_override_ended">The administrator ended the opening outside school hours</string>
+    <string name="system_policy_section_setup">Device setup</string>
+    <string name="system_policy_setup_defer_row">Hide apps only after setup finishes</string>
+    <string name="system_policy_setup_defer_body">While Android\'s setup is still running, nothing is hidden: not the setup wizard, the Play Store, the Google app or any other app. Everything is hidden as soon as setup finishes. Turn off only if apps must be hidden during setup; the setup wizard itself is always left alone.</string>
     <string name="update_deferred_title">An update is waiting for this tablet\'s ring</string>
     <string name="update_state_deferred">Update %1$s is verified and installs from %2$s (staged updates).</string>
     <string name="classroom_updates_section">Staged updates</string>

@@ -80,6 +80,8 @@ public class ModeBoundaryTest {
     @Before
     public void setUp() {
         context = RuntimeEnvironment.getApplication();
+        // A device past Android's setup: setup.deferHides holds no hide back here.
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
         ShadowDevicePolicyManager devicePolicy = Shadow.extract(
                 context.getSystemService(DevicePolicyManager.class));
         assertTrue(devicePolicy.setDeviceOwner(LockdownAdminReceiver.componentName(context)));

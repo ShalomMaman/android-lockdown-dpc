@@ -143,10 +143,13 @@ class MainActivity : AppCompatActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, SYSTEM_BAR_DARK_SCRIM),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, SYSTEM_BAR_DARK_SCRIM),
         )
+        val openRecoveryEntry = RemoteRecoveryInput.openedFromKiosk(
+            intent?.action, ManagementModeStore.read(this).usesLocalPolicy())
         setContent {
             LockdownTheme {
                 AdminConsole(
                     onSecureScreen = ::setSecureScreen,
+                    openRecoveryEntry = openRecoveryEntry,
                     onOpenAppList = {
                         startActivity(Intent(this, AllowedAppsActivity::class.java))
                     },
@@ -301,7 +304,7 @@ internal fun ConsoleBackHandler(
  * format string cannot express. `getQuantityString` takes an `Int`, so the rounded
  * delay is clamped rather than truncated.
  */
-private fun lockoutText(context: Context, remainingMillis: Long): String {
+internal fun lockoutText(context: Context, remainingMillis: Long): String {
     val delay = lockoutDelayOf(remainingMillis)
     val template = when (delay.unit) {
         LockoutUnit.SECONDS -> R.plurals.lockout_seconds
@@ -314,6 +317,7 @@ private fun lockoutText(context: Context, remainingMillis: Long): String {
 @Composable
 private fun AdminConsole(
     onSecureScreen: (Boolean) -> Unit,
+    openRecoveryEntry: Boolean,
     onOpenAppList: () -> Unit,
     onOpenSystemPolicy: () -> Unit,
     onOpenHomeFilter: () -> Unit,
@@ -326,7 +330,7 @@ private fun AdminConsole(
     var recoveryGrant by remember { mutableStateOf(AdminPinStore.getRecoveryGrant(context)) }
     var screen by remember { mutableStateOf(initialScreen(context, recoveryGrant)) }
     if (screen == ConsoleScreen.REMOTE_STATUS) {
-        RemoteConsole(onSecureScreen)
+        RemoteConsole(onSecureScreen, openRecoveryEntry)
         return
     }
     var pinSetupMode by remember {
@@ -595,7 +599,10 @@ private fun AdminConsole(
             return
         }
         AdminSession.extend()
-        if (!AllowedAppsStore.isAllowlistConfigured(context)) {
+        // LIGHT hides nothing by default, so it needs no app selection first.
+        if (!AllowedAppsStore.isAllowlistConfigured(context) &&
+            !com.example.lockdowndpc.policy.LightProfileStore.isEnabled(context)
+        ) {
             haptics.reject()
             message = UiMessage(resources.getString(R.string.admin_error_allowlist), isError = true)
             onOpenAppList()

@@ -17,6 +17,23 @@
         See policy/ScheduleAlarm.java.
     -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!--
+        The Device Owner saves the provisioning QR code's Wi-Fi network (and the
+        policy document's networks) as its own, so they survive the end of setup and
+        reboots, and reads them back by SSID (wifi/AndroidWifiGateway.java). The
+        PIN-guarded Wi-Fi picker in the kiosk (kiosk/KioskWifi.java) saves through
+        the same gateway, even while DISALLOW_CONFIG_WIFI holds. Its list of visible
+        networks needs NEARBY_WIFI_DEVICES (API 33+, declared never used for
+        location), which the Device Owner grants itself only when an administrator
+        opens the picker. No location permission is declared: on API 26-32 the
+        picker offers "add a network" by name only.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
 
     <application
         android:allowBackup="false"
@@ -220,6 +237,15 @@
         -->
         <service
             android:name=".policy.ScheduleSweepJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!--
+            Runs one policy pass when user_setup_complete changes, so the setup
+            wizard is hidden as soon as setup ends (it is left alone until then).
+        -->
+        <service
+            android:name=".policy.SetupCompleteJobService"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 

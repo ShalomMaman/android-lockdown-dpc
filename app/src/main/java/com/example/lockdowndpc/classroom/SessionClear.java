@@ -31,6 +31,8 @@ public final class SessionClear {
     public static final String TRIGGER_NIGHTLY = "nightly";
     public static final String TRIGGER_CATCH_UP = "catch-up";
     public static final String TRIGGER_CONSOLE = "console";
+    /** The PIN-guarded ADB shell bridge ({@code session-clear}). */
+    public static final String TRIGGER_SHELL = "shell";
 
     private static final String TAG = "SessionClear";
     private static final long COOKIE_TIMEOUT_MILLIS = 5_000L;

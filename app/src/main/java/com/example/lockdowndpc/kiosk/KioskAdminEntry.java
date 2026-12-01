@@ -30,6 +30,8 @@ public final class KioskAdminEntry {
 
     public static final String SOURCE_KIOSK_GESTURE = "kiosk-gesture";
 
+    /** A recovery code entered at the kiosk settings icon, handed to the console's PIN reset. */
+    public static final String SOURCE_KIOSK_SETTINGS = "kiosk-settings";
     /** The resting screen's administrator link, outside school hours. */
     public static final String SOURCE_KIOSK_REST = "kiosk-rest";
 

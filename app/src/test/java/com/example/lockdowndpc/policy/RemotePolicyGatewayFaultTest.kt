@@ -185,15 +185,17 @@ class RemotePolicyGatewayFaultTest : RemotePassFixture() {
             "/policy/homeFilter/vpnPackage" to policy(filter = filter("com.android.chrome")),
             // An enabled filter without routing settings could be stored and never verified.
             "/policy/homeFilter/routing" to policy(filter = filter(VPN) - "routing"),
-            // A kiosk needs a local way out, which the remote console does not have yet.
-            "/policy/kiosk/mode" to policy(extra = mapOf("kiosk" to mapOf(
-                "mode" to "SINGLE_APP", "targetPackage" to READER))),
+            // The console's kiosk rules: a single-app target that is not installed.
+            "/policy/kiosk" to policy(extra = mapOf("kiosk" to mapOf(
+                "mode" to "SINGLE_APP", "targetPackage" to "org.example.notinstalled"))),
         )
         for ((path, policy) in refused) {
             assertEquals(RemoteFailure("doc-field-invalid", path), fresh.engine.commitBaseline(policy))
         }
-        assertEquals(RemoteFailure("doc-field-invalid", "/policy/kiosk/mode"), fresh.engine.commitBaseline(
-            policy(extra = mapOf("kiosk" to mapOf("mode" to "SINGLE_SITE", "siteUrl" to "https://kiosk.example.org/")))))
+        // A tile whose label map names no language passes the schema, not the console rules.
+        assertEquals(RemoteFailure("doc-field-invalid", "/policy/kiosk"), fresh.engine.commitBaseline(
+            policy(extra = mapOf("kiosk" to mapOf("mode" to "MULTI_SITE", "sites" to listOf(
+                mapOf("label" to emptyMap<String, String>(), "url" to "https://kiosk.example.org/")))))))
         assertNull(fresh.engine.state.policy)
         fresh.restart()
         assertNull(fresh.engine.state.policy)

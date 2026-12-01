@@ -34,10 +34,24 @@ public final class ScheduleController {
         return update(context, current -> current.withWindowsEnabled(enabled, ScheduleStore.deviceZone()));
     }
 
+    /** The same switch from a PIN-proven shell call ({@code localPolicy.schedule}). */
+    public static Result setEnabled(Context context, AdminAuthority shell, boolean enabled) {
+        return update(context, shell, current -> current.withWindowsEnabled(enabled, ScheduleStore.deviceZone()));
+    }
+
     /** Applies {@code change} to the stored settings, read on the policy thread. */
     public static Result update(Context context, UnaryOperator<ScheduleSettings> change) {
+        return update(context, null, change);
+    }
+
+    /**
+     * The same change under an explicit authority: {@code null} means the console's
+     * own session, a {@link AdminAuthority.ShellPin} a PIN-proven shell call
+     * ({@code localPolicy.schedule}), which may loosen like an open session.
+     */
+    public static Result update(Context context, AdminAuthority shell, UnaryOperator<ScheduleSettings> change) {
         Context app = context.getApplicationContext();
-        return PolicyReconciliationCoordinator.callOnPolicyThread(() -> {
+        java.util.function.Supplier<Result> work = () -> {
             if (ManagementModeStore.read(app) != ManagementMode.LOCAL_PIN) {
                 return new Result(new ScheduleChange.Outcome(
                         ScheduleChange.Status.NOT_SAVED, SchedulePolicy.Change.UNCHANGED), null);
@@ -51,7 +65,8 @@ public final class ScheduleController {
 
                 @Override
                 public boolean sessionUnlocked() {
-                    return AdminAuthority.localSession(app) != null;
+                    return shell != null ? AdminAuthority.permitsLocalOrShell(app, shell)
+                            : AdminAuthority.localSession(app) != null;
                 }
 
                 @Override
@@ -63,7 +78,7 @@ public final class ScheduleController {
                 @Override
                 public boolean commit(ScheduleSettings settings) {
                     return AuthorizedPolicyWriter.setSchedule(
-                            app, AdminAuthority.localSession(app), settings);
+                            app, shell != null ? shell : AdminAuthority.localSession(app), settings);
                 }
 
                 @Override
@@ -74,11 +89,15 @@ public final class ScheduleController {
             if (outcome.status() != ScheduleChange.Status.SAVED) {
                 return new Result(outcome, null);
             }
-            AdminSession.extend();
+            if (shell == null) {
+                AdminSession.extend();
+            }
             LockdownPolicyController.PolicyResult pass = AllowedAppsStore.isProtectionEnabled(app)
                     ? LockdownPolicyController.apply(app)
                     : null;
             return new Result(outcome, pass);
-        });
+        };
+        return shell instanceof AdminAuthority.ShellPin pin ? pin.onPolicyThread(work)
+                : PolicyReconciliationCoordinator.callOnPolicyThread(work);
     }
 }

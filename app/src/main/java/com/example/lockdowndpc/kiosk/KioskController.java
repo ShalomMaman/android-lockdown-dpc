@@ -1,5 +1,6 @@
 package com.example.lockdowndpc.kiosk;
 
+import android.app.ActivityManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -258,7 +259,13 @@ public final class KioskController {
             return Result.denied(KioskConfigStore.readState(context), "already-restored");
         }
         bootRestoreAttempted = true;
-        return restoreAfterBoot(context);
+        Result result = restoreAfterBoot(context);
+        if (REMOTE_RECOVERY_UNAVAILABLE.equals(result.reason())
+                && !PolicyReconciliationCoordinator.isPolicyThread()) {
+            // Not settled off the policy thread: the queued policy-thread restore may still try.
+            bootRestoreAttempted = false;
+        }
+        return result;
     }
 
     public static synchronized Result restoreAfterBoot(Context context) {
@@ -267,11 +274,12 @@ public final class KioskController {
         if (settings.state() == KioskState.OFF) {
             return Result.denied(KioskState.OFF, "kiosk-off");
         }
-        if (ManagementModeStore.hasCommittedRemoteIntent(app)) {
-            // A remote-managed device has no kiosk: a fleet policy cannot start
-            // one, so a stored one is not fleet intent. It is not entered again
-            // here, ahead of the journal pass that turns it off.
-            return Result.denied(settings.state(), "remote-kiosk-unsupported");
+        // On a remote-managed device the stored kiosk is what the journal projected
+        // from the committed fleet policy (or OFF under the kiosk-off override). It is
+        // restored only where kiosk-off can run; otherwise it is not entered, and the
+        // host and the next pass release it.
+        if (!remoteKioskRecoverable(app)) {
+            return Result.denied(settings.state(), REMOTE_RECOVERY_UNAVAILABLE);
         }
         KioskConfigValidator.Validation validation = validate(app);
         KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
@@ -620,15 +628,18 @@ public final class KioskController {
         // in which the key could land somewhere we did not choose.
         setHostComponentEnabled(context, true, errors);
         boolean homeRegistered = registerHome(context, dpm, admin, errors);
+        KioskPresentation presentation = KioskConfigStore.readPresentation(context);
         applyLockTaskFeatures(
                 dpm,
                 admin,
-                KioskConfigStore.readPresentation(context).lockTaskFeatures(
+                presentation.lockTaskFeatures(
                         settings.config().mode(),
                         KioskRecoveryPolicy.allowHomeKeyFor(
                                 settings.state(), settings.config(), homeRegistered)),
                 errors
         );
+        // Comfort settings, never containment: a refusal is retried, not reported.
+        KioskDeviceControls.reconcile(context, dpm, admin);
         return false;
     }
 
@@ -847,36 +858,136 @@ public final class KioskController {
     }
 
     /**
-     * The remote pass keeps kiosk off and proves it.
+     * The remote pass's kiosk step: brings lock task, its features and HOME in line
+     * with the kiosk the journal projected, then proves it with {@link KioskReadback}
+     * (lock task packages, features, HOME resolution and the host component).
      *
-     * <p>A kiosk needs a local way out, and the remote console has none yet, so a
-     * fleet policy cannot turn one on: the projection refuses it before the journal
-     * commit. A stored kiosk in a remote mode is therefore not fleet intent, and
-     * this pass reports it instead of entering lock task on it.
+     * <p>The kiosk in the store is the committed fleet policy's, or OFF under the
+     * {@code kiosk-off} recovery override, which the kiosk administrator gesture
+     * reaches from inside lock task. A contained kiosk whose host is not in front
+     * is brought forward, so a device that just entered kiosk shows it.
      *
      * @return {@code true} when persistent preferred activities were cleared, so
      *         the caller can re-register the managed-filtering link handlers
      */
     public static boolean reconcileRemote(Context context, DevicePolicyManager dpm, ComponentName admin,
                                           List<String> errors) {
-        KioskConfigStore.Settings settings = KioskConfigStore.read(context);
-        if (settings.config().mode() != KioskMode.OFF
-                || KioskConfigStore.isContainmentState(settings.state())) {
-            errors.add("remote-kiosk-unsupported");
-            return false;
+        if (KioskConfigStore.requiresContainment(context) && !remoteKioskRecoverable(context)) {
+            return releaseUnrecoverable(context, dpm, admin, errors);
         }
         boolean cleared = reconcile(context, dpm, admin, errors);
-        String[] lockTask = dpm.getLockTaskPackages(admin);
-        if (lockTask != null && lockTask.length != 0) {
-            errors.add("kiosk-lock-task-packages-unverified");
-        }
+        errors.addAll(readBack(context, dpm, admin));
+        startHostIfIdle(context);
         return cleared;
     }
 
-    /** Stores the only kiosk state a fleet policy can carry: off. */
-    public static boolean projectRemote(Context context, AdminAuthority authority) {
-        return AuthorizedPolicyWriter.commitRemoteKioskChange(context, authority,
-                () -> KioskConfigStore.writeConfig(context, KioskConfig.OFF, "", KioskState.OFF));
+    /**
+     * Enters a contained kiosk early in a remote pass, before the steps that may
+     * fail, so a committed kiosk never waits for the network read-back. Leaving a
+     * kiosk is {@link #reconcileRemote}'s job.
+     */
+    public static boolean enterRemote(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                      List<String> errors) {
+        if (holdsKioskToRelease(context)) {
+            // kiosk-off, or a policy without a kiosk: release now, so a pass that
+            // stops early never leaves HOME on a host that has nothing to show.
+            return reconcile(context, dpm, admin, errors);
+        }
+        if (!KioskConfigStore.requiresContainment(context)) {
+            return false;
+        }
+        if (!remoteKioskRecoverable(context)) {
+            return releaseUnrecoverable(context, dpm, admin, errors);
+        }
+        reconcile(context, dpm, admin, errors);
+        startHostIfIdle(context);
+        return false;
+    }
+
+    /** Why a remote kiosk is not held: kiosk-off could not run on this device now. */
+    public static final String REMOTE_RECOVERY_UNAVAILABLE = "remote-kiosk-recovery-unavailable";
+
+    /**
+     * Whether a stored kiosk may hold this device. Locally always; in remote mode
+     * only while the runtime can offer kiosk-off (gate on, journal healthy and
+     * converged, a recovery verifier held). Policy thread.
+     */
+    static boolean remoteKioskRecoverable(Context context) {
+        Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        if (!ManagementModeStore.hasCommittedRemoteIntent(app)) {
+            return true;
+        }
+        if (!PolicyReconciliationCoordinator.isPolicyThread()) {
+            // Never wait for the policy thread here: callers may hold this class's monitor
+            // (which a queued policy-thread restore also takes) or be the main thread. Only
+            // a cached yes counts; the queued restore and the next pass settle the rest.
+            return Boolean.TRUE.equals(com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery());
+        }
+        return com.example.lockdowndpc.policy.RemotePolicyRuntime.kioskRecoveryAvailable(app);
+    }
+
+    /** Releases lock task, the kiosk HOME preference and the host, and reports why. */
+    private static boolean releaseUnrecoverable(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                                List<String> errors) {
+        errors.add(REMOTE_RECOVERY_UNAVAILABLE);
+        return disableKiosk(context, dpm, admin, false, errors);
+    }
+
+    /** Whether a kiosk is no longer wanted but its HOME preference is still installed. */
+    public static boolean holdsKioskToRelease(Context context) {
+        return !KioskConfigStore.requiresContainment(context) && KioskConfigStore.isHomeRegistered(context);
+    }
+
+    /**
+     * Stores the committed fleet policy's kiosk, validated beforehand by
+     * {@code LocalPolicyDocument.kioskPlan} with the console's rules.
+     *
+     * <p>A fleet policy states the whole target, so there is no "keep the current
+     * lock state": a kiosk profile is entered ({@code ACTIVE}) unless the policy says
+     * {@code locked: false}, which only arms it. Written with the
+     * {@code CommittedPolicy} authority on the policy thread. Every pass
+     * re-projects, and only a change is audited.
+     */
+    public static boolean projectRemote(Context context, AdminAuthority authority, KioskConfig config,
+                                        KioskPresentation presentation, boolean locked) {
+        KioskState state = config.mode() == KioskMode.OFF ? KioskState.OFF
+                : locked ? KioskState.ACTIVE : KioskState.ARMED;
+        String siteUrl = config.mode() == KioskMode.SINGLE_SITE ? config.siteUrl() : "";
+        KioskConfigStore.Settings before = KioskConfigStore.read(context);
+        KioskPresentation previous = KioskConfigStore.readPresentation(context);
+        if (!AuthorizedPolicyWriter.commitRemoteKioskChange(context, authority,
+                () -> KioskConfigStore.writePresentation(context, presentation)
+                        && KioskConfigStore.writeConfig(context, config, siteUrl, state))) {
+            return false;
+        }
+        if (!before.config().equals(config) || before.state() != state || !previous.equals(presentation)) {
+            auditConfigured(context, config,
+                    validate(context, config));
+        }
+        return true;
+    }
+
+    /**
+     * Brings the kiosk host forward when kiosk must contain the device and nothing
+     * holds lock task yet. A device owner may start an activity from the background.
+     */
+    private static void startHostIfIdle(Context context) {
+        if (KioskConfigStore.readState(context) != KioskState.ACTIVE) {
+            return;
+        }
+        ActivityManager activities = context.getSystemService(ActivityManager.class);
+        if (activities == null || activities.getLockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE) {
+            return;
+        }
+        try {
+            context.startActivity(new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .setComponent(new ComponentName(context.getPackageName(), HOST_ACTIVITY))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+        } catch (RuntimeException refused) {
+            // HOME already resolves to the host, so the next HOME press or boot shows it.
+            Log.w(TAG, "Kiosk host start refused: " + refused.getClass().getSimpleName());
+        }
     }
 
     /** Records the last visibility pass for later kiosk cleanup. */
@@ -892,6 +1003,7 @@ public final class KioskController {
             List<String> errors
     ) {
         boolean cleared = false;
+        KioskDeviceControls.forget(context);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 // Drop the feature set first, while the lock-task allowlist and the
@@ -1087,6 +1199,51 @@ public final class KioskController {
                     default -> R.string.audit_header_auto_hide;
                 })));
         return applyNow(app, settings.state(), "presented", onPolicyReconciled);
+    }
+
+    /**
+     * Changes the administrator sheet's settings (brightness, media volume) from
+     * inside a running kiosk: stores them as the kiosk's {@code kiosk.brightness}
+     * and {@code kiosk.volume}, exactly the fields a policy document sets, and
+     * applies them to the device now. Needs the same authority as any kiosk
+     * change; never re-arms, leaves lock task or runs a policy pass.
+     *
+     * @return the stored result; {@code errors} names a device refusal
+     */
+    public static synchronized Result requestControls(
+            Context context,
+            java.util.function.UnaryOperator<KioskPresentation.Controls> change,
+            AdminAuthority authority
+    ) {
+        Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        KioskConfigStore.Settings settings = KioskConfigStore.read(app);
+        if (!AdminAuthority.permitsKiosk(app, authority)) {
+            return Result.denied(settings.state(), "admin-authentication-required");
+        }
+        if (!KioskConfigStore.isContainmentState(settings.state())) {
+            return Result.denied(settings.state(), "kiosk-not-active");
+        }
+        // The one field the sheet changed is merged into what is stored now, so a
+        // policy written since the sheet opened is not overwritten.
+        KioskPresentation next = KioskConfigStore.readPresentation(app).withControls(
+                change.apply(KioskConfigStore.readPresentation(app).controls()));
+        List<String> problems = presentationProblems(app, settings.config(), next);
+        if (!problems.isEmpty()) {
+            return new Result(false, settings.state(), "invalid-presentation", problems);
+        }
+        if (!AuthorizedPolicyWriter.commitKioskChange(app, authority,
+                () -> KioskConfigStore.writePresentation(app, next))) {
+            return Result.denied(settings.state(), "kiosk-save-failed");
+        }
+        List<String> errors = new ArrayList<>();
+        DevicePolicyManager dpm = app.getSystemService(DevicePolicyManager.class);
+        if (dpm == null || !dpm.isDeviceOwnerApp(app.getPackageName())) {
+            errors.add("not-device-owner");
+        } else {
+            errors.addAll(KioskDeviceControls.reconcile(app, dpm, LockdownAdminReceiver.componentName(app)));
+        }
+        return new Result(errors.isEmpty(), settings.state(), errors.isEmpty() ? "controls" : "controls-not-applied",
+                errors);
     }
 
     /** Validation of a presentation against a configuration's sites and origins. */

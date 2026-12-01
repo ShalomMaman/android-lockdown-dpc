@@ -30,6 +30,7 @@ import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator.ProvisioningResult;
 import com.example.lockdowndpc.policy.RemoteEnrolmentGate;
 import com.example.lockdowndpc.policy.RemoteTransport;
+import com.example.lockdowndpc.wifi.WifiNetworks;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -107,6 +108,16 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
             failWith(DEVICE_OWNER_REQUIRED);
             return;
         }
+        // The QR code's Wi-Fi network, saved as this Device Owner's own before any
+        // pass can hide the setup component that saved it during setup. Malformed
+        // dg.wifi.* extras stop setup with their code; a platform that will not save
+        // the network is reported in health, and setup continues.
+        KioskProvisioningSeed.Result wifi = WifiNetworks.seedFromProvisioning(this, getIntent());
+        if (wifi.refused()) {
+            Log.w(TAG, wifi.code());
+            failWith(wifi.code());
+            return;
+        }
 
         if (!RemoteEnrolmentGate.permitsLocalProvisioning(getIntent())) {
             if (!RemoteTransport.store(this, getIntent())) {
@@ -129,6 +140,15 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         // A kiosk profile in the QR code's admin extras is stored before the
         // pass below, which then enforces it like any other kiosk state. A
         // malformed or unusable profile stops setup with its code on screen.
+        // A whole local policy document (dg.policy) is stored the same way, first;
+        // the kiosk-only extras are then absent and the kiosk seed does nothing.
+        KioskProvisioningSeed.Result policySeed = com.example.lockdowndpc.policy.LocalPolicySeed.seedFrom(
+                this, getIntent());
+        if (policySeed.refused()) {
+            Log.w(TAG, policySeed.code());
+            failWith(policySeed.code());
+            return;
+        }
         KioskProvisioningSeed.Result seed = KioskProvisioningSeed.seedFrom(this, getIntent());
         if (seed.refused()) {
             Log.w(TAG, seed.code());

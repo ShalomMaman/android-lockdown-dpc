@@ -10,6 +10,12 @@ import java.util.Set;
 public final class LockdownPackages {
     private LockdownPackages() {}
 
+    /**
+     * The Google setup wizard ("Android Setup"), a kiosk escape surface once setup
+     * is over.
+     */
+    public static final String SETUP_WIZARD = "com.google.android.setupwizard";
+
     /** System browsers, search surfaces and app stores that stay blocked. */
     public static final Set<String> ALWAYS_BLOCKED = immutableSet(
             "com.android.chrome",
@@ -118,9 +124,26 @@ public final class LockdownPackages {
             "com.android.providers.downloads.ui",
             "com.google.android.apps.docs",
             "com.android.stk",
-            "com.google.android.setupwizard",
+            SETUP_WIZARD,
             "com.android.htmlviewer"
     );
+
+    /**
+     * Whether a policy pass must leave {@code packageName} exactly as it is, neither
+     * hiding nor showing it, because setup has not completed.
+     *
+     * <p>The provisioning compliance pass runs while the setup wizard is still
+     * waiting for it. Hiding the wizard then kills it mid-flow (Samsung shows
+     * "Android Setup keeps stopping" when it is shown again), and makes the Wi-Fi
+     * service delete every network the wizard saved, the provisioning network among
+     * them: {@code WifiServiceImpl} drops an app's networks when the app is removed,
+     * disabled or hidden. Showing a wizard an earlier build hid mid-setup restarts
+     * that broken flow, so a pass does not do that either. Once the platform reports
+     * setup complete, the wizard is an ordinary escape surface again.
+     */
+    public static boolean leftAloneDuringSetup(String packageName, boolean userSetupComplete) {
+        return !userSetupComplete && SETUP_WIZARD.equals(packageName);
+    }
 
     /** How the policy engine treats a package. */
     public enum PackageClass {

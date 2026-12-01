@@ -53,6 +53,11 @@ public final class LightProfileStore {
         return committed;
     }
 
+    /** Stores a committed fleet policy's profile; an unchanged value is neither written nor audited. */
+    static synchronized boolean projectRemote(Context context, boolean light) {
+        return isEnabled(context) == light || write(context, light);
+    }
+
     /** Records {@code dg.profile} from a local provisioning payload. Anything but "light" or "standard" is ignored. */
     public static void recordFromProvisioning(Context context, Intent intent) {
         PersistableBundle extras = intent == null ? null : IntentCompat.getParcelableExtra(intent,

@@ -33,6 +33,7 @@ import com.example.lockdowndpc.R
 import com.example.lockdowndpc.policy.ClassroomStore
 import com.example.lockdowndpc.policy.RemotePolicyProjection
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
+import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteReanchor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,12 +41,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
+internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var status by remember { mutableStateOf(RemoteReanchor.Status()) }
     var showingRecovery by remember { mutableStateOf(false) }
+    // The kiosk administrator gesture opens the recovery code entry directly (kiosk-off).
+    var showingCodeEntry by remember { mutableStateOf(openRecoveryEntry) }
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var refreshFailed by remember { mutableStateOf(false) }
@@ -75,7 +78,15 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshStatus() }
-    SideEffect { onSecureScreen(showingRecovery) }
+    SideEffect { onSecureScreen(showingRecovery || showingCodeEntry) }
+
+    if (showingCodeEntry && !showingRecovery) {
+        RemoteRecoveryEntry(onClose = {
+            showingCodeEntry = false
+            refreshStatus()
+        })
+        return
+    }
 
     val deviceName = remember { ClassroomStore.readDeviceName(context) }
     if (!showingRecovery) {
@@ -96,6 +107,8 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
             val refusalMessage = when (policyRefusal) {
                 RemotePolicyProjection.LOCALE_UNSUPPORTED -> R.string.remote_policy_locale_unsupported
                 RemotePolicyProjection.FILTER_CLEANUP_LIMIT -> R.string.remote_policy_filter_cleanup_limit
+                RemotePolicyProjection.LIGHT_UNSUPPORTED -> R.string.remote_policy_light_unsupported
+                RemoteEngine.KIOSK_NEEDS_RECOVERY_CODE -> R.string.remote_policy_kiosk_needs_recovery
                 else -> null
             }
             if (refusalMessage != null) {
@@ -112,7 +125,13 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
                         if (!busy && showingRecovery) status = latest
                     }
                 })
+                Spacer(Modifier.height(12.dp))
             }
+            // 8.3: recovery without network, by the person holding the device with the owner's one-use code.
+            SecondaryAction(stringResource(R.string.remote_recovery_entry), onClick = {
+                haptics.tick()
+                showingCodeEntry = true
+            })
         }
         return
     }

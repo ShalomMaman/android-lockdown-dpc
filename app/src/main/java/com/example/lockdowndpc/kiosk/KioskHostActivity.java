@@ -30,6 +30,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JsPromptResult;
@@ -72,6 +73,7 @@ import com.example.lockdowndpc.policy.ClassroomStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AppLabelSanitizer;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -147,6 +149,12 @@ public final class KioskHostActivity extends AppCompatActivity {
     private ScrollView launcherView;
     TextView launcherTitle;
     private TextView battery;
+    /** Read-only network status next to the battery: what a student may see. */
+    TextView networkStatus;
+    /** Every settings icon on the screen; shown only where {@link KioskAdminControls#available}. */
+    final List<TextView> adminIcons = new ArrayList<>();
+    KioskAdminSheet adminSheet;
+    private ConnectivityManager.NetworkCallback statusCallback;
     LinearLayout tileGrid;
     private LinearLayout errorView;
     private TextView errorMessage;
@@ -185,9 +193,14 @@ public final class KioskHostActivity extends AppCompatActivity {
     /** The package {@link #targetLaunched} refers to; a new target is launched afresh. */
     private String launchedTarget = "";
     private boolean lockTaskRequested;
-    /** A main-frame load failed; a returning network retries it. */
-    private boolean offline;
-    private ConnectivityManager.NetworkCallback networkCallback;
+    /** Whether the site surface shows content, is loading, or shows the "no internet" message. */
+    final KioskOfflineState offlineState = new KioskOfflineState();
+    private TextView offlineBody;
+    private TextView offlineStatus;
+    /** A page is up but the network went away: a small, persistent indicator over it. */
+    TextView offlineBanner;
+    /** The configured site the WebView last loaded. */
+    private String loadedSite = "";
     private float edgeSwipeStartY = -1f;
 
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
@@ -268,6 +281,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         bindStrings(KioskConfigStore.readPresentation(this).locale());
         icons = new KioskIconLoader(getCacheDir());
         buildViews();
+        adminSheet = new KioskAdminSheet(this, strings, root.getLayoutDirection(), this::showNotice,
+                () -> startActivity(KioskAdminEntry.consoleIntent(this, KioskAdminEntry.SOURCE_KIOSK_SETTINGS)));
         // Back is handled through the dispatcher rather than by overriding
         // onBackPressed: at targetSdk 33+ that override is no longer invoked for
         // a back *gesture*. The callback is permanently enabled, so back is
@@ -279,7 +294,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                         && siteView.getVisibility() == View.VISIBLE
                         && webView.getVisibility() == View.VISIBLE;
                 switch (KioskRecoveryPolicy.backAction(
-                        renderedMode, siteOpen, siteOpen && !offline && webView.canGoBack())) {
+                        renderedMode, siteOpen, siteOpen && !offlineState.offline() && webView.canGoBack())) {
                     case GO_BACK -> goBackWithinOrigin();
                     case SHOW_LAUNCHER -> returnToLauncher();
                     default -> {
@@ -306,11 +321,17 @@ public final class KioskHostActivity extends AppCompatActivity {
         } catch (RuntimeException exception) {
             Log.w(TAG, "Battery state unavailable: " + exception.getClass().getSimpleName());
         }
+        watchNetworkStatus();
     }
 
     @Override
     protected void onPause() {
         clock.removeCallbacks(tick);
+        // The sheet never outlives the screen it was opened on, nor its session.
+        adminSheet.dismiss();
+        stopNetworkStatus();
+        // Nothing reloads behind a screen that is off or covered; onResume re-arms.
+        stopOfflineTimers();
         try {
             unregisterReceiver(batteryReceiver);
         } catch (RuntimeException ignored) {
@@ -334,6 +355,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     private void render() {
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
         presentation = KioskConfigStore.readPresentation(this);
+        updateAdminIcons();
         if (!presentation.locale().equals(stringsLocale)) {
             // The kiosk language changed while this screen existed: rebuild it
             // in the new language and direction.
@@ -350,11 +372,18 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         if (ManagementModeStore.hasCommittedRemoteIntent(this)) {
-            // A stored kiosk on a remote-managed device is not fleet intent.
-            releaseLockTask();
-            renderedUsable = false;
-            showError(str(R.string.remote_policy_unavailable));
-            return;
+            // A remote kiosk holds the device only while kiosk-off can run (the gate,
+            // a healthy converged journal and a recovery verifier). The answer comes
+            // from the policy thread, never waited for on this one.
+            Boolean recoverable = com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery();
+            if (recoverable == null) {
+                checkRemoteRecovery();
+            } else if (!recoverable) {
+                releaseLockTask();
+                renderedUsable = false;
+                showError(str(R.string.remote_policy_unavailable));
+                return;
+            }
         }
 
         enterLockTask();
@@ -380,6 +409,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         renderedMode = mode;
         renderedUsable = usable;
         applySystemBars();
+        applyWindowBrightness();
         renderedResting = usable && restingNow();
         if (renderedResting) {
             // Outside school hours the sites and app tiles are closed and the
@@ -398,6 +428,30 @@ public final class KioskHostActivity extends AppCompatActivity {
             case RECOVERY_HOME -> showKioskHome(settings.config().targetPackage());
             default -> showError(errorTextFor(mode, usable));
         }
+    }
+
+    private boolean recoveryCheckRunning;
+
+    /** Asks the policy thread once whether kiosk-off can run, then renders again. */
+    private void checkRemoteRecovery() {
+        if (recoveryCheckRunning) {
+            return;
+        }
+        recoveryCheckRunning = true;
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                com.example.lockdowndpc.policy.RemotePolicyRuntime.kioskRecoveryAvailable(app);
+            } catch (RuntimeException unavailable) {
+                // The cache stays empty; the next render asks again.
+            }
+            runOnUiThread(() -> {
+                recoveryCheckRunning = false;
+                if (!isFinishing() && com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery() != null) {
+                    render();
+                }
+            });
+        }).start();
     }
 
     /**
@@ -465,7 +519,7 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        stopNetworkWatch();
+        stopOfflineTimers();
         if (icons != null) {
             icons.shutdown();
         }
@@ -566,12 +620,15 @@ public final class KioskHostActivity extends AppCompatActivity {
         TextView offlineTitle = text(str(R.string.kiosk_offline_title), 30f, onSurfaceColor(), true);
         offlineTitle.setPaddingRelative(0, dp(16), 0, dp(8));
         offlineView.addView(offlineTitle);
-        TextView offlineBody = text(str(R.string.kiosk_offline_body), 20f, mutedColor(), false);
+        offlineBody = text(str(R.string.kiosk_offline_body), 20f, mutedColor(), false);
         offlineBody.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        offlineBody.setPaddingRelative(0, 0, 0, dp(28));
+        offlineBody.setPaddingRelative(0, 0, 0, dp(12));
         offlineView.addView(offlineBody);
+        offlineStatus = text("", 18f, mutedColor(), false);
+        offlineStatus.setPaddingRelative(0, 0, 0, dp(28));
+        offlineView.addView(offlineStatus);
         Button retry = bigButton(str(R.string.kiosk_try_again), BAR_COLOR);
-        retry.setOnClickListener(view -> retryLoad());
+        retry.setOnClickListener(view -> handle(offlineState.retryRequested(hasNetwork())));
         offlineView.addView(retry);
         offlineHome = bigButton(str(R.string.kiosk_sites_home), Color.parseColor("#5A6070"));
         offlineHome.setOnClickListener(view -> returnToLauncher());
@@ -579,8 +636,25 @@ public final class KioskHostActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         homeParams.topMargin = dp(16);
         offlineView.addView(offlineHome, homeParams);
+        offlineView.addView(adminIcon(28f, mutedColor()), adminIconParams());
         siteView.addView(offlineView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        offlineBanner = text(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
+                str(R.string.kiosk_offline_banner)), 16f, Color.WHITE, true);
+        offlineBanner.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
+        GradientDrawable bannerShape = new GradientDrawable();
+        bannerShape.setColor(Color.parseColor("#E6B3261E"));
+        bannerShape.setCornerRadius(dp(20));
+        offlineBanner.setBackground(bannerShape);
+        offlineBanner.setElevation(dp(8));
+        offlineBanner.setVisibility(View.GONE);
+        offlineBanner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        FrameLayout.LayoutParams bannerParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        bannerParams.topMargin = dp(64);
+        siteView.addView(offlineBanner, bannerParams);
 
         siteBar = new LinearLayout(this);
         siteBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -594,6 +668,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         siteTitle.setSingleLine(true);
         siteTitle.setEllipsize(TextUtils.TruncateAt.END);
         siteBar.addView(siteTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        siteBar.addView(adminIcon(20f, Color.WHITE), new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         // The way back to the tiles sits at the end of the bar, away from the
         // administrator corner at the start.
         siteHome = new TextView(this);
@@ -678,7 +754,18 @@ public final class KioskHostActivity extends AppCompatActivity {
         date.setGravity(Gravity.START);
         time.addView(date);
         updateClock();
-        header.addView(time, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(time, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // The settings icon sits next to the clock; it asks for the administrator PIN.
+        TextView settings = adminIcon(28f, mutedColor());
+        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(56), dp(56));
+        settingsParams.setMarginStart(dp(16));
+        header.addView(settings, settingsParams);
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        networkStatus = text("", 20f, mutedColor(), false);
+        networkStatus.setPaddingRelative(0, 0, dp(20), 0);
+        header.addView(networkStatus, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         battery = text("", 20f, mutedColor(), false);
         battery.setVisibility(View.GONE);
         header.addView(battery, new LinearLayout.LayoutParams(
@@ -738,6 +825,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(16);
         errorView.addView(errorHome, params);
+        errorView.addView(adminIcon(28f, mutedColor()), adminIconParams());
         root.addView(errorView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -759,6 +847,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             render();
         });
         homeView.addView(resume);
+        homeView.addView(adminIcon(28f, mutedColor()), adminIconParams());
         root.addView(homeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -847,6 +936,155 @@ public final class KioskHostActivity extends AppCompatActivity {
         return button;
     }
 
+    /** A settings icon; hidden until {@link #updateAdminIcons} finds the controls available. */
+    private TextView adminIcon(float sp, int color) {
+        TextView icon = text(str(R.string.kiosk_glyph_admin), sp, color, false);
+        icon.setContentDescription(str(R.string.kiosk_admin_open));
+        icon.setMinWidth(dp(48));
+        icon.setMinHeight(dp(48));
+        icon.setVisibility(View.GONE);
+        icon.setOnClickListener(view -> openAdminSheet());
+        adminIcons.add(icon);
+        return icon;
+    }
+
+    private LinearLayout.LayoutParams adminIconParams() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(56), dp(56));
+        params.topMargin = dp(24);
+        return params;
+    }
+
+    private void updateAdminIcons() {
+        int visibility = KioskAdminControls.available(this, presentation) ? View.VISIBLE : View.GONE;
+        for (TextView icon : adminIcons) {
+            icon.setVisibility(visibility);
+        }
+        if (visibility == View.GONE) {
+            adminSheet.dismiss();
+        }
+    }
+
+    /** Asks for the administrator PIN; the sheet opens only after a match. */
+    void openAdminSheet() {
+        if (KioskAdminControls.available(this, presentation)) {
+            adminSheet.askPin();
+        }
+    }
+
+    /**
+     * API 26 and 27 have no Device Owner brightness call, so a fixed
+     * {@code kiosk.brightness} dims this window instead.
+     */
+    private void applyWindowBrightness() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return;
+        }
+        Integer level = presentation.controls().brightness();
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        params.screenBrightness = level == null || level < 0
+                ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                : Math.max(0.02f, level / (float) KioskPresentation.Controls.MAX_BRIGHTNESS);
+        getWindow().setAttributes(params);
+    }
+
+    /** Keeps the read-only network status current while this screen is in front. */
+    private void watchNetworkStatus() {
+        showNetworkStatus();
+        if (statusCallback != null) {
+            return;
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        if (connectivity == null) {
+            return;
+        }
+        statusCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                root.post(KioskHostActivity.this::onNetworkChanged);
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, android.net.NetworkCapabilities capabilities) {
+                root.post(KioskHostActivity.this::onNetworkChanged);
+            }
+
+            @Override
+            public void onLost(Network network) {
+                root.post(KioskHostActivity.this::onNetworkChanged);
+            }
+        };
+        try {
+            connectivity.registerDefaultNetworkCallback(statusCallback);
+        } catch (RuntimeException exception) {
+            statusCallback = null;
+        }
+    }
+
+    private void stopNetworkStatus() {
+        if (statusCallback == null) {
+            return;
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        try {
+            if (connectivity != null) {
+                connectivity.unregisterNetworkCallback(statusCallback);
+            }
+        } catch (RuntimeException ignored) {
+            // Already gone.
+        }
+        statusCallback = null;
+    }
+
+    /** Whether a default network with internet capability is up now. */
+    boolean hasNetwork() {
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        try {
+            android.net.NetworkCapabilities capabilities = connectivity == null ? null
+                    : connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+            if (capabilities == null) {
+                return connectivity != null && connectivity.getActiveNetwork() != null;
+            }
+            return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /** The default network came or went: the status line, the banner and the offline state follow. */
+    void onNetworkChanged() {
+        if (isDestroyed()) {
+            return;
+        }
+        showNetworkStatus();
+        if (siteView.getVisibility() == View.VISIBLE && offlineState.phase() != KioskOfflineState.Phase.IDLE) {
+            if (!hasNetwork()) {
+                handle(offlineState.networkLost());
+            }
+            // Checked again after a short pause: the active network is not always
+            // in place yet when the callback runs, and DNS and routes need a moment.
+            root.removeCallbacks(networkSettled);
+            root.postDelayed(networkSettled, 1_500L);
+        }
+        showOfflineIndicators();
+    }
+
+    private final Runnable networkSettled = () -> {
+        if (isDestroyed() || siteView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        handle(hasNetwork() ? offlineState.networkAvailable() : offlineState.networkLost());
+        showOfflineIndicators();
+    };
+
+    private void showNetworkStatus() {
+        if (networkStatus == null) {
+            return;
+        }
+        boolean online = hasNetwork();
+        networkStatus.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
+                str(online ? R.string.kiosk_network_online : R.string.kiosk_network_offline)));
+    }
+
     /** Shows {@code view} with a short fade. */
     private static void fadeIn(View view) {
         if (view.getVisibility() == View.VISIBLE) {
@@ -862,6 +1100,10 @@ public final class KioskHostActivity extends AppCompatActivity {
         if (webView != null && siteView.getVisibility() == View.VISIBLE) {
             webView.onPause();
         }
+        if (offlineState.phase() != KioskOfflineState.Phase.OFFLINE) {
+            offlineState.stop();
+        }
+        stopOfflineTimers();
         siteView.removeCallbacks(hideHeader);
         siteView.setVisibility(View.GONE);
     }
@@ -1039,7 +1281,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         badge.addView(image, imageParams);
         card.addView(badge, new LinearLayout.LayoutParams(dp(104), dp(104)));
         if (tile.icon().isEmpty() || tile.iconIsUrl()) {
-            icons.load(index, KioskIconLoader.candidatesFor(site, tile.icon()), allowed, (ignored, bitmap) -> {
+            icons.load(index, site, tile.icon(), allowed, (ignored, bitmap) -> {
                 image.setImageBitmap(bitmap);
                 image.setVisibility(View.VISIBLE);
                 glyph.setVisibility(View.GONE);
@@ -1230,7 +1472,9 @@ public final class KioskHostActivity extends AppCompatActivity {
         siteUrl = "";
         openSite = NO_SITE;
         siteChoiceInitialised = false;
-        hideOffline();
+        // The offline message belongs to the page that is gone.
+        stopOfflineTimers();
+        hideOfflineView();
     }
 
     // ------------------------------------------------------------ site header
@@ -1354,9 +1598,25 @@ public final class KioskHostActivity extends AppCompatActivity {
                 || current == null
                 || !KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
             siteUrl = target;
-            hideOffline();
-            resetToConfiguredSite(webView, false);
+            handle(offlineState.start(hasNetwork()));
+        } else if (offlineState.offline()) {
+            // Back on a tile that was offline: the message again, and a retry if the network is up.
+            KioskOfflineState.Action retry = offlineState.retryRequested(hasNetwork());
+            handle(retry == KioskOfflineState.Action.NONE ? KioskOfflineState.Action.SHOW_OFFLINE : retry);
+        } else if (offlineState.phase() == KioskOfflineState.Phase.IDLE) {
+            if (webView.getProgress() >= 100) {
+                // The same page, resumed from the tiles: it is already there.
+                offlineState.start(true);
+                handle(offlineState.contentVisible());
+            } else {
+                // Left while it was still loading: load it again, watched.
+                handle(offlineState.start(hasNetwork()));
+            }
+        } else {
+            // Resumed while loading: the watchdog is armed again.
+            handle(KioskOfflineState.Action.NONE);
         }
+        showOfflineIndicators();
     }
 
     /** Back may only select the immediately preceding history item on an allowed origin. */
@@ -1383,6 +1643,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         // clearHistory() keeps the current entry; it is dropped once the
         // replacement has loaded.
         clearHistoryOnLoad = true;
+        loadedSite = siteUrl;
         view.loadUrl(siteUrl);
         if (notify) {
             showNotice(str(R.string.kiosk_blocked_friendly));
@@ -1391,73 +1652,97 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     // ---------------------------------------------------------------- offline
 
-    private void showOffline() {
-        offline = true;
+    /** Carries out what {@link KioskOfflineState} decided. */
+    void handle(KioskOfflineState.Action action) {
+        switch (action) {
+            case LOAD -> {
+                hideOfflineView();
+                resetToConfiguredSite(webView, false);
+            }
+            case RETRY -> {
+                // The message stays until the page shows content, so a retry never
+                // uncovers the WebView's error page or a blank surface.
+                siteView.removeCallbacks(autoRetry);
+                reloadSite();
+            }
+            case SHOW_OFFLINE -> showOfflineView();
+            case HIDE_OFFLINE -> {
+                siteView.removeCallbacks(loadTimeout);
+                hideOfflineView();
+            }
+            default -> {
+                // Nothing to do.
+            }
+        }
+        if (offlineState.phase() == KioskOfflineState.Phase.LOADING) {
+            siteView.removeCallbacks(loadTimeout);
+            siteView.postDelayed(loadTimeout, KioskOfflineState.TIMEOUT_MILLIS);
+        }
+        showOfflineIndicators();
+    }
+
+    private final Runnable loadTimeout = () -> handle(offlineState.timeout());
+
+    private final Runnable autoRetry = new Runnable() {
+        @Override
+        public void run() {
+            handle(offlineState.retryRequested(hasNetwork()));
+            if (offlineState.offline()) {
+                // Still no network: keep polling as the safety net behind the callback.
+                siteView.removeCallbacks(this);
+                siteView.postDelayed(this, offlineState.retryDelayMillis());
+            }
+        }
+    };
+
+    /** The full-screen message over the page, never the WebView's own error page. */
+    private void showOfflineView() {
+        siteView.removeCallbacks(loadTimeout);
+        if (webView != null) {
+            webView.stopLoading();
+        }
         progress.setVisibility(View.GONE);
+        boolean noNetwork = offlineState.reason() == KioskOfflineState.Reason.NO_NETWORK;
+        offlineBody.setText(str(noNetwork ? R.string.kiosk_offline_body : R.string.kiosk_offline_body_site));
         fadeIn(offlineView);
-        watchNetwork();
+        siteView.removeCallbacks(autoRetry);
+        siteView.postDelayed(autoRetry, offlineState.retryDelayMillis());
     }
 
-    private void hideOffline() {
-        offline = false;
+    private void hideOfflineView() {
+        siteView.removeCallbacks(autoRetry);
         offlineView.setVisibility(View.GONE);
-        stopNetworkWatch();
     }
 
-    private void retryLoad() {
+    private void stopOfflineTimers() {
+        siteView.removeCallbacks(loadTimeout);
+        siteView.removeCallbacks(autoRetry);
+        root.removeCallbacks(networkSettled);
+    }
+
+    /** The status line on the message and the banner over a visible page. */
+    private void showOfflineIndicators() {
+        boolean online = hasNetwork();
+        offlineStatus.setText(str(online ? R.string.kiosk_offline_status_retrying
+                : R.string.kiosk_offline_status_waiting));
+        offlineBanner.setVisibility(!online && siteView.getVisibility() == View.VISIBLE
+                && offlineState.phase() == KioskOfflineState.Phase.VISIBLE ? View.VISIBLE : View.GONE);
+    }
+
+    private void reloadSite() {
         if (webView == null) {
             siteUrl = "";
             render();
             return;
         }
         String current = webView.getUrl();
-        hideOffline();
-        if (current != null && KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
+        // Only a page this tile loaded is reloaded; after a tile switch while
+        // offline the WebView may still hold the previous tile.
+        if (current != null && siteUrl.equals(loadedSite) && KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
             webView.reload();
         } else {
             resetToConfiguredSite(webView, false);
         }
-    }
-
-    /** Retries on its own when a network comes back, so nobody has to tap. */
-    private void watchNetwork() {
-        if (networkCallback != null) {
-            return;
-        }
-        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
-        if (connectivity == null) {
-            return;
-        }
-        networkCallback = new ConnectivityManager.NetworkCallback() {
-            @Override
-            public void onAvailable(Network network) {
-                root.postDelayed(() -> {
-                    if (offline && siteView.getVisibility() == View.VISIBLE) {
-                        retryLoad();
-                    }
-                }, 1_500L);
-            }
-        };
-        try {
-            connectivity.registerDefaultNetworkCallback(networkCallback);
-        } catch (RuntimeException exception) {
-            networkCallback = null;
-        }
-    }
-
-    private void stopNetworkWatch() {
-        if (networkCallback == null) {
-            return;
-        }
-        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
-        try {
-            if (connectivity != null) {
-                connectivity.unregisterNetworkCallback(networkCallback);
-            }
-        } catch (RuntimeException ignored) {
-            // Already gone.
-        }
-        networkCallback = null;
     }
 
     // ---------------------------------------------------------------- WebView
@@ -1516,7 +1801,7 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
-            if (newProgress >= 100 || offline) {
+            if (newProgress >= 100 || offlineState.offline()) {
                 progress.setVisibility(View.GONE);
             } else {
                 progress.setVisibility(View.VISIBLE);
@@ -1609,6 +1894,9 @@ public final class KioskHostActivity extends AppCompatActivity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             enforcePostNavigation(view, url);
+            if (view == webView) {
+                handle(offlineState.pageStarted());
+            }
         }
 
         @Override
@@ -1621,12 +1909,18 @@ public final class KioskHostActivity extends AppCompatActivity {
         @Override
         public void onPageCommitVisible(WebView view, String url) {
             enforcePostNavigation(view, url);
+            if (view == webView) {
+                handle(offlineState.contentVisible());
+            }
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
             enforcePostNavigation(view, url);
             progress.setVisibility(View.GONE);
+            if (view == webView) {
+                handle(offlineState.pageFinished());
+            }
             if (clearHistoryOnLoad
                     && KioskNavigationGuard.evaluateAny(allowedOrigins, url).allowed()) {
                 clearHistoryOnLoad = false;
@@ -1644,10 +1938,18 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request != null && request.isForMainFrame()) {
+            if (request != null && request.isForMainFrame() && view == webView) {
                 // A friendly page over the WebView's own error page, with a big
                 // retry and an automatic one when the network comes back.
-                showOffline();
+                handle(offlineState.mainFrameError());
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                        android.webkit.WebResourceResponse response) {
+            if (request != null && request.isForMainFrame() && view == webView && response != null) {
+                handle(offlineState.mainFrameHttpError(response.getStatusCode()));
             }
         }
 

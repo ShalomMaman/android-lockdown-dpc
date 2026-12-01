@@ -60,7 +60,7 @@ public final class PolicyReconciliationCoordinator {
      * self-deadlock.
      */
     /** Whether the caller is the single thread that serializes policy work. */
-    static boolean isPolicyThread() {
+    public static boolean isPolicyThread() {
         return Thread.currentThread() == ReconciliationThreadFactory.policyThread;
     }
 

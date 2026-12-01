@@ -131,13 +131,15 @@ public class FamilyFilterStoreTest {
     }
 
     @Test
-    public void thePolicyPassSkipsRemoteAndDefersToTheHomeFilter() {
+    public void bothPassesReconcileTheFilterAndDeferToTheHomeFilter() {
         FamilyFilterStore.recordProvisioningValue(context, "adult");
         DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+        // PR5: a fleet policy carries the family filter, so the strict remote pass reconciles it too.
         List<String> remote = new ArrayList<>();
         LockdownPolicyController.reconcileOwnerDeviceSettings(
                 context, dpm, LockdownAdminReceiver.componentName(context), true, true, remote);
-        assertEquals(FamilyFilter.Outcome.NOT_CONFIGURED, FamilyFilterStore.readLastOutcome(context));
+        assertEquals(FamilyFilter.Outcome.SUPERSEDED_BY_HOME_FILTER, FamilyFilterStore.readLastOutcome(context));
+        assertFalse(remote.toString(), remote.stream().anyMatch(error -> error.startsWith("family-filter:")));
 
         List<String> local = new ArrayList<>();
         LockdownPolicyController.reconcileOwnerDeviceSettings(

@@ -510,8 +510,8 @@ public class ShellKioskProviderTest {
         assertEquals("invalid-policy", call("apply-policy", http, backend).code());
 
         Map<String, String> unknownKey = pin();
-        unknownKey.put("policy", "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\"},\"wifi\":{}}");
-        assertEquals("doc-field-unknown:/wifi", call("apply-policy", unknownKey, backend).get("errors"));
+        unknownKey.put("policy", "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\"},\"bluetooth\":{}}");
+        assertEquals("doc-field-unknown:/bluetooth", call("apply-policy", unknownKey, backend).get("errors"));
 
         Map<String, String> iconElsewhere = pin();
         iconElsewhere.put("policy", schoolDocument(true).replace("📚", "https://evil.example/icon.png"));
@@ -541,6 +541,9 @@ public class ShellKioskProviderTest {
         assertTrue(json, json.contains("\"schemaVersion\":1"));
         assertEquals(json, new String(Base64.getDecoder().decode((String) exported.get("policy-b64")),
                 StandardCharsets.UTF_8));
+        // get-policy says which Wi-Fi networks it leaves out of wifi.networks on purpose.
+        assertEquals("0", exported.get(ShellKioskProvider.KEY_WIFI_OUTSIDE));
+        assertTrue(((String) exported.get(ShellKioskProvider.KEY_WIFI_NOTE)).contains("added on the device"));
         Map<String, String> args = new LinkedHashMap<>();
         args.put("policy", json);
         assertEquals("valid", call("validate-policy", args, backend).code());
@@ -683,6 +686,57 @@ public class ShellKioskProviderTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    @Test
+    public void theOneOffConsoleActionsNeedThePinAndAreAudited() {
+        for (String method : new String[]{"reapply", "lock-screen", "health", "audit", "update-check"}) {
+            FakeBackend backend = new FakeBackend();
+            assertError("pin-required", call(method, Map.of(), backend));
+            assertError("unknown-extra:x", call(method, Map.of("pin", PIN, "x", "1"), backend));
+            assertEquals(method, 0, backend.charges);
+        }
+        FakeBackend backend = new FakeBackend();
+        ShellKioskProvider.Result health = call("health", Map.of("pin", PIN), backend);
+        assertEquals("ok", health.status());
+        assertEquals("{\"health\":true}", health.get("health"));
+        assertEquals(b64("{\"health\":true}"), health.get("health-b64"));
+        ShellKioskProvider.Result reapply = call("reapply", Map.of("pin", PIN), backend);
+        assertEquals("applied", reapply.code());
+        assertEquals(List.of("on"), backend.protection);
+        assertEquals("update-up_to_date", call("update-check", Map.of("pin", PIN), backend).code());
+        assertTrue(backend.audits.toString(), backend.audits.contains("reapply applied"));
+        assertFalse(health.values.containsValue(PIN));
+    }
+
+    @Test
+    public void maintenanceIsCheckedBeforeThePin() {
+        FakeBackend backend = new FakeBackend();
+        assertError("missing-extra:open", call("maintenance", Map.of("pin", PIN, "minutes", "10"), backend));
+        assertError("invalid-extra:open", call("maintenance",
+                Map.of("pin", PIN, "open", "root_shell", "minutes", "10"), backend));
+        assertError("invalid-extra:minutes", call("maintenance",
+                Map.of("pin", PIN, "open", "wifi_settings", "minutes", "0"), backend));
+        assertError("invalid-extra:minutes", call("maintenance",
+                Map.of("pin", PIN, "open", "wifi_settings", "minutes", "100000"), backend));
+        assertError("cancel-with-open", call("maintenance",
+                Map.of("pin", PIN, "cancel", "true", "open", "wifi_settings"), backend));
+        assertEquals(0, backend.charges);
+
+        ShellKioskProvider.Result opened = call("maintenance",
+                Map.of("pin", PIN, "open", "wifi_settings", "minutes", "15"), backend);
+        assertEquals("opened", opened.code());
+        assertEquals("wifi_settings/15/false", backend.maintenance);
+        assertEquals("closed", call("maintenance", Map.of("pin", PIN, "cancel", "true"), backend).code());
+        assertEquals("/0/true", backend.maintenance);
+    }
+
+    @Test
+    public void everyServedMethodIsListed() {
+        FakeBackend backend = new FakeBackend();
+        assertError("unknown-method", call("reboot", Map.of("pin", PIN), backend));
+        assertTrue(ShellKioskProvider.METHODS.containsAll(List.of("status", "get-policy", "apply-policy",
+                "frp-set", "reapply", "lock-screen", "health", "audit", "update-check", "maintenance")));
+    }
 
     private static ShellKioskProvider.Result call(String method, Map<String, String> args, FakeBackend backend) {
         return ShellKioskProvider.handleCall(ShellPinProvider.SHELL_UID, method, new LinkedHashMap<>(args), backend);
@@ -952,6 +1006,35 @@ public class ShellKioskProviderTest {
         @Override public boolean confirmFrp(List<String> accounts, AdminAuthority authority) {
             return com.example.lockdowndpc.policy.AuthorizedPolicyWriter
                     .confirmFactoryResetProtectionAccounts(context, authority, accounts);
+        }
+
+        final List<String> protection = new ArrayList<>();
+        String maintenance;
+
+        @Override public String setProtection(boolean on, AdminAuthority authority) {
+            protection.add(on ? "on" : "paused");
+            return null;
+        }
+
+        @Override public boolean lockScreen() {
+            return true;
+        }
+
+        @Override public String healthReport() {
+            return "{\"health\":true}";
+        }
+
+        @Override public String auditText() {
+            return "audit";
+        }
+
+        @Override public String checkForUpdate() {
+            return "UP_TO_DATE";
+        }
+
+        @Override public String[] maintenance(Set<String> capabilities, long minutes, boolean cancel) {
+            maintenance = String.join(",", capabilities) + "/" + minutes + "/" + cancel;
+            return new String[] {"ok", cancel ? "closed" : "opened"};
         }
     }
 }

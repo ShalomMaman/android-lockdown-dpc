@@ -208,6 +208,157 @@ public class KioskHostActivityTest {
         assertEquals("קידום קריאה", card(host, 1).getContentDescription().toString());
     }
 
+    @Test
+    public void withoutALocalPinTheSettingsIconIsNotShown() {
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = launch();
+
+        assertTrue(host.adminIcons.size() >= 4);
+        for (android.widget.TextView icon : host.adminIcons) {
+            assertEquals(View.GONE, icon.getVisibility());
+        }
+        // The student still sees the read-only network status.
+        assertEquals(View.VISIBLE, host.networkStatus.getVisibility());
+    }
+
+    @Test
+    @Config(qualifiers = "iw-w1280dp-h800dp-land")
+    public void theSettingsIconNextToTheClockAsksForThePinFirst() {
+        java.security.Provider keystore = new com.example.lockdowndpc.security.ShellPinProviderCallTest
+                .TestKeyStoreProvider();
+        java.security.Security.addProvider(keystore);
+        try {
+            assertTrue(android.provider.Settings.Global.putInt(context.getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT, 1));
+            assertTrue(com.example.lockdowndpc.policy.ManagementModeStore.selectLocal(context));
+            assertTrue(com.example.lockdowndpc.security.AdminPinStore.setInitialPin(context, "123456"));
+            store(TWO, KioskPresentation.DEFAULT);
+            KioskHostActivity host = launch();
+
+            android.widget.TextView icon = host.adminIcons.get(0);
+            assertEquals(View.VISIBLE, icon.getVisibility());
+            icon.performClick();
+            ShadowLooper.idleMainLooper();
+
+            android.app.Dialog prompt = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue(prompt.isShowing());
+            assertEquals(View.LAYOUT_DIRECTION_RTL, prompt.getWindow().getDecorView().getLayoutDirection());
+            assertTrue((prompt.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+            // Nothing is unlocked by opening the prompt.
+            assertTrue(!com.example.lockdowndpc.security.AdminSession.isUnlocked());
+
+            store(TWO, KioskPresentation.DEFAULT.withControls(new KioskPresentation.Controls(false, null, null)));
+            host.onNewIntent(new android.content.Intent());
+            assertEquals(View.GONE, icon.getVisibility());
+            assertTrue(!prompt.isShowing());
+        } finally {
+            java.security.Security.removeProvider(keystore.getName());
+            com.example.lockdowndpc.security.AdminSession.lock();
+        }
+    }
+
+    private void network(boolean up) {
+        android.net.ConnectivityManager connectivity = context.getSystemService(android.net.ConnectivityManager.class);
+        Shadows.shadowOf(connectivity).setActiveNetworkInfo(up
+                ? org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED,
+                        android.net.ConnectivityManager.TYPE_WIFI, 0, true, android.net.NetworkInfo.State.CONNECTED)
+                : null);
+        if (up) {
+            android.net.NetworkCapabilities capabilities =
+                    org.robolectric.shadows.ShadowNetworkCapabilities.newInstance();
+            Shadows.shadowOf(capabilities).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            Shadows.shadowOf(connectivity).setNetworkCapabilities(connectivity.getActiveNetwork(), capabilities);
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "iw-w1280dp-h800dp-land")
+    public void startingWithoutANetworkShowsTheHebrewMessageAndRetriesWhenItReturns() {
+        network(false);
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = openFirst(launch());
+
+        assertEquals(View.VISIBLE, host.offlineView.getVisibility());
+        assertEquals(KioskOfflineState.Reason.NO_NETWORK, host.offlineState.reason());
+        assertTrue(texts(host.offlineView).contains("אין חיבור לאינטרנט – קראו למורה"));
+        // The header's read-only status says so too.
+        host.onNetworkChanged();
+        assertTrue(host.networkStatus.getText().toString().contains("אין רשת"));
+
+        network(true);
+        host.onNetworkChanged();
+        ShadowLooper.idleMainLooper(2, java.util.concurrent.TimeUnit.SECONDS);
+        // Reloading: the message stays until the page shows something.
+        assertEquals(KioskOfflineState.Phase.LOADING, host.offlineState.phase());
+        assertEquals(View.VISIBLE, host.offlineView.getVisibility());
+        Shadows.shadowOf(host.webView).getWebViewClient()
+                .onPageCommitVisible(host.webView, "https://maakav-lemida.com/");
+        assertEquals(View.GONE, host.offlineView.getVisibility());
+    }
+
+    @Test
+    public void aServerErrorOnTheMainFrameShowsTheMessageButASignInPageDoesNot() {
+        network(true);
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = openFirst(launch());
+        android.webkit.WebViewClient client = Shadows.shadowOf(host.webView).getWebViewClient();
+
+        client.onReceivedHttpError(host.webView, mainFrame("https://maakav-lemida.com/"),
+                new android.webkit.WebResourceResponse("text/html", "utf-8", 401, "Unauthorized", Map.of(), null));
+        assertEquals(View.GONE, host.offlineView.getVisibility());
+        client.onReceivedHttpError(host.webView, mainFrame("https://maakav-lemida.com/"),
+                new android.webkit.WebResourceResponse("text/html", "utf-8", 502, "Bad Gateway", Map.of(), null));
+        ShadowLooper.idleMainLooper();
+        assertEquals(View.VISIBLE, host.offlineView.getVisibility());
+        assertEquals(KioskOfflineState.Reason.HTTP_ERROR, host.offlineState.reason());
+        // The WebView's own error page finishing underneath never hides the message.
+        client.onPageFinished(host.webView, "https://maakav-lemida.com/");
+        assertEquals(View.VISIBLE, host.offlineView.getVisibility());
+    }
+
+    @Test
+    public void aLoadThatShowsNothingTimesOutToTheMessage() {
+        network(true);
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = openFirst(launch());
+        assertEquals(KioskOfflineState.Phase.LOADING, host.offlineState.phase());
+
+        ShadowLooper.idleMainLooper(KioskOfflineState.TIMEOUT_MILLIS + 1_000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+
+        assertEquals(View.VISIBLE, host.offlineView.getVisibility());
+        assertEquals(KioskOfflineState.Reason.TIMEOUT, host.offlineState.reason());
+    }
+
+    @Test
+    public void losingTheNetworkUnderAPageRaisesTheBannerAndKeepsThePage() {
+        network(true);
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = openFirst(launch());
+        Shadows.shadowOf(host.webView).getWebViewClient()
+                .onPageCommitVisible(host.webView, "https://maakav-lemida.com/");
+        assertEquals(KioskOfflineState.Phase.VISIBLE, host.offlineState.phase());
+
+        network(false);
+        host.onNetworkChanged();
+
+        assertEquals(View.VISIBLE, host.offlineBanner.getVisibility());
+        assertEquals(View.GONE, host.offlineView.getVisibility());
+        network(true);
+        host.onNetworkChanged();
+        assertEquals(View.GONE, host.offlineBanner.getVisibility());
+    }
+
+    private static List<String> texts(ViewGroup group) {
+        List<String> found = new java.util.ArrayList<>();
+        for (int index = 0; index < group.getChildCount(); index++) {
+            View child = group.getChildAt(index);
+            if (child instanceof android.widget.TextView text) {
+                found.add(text.getText().toString());
+            }
+        }
+        return found;
+    }
+
     private static WebResourceRequest mainFrame(String url) {
         return new WebResourceRequest() {
             @Override public Uri getUrl() {

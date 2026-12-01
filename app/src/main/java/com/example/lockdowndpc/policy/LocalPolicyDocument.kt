@@ -21,8 +21,10 @@ import com.example.lockdowndpc.remote.asObject
 
 /**
  * The local policy as one JSON document: `$defs/localPolicy` of the bundled v1
- * contract, so the kiosk and app sections are exactly the shapes a fleet policy
- * (#129) carries. Used by the ADB shell bridge (`get-policy`, `validate-policy`,
+ * contract, so the kiosk, app, home filter, system control and pin sections are
+ * exactly the shapes a fleet policy (#129) carries. It carries every console
+ * setting except the PIN and the recovery code, which stay local by design
+ * ([ConsoleParity]); the other settings are in [LocalPolicySettings]. Used by the ADB shell bridge (`get-policy`, `validate-policy`,
  * `apply-policy`) and meant to be the one document model a server path pushes
  * too.
  *
@@ -45,11 +47,16 @@ object LocalPolicyDocument {
     )
 
     /** A validated app section. */
-    class AppsPlan(
+    class AppsPlan @JvmOverloads constructor(
         @JvmField val mode: AllowedAppsStore.ProtectionMode,
         @JvmField val selection: Set<String>,
         /** null: keep the current setting. */
         @JvmField val playCompatibility: Boolean?,
+        /**
+         * null: keep the admin-selected system packages. Otherwise the new set, each
+         * with the risk acceptance recorded for its current signer and version.
+         */
+        @JvmField val systemSelection: List<SystemAppRiskAcceptance>? = null,
     )
 
     /** A validated filter section: the light family filter, and its Tailscale route to the Mac. */
@@ -87,8 +94,15 @@ object LocalPolicyDocument {
         @JvmField val filter: FilterPlan? = null,
         /** null: keep the current profile. */
         @JvmField val light: Boolean? = null,
+        /** The other console settings; see [LocalPolicySettings]. */
+        @JvmField val settings: LocalPolicySettings.Plan = LocalPolicySettings.Plan(),
+        /** The classroom switches; null: leave them as they are. */
         @JvmField val classroom: ClassroomPlan? = null,
-    )
+    ) {
+        /** A classroom-only plan, with no other console setting. */
+        constructor(kiosk: KioskPlan?, apps: AppsPlan?, filter: FilterPlan?, light: Boolean?, classroom: ClassroomPlan?) :
+            this(kiosk, apps, filter, light, LocalPolicySettings.Plan(), classroom)
+    }
 
     /** Either a plan or the reasons there is none. Error codes never echo document values. */
     class Checked(@JvmField val plan: Plan?, @JvmField val errors: List<String>) {
@@ -118,8 +132,13 @@ object LocalPolicyDocument {
             errors += "profile:light-needs-family-filter"
         }
         val classroom = (document["classroom"] as Map<*, *>?)?.let { classroomPlan(context, it.asObject(), errors) }
-        return if (errors.isEmpty()) Checked(Plan(kiosk, apps, filter, light, classroom), errors)
-        else Checked(null, errors)
+        // Settings last: the Wi-Fi section copies passphrases only into a document with no errors.
+        val settings = LocalPolicySettings.plan(context, document, errors)
+        return if (errors.isEmpty() && settings != null) {
+            Checked(Plan(kiosk, apps, filter, light, settings, classroom), errors)
+        } else {
+            Checked(null, errors)
+        }
     }
 
     /** The classroom switches, checked with the same rules the console and the QR extras use. */
@@ -156,7 +175,18 @@ object LocalPolicyDocument {
         return if (errors.isEmpty()) ClassroomPlan(deviceName, resetMode, resetTime, hours, ring, delay) else null
     }
 
-    private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
+    /**
+     * The kiosk section of a document, checked with the console's rules. A signed
+     * fleet policy's kiosk goes through the same function ([RemotePolicyProjection]).
+     * [checkDevice] false skips only the app-tile check against this device's
+     * installed apps; the remote pass uses it for an already committed policy.
+     */
+    internal fun kioskPlan(
+        context: Context,
+        kiosk: Map<String, Any?>,
+        errors: MutableList<String>,
+        checkDevice: Boolean = true,
+    ): KioskPlan? {
         val sites = (kiosk["sites"] as List<*>?).orEmpty().map { it.asObject() }
         // A label is a plain string, or a map of translations; the stored label
         // (what the console shows, and the fallback) is the Hebrew one, else English.
@@ -184,7 +214,8 @@ object LocalPolicyDocument {
             else -> KioskConfig.OFF
         }
         // App tiles are checked against this device, like a single-app target.
-        val validation = KioskController.validate(context, raw)
+        val validation = if (checkDevice) KioskController.validate(context, raw)
+            else KioskConfigValidator.validate(raw, null)
         if (!validation.valid()) {
             validation.errors().forEach { errors += "kiosk:$it" }
             return null
@@ -206,6 +237,7 @@ object LocalPolicyDocument {
                 KioskPresentation.Tile(site["icon"] as String?, site["color"] as String?, translations[index])
             }.dropLastWhile { it == KioskPresentation.Tile.NONE },
             kiosk["locale"] as String?,
+            controls(kiosk),
         )
         val problems = KioskController.presentationProblems(context, config, presentation)
         if (problems.isNotEmpty()) {
@@ -219,32 +251,62 @@ object LocalPolicyDocument {
         return KioskPlan(config, presentation, kiosk["locked"] as Boolean?)
     }
 
+    /**
+     * The kiosk administrator sheet and the device levels: `adminControls`,
+     * `brightness` (0-255 or `"auto"`) and `volume` (0-100). Absent leaves the
+     * device's own level alone.
+     */
+    internal fun controls(kiosk: Map<String, Any?>): KioskPresentation.Controls = KioskPresentation.Controls(
+        kiosk["adminControls"] as Boolean?,
+        when (val brightness = kiosk["brightness"]) {
+            "auto" -> KioskPresentation.Controls.BRIGHTNESS_AUTO
+            is Number -> brightness.toInt()
+            else -> null
+        },
+        (kiosk["volume"] as Number?)?.toInt(),
+    )
+
     private fun appsPlan(context: Context, apps: Map<String, Any?>, errors: MutableList<String>): AppsPlan? {
-        if ((apps["systemSelection"] as List<*>?).orEmpty().isNotEmpty()) {
-            // System apps need a signer-pinned risk acceptance; the console flow
-            // remains the only local way to record one for now.
-            errors += "apps:system-selection-unsupported"
-            return null
-        }
-        val selection = (apps["allowed"] as List<*>).map { it as String }
-        // A system package the console already authorized (signer-pinned) may stay,
-        // so get-policy output re-imports unchanged; a new one may not be added here.
-        val authorized = AllowedAppsStore.getAdminSelectedSystemPackages(context)
-        if (selection.any { it !in authorized && isSystemPackage(context, it) }) {
-            // A system or OEM component is only managed through the console's
-            // signer-pinned risk acceptance; the document never makes it managed.
-            errors += "apps:system-package-needs-console"
-            return null
-        }
         val mode = when (apps["mode"]) {
             "ALLOW_SELECTED" -> AllowedAppsStore.ProtectionMode.ALLOW_SELECTED
             else -> AllowedAppsStore.ProtectionMode.BLOCK_SELECTED
         }
-        return AppsPlan(mode, (apps["allowed"] as List<*>).map { it as String }.toSortedSet(),
-            apps["playCompatibility"] as Boolean?)
+        // System and OEM packages become managed only with a signer-pinned risk
+        // acceptance, as in the console's review screen: the document names each one
+        // with the signer and version code it accepts, checked against the device.
+        val systemEntries = (apps["systemSelection"] as List<*>?)?.map { it.asObject() }
+        val acceptances = systemEntries?.let {
+            LocalPolicySettings.systemAcceptances(context, it,
+                mode == AllowedAppsStore.ProtectionMode.ALLOW_SELECTED, errors) ?: return null
+        }
+        val selection = (apps["allowed"] as List<*>).map { it as String }
+        // A system package already authorized (signer-pinned) may stay, so get-policy
+        // output re-imports unchanged; a new one needs its systemSelection entry.
+        val authorized = acceptances?.map { it.packageName() }?.toSet()
+            ?: AllowedAppsStore.getAdminSelectedSystemPackages(context)
+        if (selection.any { it !in authorized && isSystemPackage(context, it) }) {
+            errors += "apps:system-package-needs-systemSelection"
+            return null
+        }
+        return AppsPlan(mode, selection.toSortedSet(), apps["playCompatibility"] as Boolean?, acceptances)
     }
 
     private fun filterPlan(context: Context, filter: Map<String, Any?>, errors: MutableList<String>): FilterPlan? {
+        val plan = parseFilter(filter, errors) ?: return null
+        if (plan.familyDns.enabled() && HomeFilterController.isEnabled(context) && !HomeFilterController.isDnsOnly(context)) {
+            // The full home filter (proxy) owns DNS and Chrome; the two are exclusive.
+            errors += "filter:familyDns:home-filter-enabled"
+            return null
+        }
+        return plan
+    }
+
+    /**
+     * The filter section's values, checked without looking at the device. A signed
+     * fleet policy's `filter` goes through the same function ([RemotePolicyProjection]),
+     * which checks exclusivity against the policy's own `homeFilter` instead.
+     */
+    internal fun parseFilter(filter: Map<String, Any?>, errors: MutableList<String>): FilterPlan? {
         val family = (filter["familyDns"] as Map<*, *>?)?.asObject() ?: return null
         val enabled = family["enabled"] as Boolean
         val settings = try {
@@ -263,11 +325,6 @@ object LocalPolicyDocument {
                 return null
             }
         }
-        if (enabled && HomeFilterController.isEnabled(context) && !HomeFilterController.isDnsOnly(context)) {
-            // The full home filter (proxy) owns DNS and Chrome; the two are exclusive.
-            errors += "filter:familyDns:home-filter-enabled"
-            return null
-        }
         return FilterPlan(settings, tailscale)
     }
 
@@ -281,7 +338,10 @@ object LocalPolicyDocument {
             "mode" to AllowedAppsStore.getProtectionMode(context).name,
             "allowed" to (AllowedAppsStore.getAllowedPackages(context) - own).sorted(),
             "playCompatibility" to PlayStoreCompatibilityStore.isEnabled(context),
-        )
+        ).apply {
+            LocalPolicySettings.exportSystemSelection(context)?.takeIf { it.isNotEmpty() }
+                ?.let { this["systemSelection"] = it }
+        }
         val family = FamilyFilterStore.read(context)
         val familyDns = linkedMapOf<String, Any?>("enabled" to family.enabled(), "host" to family.host())
         if (family.throughMac()) {
@@ -299,6 +359,7 @@ object LocalPolicyDocument {
         document["filter"] = linkedMapOf("familyDns" to familyDns)
         document["profile"] = if (LightProfileStore.isEnabled(context)) LightProfileStore.LIGHT else LightProfileStore.STANDARD
         document["classroom"] = exportClassroom(context)
+        LocalPolicySettings.export(context, document)
         return String(WireJson.canonical(document), Charsets.UTF_8)
     }
 
@@ -356,6 +417,13 @@ object LocalPolicyDocument {
         if (presentation.locale().isNotEmpty()) kiosk["locale"] = presentation.locale()
         kiosk["statusBar"] = presentation.statusBarEnabled(mode)
         kiosk["powerMenu"] = presentation.powerMenuEnabled(mode)
+        val controls = presentation.controls()
+        // Exported only when set, so the export re-imports as exactly the stored presentation.
+        controls.adminControls()?.let { kiosk["adminControls"] = it }
+        controls.brightness()?.let {
+            kiosk["brightness"] = if (it == KioskPresentation.Controls.BRIGHTNESS_AUTO) "auto" else it.toLong()
+        }
+        controls.volume()?.let { kiosk["volume"] = it.toLong() }
         if (mode != KioskMode.SINGLE_APP) {
             kiosk["siteHeader"] = presentation.siteHeader().wire
             kiosk["homeButtonCorner"] = presentation.homeButtonCorner().wire
