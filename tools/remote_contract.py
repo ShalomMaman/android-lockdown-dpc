@@ -219,8 +219,9 @@ def _windows_tool(name: str) -> str:
 
 
 def _windows_user_sid() -> str:
+    # whoami prints in the OEM code page; only the SID (ASCII) is used.
     result = subprocess.run([_windows_tool("whoami.exe"), "/user", "/fo", "csv", "/nh"],
-                            capture_output=True, text=True, check=True)
+                            capture_output=True, text=True, errors="replace", check=True)
     sid = result.stdout.strip().rsplit(",", 1)[-1].strip('"')
     if not re.fullmatch(r"S-1-[0-9-]+", sid):
         raise OSError("could not read the current Windows user SID")
@@ -268,6 +269,9 @@ def write_private_bundle(output: Path, files: dict[str, bytes]) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{output.name}.", dir=output.parent) as temporary:
         directory = Path(temporary)
+        if os.name == "nt":
+            # Owner-only before the first file exists, on every Python version.
+            restrict_to_owner(directory, directory=True)
         for name, content in files.items():
             write_owner_only(directory / name, content)
         os.mkdir(output, 0o700)
