@@ -100,7 +100,8 @@ to read, exactly as `publish_update.py` does for the key passphrase.
 `--pilot-channel` and `--github-release TAG` fill the component, signer and
 download location from the committed pilot channel and a published release,
 `--kiosk-policy FILE` adds the initial kiosk profile as `dg.kiosk.*` admin
-extras, and `--qr-png FILE` renders and reads back the QR image with the pinned
+extras, `--policy FILE` adds a whole local policy document (kiosk, apps, filter,
+controls, update window, FRP) as one `dg.policy` extra, and `--qr-png FILE` renders and reads back the QR image with the pinned
 `segno` dependency in `requirements-provisioning.txt` (BSD-3-Clause). The
 operator runbook is
 [`../docs/provisioning.md`](../docs/provisioning.md).

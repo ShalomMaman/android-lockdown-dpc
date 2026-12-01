@@ -402,6 +402,7 @@
     <string name="audit_shell_command">מעטפת ADB ‏%1$s: %2$s</string>
     <string name="audit_kiosk_activated">הקיוסק הופעל</string>
     <string name="audit_kiosk_provisioned">פרופיל הקיוסק הוחל מקוד ה-QR של ההתקנה</string>
+    <string name="audit_policy_provisioned">מדיניות מקומית הוחלה מקוד ה-QR של ההתקנה</string>
     <string name="audit_kiosk_activation_failed">הפעלת הקיוסק נדחתה: %1$s</string>
     <string name="audit_kiosk_exited">בוצעה יציאה מהקיוסק והסינון המנוהל שוחזר</string>
     <string name="audit_kiosk_exit_recorded">היציאה מהקיוסק נרשמה; נעילת המשימה משתחררת</string>

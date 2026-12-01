@@ -65,6 +65,23 @@ public final class KioskProvisioningSeed {
         static Result refused(String code) {
             return new Result(Outcome.REFUSED, code);
         }
+
+        /** For the whole-policy seed ({@code LocalPolicySeed}), which shares these outcomes. */
+        public static Result none() {
+            return of(Outcome.NONE);
+        }
+
+        public static Result skipped() {
+            return of(Outcome.SKIPPED);
+        }
+
+        public static Result seeded() {
+            return of(Outcome.SEEDED);
+        }
+
+        public static Result refusedWith(String code) {
+            return refused(code);
+        }
     }
 
     static final String EXTRAS_INVALID = "kiosk-provisioning-extras-invalid";
@@ -119,21 +136,42 @@ public final class KioskProvisioningSeed {
             String first = validation.errors().isEmpty() ? "invalid" : validation.errors().get(0);
             return Result.refused(CONFIG_INVALID + ":" + first);
         }
-        // Stored normalized, exactly like KioskController.requestConfigure.
-        KioskConfig stored = validation.sites() == null
-                ? config
-                : KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
-        KioskState state = parsed.enter() ? KioskState.ACTIVE : KioskState.ARMED;
-        if (!KioskConfigStore.writeConfig(app, stored, validation.normalizedSiteUrl(), state)) {
+        if (!store(app, config, null, parsed.enter())) {
             return Result.refused(SAVE_FAILED);
         }
         if (!prefs.edit().putBoolean(KEY_SEEDED, true).commit()) {
             Log.w(TAG, "kiosk-provisioning-seed-marker-not-saved");
         }
-        KioskController.auditConfigured(app, config, validation);
-        AuditLog.append(app, parsed.enter() ? AuditEvent.KIOSK_STARTED : AuditEvent.KIOSK_CONFIGURED,
-                app.getString(R.string.audit_kiosk_provisioned));
         return Result.of(Outcome.SEEDED);
+    }
+
+    /**
+     * Stores a validated profile (and, when given, its presentation) normalized,
+     * exactly like {@code KioskController.requestConfigure}, armed or entered, and
+     * audits it. Only for a first provisioning: the callers check that the device
+     * was never administered.
+     */
+    public static synchronized boolean store(Context app, KioskConfig config, KioskPresentation presentation,
+                                             boolean enter) {
+        KioskConfigValidator.Validation validation = KioskConfigValidator.validate(
+                config, KioskController.resolveTarget(app, config.targetPackage()));
+        if (!validation.valid()) {
+            return false;
+        }
+        KioskConfig stored = validation.sites() == null
+                ? config
+                : KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
+        if (presentation != null && !KioskConfigStore.writePresentation(app, presentation)) {
+            return false;
+        }
+        KioskState state = enter ? KioskState.ACTIVE : KioskState.ARMED;
+        if (!KioskConfigStore.writeConfig(app, stored, validation.normalizedSiteUrl(), state)) {
+            return false;
+        }
+        KioskController.auditConfigured(app, config, validation);
+        AuditLog.append(app, enter ? AuditEvent.KIOSK_STARTED : AuditEvent.KIOSK_CONFIGURED,
+                app.getString(R.string.audit_kiosk_provisioned));
+        return true;
     }
 
     private static KioskProvisioningExtras.Source source(PersistableBundle extras) {

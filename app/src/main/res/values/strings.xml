@@ -386,6 +386,7 @@
     <string name="audit_shell_command">ADB shell %1$s: %2$s</string>
     <string name="audit_kiosk_activated">Kiosk was activated</string>
     <string name="audit_kiosk_provisioned">Kiosk profile applied from the provisioning QR code</string>
+    <string name="audit_policy_provisioned">Local policy applied from the provisioning QR code</string>
     <string name="audit_kiosk_activation_failed">Kiosk activation was refused: %1$s</string>
     <string name="audit_kiosk_exited">Kiosk was exited and managed filtering was restored</string>
     <string name="audit_kiosk_exit_recorded">Kiosk exit was recorded; lock task is being released</string>

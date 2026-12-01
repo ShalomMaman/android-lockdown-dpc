@@ -1,0 +1,12 @@
+{
+  "kiosk": {
+    "mode": "MULTI_SITE",
+    "sites": [
+      {"label": "מעקב למידה", "url": "https://maakav-lemida.com"},
+      {"label": "קידום קריאה", "url": "https://kidumlemida.com"}
+    ],
+    "allowedOrigins": ["https://kvofzfquirmrvuvmyceu.supabase.co"]
+  },
+  "systemUpdateWindow": "02:00-04:00",
+  "locale": "he"
+}

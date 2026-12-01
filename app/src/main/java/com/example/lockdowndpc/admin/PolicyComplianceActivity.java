@@ -129,6 +129,15 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         // A kiosk profile in the QR code's admin extras is stored before the
         // pass below, which then enforces it like any other kiosk state. A
         // malformed or unusable profile stops setup with its code on screen.
+        // A whole local policy document (dg.policy) is stored the same way, first;
+        // the kiosk-only extras are then absent and the kiosk seed does nothing.
+        KioskProvisioningSeed.Result policySeed = com.example.lockdowndpc.policy.LocalPolicySeed.seedFrom(
+                this, getIntent());
+        if (policySeed.refused()) {
+            Log.w(TAG, policySeed.code());
+            failWith(policySeed.code());
+            return;
+        }
         KioskProvisioningSeed.Result seed = KioskProvisioningSeed.seedFrom(this, getIntent());
         if (seed.refused()) {
             Log.w(TAG, seed.code());

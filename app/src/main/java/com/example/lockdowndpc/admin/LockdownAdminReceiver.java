@@ -64,10 +64,16 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
             // Normally PolicyComplianceActivity has already seeded the QR code's
             // kiosk profile and this is SKIPPED. Where the platform never ran the
             // compliance step, seed here and let a policy pass enforce it.
+            KioskProvisioningSeed.Result policySeed =
+                    com.example.lockdowndpc.policy.LocalPolicySeed.seedFrom(context, intent);
+            if (policySeed.refused()) {
+                Log.w("LockdownAdminReceiver", policySeed.code());
+            }
             KioskProvisioningSeed.Result seed = KioskProvisioningSeed.seedFrom(context, intent);
             if (seed.refused()) {
                 Log.w("LockdownAdminReceiver", seed.code());
-            } else if (seed.outcome() == KioskProvisioningSeed.Outcome.SEEDED) {
+            } else if (seed.outcome() == KioskProvisioningSeed.Outcome.SEEDED
+                    || policySeed.outcome() == KioskProvisioningSeed.Outcome.SEEDED) {
                 // The ungated provisioning pass: on a fresh device protection has
                 // never been recorded, so the ordinary gated pass would skip it and
                 // leave the seeded kiosk unenforced.

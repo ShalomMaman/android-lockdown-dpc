@@ -122,6 +122,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="JSON file with the initial kiosk profile the device applies right after provisioning",
     )
     parser.add_argument(
+        "--policy",
+        type=Path,
+        help=(
+            "Local policy document (the localPolicy shape, see docs/provisioning.md) the device "
+            "stores right after provisioning: kiosk, apps, filter, controls, update window, FRP"
+        ),
+    )
+    parser.add_argument(
         "--qr-png",
         type=Path,
         help="Also render the payload as a QR PNG here (needs the segno package)",
@@ -386,6 +394,8 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
             )
         if lowered.startswith(KIOSK_EXTRA_PREFIX):
             raise ProvisioningError("--admin-extra reserves dg.kiosk.* for --kiosk-policy")
+        if lowered == POLICY_EXTRA:
+            raise ProvisioningError("--admin-extra reserves dg.policy for --policy")
         if key in extras:
             raise ProvisioningError(f"--admin-extra key is repeated: {key}")
         if any(fragment in lowered for fragment in FORBIDDEN_ADMIN_EXTRA_FRAGMENTS):
@@ -479,6 +489,76 @@ def kiosk_policy_extras(policy: object) -> dict[str, str]:
         raise ProvisioningError("kiosk policy enter must be true or false")
     extras["dg.kiosk.enter"] = "true" if enter else "false"
     return extras
+
+
+POLICY_EXTRA = "dg.policy"
+# Sections whose console flow needs live device state or a running pass; the
+# device refuses them in a QR code (LocalPolicySeed). Apply them after enrolment.
+POLICY_NOT_IN_QR = ("homeFilter", "builtInExemptions", "schedule")
+# A version 40-L QR code holds 2953 bytes; leave room for the rest of the payload.
+MAX_POLICY_EXTRA_CHARACTERS = 1800
+
+
+def policy_with_defaults(policy: object) -> dict[str, object]:
+    """The short policy file with the defaults the device would otherwise ask for.
+
+    Only two defaults are filled: schemaVersion 1, and a configured kiosk is
+    locked straight away. Everything absent stays as the device's own default.
+    """
+    if not isinstance(policy, dict):
+        raise ProvisioningError("policy must be a JSON object")
+    document = {"schemaVersion": 1, **policy}
+    kiosk = document.get("kiosk")
+    if isinstance(kiosk, dict) and kiosk.get("mode", "OFF") != "OFF" and "locked" not in kiosk:
+        document["kiosk"] = {**kiosk, "locked": True}
+    return document
+
+
+def policy_extras(policy: object) -> dict[str, str]:
+    """A local policy document as the dg.policy admin extra (base64url of compact JSON).
+
+    Validated against $defs/localPolicy of the bundled contract first, so a typo
+    never reaches a QR code; the device validates it again with the console rules.
+    """
+    document = policy_with_defaults(policy)
+    error = schema_error(SCHEMA["$defs"]["localPolicy"], document)
+    if error:
+        raise ProvisioningError(f"policy is not a valid local policy document: {error[0]} at {error[1] or '/'}")
+    refused = [key for key in POLICY_NOT_IN_QR if key in document]
+    if document.get("protection") == "paused":
+        refused.append("protection")
+    if isinstance(document.get("apps"), dict) and "systemSelection" in document["apps"]:
+        refused.append("apps.systemSelection")
+    if refused:
+        raise ProvisioningError(
+            f"policy sections {', '.join(refused)} cannot travel in a QR code; apply them after "
+            "enrolment (tools/dg.py apply)"
+        )
+    raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    if len(encoded) > MAX_POLICY_EXTRA_CHARACTERS:
+        raise ProvisioningError(
+            f"policy is too long for one QR code ({len(encoded)} > {MAX_POLICY_EXTRA_CHARACTERS} "
+            "characters encoded); drop optional fields and apply them after enrolment"
+        )
+    return {POLICY_EXTRA: encoded}
+
+
+def read_policy(path: Path) -> dict[str, str]:
+    try:
+        policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProvisioningError(f"policy is not readable JSON: {path}") from exc
+    return policy_extras(policy)
+
+
+def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ProvisioningError(f"policy repeats the key {key}")
+        result[key] = value
+    return result
 
 
 def read_kiosk_policy(path: Path) -> dict[str, str]:
@@ -887,6 +967,18 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             "--kiosk-policy applies to locally managed devices; a remotely enrolled "
             "device takes its policy from the fleet instead"
         )
+    policy_file = getattr(args, "policy", None)
+    policy_extra = read_policy(policy_file) if policy_file is not None else {}
+    if policy_extra and (kiosk_extras or frp_extras):
+        raise ProvisioningError(
+            "--policy carries the kiosk, FRP, update window and filter itself; drop --kiosk-policy, "
+            "--frp-account, --update-window, --family-dns and --profile"
+        )
+    if policy_extra and remote_extras:
+        raise ProvisioningError(
+            "--policy applies to locally managed devices; a remotely enrolled device takes its "
+            "policy from the fleet instead"
+        )
     if batch and args.force:
         raise ProvisioningError("batch enrolment requires a new --output directory")
     if batch and qr_png is not None:
@@ -934,7 +1026,7 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         wifi_settings,
         args.locale,
         args.time_zone,
-        admin_extras | kiosk_extras | remote_extras | frp_extras,
+        admin_extras | kiosk_extras | remote_extras | frp_extras | policy_extra,
     )
     embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload
     if tickets:
@@ -981,6 +1073,12 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     if version_code is not None:
         summary["versionCode"] = version_code
         summary["versionName"] = version_name
+    if policy_extra:
+        decoded = json.loads(base64.urlsafe_b64decode(policy_extra[POLICY_EXTRA] + "=="))
+        summary["policySections"] = sorted(key for key in decoded if key != "schemaVersion")
+        if isinstance(decoded.get("kiosk"), dict):
+            summary["kioskMode"] = decoded["kiosk"].get("mode")
+            summary["kioskEntersImmediately"] = decoded["kiosk"].get("locked") is True
     if kiosk_extras:
         summary["kioskMode"] = kiosk_extras["dg.kiosk.mode"]
         summary["kioskEntersImmediately"] = kiosk_extras["dg.kiosk.enter"] == "true"

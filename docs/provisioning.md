@@ -340,6 +340,67 @@ before you enrol the class.
 The admin extras are part of the printed QR code. Do not put anything private
 in them.
 
+## The whole local policy in the QR code
+
+`--policy FILE` puts a whole [local policy document](#the-local-policy-document)
+into the QR code, so one scan (plus Wi-Fi) configures the tablet completely: the
+kiosk with its look, the app selection, the light filter, the system controls,
+the OS update window, the console language and the owner's FRP accounts. It is
+the same document `apply-policy` and `tools/dg.py apply` take, so the file you
+enrol with is also the file you change the class with later.
+
+Keep the file short. Everything you leave out keeps the device default. The tool
+adds `schemaVersion: 1`, and locks a configured kiosk at once unless the file
+says `"locked": false`. The school example is
+[`docs/examples/school-class-policy.json`](examples/school-class-policy.json):
+
+```json
+{
+  "kiosk": {
+    "mode": "MULTI_SITE",
+    "sites": [
+      {"label": "מעקב למידה", "url": "https://maakav-lemida.com"},
+      {"label": "קידום קריאה", "url": "https://kidumlemida.com"}
+    ],
+    "allowedOrigins": ["https://kvofzfquirmrvuvmyceu.supabase.co"]
+  },
+  "systemUpdateWindow": "02:00-04:00",
+  "locale": "he"
+}
+```
+
+```powershell
+py tools\provisioning_payload.py --pilot-channel --github-release pilot-v0.6.1 --policy docs\examples\school-class-policy.json --wifi-ssid School --wifi-security-type WPA --wifi-password-prompt --locale iw_IL --time-zone Asia/Jerusalem --output $env:TEMP\class.json --qr-png $env:TEMP\class.png
+```
+
+The tool validates the file against `$defs/localPolicy` of the bundled contract
+before it writes anything, and sends it as one `dg.policy` admin extra (base64url
+of the compact JSON, at most 1800 characters). `--policy` is the only source for
+what it carries: it is refused together with `--kiosk-policy`, `--frp-account`,
+`--update-window`, `--family-dns` and `--profile`, and with the remote enrolment
+options.
+
+On the device, `LocalPolicySeed` runs in `PolicyComplianceActivity` before the
+kiosk seed and the verified provisioning pass. Its rules are the kiosk seed's:
+once, only on a device with no administrator PIN and no kiosk, and the document
+is checked in full with the console's rules (`LocalPolicyDocument.check`) before
+anything is stored. Each section is then stored as its console writer stores it,
+and audited; the provisioning pass enforces it all.
+
+- FRP accounts from the QR code wait for confirmation, exactly like
+  `--frp-account`. Confirm them by applying the same file once over ADB
+  (`tools/dg.py apply`), or in the console.
+- Five sections need a live device and are refused in a QR code, both by the tool
+  and by the device: `homeFilter` (its CA and read-back), `builtInExemptions`,
+  `schedule` (the clock lock), `apps.systemSelection` (the apps are not installed
+  yet) and `protection: "paused"`. Apply them after enrolment.
+- A refused or unusable document stops setup with a code such as
+  `policy-provisioning-invalid:kiosk:site-url-invalid` or
+  `policy-provisioning-unsupported:schedule`. Reset the tablet and scan a corrected
+  QR code.
+- The QR code never carries a PIN. Set it once from the computer after the scan
+  (`tools/dg.py set-pin`, from Windows Credential Manager or the macOS Keychain).
+
 ## Administrator PIN: set at the first administrator entry
 
 The administrator PIN **never** travels in the QR code, in plaintext or in any
