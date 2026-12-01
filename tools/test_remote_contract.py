@@ -484,13 +484,15 @@ def check_recovery(case, data, initial=None):
     if "nextAttempt" in case:
         extra["nextAttempt"] = check_recovery({"choices": choices, **case["nextAttempt"]}, data, state)
     if "network-off" in state["overrides"]:
-        extra["networkReadBackTarget"] = {"vpnLockdown": False, "proxy": None, "caCertificate": None}
+        # The whole network filter is off: the home filter and the family DNS filter.
+        extra["networkReadBackTarget"] = {"vpnLockdown": False, "proxy": None, "caCertificate": None,
+                                          "privateDnsHost": None}
     if "kiosk-off" in state["overrides"]:
         # The projected kiosk is OFF: lock task released, the kiosk host disabled.
         extra["kioskReadBackTarget"] = {"mode": "OFF", "lockTaskPackages": [], "hostEnabled": False}
     fields_changed = []
     if "network-off" in state["overrides"]:
-        fields_changed += ["homeFilter", "homeFilterControlFloor"]
+        fields_changed += ["filter", "filterControlFloor", "homeFilter", "homeFilterControlFloor"]
     if "kiosk-off" in state["overrides"]:
         fields_changed += ["kiosk", "kioskControlFloor"]
     generation = next(name for name, item in GENERATIONS.items()

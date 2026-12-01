@@ -259,6 +259,8 @@
         "generation": "policy-5-both",
         "cancellationCode": "cancelled-by-recovery",
         "policyFieldsChanged": [
+          "filter",
+          "filterControlFloor",
           "homeFilter",
           "homeFilterControlFloor"
         ],
@@ -266,7 +268,8 @@
         "networkReadBackTarget": {
           "vpnLockdown": false,
           "proxy": null,
-          "caCertificate": null
+          "caCertificate": null,
+          "privateDnsHost": null
         },
         "lockout": {
           "failures": 0
@@ -297,6 +300,8 @@
         "generation": "policy-5-network-off",
         "cancellationCode": "cancelled-by-recovery",
         "policyFieldsChanged": [
+          "filter",
+          "filterControlFloor",
           "homeFilter",
           "homeFilterControlFloor"
         ],
@@ -304,7 +309,8 @@
         "networkReadBackTarget": {
           "vpnLockdown": false,
           "proxy": null,
-          "caCertificate": null
+          "caCertificate": null,
+          "privateDnsHost": null
         },
         "lockout": {
           "failures": 0
@@ -373,6 +379,8 @@
         "generation": "policy-5-both",
         "cancellationCode": "cancelled-by-recovery",
         "policyFieldsChanged": [
+          "filter",
+          "filterControlFloor",
           "homeFilter",
           "homeFilterControlFloor"
         ],
@@ -380,7 +388,8 @@
         "networkReadBackTarget": {
           "vpnLockdown": false,
           "proxy": null,
-          "caCertificate": null
+          "caCertificate": null,
+          "privateDnsHost": null
         },
         "lockout": {
           "failures": 0
@@ -414,6 +423,8 @@
         "generation": "policy-5-both",
         "cancellationCode": "cancelled-by-recovery",
         "policyFieldsChanged": [
+          "filter",
+          "filterControlFloor",
           "homeFilter",
           "homeFilterControlFloor"
         ],
@@ -421,7 +432,8 @@
         "networkReadBackTarget": {
           "vpnLockdown": false,
           "proxy": null,
-          "caCertificate": null
+          "caCertificate": null,
+          "privateDnsHost": null
         },
         "secondUse": {
           "outcome": "unchanged",
@@ -489,6 +501,8 @@
         "generation": "policy-5-both",
         "cancellationCode": "cancelled-by-recovery",
         "policyFieldsChanged": [
+          "filter",
+          "filterControlFloor",
           "homeFilter",
           "homeFilterControlFloor"
         ],
@@ -496,7 +510,8 @@
         "networkReadBackTarget": {
           "vpnLockdown": false,
           "proxy": null,
-          "caCertificate": null
+          "caCertificate": null,
+          "privateDnsHost": null
         },
         "newerPolicyFailureCode": "journal-write-failed",
         "lockout": {
@@ -639,6 +654,8 @@
         "generation": "policy-5-all",
         "cancellationCode": "cancelled-by-recovery",
         "policyFieldsChanged": [
+          "filter",
+          "filterControlFloor",
           "homeFilter",
           "homeFilterControlFloor",
           "kiosk",
@@ -648,7 +665,8 @@
         "networkReadBackTarget": {
           "vpnLockdown": false,
           "proxy": null,
-          "caCertificate": null
+          "caCertificate": null,
+          "privateDnsHost": null
         },
         "kioskReadBackTarget": {
           "mode": "OFF",
@@ -688,6 +706,8 @@
         "generation": "policy-5-all",
         "cancellationCode": "cancelled-by-recovery",
         "policyFieldsChanged": [
+          "filter",
+          "filterControlFloor",
           "homeFilter",
           "homeFilterControlFloor",
           "kiosk",
@@ -697,7 +717,8 @@
         "networkReadBackTarget": {
           "vpnLockdown": false,
           "proxy": null,
-          "caCertificate": null
+          "caCertificate": null,
+          "privateDnsHost": null
         },
         "kioskReadBackTarget": {
           "mode": "OFF",

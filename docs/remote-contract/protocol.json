@@ -171,6 +171,8 @@
       "play-compatibility",
       "system-controls",
       "home-filter",
+      "family-filter",
+      "profile",
       "management-pins",
       "kiosk",
       "locale"

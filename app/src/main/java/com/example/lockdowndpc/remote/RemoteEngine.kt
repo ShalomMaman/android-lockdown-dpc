@@ -245,7 +245,9 @@ internal class RemoteEngine(
             // A recovery override replaces exactly one field; every other field keeps the committed value.
             var effective = body
             if (RemoteOverride.NETWORK_OFF in target.overrides) {
-                effective = effective + ("homeFilter" to mapOf("enabled" to false))
+                // The whole network filter: the home filter and the family DNS filter with its route.
+                effective = effective + ("homeFilter" to mapOf("enabled" to false)) +
+                    ("filter" to mapOf("familyDns" to mapOf("enabled" to false)))
             }
             if (RemoteOverride.KIOSK_OFF in target.overrides) {
                 effective = effective + ("kiosk" to mapOf("mode" to "OFF"))

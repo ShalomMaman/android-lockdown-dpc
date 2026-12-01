@@ -498,6 +498,82 @@
       }
     },
     {
+      "id": "2-after-family-filter",
+      "initial": "policy-1",
+      "target": "policy-5",
+      "phase": "family-filter",
+      "fault": "crash",
+      "boot": false,
+      "expected": {
+        "outcome": "interrupted",
+        "failureCode": null,
+        "passStartedBeforeRetry": false,
+        "durableTargetBeforeRetry": "policy-5",
+        "verifiedBeforeRetry": "policy-1",
+        "retryTrigger": "process-start",
+        "durableTargetAfterRetry": "policy-5",
+        "verifiedAfterRetry": "policy-5",
+        "passReadsMixedGeneration": false
+      }
+    },
+    {
+      "id": "failed-write-family-filter",
+      "initial": "policy-1",
+      "target": "policy-5",
+      "phase": "family-filter",
+      "fault": "write-failed",
+      "boot": false,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "journal-write-failed",
+        "passStartedBeforeRetry": false,
+        "durableTargetBeforeRetry": "policy-5",
+        "verifiedBeforeRetry": "policy-1",
+        "retryTrigger": "reconcile",
+        "durableTargetAfterRetry": "policy-5",
+        "verifiedAfterRetry": "policy-5",
+        "passReadsMixedGeneration": false
+      }
+    },
+    {
+      "id": "2-after-profile",
+      "initial": "policy-1",
+      "target": "policy-5",
+      "phase": "profile",
+      "fault": "crash",
+      "boot": false,
+      "expected": {
+        "outcome": "interrupted",
+        "failureCode": null,
+        "passStartedBeforeRetry": false,
+        "durableTargetBeforeRetry": "policy-5",
+        "verifiedBeforeRetry": "policy-1",
+        "retryTrigger": "process-start",
+        "durableTargetAfterRetry": "policy-5",
+        "verifiedAfterRetry": "policy-5",
+        "passReadsMixedGeneration": false
+      }
+    },
+    {
+      "id": "failed-write-profile",
+      "initial": "policy-1",
+      "target": "policy-5",
+      "phase": "profile",
+      "fault": "write-failed",
+      "boot": false,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "journal-write-failed",
+        "passStartedBeforeRetry": false,
+        "durableTargetBeforeRetry": "policy-5",
+        "verifiedBeforeRetry": "policy-1",
+        "retryTrigger": "reconcile",
+        "durableTargetAfterRetry": "policy-5",
+        "verifiedAfterRetry": "policy-5",
+        "passReadsMixedGeneration": false
+      }
+    },
+    {
       "id": "2-after-management-pins",
       "initial": "policy-1",
       "target": "policy-5",
