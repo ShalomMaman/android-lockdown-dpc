@@ -808,6 +808,49 @@
             "he",
             "en"
           ]
+        },
+        "wifi": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "networks": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "ssid": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "security": {
+                    "enum": [
+                      "NONE",
+                      "WPA",
+                      "SAE"
+                    ]
+                  },
+                  "hidden": {
+                    "type": "boolean"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "ssid",
+                  "security"
+                ]
+              }
+            }
+          },
+          "required": [
+            "networks"
+          ]
         }
       },
       "required": [

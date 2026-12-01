@@ -120,6 +120,11 @@ public final class LocalPolicyApplier {
             return "locale:unsupported";
         }
 
+        /** Saves and removes the Device Owner's Wi-Fi networks; null on success, else an error code. */
+        default String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
+            return "wifi:unsupported";
+        }
+
         /** Starts a verified pass for the app section; false when protection is paused. */
         default boolean reconcileApps(Consumer<Boolean> done) {
             return false;
@@ -181,6 +186,17 @@ public final class LocalPolicyApplier {
     }
 
     public static Outcome apply(LocalPolicyDocument.Plan plan, AdminAuthority authority, Device device) {
+        try {
+            return applyPlan(plan, authority, device);
+        } finally {
+            // Wi-Fi passphrases are held only for this call.
+            if (plan.settings.wifi != null) {
+                plan.settings.wifi.wipe();
+            }
+        }
+    }
+
+    private static Outcome applyPlan(LocalPolicyDocument.Plan plan, AdminAuthority authority, Device device) {
         Run run = new Run(device);
         LocalPolicySettings.Plan settings = plan.settings;
         // Pausing goes first, so nothing below is enforced half-way; turning protection
@@ -255,7 +271,8 @@ public final class LocalPolicyApplier {
 
         /**
          * The console settings, each through its own writer, in a fixed order: home
-         * filter, controls, pins, update window, FRP, schedule, exemptions, language.
+         * filter, controls, pins, update window, FRP, schedule, exemptions, language,
+         * Wi-Fi networks.
          * One verified pass then enforces them together.
          */
         boolean settings(LocalPolicySettings.Plan settings, AdminAuthority authority) {
@@ -275,7 +292,9 @@ public final class LocalPolicyApplier {
                     && (settings.exemptions == null
                     || simple("builtInExemptions:saved", () -> device.saveExemptions(settings.exemptions, authority)))
                     && (settings.locale == null
-                    || simple("locale:saved", () -> device.saveLocale(settings.locale, authority)));
+                    || simple("locale:saved", () -> device.saveLocale(settings.locale, authority)))
+                    && (settings.wifi == null
+                    || simple("wifi:networks", () -> device.saveWifi(settings.wifi, authority)));
             if (!ok) {
                 return false;
             }

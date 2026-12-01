@@ -19,6 +19,7 @@ from shlex import quote
 from urllib.parse import urlsplit
 
 import publish_update
+import wifi_networks
 from remote_contract import SCHEMA, schema_error, ticket_bytes, write_private_bundle
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,11 @@ LOCALE = re.compile(r"[a-z]{2,3}(_[A-Z]{2})?")
 TIME_ZONE = re.compile(r"(UTC|[A-Za-z][A-Za-z0-9+_-]*(/[A-Za-z0-9+_.-]+){1,2})")
 ADMIN_EXTRA_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
 HEX_PSK = re.compile(r"[0-9a-fA-F]{64}")
+# Android's WifiConfiguration accepts only printable ASCII in a WPA passphrase.
+PRINTABLE_ASCII = re.compile(r"[ -~]+")
+# The provisioning network again, for the device owner itself: Android consumes the
+# PROVISIONING_WIFI_* extras during setup and passes only the admin extras on.
+WIFI_EXTRA_PREFIX = "dg.wifi."
 # Keys whose value would put a device credential into a printable QR code.
 FORBIDDEN_ADMIN_EXTRA_FRAGMENTS = (
     "credential",
@@ -168,6 +174,24 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--wifi-hidden",
         action="store_true",
         help="The provisioning Wi-Fi network does not broadcast its SSID",
+    )
+    parser.add_argument(
+        "--wifi-setup-only",
+        action="store_true",
+        help=(
+            "Use the provisioning Wi-Fi network for setup only; by default the device owner "
+            "also saves it as its own network, so it stays after setup and reboots"
+        ),
+    )
+    parser.add_argument(
+        "--wifi-network",
+        action="append",
+        metavar="ssid=NAME,security=WPA,password-env=VAR",
+        help=(
+            "Repeatable (up to 3): a Wi-Fi network the device saves and roams between, as "
+            "ssid=,security=NONE|WPA|SAE and password-env=VAR or password-prompt, optionally "
+            "hidden. Never the password itself. Goes into the local policy (wifi.networks)"
+        ),
     )
     parser.add_argument("--locale", help="Provisioning locale, for example en_US or iw_IL")
     parser.add_argument("--time-zone", help="Provisioning time zone, for example Asia/Jerusalem")
@@ -338,7 +362,7 @@ def build_wifi_settings(
     if (
         not ssid
         or len(ssid.encode("utf-8")) > 32
-        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in ssid)
+        or any(ord(character) < 0x20 or 0x7F <= ord(character) < 0xA0 for character in ssid)
     ):
         raise ProvisioningError("--wifi-ssid must be 1-32 bytes of printable text")
     if security_type is None:
@@ -372,12 +396,36 @@ def build_wifi_settings(
             "--wifi-password-prompt or --wifi-password-env is required for a WPA network; "
             "the passphrase is never accepted on the command line"
         )
-    if not (8 <= len(passphrase) <= 63) and not HEX_PSK.fullmatch(passphrase):
+    if not HEX_PSK.fullmatch(passphrase) and not (
+        8 <= len(passphrase) <= 63 and PRINTABLE_ASCII.fullmatch(passphrase)
+    ):
         raise ProvisioningError(
-            f"{source} must be 8-63 characters or a 64-character hexadecimal PSK"
+            f"{source} must be 8-63 printable ASCII characters or a 64-character hexadecimal PSK"
         )
     settings[EXTRA_WIFI_PASSWORD] = passphrase
     return settings
+
+
+def wifi_admin_extras(wifi_settings: dict[str, object], setup_only: bool = False) -> dict[str, str]:
+    """The provisioning network as dg.wifi.* admin extras, for the device owner to save.
+
+    Android joins the network from the PROVISIONING_WIFI_* extras during setup and
+    passes only the admin-extras bundle to the DPC, which saves the network as its
+    own so it outlives setup (WifiNetworks on the device). The passphrase is already
+    in the same payload, so repeating it here adds no new place it is written: the
+    payload stays an owner-only file and the QR code stays a credential.
+    """
+    if not wifi_settings or setup_only:
+        return {}
+    extras = {
+        f"{WIFI_EXTRA_PREFIX}ssid": str(wifi_settings[EXTRA_WIFI_SSID]),
+        f"{WIFI_EXTRA_PREFIX}type": str(wifi_settings[EXTRA_WIFI_SECURITY_TYPE]),
+    }
+    if wifi_settings.get(EXTRA_WIFI_HIDDEN):
+        extras[f"{WIFI_EXTRA_PREFIX}hidden"] = "true"
+    if EXTRA_WIFI_PASSWORD in wifi_settings:
+        extras[f"{WIFI_EXTRA_PREFIX}key"] = str(wifi_settings[EXTRA_WIFI_PASSWORD])
+    return extras
 
 
 def parse_admin_extras(values: list[str]) -> dict[str, str]:
@@ -399,6 +447,8 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
             raise ProvisioningError("--admin-extra reserves dg.kiosk.* for --kiosk-policy")
         if lowered == POLICY_EXTRA:
             raise ProvisioningError("--admin-extra reserves dg.policy for --policy")
+        if lowered.startswith(WIFI_EXTRA_PREFIX):
+            raise ProvisioningError("--admin-extra reserves dg.wifi.* for the --wifi-* options")
         if key in extras:
             raise ProvisioningError(f"--admin-extra key is repeated: {key}")
         if any(fragment in lowered for fragment in FORBIDDEN_ADMIN_EXTRA_FRAGMENTS):
@@ -572,11 +622,40 @@ def policy_extras(policy: object) -> dict[str, str]:
     return {POLICY_EXTRA: encoded}
 
 
-def read_policy(path: Path) -> dict[str, str]:
+def load_policy(path: Path) -> dict:
     try:
         policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ProvisioningError(f"policy is not readable JSON: {path}") from exc
+    if not isinstance(policy, dict):
+        raise ProvisioningError("policy must be a JSON object")
+    return policy
+
+
+def policy_with_wifi(policy: dict | None, cli_networks: list[str] | None,
+                     read_secret=getpass.getpass) -> tuple[dict | None, list[str]]:
+    """The policy with its Wi-Fi passwords read from env vars or the prompt.
+
+    --wifi-network entries and a policy file's wifi section are two ways to write
+    the same wifi.networks; one document takes one of them. Every protected network
+    needs passwordEnv or passwordPrompt here, because a QR code saves it new.
+    Returns the document (None when there is none) and the SSIDs that carry a password.
+    """
+    try:
+        if cli_networks:
+            if policy is not None and "wifi" in policy:
+                raise ProvisioningError("pass Wi-Fi networks either with --wifi-network or in the policy file")
+            networks = [wifi_networks.cli_network(value) for value in cli_networks]
+            policy = {**(policy or {}), "wifi": {"networks": networks}}
+        if policy is None:
+            return None, []
+        return wifi_networks.resolve(policy, read_secret=read_secret, require_passwords=True)
+    except wifi_networks.WifiSecretError as exc:
+        raise ProvisioningError(str(exc)) from None
+
+
+def read_policy(path: Path) -> dict[str, str]:
+    policy, _ = policy_with_wifi(load_policy(path), None)
     return policy_extras(policy)
 
 
@@ -996,7 +1075,9 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             "device takes its policy from the fleet instead"
         )
     policy_file = getattr(args, "policy", None)
-    policy_extra = read_policy(policy_file) if policy_file is not None else {}
+    policy_document, wifi_carried = policy_with_wifi(
+        load_policy(policy_file) if policy_file is not None else None, getattr(args, "wifi_network", None))
+    policy_extra = policy_extras(policy_document) if policy_document is not None else {}
     if policy_extra and (kiosk_extras or frp_extras):
         raise ProvisioningError(
             "--policy carries the kiosk, FRP, update window and filter itself; drop --kiosk-policy, "
@@ -1018,6 +1099,10 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         args.wifi_hidden,
         prompt=getattr(args, "wifi_password_prompt", False),
     )
+    setup_only = bool(getattr(args, "wifi_setup_only", False))
+    if setup_only and not wifi_settings:
+        raise ProvisioningError("--wifi-setup-only needs --wifi-ssid")
+    wifi_extras = wifi_admin_extras(wifi_settings, setup_only)
 
     apk_verification = "skipped-by-operator"
     version_code: int | None = None
@@ -1054,9 +1139,10 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         wifi_settings,
         args.locale,
         args.time_zone,
-        admin_extras | kiosk_extras | remote_extras | frp_extras | policy_extra,
+        admin_extras | kiosk_extras | remote_extras | frp_extras | policy_extra | wifi_extras,
     )
-    embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload
+    # The provisioning network's passphrase, or a wifi.networks password inside dg.policy.
+    embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload or bool(wifi_carried)
     if tickets:
         bundle = payload[EXTRA_ADMIN_EXTRAS_BUNDLE]
         files = {}
@@ -1097,6 +1183,7 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         "signerSha256": signer_sha256,
         "skipEncryption": bool(args.skip_encryption),
         "wifiPasswordEmbedded": embeds_wifi_password,
+        "wifiPersisted": bool(wifi_extras),
     }
     if version_code is not None:
         summary["versionCode"] = version_code
@@ -1104,6 +1191,8 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     if policy_extra:
         decoded = json.loads(base64.urlsafe_b64decode(policy_extra[POLICY_EXTRA] + "=="))
         summary["policySections"] = sorted(key for key in decoded if key != "schemaVersion")
+        if "wifi" in decoded:
+            summary["wifiNetworks"] = wifi_networks.ssids(decoded)
         if isinstance(decoded.get("kiosk"), dict):
             summary["kioskMode"] = decoded["kiosk"].get("mode")
             summary["kioskEntersImmediately"] = decoded["kiosk"].get("locked") is True

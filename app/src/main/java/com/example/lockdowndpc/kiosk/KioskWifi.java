@@ -8,12 +8,16 @@ import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.wifi.ScanResult;
-import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
+import com.example.lockdowndpc.wifi.AndroidWifiGateway;
+import com.example.lockdowndpc.wifi.WifiNetworkInstaller;
+import com.example.lockdowndpc.wifi.WifiNetworkSpec;
+import com.example.lockdowndpc.wifi.WifiNetworkStore;
+import com.example.lockdowndpc.wifi.WifiNetworks;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -30,10 +34,9 @@ import java.util.regex.Pattern;
  *
  * <p>The sheet never talks to {@link WifiManager} itself: it validates a
  * {@link Network} here and hands it to the installed {@link Adder}. Today that
- * is {@link PlatformAdder}, which adds the network as the Device Owner. A
- * managed network store ({@code localPolicy.wifi.networks}) can replace it with
- * {@link #install} and record the network as policy instead; the sheet does not
- * change.
+ * is {@link StoreAdder}, which saves it through the Wi-Fi store's Device Owner
+ * gateway, the same path as {@code localPolicy.wifi.networks}. Tests replace
+ * it with {@link #install}; the sheet does not change.
  *
  * <p>Why this works while {@code DISALLOW_CONFIG_WIFI} is held: the restriction
  * limits the user and ordinary apps. {@code WifiManager.addNetwork},
@@ -43,7 +46,7 @@ import java.util.regex.Pattern;
  * network configuration (API 26-36). No restriction is lifted and no
  * maintenance window is opened.
  *
- * <p>The passphrase lives only in the {@link WifiConfiguration} handed to the
+ * <p>The passphrase lives only in the {@code char[]} handed to the Wi-Fi store's
  * platform. It is never stored, logged or audited here.
  */
 public final class KioskWifi {
@@ -75,16 +78,18 @@ public final class KioskWifi {
 
     /** The problem code for an empty or over-long SSID. */
     public static final String SSID_INVALID = "wifi-ssid-invalid";
+    /** The SSID is managed by the policy document or the QR code with another security type. */
+    public static final String MANAGED_NETWORK = "wifi-managed-network";
     private static final int MAX_SSID_BYTES = 32;
     private static final Pattern HEX_PSK = Pattern.compile("^[0-9A-Fa-f]{64}$");
 
-    private static volatile Adder adder = new PlatformAdder();
+    private static volatile Adder adder = new StoreAdder();
 
     private KioskWifi() {}
 
     /** Installs the adder the sheet uses; {@code null} restores the platform one. */
     public static void install(Adder replacement) {
-        adder = replacement == null ? new PlatformAdder() : replacement;
+        adder = replacement == null ? new StoreAdder() : replacement;
     }
 
     /**
@@ -143,6 +148,11 @@ public final class KioskWifi {
      * Empty when the platform withholds scan results (no permission, or location
      * off on API 28-32); the sheet then still offers "add a network".
      */
+    // getScanResults is annotated with fine location, which this DPC never declares.
+    // From API 33 an app targeting 33+ that holds NEARBY_WIFI_DEVICES declared
+    // neverForLocation may read scan results; ensureScanPermission returns false
+    // before API 33 and unless that permission is granted.
+    @android.annotation.SuppressLint("MissingPermission")
     public static List<Visible> visible(Context context) {
         WifiManager wifi = wifi(context);
         if (wifi == null || !ensureScanPermission(context)) {
@@ -237,21 +247,27 @@ public final class KioskWifi {
         return context.getApplicationContext().getSystemService(WifiManager.class);
     }
 
-    /** The runtime permission scan results need on this release. */
+    /**
+     * The runtime permission scan results need, or null before API 33: this DPC
+     * declares no location permission, so the picker lists visible networks only
+     * on Android 13 and later and offers "add a network" by name everywhere.
+     */
     static String scanPermission() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 ? Manifest.permission.NEARBY_WIFI_DEVICES
-                : Manifest.permission.ACCESS_FINE_LOCATION;
+                : null;
     }
 
     /**
-     * Grants this DPC the scan permission as the Device Owner when it is missing.
-     * API 33+ uses {@code NEARBY_WIFI_DEVICES} declared {@code neverForLocation};
-     * API 26-32 needs fine location, which Android 12 and later may refuse to a
-     * Device Owner that was provisioned with the sensor opt-out.
+     * Grants this DPC the scan permission ({@code NEARBY_WIFI_DEVICES}, declared
+     * {@code neverForLocation}) as the Device Owner when it is missing; false
+     * before API 33, where listing networks would need location access.
      */
     static boolean ensureScanPermission(Context context) {
         String permission = scanPermission();
+        if (permission == null) {
+            return false;
+        }
         if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
             return true;
         }
@@ -269,68 +285,85 @@ public final class KioskWifi {
         }
     }
 
-    /** Adds and joins the network as the Device Owner through {@link WifiManager}. */
-    static final class PlatformAdder implements Adder {
+    /** The Wi-Fi store's security type for the sheet's. */
+    static WifiNetworkSpec.Security specSecurity(Security security) {
+        return switch (security) {
+            case OPEN -> WifiNetworkSpec.Security.NONE;
+            case WPA3 -> WifiNetworkSpec.Security.SAE;
+            default -> WifiNetworkSpec.Security.WPA;
+        };
+    }
+
+    /**
+     * Saves the network through the Wi-Fi store's Device Owner gateway
+     * ({@link WifiNetworks#save}), exactly as a policy document's network is
+     * saved: owned by this DPC (so hiding the setup wizard never deletes it),
+     * enabled for auto-join, read back by SSID and recorded without its
+     * passphrase. A network the sheet adds is recorded as
+     * {@link WifiNetworkStore.Source#DEVICE}: outside the document's managed
+     * {@code wifi.networks} set, so re-applying a document never removes it. A
+     * network the document or the QR code already manages keeps that source.
+     */
+    static final class StoreAdder implements Adder {
         @Override
         @SuppressWarnings("deprecation")
         public Outcome add(Context context, Network network, String passphrase) {
-            WifiManager wifi = wifi(context);
-            if (wifi == null) {
-                return Outcome.failed("wifi-unavailable");
-            }
             DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
             if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
                 return Outcome.failed("not-device-owner");
             }
-            if (!wifi.isWifiEnabled() && !wifi.setWifiEnabled(true)) {
+            WifiManager wifi = wifi(context);
+            if (wifi != null && !wifi.isWifiEnabled() && !wifi.setWifiEnabled(true)) {
                 return Outcome.failed("wifi-off");
             }
-            int id = wifi.addNetwork(configuration(network, passphrase));
-            if (id < 0) {
-                return Outcome.failed("wifi-add-refused");
+            WifiNetworkSpec spec;
+            try {
+                spec = new WifiNetworkSpec(network.ssid(), specSecurity(network.security()), network.hidden());
+            } catch (IllegalArgumentException invalid) {
+                return Outcome.failed(SSID_INVALID);
             }
-            if (!wifi.enableNetwork(id, true)) {
-                return Outcome.failed("wifi-enable-refused");
-            }
-            wifi.reconnect();
-            return Outcome.ok();
-        }
-
-        @SuppressWarnings("deprecation")
-        static WifiConfiguration configuration(Network network, String passphrase) {
-            WifiConfiguration config = new WifiConfiguration();
-            config.SSID = "\"" + network.ssid() + "\"";
-            config.hiddenSSID = network.hidden();
-            boolean hex = HEX_PSK.matcher(passphrase).matches();
-            switch (network.security()) {
-                case OPEN -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        config.setSecurityParams(WifiConfiguration.SECURITY_TYPE_OPEN);
-                    } else {
-                        config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE);
+            char[] secret = spec.security().needsPassphrase() ? passphrase.toCharArray() : null;
+            AndroidWifiGateway gateway = new AndroidWifiGateway(context);
+            try {
+                WifiNetworkInstaller.Result result;
+                synchronized (WifiNetworkStore.class) {
+                    WifiNetworkStore.Entry existing = null;
+                    for (WifiNetworkStore.Entry entry : WifiNetworkStore.read(context)) {
+                        if (entry.ssid().equals(spec.ssid())) {
+                            existing = entry;
+                        }
+                    }
+                    WifiNetworkStore.Source source = WifiNetworkStore.Source.DEVICE;
+                    if (existing != null && existing.source() != WifiNetworkStore.Source.DEVICE) {
+                        // The document or the QR code manages this SSID: the sheet may
+                        // re-enter its password, never change what the document set.
+                        if (existing.security() != spec.security()) {
+                            return Outcome.failed(MANAGED_NETWORK);
+                        }
+                        source = existing.source();
+                        spec = existing.spec();
+                    }
+                    result = WifiNetworks.save(context, spec, secret, source);
+                    if (result.state() != WifiNetworkInstaller.State.FAILED && existing != null
+                            && existing.security() != spec.security()
+                            && existing.networkId() >= 0 && existing.networkId() != result.networkId()) {
+                        // Another security is another platform configuration: drop the old one.
+                        WifiNetworkInstaller.uninstall(gateway, existing.networkId());
                     }
                 }
-                case WPA3 -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        config.setSecurityParams(WifiConfiguration.SECURITY_TYPE_SAE);
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.SAE);
-                    } else {
-                        // WPA3 needs API 29; an older device joins a transition network over WPA2.
-                        config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_PSK);
-                    }
-                    config.preSharedKey = "\"" + passphrase + "\"";
+                if (result.state() == WifiNetworkInstaller.State.FAILED
+                        || result.state() == WifiNetworkInstaller.State.MISSING) {
+                    return Outcome.failed(result.code());
                 }
-                default -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        config.setSecurityParams(WifiConfiguration.SECURITY_TYPE_PSK);
-                    } else {
-                        config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_PSK);
-                    }
-                    config.preSharedKey = hex ? passphrase : "\"" + passphrase + "\"";
+                // Chosen by an administrator standing at the tablet: join it now, not
+                // only when auto-join next decides to.
+                if (result.networkId() >= 0) {
+                    gateway.enable(result.networkId(), true);
                 }
+                return new Outcome(true, result.code());
+            } finally {
+                WifiNetworkSpec.wipe(secret);
             }
-            return config;
         }
     }
 }

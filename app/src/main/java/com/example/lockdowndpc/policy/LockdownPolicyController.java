@@ -623,6 +623,9 @@ public final class LockdownPolicyController {
         if (!kioskActive && KioskConfigStore.wasEscapeSurfaceHidingApplied(context)) {
             packagesToShow.addAll(LockdownPackages.KIOSK_ESCAPE_SURFACES);
         }
+        if (!isUserSetupComplete(context)) {
+            packagesToShow.remove(LockdownPackages.SETUP_WIZARD);
+        }
 
         packagesToShow.removeAll(keepHidden);
         int visibleCount = 0;
@@ -728,6 +731,16 @@ public final class LockdownPolicyController {
 
     static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
                                              boolean strictRemote, boolean homeFilterOn, List<String> errors) {
+        // The device owner's saved Wi-Fi networks, read back by SSID on every pass and
+        // reported in health. Advisory: a kiosk without Wi-Fi is still contained, so a
+        // missing network never makes the pass unverified.
+        try {
+            for (String note : com.example.lockdowndpc.wifi.WifiNetworks.reconcile(context)) {
+                Log.w(TAG, note);
+            }
+        } catch (RuntimeException unreadable) {
+            Log.w(TAG, "wifi-readback-failed:" + unreadable.getClass().getSimpleName());
+        }
         if (strictRemote) {
             // A fleet policy carries the family filter (filter.familyDns), which the
             // remote projection stored: reconcile it and read Private DNS back. FRP and
@@ -1482,12 +1495,22 @@ public final class LockdownPolicyController {
         }
         packageNames.addAll(social.approved());
         packageNames.addAll(linkOwned);
+        boolean userSetupComplete = isUserSetupComplete(context);
+        if (!userSetupComplete) {
+            // Hide the wizard in the first pass after setup ends, not at the next reboot.
+            SetupCompleteJobService.schedule(context);
+        }
 
         for (String packageName : packageNames) {
             // While the Chrome exemption is in scope, ChromeFilterExemption owns
             // Chrome's visibility; otherwise Chrome is handled here, as always.
             if (packageName.equals(context.getPackageName())
                     || (chromeInScope && packageName.equals(BuiltInBlockExemptions.CHROME))) {
+                continue;
+            }
+            // The setup wizard is not touched until setup has completed, in either
+            // direction (LockdownPackages.leftAloneDuringSetup).
+            if (LockdownPackages.leftAloneDuringSetup(packageName, userSetupComplete)) {
                 continue;
             }
             // A browser the link routing contained (LinkHandlerSweep) is its
@@ -1701,6 +1724,19 @@ public final class LockdownPolicyController {
                 && stillCurrent.getAsBoolean() && errors.isEmpty()
                 && !KioskController.recordEscapeSurfaceState(context, false)) {
             errors.add("kiosk-escape-surface-state-save-failed");
+        }
+    }
+
+    /**
+     * {@code Settings.Secure.USER_SETUP_COMPLETE}, which the SDK does not expose. An
+     * unreadable value counts as incomplete, which only ever leaves the setup wizard alone.
+     */
+    static boolean isUserSetupComplete(Context context) {
+        try {
+            return android.provider.Settings.Secure.getInt(
+                    context.getContentResolver(), "user_setup_complete", 0) == 1;
+        } catch (RuntimeException unreadable) {
+            return false;
         }
     }
 

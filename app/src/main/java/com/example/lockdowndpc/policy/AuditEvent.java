@@ -65,6 +65,8 @@ public enum AuditEvent {
     FAMILY_FILTER_CHANGED("policy.family.filter.changed"),
     FAMILY_FILTER_UNVERIFIED("policy.family.filter.unverified"),
     LIGHT_PROFILE_CHANGED("policy.light.profile.changed"),
+    WIFI_NETWORK_CHANGED("policy.wifi.changed"),
+    WIFI_NETWORK_UNVERIFIED("policy.wifi.unverified"),
     KIOSK_ADMIN_CONTROLS_OPENED("kiosk.admin.controls.opened"),
     KIOSK_ADMIN_CONTROLS_REFUSED("kiosk.admin.controls.refused"),
     KIOSK_BRIGHTNESS_CHANGED("kiosk.brightness.changed"),

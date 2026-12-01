@@ -72,6 +72,8 @@ public final class AuditEventTest {
             entry(AuditEvent.FAMILY_FILTER_CHANGED, "policy.family.filter.changed"),
             entry(AuditEvent.FAMILY_FILTER_UNVERIFIED, "policy.family.filter.unverified"),
             entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"),
+            entry(AuditEvent.WIFI_NETWORK_CHANGED, "policy.wifi.changed"),
+            entry(AuditEvent.WIFI_NETWORK_UNVERIFIED, "policy.wifi.unverified"),
             entry(AuditEvent.KIOSK_ADMIN_CONTROLS_OPENED, "kiosk.admin.controls.opened"),
             entry(AuditEvent.KIOSK_ADMIN_CONTROLS_REFUSED, "kiosk.admin.controls.refused"),
             entry(AuditEvent.KIOSK_BRIGHTNESS_CHANGED, "kiosk.brightness.changed"),

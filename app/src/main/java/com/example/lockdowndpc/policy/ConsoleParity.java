@@ -101,11 +101,10 @@ public final class ConsoleParity {
         put(r, LOCALE_SET, Kind.FLEET_POLICY, "locale", "doc:locale");
         put(r, KIOSK_ADMIN_CONTROLS, Kind.FLEET_POLICY, "kiosk.adminControls: the settings icon in the kiosk",
                 "doc:kiosk.adminControls");
-        // The kiosk sheet joins a network on the device. The managed network list
-        // (doc:wifi.networks) is a separate change; until it lands the picker's
-        // document field is the switch that offers it.
-        put(r, KIOSK_WIFI, Kind.LATER, "kiosk Wi-Fi picker; becomes doc:wifi.networks with the managed network store",
-                "doc:kiosk.adminControls");
+        // The kiosk sheet saves a network through the same Device Owner gateway as
+        // wifi.networks; headless, the owner lists the network in the document.
+        put(r, KIOSK_WIFI, Kind.LATER, "kiosk Wi-Fi picker; headless, the network goes in wifi.networks, "
+                + "which stays local (no Wi-Fi password in a fleet policy)", "doc:wifi.networks");
         put(r, KIOSK_BRIGHTNESS, Kind.FLEET_POLICY, "kiosk.brightness", "doc:kiosk.brightness");
         put(r, KIOSK_VOLUME, Kind.FLEET_POLICY, "kiosk.volume", "doc:kiosk.volume");
 
@@ -135,6 +134,9 @@ public final class ConsoleParity {
                 "doc:schedule.enabled");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body",
                 "doc:builtInExemptions");
+        put(r, "writer:setWifiNetworks", Kind.LATER,
+                "Wi-Fi networks stay local: a fleet policy is signed but not encrypted and the server "
+                        + "relays it, so it never carries a Wi-Fi password", "doc:wifi.networks");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,
                 "accounts and ownership stay outside the pilot (#129)", "doc:frp.accounts");
         put(r, "writer:recordScheduleOwnership", Kind.INTERNAL, "schedule pass bookkeeping", NONE);

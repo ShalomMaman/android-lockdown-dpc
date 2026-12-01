@@ -178,6 +178,20 @@ public final class AuthorizedPolicyWriter {
      * shell call ({@code localPolicy.systemUpdateWindow}). The system update policy
      * is design section 14.8 (Later) for fleet policies.
      */
+    /**
+     * The Device Owner's Wi-Fi networks ({@code wifi.networks} of a local policy
+     * document): saves the networks that carry a passphrase or are new and open, and
+     * removes the saved ones the list leaves out. Null on success, else the first
+     * error code. Never a passphrase in a code, a log or the audit line.
+     */
+    public static String setWifiNetworks(Context context, AdminAuthority authority,
+                                         com.example.lockdowndpc.wifi.WifiPolicyPlan plan) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+            return "wifi:refused";
+        }
+        return com.example.lockdowndpc.wifi.WifiNetworks.apply(context, plan);
+    }
+
     public static boolean setSystemUpdateWindow(Context context, AdminAuthority authority,
                                                 SystemUpdateWindow.Window window) {
         return AdminAuthority.permitsLocalOrShell(context, authority)

@@ -162,6 +162,15 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String KEY_LOCK_TASK = "lock-task";
     static final String KEY_POLICY = "policy";
     static final String KEY_POLICY_B64 = "policy-b64";
+    /**
+     * How many saved networks {@code get-policy}'s {@code wifi.networks} leaves out
+     * on purpose: the QR code's network and the ones added on the device from the
+     * kiosk settings. Re-applying the document never removes them.
+     */
+    static final String KEY_WIFI_OUTSIDE = "wifi-networks-outside-document";
+    static final String KEY_WIFI_NOTE = "wifi-note";
+    static final String WIFI_NOTE = "wifi.networks lists only the document's own networks; networks from the "
+            + "QR code or added on the device are kept and never removed by apply-policy";
 
     static final String STATUS_OK = "ok";
     static final String STATUS_ERROR = "error";
@@ -208,6 +217,11 @@ public final class ShellKioskProvider extends ContentProvider {
 
         default String exportPolicy() {
             throw new UnsupportedOperationException();
+        }
+
+        /** Saved Wi-Fi networks outside the document's managed set (QR code, added on the device). */
+        default int wifiNetworksOutsideDocument() {
+            return 0;
         }
 
         default LocalPolicyDocument.Checked checkPolicy(byte[] json) {
@@ -482,7 +496,9 @@ public final class ShellKioskProvider extends ContentProvider {
 
     static Result getPolicy(Backend backend) {
         String json = backend.exportPolicy();
-        return Result.ok("policy").put(KEY_POLICY, json).put(KEY_POLICY_B64, b64(json));
+        return Result.ok("policy").put(KEY_POLICY, json).put(KEY_POLICY_B64, b64(json))
+                .put(KEY_WIFI_OUTSIDE, Integer.toString(backend.wifiNetworksOutsideDocument()))
+                .put(KEY_WIFI_NOTE, WIFI_NOTE);
     }
 
     /** The document from {@code policy} or {@code policy-b64}, or an error result. */
@@ -509,6 +525,7 @@ public final class ShellKioskProvider extends ContentProvider {
             return error;
         }
         LocalPolicyDocument.Checked checked = backend.checkPolicy((byte[]) bytes);
+        wipe(checked);
         return checked.getValid()
                 ? Result.ok("valid")
                 : Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
@@ -644,8 +661,20 @@ public final class ShellKioskProvider extends ContentProvider {
         if (!checked.getValid()) {
             return Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
         }
-        return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
-                authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
+        try {
+            return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
+                    authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
+        } finally {
+            // Also when the PIN was refused and nothing was applied.
+            wipe(checked);
+        }
+    }
+
+    /** Overwrites the Wi-Fi passphrases a checked document holds. */
+    private static void wipe(LocalPolicyDocument.Checked checked) {
+        if (checked.plan != null && checked.plan.settings.wifi != null) {
+            checked.plan.settings.wifi.wipe();
+        }
     }
 
     private static Result unknownExtra(Map<String, String> args, Set<String> known) {
@@ -1366,6 +1395,11 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
+        public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setWifiNetworks(context, authority, wifi);
+        }
+
+        @Override
         public String saveLocale(String locale, AdminAuthority authority) {
             if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
                 return "locale:refused";
@@ -1471,6 +1505,18 @@ public final class ShellKioskProvider extends ContentProvider {
         @Override
         public String exportPolicy() {
             return LocalPolicyDocument.export(context);
+        }
+
+        @Override
+        public int wifiNetworksOutsideDocument() {
+            int outside = 0;
+            for (com.example.lockdowndpc.wifi.WifiNetworkStore.Entry entry
+                    : com.example.lockdowndpc.wifi.WifiNetworkStore.read(context)) {
+                if (entry.source() != com.example.lockdowndpc.wifi.WifiNetworkStore.Source.POLICY) {
+                    outside++;
+                }
+            }
+            return outside;
         }
 
         @Override

@@ -515,4 +515,15 @@
     <string name="home_filter_apply_success">השינויים בסינון הביתי אומתו במכשיר.</string>
     <string name="home_filter_apply_unverified">המכשיר עדיין לא אישר את השינויים בסינון הביתי. אפשר לבדוק את המצב ולהחיל שוב לפי הצורך.</string>
     <string name="status_refresh_failed">לא ניתן לרענן את מצב המכשיר.</string>
+    <!-- רשתות Wi-Fi שמנהל המכשיר שמר. %1$s הוא שם רשת (SSID), אף פעם לא סיסמה. -->
+    <string name="audit_wifi_saved">רשת Wi-Fi נשמרה על ידי מנהל המכשיר: %1$s (%2$s)</string>
+    <string name="audit_wifi_failed">לא ניתן היה לשמור את רשת ה-Wi-Fi: %1$s (%2$s)</string>
+    <string name="audit_wifi_missing">רשת Wi-Fi שמורה כבר לא נמצאת במכשיר: %1$s</string>
+    <string name="audit_wifi_restored">רשת Wi-Fi שמורה חזרה למכשיר: %1$s</string>
+    <string name="audit_wifi_removed">רשת Wi-Fi שמורה הוסרה לפי מסמך המדיניות: %1$s</string>
+    <string name="health_section_wifi">רשתות Wi-Fi</string>
+    <string name="health_wifi_configured">%1$s: שמורה, מתחברת אוטומטית</string>
+    <string name="health_wifi_unverified">%1$s: שמורה, אבל גרסת Android הזו לא מאפשרת לאמת אותה</string>
+    <string name="health_wifi_missing">%1$s: כבר לא שמורה במכשיר. שלחו שוב את הסיסמה שלה (במסמך מדיניות או בחלון תחזוקה של Wi-Fi).</string>
+    <string name="health_wifi_failed">%1$s: לא ניתן היה לשמור (%2$s)</string>
 </resources>

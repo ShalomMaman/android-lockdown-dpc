@@ -30,6 +30,7 @@ import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator.ProvisioningResult;
 import com.example.lockdowndpc.policy.RemoteEnrolmentGate;
 import com.example.lockdowndpc.policy.RemoteTransport;
+import com.example.lockdowndpc.wifi.WifiNetworks;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -105,6 +106,16 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
         // is cancelled: the wizard itself only says "Something went wrong".
         if (dpm == null || !dpm.isDeviceOwnerApp(getPackageName())) {
             failWith(DEVICE_OWNER_REQUIRED);
+            return;
+        }
+        // The QR code's Wi-Fi network, saved as this Device Owner's own before any
+        // pass can hide the setup component that saved it during setup. Malformed
+        // dg.wifi.* extras stop setup with their code; a platform that will not save
+        // the network is reported in health, and setup continues.
+        KioskProvisioningSeed.Result wifi = WifiNetworks.seedFromProvisioning(this, getIntent());
+        if (wifi.refused()) {
+            Log.w(TAG, wifi.code());
+            failWith(wifi.code());
             return;
         }
 

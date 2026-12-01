@@ -219,14 +219,17 @@ under a local PIN (`LOCAL_PIN` mode with a PIN set) and only while
 
 Brightness and volume are stored as `kiosk.brightness` and `kiosk.volume`, the
 same fields a policy document sets, so `get-policy` shows what the sheet chose.
-The Wi-Fi picker goes through one seam, `kiosk/KioskWifi`, whose `Adder` a
-managed network store (`localPolicy.wifi.networks`) can replace later. Until
-then the picker's headless switch is `kiosk.adminControls`.
+The Wi-Fi picker goes through one seam, `kiosk/KioskWifi`, whose `Adder` saves
+through the Wi-Fi store's Device Owner gateway (`wifi/WifiNetworks.save`), the
+same path as `localPolicy.wifi.networks`: owned by the DPC and auto-joining. A
+network added here stays outside the document's managed set (see
+[provisioning.md](provisioning.md#pre-configured-wi-fi-networks)); headless, the
+owner lists it in `wifi.networks` instead.
 
 | Control | Device Owner call | API 26–27 | API 28–32 | API 33–36 |
 | --- | --- | --- | --- | --- |
-| Join / add Wi-Fi | `WifiManager.addNetwork`, `enableNetwork`, `setWifiEnabled` (deprecated for apps at API 29, still allowed for the Device Owner) | yes | yes | yes |
-| Visible networks | `WifiManager.getScanResults` | fine location, granted by the Device Owner | fine location; location must be on; Android 12+ may refuse the grant after the provisioning sensor opt-out | `NEARBY_WIFI_DEVICES` (`neverForLocation`), granted by the Device Owner |
+| Join / add Wi-Fi | the Wi-Fi store's gateway: `WifiManager.addNetwork`, `enableNetwork` (deprecated for apps at API 29, still allowed for the Device Owner) | yes | yes | yes |
+| Visible networks | `WifiManager.getScanResults` | not listed: no location permission is declared; add by name | not listed; add by name | `NEARBY_WIFI_DEVICES` (`neverForLocation`), granted by the Device Owner |
 | Brightness | `DevicePolicyManager.setSystemSetting(SCREEN_BRIGHTNESS[_MODE])` | not available: only the kiosk window is dimmed | yes | yes |
 | Volume | `AudioManager.setStreamVolume(STREAM_MUSIC)` | yes | yes | yes |
 

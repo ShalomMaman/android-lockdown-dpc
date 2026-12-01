@@ -232,6 +232,21 @@ public class KioskAdminControlsTest {
     }
 
     @Test
+    public void theDefaultAdderSavesThroughTheWifiStoreGatewayAsTheDeviceOwner() {
+        assertEquals(com.example.lockdowndpc.wifi.WifiNetworkSpec.Security.NONE,
+                KioskWifi.specSecurity(KioskWifi.Security.OPEN));
+        assertEquals(com.example.lockdowndpc.wifi.WifiNetworkSpec.Security.WPA,
+                KioskWifi.specSecurity(KioskWifi.Security.WPA2));
+        assertEquals(com.example.lockdowndpc.wifi.WifiNetworkSpec.Security.SAE,
+                KioskWifi.specSecurity(KioskWifi.Security.WPA3));
+        // Robolectric is not the device owner: refused before anything is saved or recorded.
+        assertEquals(KioskAdminControls.Gate.OPEN, KioskAdminControls.unlock(context, PIN).gate());
+        assertEquals("not-device-owner", KioskAdminControls.addWifi(context,
+                new KioskWifi.Network("School", KioskWifi.Security.WPA2, false), PASSPHRASE).code());
+        assertTrue(com.example.lockdowndpc.wifi.WifiNetworkStore.read(context).isEmpty());
+    }
+
+    @Test
     public void volumePercentMapsOntoTheStreamRange() {
         assertEquals(0, KioskDeviceControls.volumeIndex(0, 15, 0));
         assertEquals(15, KioskDeviceControls.volumeIndex(0, 15, 100));

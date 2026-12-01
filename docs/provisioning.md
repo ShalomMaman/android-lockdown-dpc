@@ -152,6 +152,58 @@ broken, and EAP needs identity and certificate extras this tool does not model.
 The tool also refuses to write inside this repository. A provisioning payload is
 never committed.
 
+#### The network stays saved after setup
+
+Android joins the network from the `PROVISIONING_WIFI_*` extras during setup and
+does not pass them on to the DPC. The network it saved belongs to the setup
+component that saved it, and Android deletes an app's saved networks when the app
+is hidden, disabled or removed (`WifiServiceImpl` drops them with the package). A
+tablet could therefore finish setup and have no Wi-Fi, even after a reboot.
+
+So the tool repeats the network in the admin extras as `dg.wifi.ssid`,
+`dg.wifi.type` (`NONE` or `WPA`), `dg.wifi.hidden` and `dg.wifi.key` (the
+passphrase), and the DPC saves it as **its own** network in
+`PolicyComplianceActivity`, before the first policy pass:
+
+- `WifiManager.addNetwork` as Device Owner, then `enableNetwork` for auto-join.
+  If the add lands on a configuration another app created (the setup wizard's),
+  the DPC removes it and adds it again, so the Device Owner owns it and hiding an
+  app can never delete it. It persists across reboots like any saved network.
+- It works while the kiosk holds `DISALLOW_CONFIG_WIFI`: the platform refuses that
+  restriction only to non-admin apps.
+- If it had to take the network over, it asks Android to rejoin it at once, because
+  the deleted configuration may have been the one the tablet was connected through.
+- The DPC reads the network back by SSID (Android 12 and later:
+  `getCallerConfiguredNetworks`, which needs no location access; Android 8–11 can
+  report it as unverified). Every policy pass reads it back again, and the health
+  report lists each saved network as saved, unverified, missing or failed.
+- The passphrase is never stored by the DPC, logged, audited, reported or returned
+  by a shell method. The DPC's working copy is a `char[]` that is wiped once the
+  network is saved. That is best effort: the provisioning intent's extras and the
+  `WifiConfiguration` Android requires hold it as immutable strings until the
+  runtime frees them. The one persistent copy is Android's own Wi-Fi store. A network that
+  later disappears is therefore reported `missing` until you send the passphrase
+  again (a policy document's `wifi.networks`, or a `wifi_settings` maintenance
+  window).
+- Malformed `dg.wifi.*` extras stop setup with
+  `wifi-provisioning-extras-invalid:<reason>` (for example `security-unsupported`
+  for WEP or EAP). A platform that refuses to save a valid network does not stop
+  setup: the tablet keeps the network it joined, and health reports the failure.
+
+Carrying the passphrase a second time adds no new place it is written: it is the
+same owner-only payload file and the same QR code, which are credentials either
+way, and `--admin-extra` cannot set `dg.wifi.*`. `--wifi-setup-only` leaves the
+network out of the admin extras when it is meant only for enrolment. The summary
+reports `"wifiPersisted": true|false`. The passphrase must be printable ASCII
+(8–63 characters) or a 64-digit hexadecimal PSK, which is what Android accepts.
+
+The setup wizard (`com.google.android.setupwizard`, "Android Setup") is a kiosk
+escape surface, but a policy pass leaves it exactly as it is until Android reports
+setup complete (`user_setup_complete`); a content-triggered job runs one pass when
+that value changes, so the wizard is hidden as soon as setup ends. Hiding it while
+setup still waits on the compliance step killed the wizard ("Android Setup keeps stopping" when it was later
+shown again) and deleted the network it had saved.
+
 ### Factory reset protection accounts
 
 `--frp-account <id>` (repeatable, up to 10) names the Google accounts that may
@@ -1262,6 +1314,107 @@ field nor a shell method.
 | `schedule.enabled` | boolean | keep | Night and work hours, both on or both off (the console's switch). |
 | `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). Only while protection is on, in a document that does not also change `protection`. |
 | `locale` | `system`, `he`, `en` | keep | The console language. |
+| `wifi.networks` | up to 3 of `ssid`, `security` (`NONE`, `WPA`, `SAE`), optional `hidden`, write-only `password` | keep | The Device Owner's Wi-Fi networks, the whole set; see [Pre-configured Wi-Fi networks](#pre-configured-wi-fi-networks). Local only: a fleet policy never carries it. |
+
+#### Pre-configured Wi-Fi networks
+
+`wifi.networks` lists up to three networks the Device Owner saves as its own, so
+the tablet joins whichever is in range and roams between them. Each is
+`{"ssid": "...", "security": "NONE|WPA|SAE", "hidden": false, "password": "..."}`
+(`WPA` is WPA/WPA2 personal and also joins a WPA3 transition network; `SAE` is
+WPA3 only). WEP and enterprise EAP are refused.
+
+**The list is the whole set.** It names every network the documents keep: a
+network an earlier document saved and this list leaves out is removed, and
+`"networks": []` removes them all. A document without `wifi` changes nothing. The
+QR code's own provisioning network (`--wifi-ssid`) stays outside the set: a
+document never removes the network the tablet enrolled on, and `get-policy` does
+not list it. Listing its SSID with a password replaces it and moves it into the
+set. Saves run before removals, and when a network fails to save nothing is
+removed, so the tablet never loses the networks it can reach.
+
+**A network a teacher adds on the tablet stays outside the set too.** The kiosk
+settings sheet (⚙, after the administrator PIN) saves a network through the same
+Device Owner gateway: owned by the DPC, enabled for auto-join, read back by SSID,
+password never kept. It is recorded as added on the device, so re-applying a
+document (including an older export) never deletes a network someone added at
+school, and `get-policy` does not export it. `get-policy` says so: its result
+carries `wifi-networks-outside-document=<n>` (the QR network plus the ones added
+on the device) and a `wifi-note`. To bring such a network under the document,
+list its SSID with a password. If the sheet saves an SSID the document or the
+QR code already manages, it stays managed the way it was.
+
+**The password is write-only.** The device keeps no Wi-Fi password: only
+Android's Wi-Fi store holds it. So:
+
+- `get-policy` exports each network with `ssid`, `security` and `hidden`, never a
+  password;
+- **unchanged**: a network without `password` must already be saved with the same
+  SSID, security and hidden flag, and still be there (health: saved or
+  unverified), and is left exactly as it is. Re-applying an export is therefore
+  `unchanged`. A network that failed to save or went missing needs its password
+  again;
+- **replace**: a network with `password` is saved with it every time, even when the
+  SSID is already saved (the device cannot compare passwords it does not keep).
+  This is how a password is changed;
+- a network without `password` that is new, or whose security or hidden flag
+  differs from the saved one, is refused with
+  `wifi:networks:password-required:<index>`; an open (`NONE`) network takes no
+  password and is saved or kept as is.
+
+Passwords never appear in a log line, the audit log (it names the SSID), the
+health report (SSID and state), a shell result or an error code (codes name the
+list position, for example `wifi:networks:password-length:1`). On the device a
+password is held as a `char[]` and overwritten once the network is saved; the
+JSON text the shell bridge received is an immutable string the runtime frees on
+its own.
+
+**Not in a fleet policy.** `wifi` exists only in `$defs/localPolicy`. A fleet
+policy is signed but not encrypted, and the server stores and relays it, so a
+Wi-Fi password in it would sit in cleartext on the server and in every relay.
+`dg.py fleet-body` leaves `wifi` out, and the console parity entry
+(`writer:setWifiNetworks`, `doc:wifi.networks`) is local only. A fleet that needs
+networks can carry them in the enrolment QR code.
+
+**Where the password comes from.** A policy file never holds a Wi-Fi password;
+the tools refuse a literal `password` in a file. Each protected network names its
+source instead, and the tool fills `password` in memory just before sending:
+
+```json
+{"wifi": {"networks": [
+  {"ssid": "School-Staff", "security": "WPA", "passwordEnv": "DG_WIFI_STAFF"},
+  {"ssid": "School-Lab", "security": "SAE", "hidden": true, "passwordPrompt": true},
+  {"ssid": "School-Guest", "security": "NONE"}
+]}}
+```
+
+- `passwordEnv`: an environment variable your secret manager filled (scripted use);
+- `passwordPrompt`: asked on the terminal without echo;
+- neither: sent without a password, which keeps the saved network unchanged.
+
+`tools/dg.py apply FILE` reads the passwords, then sends the document over the adb
+shell's standard input, the way it sends the PIN, so no password is on a command
+line of the computer. On the device, `content call` holds the document as an
+argument for the length of the call, as it does the PIN.
+
+In a QR code, `provisioning_payload.py --policy FILE` resolves the same file, and
+every protected network needs `passwordEnv` or `passwordPrompt` (a QR code saves
+networks new). Without a policy file, repeat `--wifi-network`:
+
+```powershell
+$env:DG_WIFI_STAFF = '...'   # from your secret manager
+py tools\provisioning_payload.py ... `
+  --wifi-network "ssid=School-Staff,security=WPA,password-env=DG_WIFI_STAFF" `
+  --wifi-network "ssid=School-Lab,security=SAE,password-prompt,hidden"
+```
+
+The password then travels in the QR code exactly as the provisioning network's
+does: the payload is an owner-only file, the summary reports
+`"wifiPasswordEmbedded": true` and lists `wifiNetworks` by SSID, and the QR image is a
+credential. The networks go inside `dg.policy`, so they count against its
+1200-character budget and the 1800-byte payload limit. On the device the seed saves
+them during setup; a platform that refuses one does not stop setup, and health
+reports it.
 
 Notifications, Overview and the keyguard always stay off in lock task. A
 section that is absent is left exactly as it is; a value equal to the stored
@@ -1272,7 +1425,7 @@ document's values are never echoed.
 
 Sections apply in a fixed order, and a refused step stops the steps after it:
 a pause, the profile and family filter, the home filter, the system controls,
-pins, update window, FRP, schedule, exemptions and language (then one verified
+pins, update window, FRP, schedule, exemptions, language and Wi-Fi networks (then one verified
 pass for all of them), apps, the kiosk, and last `protection: on`. Each goes
 through the console's own writer and audit line, with the shell PIN as the
 authority. Maintenance windows are deliberately not in the document, because they
