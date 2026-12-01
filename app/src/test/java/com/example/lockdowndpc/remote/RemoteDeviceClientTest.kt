@@ -14,8 +14,9 @@ class RemoteDeviceClientTest {
     private val fixtures = RemoteFixtures
     private val wire = RemoteClientWire
 
-    @Test fun onlyRemoteTestOpensTheBuildGate() {
-        assertEquals(BuildConfig.BUILD_TYPE == "remoteTest", BuildConfig.REMOTE_ENROLMENT_ENABLED)
+    @Test fun releaseAndRemoteTestOpenTheBuildGateAndDebugDoesNot() {
+        // PR 9: release ships remote management v1; debug keeps the local stub and the gate off.
+        assertEquals(BuildConfig.BUILD_TYPE in setOf("remoteTest", "release"), BuildConfig.REMOTE_ENROLMENT_ENABLED)
         if (BuildConfig.BUILD_TYPE == "remoteTest") {
             assertFalse(BuildConfig.DEBUG)
             assertTrue(BuildConfig.APPLICATION_ID.endsWith(".remotetest"))

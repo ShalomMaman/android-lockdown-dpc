@@ -195,6 +195,34 @@ PR 9 changes exactly these, and nothing else in the gate path:
    last one runs only for debug after the flip.
 5. Release notes, plus the device matrix rows for Group R on the candidate.
 
+The transport seam (blocker 11) landed after this list was written. With the
+flag on, the seam added `src/remoteTest/java` with `java.srcDir`, which does not
+compile Kotlin, so release and `testRelease` now use `kotlin.srcDir`. Because
+release now compiles `src/remoteTest`, two release checks that treated the
+transport as lab-only code follow the flag in the same PR:
+
+6. `tools/verify_release_apk.py` requires the release manifest to declare
+   `RemoteTestJobService` (exported, `BIND_JOB_SERVICE`) and the non-exported
+   `RemoteTestLifecycleReceiver`, and no longer counts transport strings as lab
+   code. The JVM-test gate override (`openedByTest`) is still refused.
+7. `tools/verify_remote_test_apk.py` (`verifyRemoteTestIsolation`) expects both
+   components in the release and the remote-test APK. The separate package and
+   signer checks are unchanged.
+
+### Release note (unreleased)
+
+Unreleased: remote management v1 activation. Paste this into the
+`release_notes` input of the publish workflow for the first release built after
+PR 9 merges:
+
+> **Remote management v1 is available in release builds.** Release builds now
+> compile the remote transport and set `REMOTE_ENROLMENT_ENABLED=true`. A
+> tablet enters remote mode only when it is provisioned from a remote QR for a
+> fleet; tablets provisioned in local (PIN) mode stay local. Fleet policies are
+> signed offline with the fleet policy key, the server can send only `lock_now`
+> and `reapply`, and the remote baseline keeps ADB on. Do not enrol school
+> tablets in remote mode until Group R R-4 has passed on the lab SM-X230.
+
 ### Android-runtime audit (2026-12-02, part of blocker 8)
 
 The remote path had only ever run on the desktop JVM (Robolectric), which is how

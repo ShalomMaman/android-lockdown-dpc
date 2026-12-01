@@ -25,17 +25,19 @@ EXPORTED = {
     ("service", NAMESPACE + ".policy.ScheduleSweepJobService"): "android.permission.BIND_JOB_SERVICE",
     ("service", NAMESPACE + ".policy.MacDnsWatchJobService"): "android.permission.BIND_JOB_SERVICE",
     ("service", NAMESPACE + ".policy.SetupCompleteJobService"): "android.permission.BIND_JOB_SERVICE",
+    ("service", NAMESPACE + ".policy.RemoteTestJobService"): "android.permission.BIND_JOB_SERVICE",
     ("provider", NAMESPACE + ".security.ShellPinProvider"): None,
     ("provider", NAMESPACE + ".security.ShellKioskProvider"): None,
     ("receiver", "androidx.profileinstaller.ProfileInstallReceiver"): "android.permission.DUMP",
 }
 DISABLED_SURFACES = {NAMESPACE + ".kiosk.KioskHostActivity", NAMESPACE + ".ui.BlockedBrowserActivity"}
-LAB_MARKERS = (
-    b"openedByTest", b"remote_test_client", b"device-guard-remote-test",
-    b"RemoteTestJobService;", b"RemoteTestLifecycleReceiver;", b"RemoteTestClient;",
-    # Literal provisioning keys survive R8 renaming; main carries only the "dg.remote." prefix.
-    b"dg.remote.ticket", b"dg.remote.fleet",
-)
+# Remote management v1 is on in release (PR 9), so release compiles the remote transport
+# (src/remoteTest) and must declare its components. The JVM-test gate override stays out.
+TRANSPORT_COMPONENTS = {
+    ("service", NAMESPACE + ".policy.RemoteTestJobService"),
+    ("receiver", NAMESPACE + ".policy.RemoteTestLifecycleReceiver"),
+}
+LAB_MARKERS = (b"openedByTest",)
 ANDROID_ATTRIBUTE = re.compile(
     r"A: (?:android:|http://schemas\.android\.com/apk/res/android:)(\w+)(?:\(0x[0-9a-f]+\))?=(.*)"
 )
@@ -65,6 +67,7 @@ def is_false(value: str | None) -> bool:
 
 def verify_manifest(xmltree: str, package: str) -> None:
     application_depth = None
+    transport = set()
     for depth, tag, attrs in manifest_elements(xmltree):
         if tag == "application":
             application_depth = depth
@@ -79,8 +82,8 @@ def verify_manifest(xmltree: str, package: str) -> None:
                 name = package + name
             elif "." not in name:
                 name = package + "." + name
-            if any(name.endswith(marker) for marker in (".RemoteTestJobService", ".RemoteTestLifecycleReceiver")):
-                raise VerificationError("release declares a lab-only component")
+            if (tag, name) in TRANSPORT_COMPONENTS:
+                transport.add((tag, name))
             if name in DISABLED_SURFACES and not is_false(attrs.get("enabled")):
                 raise VerificationError(f"release enables {name} at install time")
             exported = attrs.get("exported")
@@ -95,6 +98,8 @@ def verify_manifest(xmltree: str, package: str) -> None:
                 raise VerificationError(f"unexpected release export or permission: {tag} {name}")
     if application_depth is None:
         raise VerificationError("release manifest has no application")
+    if transport != TRANSPORT_COMPONENTS:
+        raise VerificationError("release lacks the remote transport components")
 
 
 def verify_release(apk: Path, aapt2: Path, dexdump: Path) -> dict[str, str]:
@@ -106,8 +111,8 @@ def verify_release(apk: Path, aapt2: Path, dexdump: Path) -> dict[str, str]:
     )
     verify_manifest(xmltree, package)
     fields = read_compiled_build_config(apk, dexdump)
-    if fields.get("REMOTE_ENROLMENT_ENABLED") != "false":
-        raise VerificationError("compiled REMOTE_ENROLMENT_ENABLED must be false")
+    if fields.get("REMOTE_ENROLMENT_ENABLED") != "true":
+        raise VerificationError("compiled REMOTE_ENROLMENT_ENABLED must be true")
     with ZipFile(apk) as archive:
         for entry in archive.namelist():
             if re.fullmatch(r"classes\d*\.dex", entry):

@@ -12,8 +12,9 @@ import java.util.stream.Collectors;
 import org.junit.Test;
 
 /**
- * Pins the debug/release RemoteTransport stub: it never marks, stores or schedules remote work,
- * and the remoteTest-only lab classes are absent from these builds.
+ * Pins the debug RemoteTransport stub: it never marks, stores or schedules remote work, and the
+ * transport classes are absent from this build. Since PR 9 release compiles the real transport,
+ * so this test runs only for debug (testLocalBuild is a testDebug source set).
  */
 public class LocalRemoteTransportStubTest {
 
@@ -45,7 +46,7 @@ public class LocalRemoteTransportStubTest {
         for (String name : LAB_CLASSES) {
             try {
                 Class.forName(name, false, getClass().getClassLoader());
-                fail(name + " must exist only in the remoteTest variant");
+                fail(name + " must exist only in the remoteTest and release variants");
             } catch (ClassNotFoundException expected) {
                 // The lab class is compiled out of this build.
             }
