@@ -141,7 +141,7 @@ object LocalPolicySettings {
         }
         // Wi-Fi last: it is the only section that holds secrets, so nothing after it can
         // refuse the document once its passphrases are copied into the plan.
-        val wifi = if (errors.size > before) null else (document["wifi"] as Map<*, *>?)?.asObject()?.let { section ->
+        val wifi = if (errors.isNotEmpty()) null else (document["wifi"] as Map<*, *>?)?.asObject()?.let { section ->
             @Suppress("UNCHECKED_CAST")
             val networks = (section["networks"] as List<*>).map { it.asObject() as Map<String, Any?> }
             WifiPolicyPlan.plan(networks, WifiNetworkStore.read(context), errors)
@@ -252,9 +252,12 @@ object LocalPolicySettings {
             }
         }
         document["locale"] = localeWire(AppLocales.current())
-        // Every network the Device Owner keeps, never a password: the device has none
-        // to give. Re-applying this list without passwords leaves them all unchanged.
-        document["wifi"] = linkedMapOf("networks" to WifiNetworkStore.read(context).map {
+        // The networks the documents keep (not the QR code's provisioning network),
+        // never a password: the device has none to give. Re-applying this list without
+        // passwords leaves them all unchanged.
+        document["wifi"] = linkedMapOf("networks" to WifiNetworkStore.read(context).filter {
+            it.source() == WifiNetworkStore.Source.POLICY
+        }.map {
             linkedMapOf<String, Any?>("ssid" to it.ssid(), "security" to it.security().name, "hidden" to it.hidden())
         })
     }

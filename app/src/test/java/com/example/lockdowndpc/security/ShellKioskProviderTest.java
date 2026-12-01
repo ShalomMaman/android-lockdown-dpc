@@ -510,8 +510,8 @@ public class ShellKioskProviderTest {
         assertEquals("invalid-policy", call("apply-policy", http, backend).code());
 
         Map<String, String> unknownKey = pin();
-        unknownKey.put("policy", "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\"},\"wifi\":{}}");
-        assertEquals("doc-field-unknown:/wifi", call("apply-policy", unknownKey, backend).get("errors"));
+        unknownKey.put("policy", "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\"},\"bluetooth\":{}}");
+        assertEquals("doc-field-unknown:/bluetooth", call("apply-policy", unknownKey, backend).get("errors"));
 
         Map<String, String> iconElsewhere = pin();
         iconElsewhere.put("policy", schoolDocument(true).replace("📚", "https://evil.example/icon.png"));

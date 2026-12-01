@@ -197,9 +197,13 @@ public final class LocalPolicySeed {
         // will not save one does not stop setup: health reports it, and the tablet keeps
         // the network it joined.
         if (settings.wifi != null) {
-            String wifi = com.example.lockdowndpc.wifi.WifiNetworks.apply(app, settings.wifi);
-            if (wifi != null) {
-                Log.w(TAG, wifi);
+            try {
+                String wifi = com.example.lockdowndpc.wifi.WifiNetworks.apply(app, settings.wifi);
+                if (wifi != null) {
+                    Log.w(TAG, wifi);
+                }
+            } catch (RuntimeException unexpected) {
+                Log.w(TAG, "wifi:failed:" + unexpected.getClass().getSimpleName());
             }
         }
         // The seed runs on the main thread during setup. Android 13 and later keep the

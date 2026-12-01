@@ -72,7 +72,7 @@ def resolve(
             raise WifiSecretError(f"{where} has unknown fields: {', '.join(unknown)}")
         ssid = network.get("ssid")
         if not isinstance(ssid, str) or not ssid or len(ssid.encode("utf-8")) > 32 \
-                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in ssid):
+                or any(ord(c) < 0x20 or 0x7F <= ord(c) < 0xA0 for c in ssid):
             raise WifiSecretError(f"{where}.ssid must be 1-32 bytes of printable text")
         if ssid in seen:
             raise WifiSecretError(f"{where} repeats the SSID {ssid}")
@@ -138,8 +138,8 @@ def cli_network(value: str) -> dict:
     for part in value.split(","):
         key, _, item = part.partition("=")
         key = key.strip()
-        if key == "hidden" and not _:
-            network["hidden"] = True
+        if key == "hidden" and (not _ or item.strip().lower() in ("true", "false")):
+            network["hidden"] = not _ or item.strip().lower() == "true"
         elif key == "password-prompt" and not _:
             network["passwordPrompt"] = True
         elif key == "ssid" and _:

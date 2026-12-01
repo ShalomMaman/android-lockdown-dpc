@@ -100,48 +100,67 @@ public final class WifiNetworks {
     }
 
     /**
-     * Applies a checked {@code wifi.networks} plan ({@link WifiPolicyPlan}): removes the
-     * saved networks the list leaves out, then saves each network that carries a
-     * passphrase, or is new and open. Null on success, else the first error code.
-     * The caller owns the plan and wipes its passphrases.
+     * Applies a checked {@code wifi.networks} plan ({@link WifiPolicyPlan}). Saves
+     * come first and removals last, so a network that fails to save never leaves the
+     * tablet without the ones it had; a configuration of another security type is
+     * dropped only once its replacement is saved. Null on success, else the first
+     * error code. The caller owns the plan and wipes its passphrases.
      */
     public static String apply(Context context, WifiPolicyPlan plan) {
-        AndroidWifiGateway gateway = new AndroidWifiGateway(context);
-        String first = null;
-        List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
-        for (WifiNetworkStore.Entry entry : plan.remove) {
-            if (!WifiNetworkInstaller.uninstall(gateway, entry.networkId())) {
-                first = first == null ? "wifi:remove-failed" : first;
-                continue;
-            }
-            stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
-            AuditLog.append(context, AuditEvent.WIFI_NETWORK_CHANGED,
-                    context.getString(R.string.audit_wifi_removed, isolate(entry.ssid())));
-        }
-        if (!plan.remove.isEmpty() && !WifiNetworkStore.write(context, stored)) {
-            first = first == null ? "wifi:store-failed" : first;
-        }
-        for (WifiPolicyPlan.Save network : plan.save) {
-            for (WifiNetworkStore.Entry previous : stored) {
-                if (previous.ssid().equals(network.spec().ssid())
-                        && previous.security() != network.spec().security()) {
-                    // Another security is another platform configuration: drop the old one.
-                    WifiNetworkInstaller.uninstall(gateway, previous.networkId());
+        return apply(context, plan, new AndroidWifiGateway(context));
+    }
+
+    static String apply(Context context, WifiPolicyPlan plan, AndroidWifiGateway.Saving gateway) {
+        synchronized (WifiNetworkStore.class) {
+            String first = null;
+            List<WifiNetworkStore.Entry> before = WifiNetworkStore.read(context);
+            for (WifiPolicyPlan.Save network : plan.save) {
+                WifiNetworkInstaller.Result result = save(context, gateway, network.spec(), network.secret(),
+                        WifiNetworkStore.Source.POLICY);
+                if (result.state() == State.FAILED) {
+                    first = first == null ? "wifi:save-failed" : first;
+                    continue;
+                }
+                for (WifiNetworkStore.Entry previous : before) {
+                    if (previous.ssid().equals(network.spec().ssid())
+                            && previous.security() != network.spec().security()
+                            && previous.networkId() != result.networkId()) {
+                        // Another security is another platform configuration: drop the old one.
+                        WifiNetworkInstaller.uninstall(gateway, previous.networkId());
+                    }
                 }
             }
-            WifiNetworkInstaller.Result result = save(context, network.spec(), network.secret(),
-                    WifiNetworkStore.Source.POLICY);
-            if (result.state() == State.FAILED) {
-                first = first == null ? "wifi:save-failed" : first;
+            if (first != null) {
+                // A network failed to save: keep every network the tablet has, so it
+                // stays reachable; the owner re-sends the document once it is fixed.
+                return first;
             }
+            List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
+            boolean removed = false;
+            for (WifiNetworkStore.Entry entry : plan.remove) {
+                if (!WifiNetworkInstaller.uninstall(gateway, entry.networkId())) {
+                    first = first == null ? "wifi:remove-failed" : first;
+                    continue;
+                }
+                removed |= stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
+                AuditLog.append(context, AuditEvent.WIFI_NETWORK_CHANGED,
+                        context.getString(R.string.audit_wifi_removed, isolate(entry.ssid())));
+            }
+            if (removed && !WifiNetworkStore.write(context, stored)) {
+                first = first == null ? "wifi:store-failed" : first;
+            }
+            return first;
         }
-        return first;
     }
 
     /** Saves one network through the platform, records it (no passphrase) and audits it. */
     public static WifiNetworkInstaller.Result save(Context context, WifiNetworkSpec spec, char[] secret,
                                                    WifiNetworkStore.Source source) {
-        AndroidWifiGateway gateway = new AndroidWifiGateway(context);
+        return save(context, new AndroidWifiGateway(context), spec, secret, source);
+    }
+
+    static WifiNetworkInstaller.Result save(Context context, AndroidWifiGateway.Saving gateway, WifiNetworkSpec spec,
+                                            char[] secret, WifiNetworkStore.Source source) {
         WifiNetworkInstaller.Result result = gateway.supports(spec.security())
                 ? WifiNetworkInstaller.install(gateway, spec, secret)
                 : WifiNetworkInstaller.Result.failed("wifi:security-unsupported-on-device");

@@ -1321,9 +1321,14 @@ the tablet joins whichever is in range and roams between them. Each is
 (`WPA` is WPA/WPA2 personal and also joins a WPA3 transition network; `SAE` is
 WPA3 only). WEP and enterprise EAP are refused.
 
-**The list is the whole set.** It names every network the Device Owner keeps, the
-QR code's own network included: a saved network the list leaves out is removed,
-and `"networks": []` removes them all. A document without `wifi` changes nothing.
+**The list is the whole set.** It names every network the documents keep: a
+network an earlier document saved and this list leaves out is removed, and
+`"networks": []` removes them all. A document without `wifi` changes nothing. The
+QR code's own provisioning network (`--wifi-ssid`) stays outside the set: a
+document never removes the network the tablet enrolled on, and `get-policy` does
+not list it. Listing its SSID with a password replaces it and moves it into the
+set. Saves run before removals, and when a network fails to save nothing is
+removed, so the tablet never loses the networks it can reach.
 
 **The password is write-only.** The device keeps no Wi-Fi password: only
 Android's Wi-Fi store holds it. So:
@@ -1331,8 +1336,10 @@ Android's Wi-Fi store holds it. So:
 - `get-policy` exports each network with `ssid`, `security` and `hidden`, never a
   password;
 - **unchanged**: a network without `password` must already be saved with the same
-  SSID, security and hidden flag, and is left exactly as it is. Re-applying an
-  export is therefore `unchanged`;
+  SSID, security and hidden flag, and still be there (health: saved or
+  unverified), and is left exactly as it is. Re-applying an export is therefore
+  `unchanged`. A network that failed to save or went missing needs its password
+  again;
 - **replace**: a network with `password` is saved with it every time, even when the
   SSID is already saved (the device cannot compare passwords it does not keep).
   This is how a password is changed;

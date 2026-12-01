@@ -176,7 +176,8 @@ class Adb:
         except subprocess.TimeoutExpired:
             raise DgError("the device did not answer within 120 s") from None
         if result.returncode != 0:
-            raise DgError(f"adb failed: {redact((result.stderr or result.stdout).strip()[:300], stdin)}")
+            # Redact first: a cut could split a secret so it no longer matches.
+            raise DgError(f"adb failed: {redact((result.stderr or result.stdout).strip(), stdin)[:300]}")
         return redact(result.stdout, stdin) if stdin is not None else result.stdout
 
     def prop(self, name: str) -> str:

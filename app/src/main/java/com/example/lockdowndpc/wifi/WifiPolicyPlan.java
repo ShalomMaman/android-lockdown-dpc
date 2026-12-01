@@ -13,10 +13,12 @@ import java.util.Set;
  *
  * <h2>The list is the whole set</h2>
  *
- * <p>{@code wifi.networks} names every network the Device Owner keeps, the QR
- * code's network included: a stored network the list leaves out is removed, and
- * {@code "networks": []} removes them all. A document without {@code wifi} changes
- * nothing.
+ * <p>{@code wifi.networks} names every network the documents keep: a network an
+ * earlier document saved and this list leaves out is removed, and
+ * {@code "networks": []} removes them all. The QR code's own provisioning network
+ * ({@code dg.wifi.*}) stays outside the set, so a document never removes the network
+ * the tablet enrolled on; listing its SSID with a password replaces it and moves it
+ * into the set. A document without {@code wifi} changes nothing.
  *
  * <h2>The password is write-only</h2>
  *
@@ -37,7 +39,7 @@ import java.util.Set;
  * holds each passphrase as a {@code char[]}; {@link #wipe()} overwrites them.
  */
 public final class WifiPolicyPlan {
-    /** Networks one document may list (the QR code may add its own network on top). */
+    /** Networks one document may list; the QR code's provisioning network is on top. */
     public static final int MAX_NETWORKS = 3;
 
     /** A network to save, with its passphrase (null for an open network). */
@@ -109,7 +111,11 @@ public final class WifiPolicyPlan {
                 continue;
             }
             WifiNetworkStore.Entry current = find(stored, ssid);
-            if (current != null && current.spec().equals(spec)) {
+            // A saved network that failed or disappeared is not "unchanged": it is not
+            // there, and only its password can bring it back.
+            boolean present = current != null && current.state() != WifiNetworkInstaller.State.FAILED
+                    && current.state() != WifiNetworkInstaller.State.MISSING;
+            if (present && current.spec().equals(spec)) {
                 unchanged.add(spec);
             } else if (security == WifiNetworkSpec.Security.NONE) {
                 save.add(new Save(spec, null));
@@ -125,7 +131,7 @@ public final class WifiPolicyPlan {
         }
         List<WifiNetworkStore.Entry> remove = new ArrayList<>();
         for (WifiNetworkStore.Entry entry : stored) {
-            if (!listed.contains(entry.ssid())) {
+            if (entry.source() == WifiNetworkStore.Source.POLICY && !listed.contains(entry.ssid())) {
                 remove.add(entry);
             }
         }

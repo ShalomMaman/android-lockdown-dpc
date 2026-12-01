@@ -24,7 +24,7 @@ public final class WifiNetworkInstallerTest {
      * The platform's saved networks: one configuration per SSID, each with the app
      * that created it. An update keeps the creator, as WifiConfigManager does.
      */
-    static final class FakeWifi implements WifiNetworkInstaller.Gateway {
+    static class FakeWifi implements WifiNetworkInstaller.Gateway {
         static final String US = "dpc";
         final Map<Integer, String> ssids = new LinkedHashMap<>();
         final Map<Integer, String> creators = new HashMap<>();
