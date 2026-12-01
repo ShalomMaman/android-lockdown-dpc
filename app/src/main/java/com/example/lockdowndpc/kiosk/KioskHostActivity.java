@@ -30,6 +30,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JsPromptResult;
@@ -68,6 +69,7 @@ import com.example.lockdowndpc.policy.AuditLog;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AppLabelSanitizer;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -143,6 +145,12 @@ public final class KioskHostActivity extends AppCompatActivity {
     private ScrollView launcherView;
     TextView launcherTitle;
     private TextView battery;
+    /** Read-only network status next to the battery: what a student may see. */
+    TextView networkStatus;
+    /** Every settings icon on the screen; shown only where {@link KioskAdminControls#available}. */
+    final List<TextView> adminIcons = new ArrayList<>();
+    KioskAdminSheet adminSheet;
+    private ConnectivityManager.NetworkCallback statusCallback;
     LinearLayout tileGrid;
     private LinearLayout errorView;
     private TextView errorMessage;
@@ -251,6 +259,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         bindStrings(KioskConfigStore.readPresentation(this).locale());
         icons = new KioskIconLoader(getCacheDir());
         buildViews();
+        adminSheet = new KioskAdminSheet(this, strings, root.getLayoutDirection(), this::showNotice,
+                () -> startActivity(KioskAdminEntry.consoleIntent(this, KioskAdminEntry.SOURCE_KIOSK_SETTINGS)));
         // Back is handled through the dispatcher rather than by overriding
         // onBackPressed: at targetSdk 33+ that override is no longer invoked for
         // a back *gesture*. The callback is permanently enabled, so back is
@@ -289,11 +299,15 @@ public final class KioskHostActivity extends AppCompatActivity {
         } catch (RuntimeException exception) {
             Log.w(TAG, "Battery state unavailable: " + exception.getClass().getSimpleName());
         }
+        watchNetworkStatus();
     }
 
     @Override
     protected void onPause() {
         clock.removeCallbacks(tick);
+        // The sheet never outlives the screen it was opened on, nor its session.
+        adminSheet.dismiss();
+        stopNetworkStatus();
         try {
             unregisterReceiver(batteryReceiver);
         } catch (RuntimeException ignored) {
@@ -362,6 +376,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         renderedMode = mode;
         renderedUsable = usable;
         applySystemBars();
+        updateAdminIcons();
+        applyWindowBrightness();
         switch (KioskRecoveryPolicy.surfaceFor(mode, usable, targetLaunched)) {
             case SITE -> showSite(
                     validation.normalizedSiteUrl(), validation.allowedOrigins(), "", false);
@@ -574,6 +590,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         homeParams.topMargin = dp(16);
         offlineView.addView(offlineHome, homeParams);
+        offlineView.addView(adminIcon(28f, mutedColor()), adminIconParams());
         siteView.addView(offlineView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -589,6 +606,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         siteTitle.setSingleLine(true);
         siteTitle.setEllipsize(TextUtils.TruncateAt.END);
         siteBar.addView(siteTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        siteBar.addView(adminIcon(20f, Color.WHITE), new LinearLayout.LayoutParams(
+                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         // The way back to the tiles sits at the end of the bar, away from the
         // administrator corner at the start.
         siteHome = new TextView(this);
@@ -657,7 +676,18 @@ public final class KioskHostActivity extends AppCompatActivity {
         date.setGravity(Gravity.START);
         time.addView(date);
         updateClock();
-        header.addView(time, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(time, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // The settings icon sits next to the clock; it asks for the administrator PIN.
+        TextView settings = adminIcon(28f, mutedColor());
+        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(56), dp(56));
+        settingsParams.setMarginStart(dp(16));
+        header.addView(settings, settingsParams);
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        networkStatus = text("", 20f, mutedColor(), false);
+        networkStatus.setPaddingRelative(0, 0, dp(20), 0);
+        header.addView(networkStatus, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         battery = text("", 20f, mutedColor(), false);
         battery.setVisibility(View.GONE);
         header.addView(battery, new LinearLayout.LayoutParams(
@@ -707,6 +737,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(16);
         errorView.addView(errorHome, params);
+        errorView.addView(adminIcon(28f, mutedColor()), adminIconParams());
         root.addView(errorView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -728,6 +759,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             render();
         });
         homeView.addView(resume);
+        homeView.addView(adminIcon(28f, mutedColor()), adminIconParams());
         root.addView(homeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -760,6 +792,115 @@ public final class KioskHostActivity extends AppCompatActivity {
         shape.setCornerRadius(dp(32));
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, null));
         return button;
+    }
+
+    /** A settings icon; hidden until {@link #updateAdminIcons} finds the controls available. */
+    private TextView adminIcon(float sp, int color) {
+        TextView icon = text(str(R.string.kiosk_glyph_admin), sp, color, false);
+        icon.setContentDescription(str(R.string.kiosk_admin_open));
+        icon.setMinWidth(dp(48));
+        icon.setMinHeight(dp(48));
+        icon.setVisibility(View.GONE);
+        icon.setOnClickListener(view -> openAdminSheet());
+        adminIcons.add(icon);
+        return icon;
+    }
+
+    private LinearLayout.LayoutParams adminIconParams() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(56), dp(56));
+        params.topMargin = dp(24);
+        return params;
+    }
+
+    private void updateAdminIcons() {
+        int visibility = KioskAdminControls.available(this, presentation) ? View.VISIBLE : View.GONE;
+        for (TextView icon : adminIcons) {
+            icon.setVisibility(visibility);
+        }
+        if (visibility == View.GONE) {
+            adminSheet.dismiss();
+        }
+    }
+
+    /** Asks for the administrator PIN; the sheet opens only after a match. */
+    void openAdminSheet() {
+        if (KioskAdminControls.available(this, presentation)) {
+            adminSheet.askPin();
+        }
+    }
+
+    /**
+     * API 26 and 27 have no Device Owner brightness call, so a fixed
+     * {@code kiosk.brightness} dims this window instead.
+     */
+    private void applyWindowBrightness() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return;
+        }
+        Integer level = presentation.controls().brightness();
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        params.screenBrightness = level == null || level < 0
+                ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                : Math.max(0.02f, level / (float) KioskPresentation.Controls.MAX_BRIGHTNESS);
+        getWindow().setAttributes(params);
+    }
+
+    /** Keeps the read-only network status current while this screen is in front. */
+    private void watchNetworkStatus() {
+        showNetworkStatus();
+        if (statusCallback != null) {
+            return;
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        if (connectivity == null) {
+            return;
+        }
+        statusCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                root.post(KioskHostActivity.this::showNetworkStatus);
+            }
+
+            @Override
+            public void onLost(Network network) {
+                root.post(KioskHostActivity.this::showNetworkStatus);
+            }
+        };
+        try {
+            connectivity.registerDefaultNetworkCallback(statusCallback);
+        } catch (RuntimeException exception) {
+            statusCallback = null;
+        }
+    }
+
+    private void stopNetworkStatus() {
+        if (statusCallback == null) {
+            return;
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        try {
+            if (connectivity != null) {
+                connectivity.unregisterNetworkCallback(statusCallback);
+            }
+        } catch (RuntimeException ignored) {
+            // Already gone.
+        }
+        statusCallback = null;
+    }
+
+    private void showNetworkStatus() {
+        if (networkStatus == null) {
+            return;
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        boolean online = false;
+        try {
+            online = connectivity != null && connectivity.getActiveNetwork() != null;
+        } catch (RuntimeException unavailable) {
+            // Shown as offline.
+        }
+        networkStatus.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
+                str(online ? R.string.kiosk_network_online : R.string.kiosk_network_offline)));
     }
 
     /** Shows {@code view} with a short fade. */

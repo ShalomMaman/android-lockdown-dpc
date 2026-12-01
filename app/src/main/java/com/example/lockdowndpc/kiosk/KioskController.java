@@ -580,15 +580,18 @@ public final class KioskController {
         // in which the key could land somewhere we did not choose.
         setHostComponentEnabled(context, true, errors);
         boolean homeRegistered = registerHome(context, dpm, admin, errors);
+        KioskPresentation presentation = KioskConfigStore.readPresentation(context);
         applyLockTaskFeatures(
                 dpm,
                 admin,
-                KioskConfigStore.readPresentation(context).lockTaskFeatures(
+                presentation.lockTaskFeatures(
                         settings.config().mode(),
                         KioskRecoveryPolicy.allowHomeKey(
                                 settings.state(), settings.config().mode(), homeRegistered)),
                 errors
         );
+        // Comfort settings, never containment: a refusal is retried, not reported.
+        KioskDeviceControls.reconcile(context, dpm, admin, presentation.controls());
         return false;
     }
 
@@ -826,6 +829,7 @@ public final class KioskController {
             List<String> errors
     ) {
         boolean cleared = false;
+        KioskDeviceControls.forget(context);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 // Drop the feature set first, while the lock-task allowlist and the
@@ -1018,6 +1022,53 @@ public final class KioskController {
                     default -> R.string.audit_header_auto_hide;
                 })));
         return applyNow(app, settings.state(), "presented", onPolicyReconciled);
+    }
+
+    /**
+     * Changes the administrator sheet's settings (brightness, media volume) from
+     * inside a running kiosk: stores them as the kiosk's {@code kiosk.brightness}
+     * and {@code kiosk.volume}, exactly the fields a policy document sets, and
+     * applies them to the device now. Needs the same authority as any kiosk
+     * change; never re-arms, leaves lock task or runs a policy pass.
+     *
+     * @return the stored result; {@code errors} names a device refusal
+     */
+    public static synchronized Result requestControls(
+            Context context,
+            KioskPresentation.Controls controls,
+            AdminAuthority authority
+    ) {
+        Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        KioskConfigStore.Settings settings = KioskConfigStore.read(app);
+        if (!AdminAuthority.permitsKiosk(app, authority)) {
+            return Result.denied(settings.state(), "admin-authentication-required");
+        }
+        if (!KioskConfigStore.isContainmentState(settings.state())) {
+            return Result.denied(settings.state(), "kiosk-not-active");
+        }
+        KioskPresentation next = KioskConfigStore.readPresentation(app).withControls(controls);
+        List<String> problems = presentationProblems(app, settings.config(), next);
+        if (!problems.isEmpty()) {
+            return new Result(false, settings.state(), "invalid-presentation", problems);
+        }
+        if (!AuthorizedPolicyWriter.commitKioskChange(app, authority,
+                () -> KioskConfigStore.writePresentation(app, next))) {
+            return Result.denied(settings.state(), "kiosk-save-failed");
+        }
+        List<String> errors = new ArrayList<>();
+        DevicePolicyManager dpm = app.getSystemService(DevicePolicyManager.class);
+        if (dpm == null || !dpm.isDeviceOwnerApp(app.getPackageName())) {
+            errors.add("not-device-owner");
+        } else {
+            ComponentName admin = LockdownAdminReceiver.componentName(app);
+            KioskDeviceControls.applyBrightness(app, dpm, admin, controls.brightness(), errors);
+            KioskDeviceControls.applyVolume(app, controls.volume(), errors);
+            if (errors.isEmpty()) {
+                KioskConfigStore.writeAppliedControls(app, KioskDeviceControls.signature(controls));
+            }
+        }
+        return new Result(errors.isEmpty(), settings.state(), errors.isEmpty() ? "controls" : "controls-not-applied",
+                errors);
     }
 
     /** Validation of a presentation against a configuration's sites and origins. */

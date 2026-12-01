@@ -1238,6 +1238,9 @@ field nor a shell method.
 | `kiosk.siteHeader` | `compact`, `autoHide`, `hidden` | `autoHide` | The "all websites" header on an open site. `compact`: a 40 dp bar with an icon-only button. `autoHide`: slides away after 3 s and comes back with a swipe down from the top edge or a tap on the small pill. `hidden`: only a floating round button. With a single site there is no header at all. |
 | `kiosk.homeButtonCorner` | `topEnd`, `bottomStart`, `bottomEnd` | `bottomEnd` | Corner of the floating button in `hidden` mode. `topStart` is refused: it is the administrator corner. |
 | `kiosk.rememberLastSite` | boolean | `false` | Reopen the last open tile after a reboot or restart. |
+| `kiosk.adminControls` | boolean | `true` | The small settings icon next to the kiosk clock (and on the offline, error and app-home screens). It asks for the administrator PIN, then opens a sheet with a Wi-Fi network picker, screen brightness and media volume, without leaving the kiosk. Shown only under a local PIN (a remotely managed device has none). |
+| `kiosk.brightness` | `0`–`255` or `"auto"` | absent: the device's own level | Screen brightness, set by the Device Owner (`setSystemSetting`, API 28+); `"auto"` turns on adaptive brightness. The sheet writes the same field. API 26–27 dim only the kiosk window. |
+| `kiosk.volume` | `0`–`100` | absent: the device's own level | Media volume in percent. Applied when it changes and when the kiosk is entered; the volume keys keep working in between. The sheet writes the same field. |
 | `kiosk.locked` | boolean | keep the current state | Lock (enter kiosk) or unlock. |
 | `apps.mode` | `ALLOW_SELECTED`, `BLOCK_SELECTED` | — | App filtering mode. |
 | `apps.allowed` | package names | — | The selection for that mode. |
@@ -1308,6 +1311,9 @@ decode it, edit it, and apply it.
 - Page alerts appear as an in-app notice; confirmations as an in-app dialog;
   camera, microphone and location requests are refused; no system dialog
   reaches the student screen.
+- Next to the clock, a small settings icon (⚙) that only asks for the administrator
+  PIN; the network status (connected / no network) next to the battery. See
+  [Administrator settings inside the kiosk](kiosk-mode.md#administrator-settings-inside-the-kiosk).
 - The administrator corner (seven taps within 3 s in the 56 dp top corner on the side the text
   starts from: top-right in Hebrew) works on every screen and in every header
   mode.

@@ -64,7 +64,13 @@ public enum AuditEvent {
     UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified"),
     FAMILY_FILTER_CHANGED("policy.family.filter.changed"),
     FAMILY_FILTER_UNVERIFIED("policy.family.filter.unverified"),
-    LIGHT_PROFILE_CHANGED("policy.light.profile.changed");
+    LIGHT_PROFILE_CHANGED("policy.light.profile.changed"),
+    KIOSK_ADMIN_CONTROLS_OPENED("kiosk.admin.controls.opened"),
+    KIOSK_ADMIN_CONTROLS_REFUSED("kiosk.admin.controls.refused"),
+    KIOSK_BRIGHTNESS_CHANGED("kiosk.brightness.changed"),
+    KIOSK_VOLUME_CHANGED("kiosk.volume.changed"),
+    KIOSK_WIFI_ADDED("kiosk.wifi.added"),
+    KIOSK_WIFI_FAILED("kiosk.wifi.failed");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

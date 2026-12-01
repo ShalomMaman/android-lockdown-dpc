@@ -60,6 +60,11 @@ public final class ConsoleParity {
     public static final String AUDIT_VIEW = "action:audit.view";
     public static final String UPDATE_CHECK = "action:update.check";
     public static final String LOCALE_SET = "action:locale.set";
+    /** The PIN-guarded settings icon inside the kiosk, and the three things its sheet changes. */
+    public static final String KIOSK_ADMIN_CONTROLS = "action:kiosk.adminControls";
+    public static final String KIOSK_WIFI = "action:kiosk.wifi";
+    public static final String KIOSK_BRIGHTNESS = "action:kiosk.brightness";
+    public static final String KIOSK_VOLUME = "action:kiosk.volume";
 
     /** The only console actions that stay without a headless path, by design: the PIN and recovery. */
     public static final java.util.Set<String> LOCAL_ONLY = java.util.Set.of(
@@ -94,6 +99,15 @@ public final class ConsoleParity {
         put(r, AUDIT_VIEW, Kind.READ, "audit tail as event codes (7.2)", "shell:audit");
         put(r, UPDATE_CHECK, Kind.LATER, "update and self-update windows, 14.5", "shell:update-check");
         put(r, LOCALE_SET, Kind.FLEET_POLICY, "locale", "doc:locale");
+        put(r, KIOSK_ADMIN_CONTROLS, Kind.FLEET_POLICY, "kiosk.adminControls: the settings icon in the kiosk",
+                "doc:kiosk.adminControls");
+        // The kiosk sheet joins a network on the device. The managed network list
+        // (doc:wifi.networks) is a separate change; until it lands the picker's
+        // document field is the switch that offers it.
+        put(r, KIOSK_WIFI, Kind.LATER, "kiosk Wi-Fi picker; becomes doc:wifi.networks with the managed network store",
+                "doc:kiosk.adminControls");
+        put(r, KIOSK_BRIGHTNESS, Kind.FLEET_POLICY, "kiosk.brightness", "doc:kiosk.brightness");
+        put(r, KIOSK_VOLUME, Kind.FLEET_POLICY, "kiosk.volume", "doc:kiosk.volume");
 
         // AuthorizedPolicyWriter: every entry point, by method name.
         put(r, "writer:setProtectionMode", Kind.FLEET_POLICY, "apps.mode", "doc:apps.mode");

@@ -501,6 +501,26 @@
         },
         "locked": {
           "type": "boolean"
+        },
+        "adminControls": {
+          "type": "boolean"
+        },
+        "brightness": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "const": "auto"
+            }
+          ]
+        },
+        "volume": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
         }
       },
       "required": [
@@ -529,7 +549,10 @@
             "locale": {},
             "statusBar": {},
             "powerMenu": {},
-            "locked": {}
+            "locked": {},
+            "adminControls": {},
+            "brightness": {},
+            "volume": {}
           },
           "required": [
             "targetPackage"
@@ -550,7 +573,10 @@
             "title": {},
             "rememberLastSite": {},
             "locale": {},
-            "locked": {}
+            "locked": {},
+            "adminControls": {},
+            "brightness": {},
+            "volume": {}
           },
           "required": [
             "siteUrl"
@@ -572,7 +598,10 @@
             "title": {},
             "rememberLastSite": {},
             "locale": {},
-            "locked": {}
+            "locked": {},
+            "adminControls": {},
+            "brightness": {},
+            "volume": {}
           },
           "required": [
             "sites"

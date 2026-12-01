@@ -374,6 +374,44 @@
     <string name="kiosk_blocked_friendly">That link leads outside the allowed websites, so it does not open here.</string>
     <string name="kiosk_show_header">Show the top bar</string>
     <string name="kiosk_battery">Battery %1$d%%</string>
+    <string name="kiosk_admin_open">Kiosk settings</string>
+    <string name="kiosk_admin_pin_title">Administrator PIN</string>
+    <string name="kiosk_admin_pin_body">Enter the administrator PIN to change Wi-Fi, brightness and volume.</string>
+    <string name="kiosk_admin_unlock">Open</string>
+    <string name="kiosk_admin_cancel">Cancel</string>
+    <string name="kiosk_admin_recovery">A recovery code opens the PIN reset in the management console.</string>
+    <string name="kiosk_admin_title">Kiosk settings</string>
+    <string name="kiosk_admin_wifi">Wi-Fi network</string>
+    <string name="kiosk_admin_wifi_connected">Connected to %1$s</string>
+    <string name="kiosk_admin_wifi_connected_unnamed">Connected to Wi-Fi</string>
+    <string name="kiosk_admin_wifi_disconnected">Not connected to Wi-Fi</string>
+    <string name="kiosk_admin_wifi_off">Wi-Fi is off. Joining a network turns it on.</string>
+    <string name="kiosk_admin_wifi_none">No networks are visible. You can still add a network by name.</string>
+    <string name="kiosk_admin_wifi_refresh">Refresh</string>
+    <string name="kiosk_admin_wifi_add">Add a network</string>
+    <string name="kiosk_admin_wifi_name">Network name (SSID)</string>
+    <string name="kiosk_admin_wifi_password">Password</string>
+    <string name="kiosk_admin_wifi_security_open">Open (no password)</string>
+    <string name="kiosk_admin_wifi_security_wpa2">WPA2 (personal)</string>
+    <string name="kiosk_admin_wifi_security_wpa3">WPA3 (personal)</string>
+    <string name="kiosk_admin_wifi_join">Join</string>
+    <string name="kiosk_admin_wifi_join_title">Join %1$s</string>
+    <string name="kiosk_admin_wifi_unsupported">This network uses a security type the kiosk cannot join (enterprise or WEP).</string>
+    <string name="kiosk_admin_wifi_joining">Joining %1$s…</string>
+    <string name="kiosk_admin_wifi_failed">The network could not be added (%1$s).</string>
+    <string name="kiosk_admin_wifi_invalid_ssid">Enter a network name of 1 to 32 characters.</string>
+    <string name="kiosk_admin_wifi_invalid_password">The password must be 8 to 63 characters.</string>
+    <string name="kiosk_admin_brightness">Screen brightness</string>
+    <string name="kiosk_admin_brightness_auto">Automatic</string>
+    <string name="kiosk_admin_volume">Media volume</string>
+    <string name="kiosk_admin_close">Close</string>
+    <string name="kiosk_admin_session_ended">The administrator session ended. Enter the PIN again.</string>
+    <string name="kiosk_admin_not_applied">Saved, but the device did not apply it yet.</string>
+    <string name="kiosk_admin_failed">The change was not saved.</string>
+    <string name="kiosk_network_online">Connected</string>
+    <string name="kiosk_network_offline">No network</string>
+    <string name="kiosk_glyph_admin" translatable="false">⚙</string>
+    <string name="kiosk_level_percent" translatable="false">%1$d%%</string>
     <string name="kiosk_glyph_sites" translatable="false">▦</string>
     <string name="kiosk_glyph_offline" translatable="false">📶</string>
     <string name="kiosk_glyph_battery" translatable="false">🔋</string>
@@ -416,6 +454,13 @@
     <string name="audit_kiosk_restore_failed">Kiosk could not be restored: %1$s</string>
     <string name="audit_kiosk_fault">Kiosk cannot be honoured: %1$s</string>
     <string name="audit_kiosk_admin_entry">Administrator entry was requested from the kiosk screen</string>
+    <string name="audit_kiosk_admin_controls_opened">The kiosk settings were opened with the administrator PIN</string>
+    <string name="audit_kiosk_admin_controls_refused">A wrong administrator PIN was entered at the kiosk settings icon</string>
+    <string name="audit_kiosk_brightness">Kiosk screen brightness set to %1$s</string>
+    <string name="audit_value_auto">automatic</string>
+    <string name="audit_kiosk_volume">Kiosk media volume set to %1$d%%</string>
+    <string name="audit_kiosk_wifi_added">Wi-Fi network %1$s (%2$s) was added from the kiosk settings</string>
+    <string name="audit_kiosk_wifi_failed">Adding Wi-Fi network %1$s (%2$s) from the kiosk settings failed: %3$s</string>
     <string name="audit_pin_set">The administrator PIN was set</string>
     <string name="audit_pin_replaced">The administrator PIN was replaced</string>
     <string name="audit_pin_set_shell">The administrator PIN was set from a computer (ADB)</string>

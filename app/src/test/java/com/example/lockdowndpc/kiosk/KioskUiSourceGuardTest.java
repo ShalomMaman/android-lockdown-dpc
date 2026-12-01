@@ -29,10 +29,21 @@ public class KioskUiSourceGuardTest {
         return Files.exists(path) ? path : Path.of("app").resolve(path);
     }
 
+    /** The student and administrator screens drawn inside the kiosk. */
+    private static final List<String> SCREENS = List.of("KioskHostActivity.java", "KioskAdminSheet.java");
+
     @Test
     public void theKioskHostHasNoHardCodedUserVisibleStrings() throws IOException {
         List<String> offenders = new ArrayList<>();
-        List<String> lines = Files.readAllLines(source("KioskHostActivity.java"), StandardCharsets.UTF_8);
+        for (String screen : SCREENS) {
+            offenders.addAll(literals(screen));
+        }
+        assertEquals("Move these to res/values/strings.xml (and values-iw)", List.of(), offenders);
+    }
+
+    private static List<String> literals(String screen) throws IOException {
+        List<String> offenders = new ArrayList<>();
+        List<String> lines = Files.readAllLines(source(screen), StandardCharsets.UTF_8);
         boolean inLog = false;
         for (int index = 0; index < lines.size(); index++) {
             String line = lines.get(index).trim();
@@ -47,7 +58,7 @@ public class KioskUiSourceGuardTest {
                 Matcher literal = LITERAL.matcher(line);
                 while (literal.find()) {
                     if (!ALLOWED.matcher(literal.group(1)).matches()) {
-                        offenders.add((index + 1) + ": " + literal.group());
+                        offenders.add(screen + ":" + (index + 1) + ": " + literal.group());
                     }
                 }
             }
@@ -55,18 +66,20 @@ public class KioskUiSourceGuardTest {
                 inLog = false;
             }
         }
-        assertEquals("Move these to res/values/strings.xml (and values-iw)", List.of(), offenders);
+        return offenders;
     }
 
     @Test
     public void theKioskHostMirrorsThroughStartAndEndOnly() throws IOException {
         List<String> offenders = new ArrayList<>();
-        List<String> lines = Files.readAllLines(source("KioskHostActivity.java"), StandardCharsets.UTF_8);
-        for (int index = 0; index < lines.size(); index++) {
-            String line = lines.get(index);
-            if (line.contains(".setPadding(") || line.contains("Gravity.LEFT") || line.contains("Gravity.RIGHT")
-                    || line.contains("leftMargin") || line.contains("rightMargin")) {
-                offenders.add((index + 1) + ": " + line.trim());
+        for (String screen : SCREENS) {
+            List<String> lines = Files.readAllLines(source(screen), StandardCharsets.UTF_8);
+            for (int index = 0; index < lines.size(); index++) {
+                String line = lines.get(index);
+                if (line.contains(".setPadding(") || line.contains("Gravity.LEFT") || line.contains("Gravity.RIGHT")
+                        || line.contains("leftMargin") || line.contains("rightMargin")) {
+                    offenders.add(screen + ":" + (index + 1) + ": " + line.trim());
+                }
             }
         }
         assertEquals(List.of(), offenders);

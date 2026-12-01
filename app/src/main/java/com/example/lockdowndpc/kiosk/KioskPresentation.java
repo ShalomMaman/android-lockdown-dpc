@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
  * @param powerMenu        null for the mode default (on for site kiosks)
  * @param tiles            per-site extras, by site index; may be shorter than the sites
  * @param locale           "" to follow the device, or one of {@link #LOCALES}
+ * @param controls         the PIN-guarded administrator sheet and the device
+ *                         settings the kiosk keeps (brightness, media volume)
  */
 public record KioskPresentation(
         Boolean statusBar,
@@ -33,7 +35,8 @@ public record KioskPresentation(
         String title,
         boolean rememberLastSite,
         List<Tile> tiles,
-        String locale
+        String locale,
+        Controls controls
 ) {
     /**
      * Languages the kiosk screens ship in. Arabic and Russian are not listed:
@@ -44,7 +47,8 @@ public record KioskPresentation(
     public static final List<String> LOCALES = List.of("he", "en");
 
     public static final KioskPresentation DEFAULT =
-            new KioskPresentation(null, null, SiteHeader.AUTO_HIDE, Corner.BOTTOM_END, "", false, List.of(), "");
+            new KioskPresentation(null, null, SiteHeader.AUTO_HIDE, Corner.BOTTOM_END, "", false, List.of(), "",
+                    Controls.DEFAULT);
 
     public static final int MAX_TITLE_LENGTH = KioskSites.MAX_LABEL_LENGTH;
     public static final int MAX_ICON_LENGTH = 2048;
@@ -56,12 +60,70 @@ public record KioskPresentation(
         title = title == null ? "" : title.trim();
         tiles = tiles == null ? List.of() : List.copyOf(tiles);
         locale = locale == null ? "" : locale.trim();
+        controls = controls == null ? Controls.DEFAULT : controls;
+    }
+
+    /** With the default controls. */
+    public KioskPresentation(Boolean statusBar, Boolean powerMenu, SiteHeader siteHeader, Corner homeButtonCorner,
+                             String title, boolean rememberLastSite, List<Tile> tiles, String locale) {
+        this(statusBar, powerMenu, siteHeader, homeButtonCorner, title, rememberLastSite, tiles, locale,
+                Controls.DEFAULT);
     }
 
     /** Without a locale override. */
     public KioskPresentation(Boolean statusBar, Boolean powerMenu, SiteHeader siteHeader, Corner homeButtonCorner,
                              String title, boolean rememberLastSite, List<Tile> tiles) {
         this(statusBar, powerMenu, siteHeader, homeButtonCorner, title, rememberLastSite, tiles, "");
+    }
+
+    /** This presentation with {@code next} as its controls. */
+    public KioskPresentation withControls(Controls next) {
+        return new KioskPresentation(statusBar, powerMenu, siteHeader, homeButtonCorner, title, rememberLastSite,
+                tiles, locale, next);
+    }
+
+    /**
+     * The kiosk administrator sheet and the device settings a kiosk keeps.
+     *
+     * <p>None of these widens containment: the sheet opens only after the
+     * administrator PIN, never leaves lock task and never opens a maintenance
+     * window; brightness and volume are display and sound levels.
+     *
+     * @param adminControls null for the default (on): the small settings icon next
+     *                      to the clock, which asks for the administrator PIN
+     * @param brightness    null leaves the device setting alone; 0–255 a fixed
+     *                      level; {@link #BRIGHTNESS_AUTO} adaptive brightness
+     * @param volume        null leaves it alone; 0–100, percent of the media stream
+     */
+    public record Controls(Boolean adminControls, Integer brightness, Integer volume) {
+        public static final int BRIGHTNESS_AUTO = -1;
+        public static final int MAX_BRIGHTNESS = 255;
+        public static final int MAX_VOLUME = 100;
+        public static final Controls DEFAULT = new Controls(null, null, null);
+
+        public boolean adminControlsEnabled() {
+            return adminControls == null || adminControls;
+        }
+
+        public Controls withBrightness(Integer value) {
+            return new Controls(adminControls, value, volume);
+        }
+
+        public Controls withVolume(Integer value) {
+            return new Controls(adminControls, brightness, value);
+        }
+
+        /** Stable problem codes; empty when valid. */
+        public List<String> problems() {
+            List<String> errors = new ArrayList<>();
+            if (brightness != null && (brightness < BRIGHTNESS_AUTO || brightness > MAX_BRIGHTNESS)) {
+                errors.add("controls:brightness-invalid");
+            }
+            if (volume != null && (volume < 0 || volume > MAX_VOLUME)) {
+                errors.add("controls:volume-invalid");
+            }
+            return errors;
+        }
     }
 
     /**
@@ -182,7 +244,7 @@ public record KioskPresentation(
      * stable codes; empty when valid. Icon URLs must be on {@code allowed}.
      */
     public List<String> validate(int siteCount, List<KioskOrigin> allowed) {
-        List<String> errors = new ArrayList<>();
+        List<String> errors = new ArrayList<>(controls.problems());
         if (!title.isEmpty()) {
             String titleError = KioskSites.labelProblem(title);
             if (titleError != null) {

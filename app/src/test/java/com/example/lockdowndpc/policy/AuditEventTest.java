@@ -71,7 +71,13 @@ public final class AuditEventTest {
             entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"),
             entry(AuditEvent.FAMILY_FILTER_CHANGED, "policy.family.filter.changed"),
             entry(AuditEvent.FAMILY_FILTER_UNVERIFIED, "policy.family.filter.unverified"),
-            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"));
+            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"),
+            entry(AuditEvent.KIOSK_ADMIN_CONTROLS_OPENED, "kiosk.admin.controls.opened"),
+            entry(AuditEvent.KIOSK_ADMIN_CONTROLS_REFUSED, "kiosk.admin.controls.refused"),
+            entry(AuditEvent.KIOSK_BRIGHTNESS_CHANGED, "kiosk.brightness.changed"),
+            entry(AuditEvent.KIOSK_VOLUME_CHANGED, "kiosk.volume.changed"),
+            entry(AuditEvent.KIOSK_WIFI_ADDED, "kiosk.wifi.added"),
+            entry(AuditEvent.KIOSK_WIFI_FAILED, "kiosk.wifi.failed"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

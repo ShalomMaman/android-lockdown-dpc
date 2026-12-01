@@ -24,7 +24,8 @@ class ConsoleParityTest {
         ConsoleParity.PROTECTION_APPLY, ConsoleParity.PROTECTION_PAUSE, ConsoleParity.PIN_SET,
         ConsoleParity.RECOVERY_CODE_ROTATE, ConsoleParity.RECOVERY_CODE_USE, ConsoleParity.LOCK_SCREEN,
         ConsoleParity.HEALTH_EXPORT, ConsoleParity.AUDIT_VIEW, ConsoleParity.UPDATE_CHECK,
-        ConsoleParity.LOCALE_SET,
+        ConsoleParity.LOCALE_SET, ConsoleParity.KIOSK_ADMIN_CONTROLS, ConsoleParity.KIOSK_WIFI,
+        ConsoleParity.KIOSK_BRIGHTNESS, ConsoleParity.KIOSK_VOLUME,
     )
 
     private fun discovered(): Set<String> {
@@ -152,6 +153,17 @@ class ConsoleParityTest {
                     path.removePrefix("shell:") in ShellKioskProvider.METHODS)
                 else -> throw AssertionError("$key has an unknown headless path $path")
             }
+        }
+    }
+
+    /** Every control of the kiosk administrator sheet is a kiosk document field. */
+    @Test fun kioskAdminSheetControlsAreDocumentFields() {
+        assertEquals("doc:kiosk.adminControls", ConsoleParity.lookup(ConsoleParity.KIOSK_ADMIN_CONTROLS)!!.headless())
+        assertEquals("doc:kiosk.brightness", ConsoleParity.lookup(ConsoleParity.KIOSK_BRIGHTNESS)!!.headless())
+        assertEquals("doc:kiosk.volume", ConsoleParity.lookup(ConsoleParity.KIOSK_VOLUME)!!.headless())
+        assertEquals("doc:kiosk.adminControls", ConsoleParity.lookup(ConsoleParity.KIOSK_WIFI)!!.headless())
+        for (field in listOf("adminControls", "brightness", "volume")) {
+            assertTrue(field, localPolicyNode("kiosk.$field") != null)
         }
     }
 

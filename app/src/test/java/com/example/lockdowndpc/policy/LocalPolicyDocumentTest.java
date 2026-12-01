@@ -96,6 +96,68 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
+    public void kioskAdminControlsBrightnessAndVolumeValidateAndRoundTrip() {
+        String sites = "\"sites\":[{\"label\":\"a\",\"url\":\"https://maakav-lemida.com\"}]";
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + sites + ",\"adminControls\":false,\"brightness\":180,\"volume\":35}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        KioskPresentation.Controls controls = checked.plan.kiosk.presentation.controls();
+        assertEquals(Boolean.FALSE, controls.adminControls());
+        assertEquals(Integer.valueOf(180), controls.brightness());
+        assertEquals(Integer.valueOf(35), controls.volume());
+
+        LocalPolicyDocument.Checked auto = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_SITE\","
+                + "\"siteUrl\":\"https://maakav-lemida.com\",\"brightness\":\"auto\"}}");
+        assertTrue(auto.errors.toString(), auto.getValid());
+        assertEquals(Integer.valueOf(KioskPresentation.Controls.BRIGHTNESS_AUTO),
+                auto.plan.kiosk.presentation.controls().brightness());
+        // Absent: the device's own levels are left alone and the icon is on.
+        LocalPolicyDocument.Checked absent = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_SITE\","
+                + "\"siteUrl\":\"https://maakav-lemida.com\",\"volume\":0}}");
+        assertTrue(absent.errors.toString(), absent.getValid());
+        assertEquals(KioskPresentation.Controls.DEFAULT.withVolume(0), absent.plan.kiosk.presentation.controls());
+        assertTrue(absent.plan.kiosk.presentation.controls().adminControlsEnabled());
+
+        for (String bad : List.of("\"brightness\":256", "\"brightness\":-1", "\"brightness\":\"dim\"",
+                "\"volume\":101", "\"volume\":-5", "\"volume\":\"50\"", "\"adminControls\":\"yes\"")) {
+            LocalPolicyDocument.Checked refused = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                    + sites + "," + bad + "}}");
+            assertFalse(bad, refused.getValid());
+            assertTrue(bad + " " + refused.errors, refused.errors.get(0).startsWith("doc-field-invalid:/kiosk"));
+            assertFalse(refused.errors.toString(), refused.errors.toString().contains("dim"));
+        }
+        // OFF carries nothing else.
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\",\"volume\":10}}").getValid());
+
+        java.util.Map<String, ?> exported = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        checked.plan.kiosk.config, ""),
+                checked.plan.kiosk.presentation);
+        assertEquals(Boolean.FALSE, exported.get("adminControls"));
+        assertEquals(180L, exported.get("brightness"));
+        assertEquals(35L, exported.get("volume"));
+        java.util.Map<String, ?> autoExport = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        auto.plan.kiosk.config, ""),
+                auto.plan.kiosk.presentation);
+        assertEquals("auto", autoExport.get("brightness"));
+        assertFalse(autoExport.containsKey("volume"));
+        assertFalse(autoExport.containsKey("adminControls"));
+    }
+
+    @Test
+    public void kioskControlsSurviveTheStore() {
+        KioskPresentation look = KioskPresentation.DEFAULT.withControls(
+                new KioskPresentation.Controls(true, KioskPresentation.Controls.BRIGHTNESS_AUTO, 70));
+        assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context, look));
+        assertEquals(look, KioskConfigStore.readPresentation(context));
+        KioskPresentation fixed = KioskPresentation.DEFAULT.withControls(
+                new KioskPresentation.Controls(null, 0, null));
+        assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context, fixed));
+        assertEquals(fixed, KioskConfigStore.readPresentation(context));
+    }
+
+    @Test
     public void schemaErrorsCarryAPointerAndNeverTheValue() {
         assertEquals(List.of("doc-field-invalid:/schemaVersion"), check("{\"schemaVersion\":2}").errors);
         assertEquals(List.of("doc-field-invalid:"), check("{not json").errors);

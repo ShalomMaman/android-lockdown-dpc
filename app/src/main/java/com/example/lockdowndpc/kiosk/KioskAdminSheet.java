@@ -1,0 +1,512 @@
+package com.example.lockdowndpc.kiosk;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AlertDialog;
+
+import com.example.lockdowndpc.R;
+
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * The kiosk administrator sheet: a PIN prompt, then Wi-Fi, brightness and media
+ * volume, all inside the kiosk host. Every rule lives in
+ * {@link KioskAdminControls}; this class only draws and forwards.
+ *
+ * <p>Every visible string comes from {@code strings} (the kiosk language), and
+ * the dialogs take the host's layout direction, so Hebrew is right-to-left
+ * regardless of the device language. Both dialogs are {@code FLAG_SECURE}.
+ */
+final class KioskAdminSheet {
+    private static final long SESSION_CHECK_MILLIS = 10_000L;
+
+    private final Activity activity;
+    private final Context strings;
+    private final int direction;
+    private final Consumer<String> notice;
+    private final Runnable openConsole;
+
+    private AlertDialog pinDialog;
+    private AlertDialog sheet;
+    private AlertDialog wifiDialog;
+    private TextView wifiStatus;
+    private LinearLayout wifiList;
+    private TextView sheetMessage;
+
+    KioskAdminSheet(Activity activity, Context strings, int direction, Consumer<String> notice,
+                    Runnable openConsole) {
+        this.activity = activity;
+        this.strings = strings;
+        this.direction = direction;
+        this.notice = notice;
+        this.openConsole = openConsole;
+    }
+
+    private String str(int id, Object... args) {
+        return args.length == 0 ? strings.getString(id) : strings.getString(id, args);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+
+    boolean showing() {
+        return (pinDialog != null && pinDialog.isShowing()) || (sheet != null && sheet.isShowing());
+    }
+
+    /** Closes everything and ends the administrator session the sheet opened. */
+    void dismiss() {
+        for (AlertDialog dialog : new AlertDialog[]{wifiDialog, pinDialog, sheet}) {
+            if (dialog != null && dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        }
+        wifiDialog = null;
+        pinDialog = null;
+        if (sheet != null) {
+            sheet = null;
+            KioskAdminControls.close();
+        }
+        resetWindowBrightness();
+    }
+
+    // ------------------------------------------------------------------ PIN
+
+    void askPin() {
+        if (showing()) {
+            return;
+        }
+        LinearLayout content = column();
+        content.addView(body(str(R.string.kiosk_admin_pin_body)));
+        EditText pin = new EditText(activity);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setHint(str(R.string.kiosk_admin_pin_title));
+        pin.setTextDirection(View.TEXT_DIRECTION_LTR);
+        pin.setGravity(Gravity.CENTER);
+        pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
+        content.addView(pin, matchWrap());
+        TextView error = body("");
+        error.setTextColor(0xFFB3261E);
+        error.setVisibility(View.GONE);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(error);
+
+        pinDialog = new AlertDialog.Builder(activity)
+                .setTitle(str(R.string.kiosk_admin_pin_title))
+                .setView(content)
+                .setPositiveButton(str(R.string.kiosk_admin_unlock), null)
+                .setNegativeButton(str(R.string.kiosk_admin_cancel), (dialog, which) -> dialog.dismiss())
+                .create();
+        secure(pinDialog);
+        pinDialog.setOnShowListener(shown -> pinDialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> submitPin(pin, error)));
+        pinDialog.show();
+        direct(pinDialog);
+    }
+
+    private void submitPin(EditText field, TextView error) {
+        String pin = field.getText().toString();
+        field.setText("");
+        KioskAdminControls.Unlock result = KioskAdminControls.unlock(activity, pin);
+        switch (result.gate()) {
+            case OPEN -> {
+                pinDialog.dismiss();
+                pinDialog = null;
+                showSheet();
+            }
+            case RECOVERY -> {
+                pinDialog.dismiss();
+                pinDialog = null;
+                notice.accept(str(R.string.kiosk_admin_recovery));
+                openConsole.run();
+            }
+            case WRONG -> showError(error, str(R.string.pin_error_invalid));
+            case LOCKED -> showError(error, lockoutText(result.remainingMillis()));
+            default -> showError(error, str(R.string.pin_error_verify));
+        }
+    }
+
+    private String lockoutText(long remainingMillis) {
+        long seconds = Math.max(1L, (remainingMillis + 999L) / 1_000L);
+        boolean minutes = seconds >= 60L;
+        int amount = (int) Math.min(Integer.MAX_VALUE, minutes ? (seconds + 59L) / 60L : seconds);
+        return strings.getResources().getQuantityString(
+                minutes ? R.plurals.lockout_minutes : R.plurals.lockout_seconds, amount, amount);
+    }
+
+    private static void showError(TextView error, String text) {
+        error.setText(text);
+        error.setVisibility(View.VISIBLE);
+    }
+
+    // ---------------------------------------------------------------- sheet
+
+    private void showSheet() {
+        LinearLayout content = column();
+
+        content.addView(heading(str(R.string.kiosk_admin_wifi)));
+        wifiStatus = body("");
+        content.addView(wifiStatus);
+        wifiList = new LinearLayout(activity);
+        wifiList.setOrientation(LinearLayout.VERTICAL);
+        content.addView(wifiList, matchWrap());
+        LinearLayout wifiButtons = new LinearLayout(activity);
+        wifiButtons.setOrientation(LinearLayout.HORIZONTAL);
+        Button refresh = new Button(activity);
+        refresh.setText(str(R.string.kiosk_admin_wifi_refresh));
+        refresh.setAllCaps(false);
+        refresh.setOnClickListener(view -> guarded(this::refreshWifi));
+        wifiButtons.addView(refresh);
+        Button add = new Button(activity);
+        add.setText(str(R.string.kiosk_admin_wifi_add));
+        add.setAllCaps(false);
+        add.setOnClickListener(view -> guarded(() -> askNetwork(null)));
+        wifiButtons.addView(add);
+        content.addView(wifiButtons, matchWrap());
+
+        content.addView(heading(str(R.string.kiosk_admin_brightness)));
+        int brightness = KioskDeviceControls.currentBrightness(activity);
+        CheckBox automatic = new CheckBox(activity);
+        automatic.setText(str(R.string.kiosk_admin_brightness_auto));
+        automatic.setChecked(brightness == KioskPresentation.Controls.BRIGHTNESS_AUTO);
+        content.addView(automatic);
+        SeekBar level = new SeekBar(activity);
+        level.setMax(KioskPresentation.Controls.MAX_BRIGHTNESS);
+        level.setProgress(brightness < 0 ? 128 : brightness);
+        level.setEnabled(!automatic.isChecked());
+        level.setContentDescription(str(R.string.kiosk_admin_brightness));
+        content.addView(level, matchWrap());
+        automatic.setOnCheckedChangeListener((box, checked) -> guarded(() -> {
+            level.setEnabled(!checked);
+            report(KioskAdminControls.setBrightness(activity,
+                    checked ? KioskPresentation.Controls.BRIGHTNESS_AUTO : level.getProgress()));
+        }));
+        level.setOnSeekBarChangeListener(new Slider() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser) {
+                    previewWindowBrightness(progress);
+                }
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                guarded(() -> report(KioskAdminControls.setBrightness(activity, bar.getProgress())));
+                resetWindowBrightness();
+            }
+        });
+
+        content.addView(heading(str(R.string.kiosk_admin_volume)));
+        LinearLayout volumeRow = new LinearLayout(activity);
+        volumeRow.setOrientation(LinearLayout.HORIZONTAL);
+        volumeRow.setGravity(Gravity.CENTER_VERTICAL);
+        SeekBar volume = new SeekBar(activity);
+        volume.setMax(KioskPresentation.Controls.MAX_VOLUME);
+        volume.setProgress(KioskDeviceControls.currentVolumePercent(activity));
+        volume.setContentDescription(str(R.string.kiosk_admin_volume));
+        TextView volumeValue = body(str(R.string.kiosk_level_percent, volume.getProgress()));
+        volumeRow.addView(volume, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        volumeRow.addView(volumeValue);
+        content.addView(volumeRow, matchWrap());
+        volume.setOnSeekBarChangeListener(new Slider() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                volumeValue.setText(str(R.string.kiosk_level_percent, progress));
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                guarded(() -> report(KioskAdminControls.setVolume(activity, bar.getProgress())));
+            }
+        });
+
+        sheetMessage = body("");
+        sheetMessage.setVisibility(View.GONE);
+        sheetMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(sheetMessage);
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(content);
+        sheet = new AlertDialog.Builder(activity)
+                .setTitle(str(R.string.kiosk_admin_title))
+                .setView(scroll)
+                .setNegativeButton(str(R.string.kiosk_admin_close), (dialog, which) -> dismiss())
+                .setOnCancelListener(dialog -> dismiss())
+                .create();
+        secure(sheet);
+        sheet.show();
+        direct(sheet);
+        refreshWifi();
+        scroll.postDelayed(sessionCheck, SESSION_CHECK_MILLIS);
+    }
+
+    private final Runnable sessionCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (sheet == null || !sheet.isShowing()) {
+                return;
+            }
+            if (!KioskAdminControls.sessionLive(activity)) {
+                endSession();
+                return;
+            }
+            wifiList.postDelayed(this, SESSION_CHECK_MILLIS);
+        }
+    };
+
+    /** Runs {@code action} only while the administrator session is live; else closes the sheet. */
+    private void guarded(Runnable action) {
+        if (!KioskAdminControls.sessionLive(activity)) {
+            endSession();
+            return;
+        }
+        action.run();
+    }
+
+    private void endSession() {
+        dismiss();
+        notice.accept(str(R.string.kiosk_admin_session_ended));
+    }
+
+    private void report(KioskAdminControls.Change change) {
+        switch (change) {
+            case SAVED -> sheetMessage.setVisibility(View.GONE);
+            case NOT_APPLIED -> message(str(R.string.kiosk_admin_not_applied));
+            case DENIED -> endSession();
+            default -> message(str(R.string.kiosk_admin_failed));
+        }
+    }
+
+    private void message(String text) {
+        if (sheetMessage != null) {
+            sheetMessage.setText(text);
+            sheetMessage.setVisibility(View.VISIBLE);
+        }
+    }
+
+    // ------------------------------------------------------------ brightness
+
+    /** Dims only this window while the slider moves; the stored level is applied on release. */
+    private void previewWindowBrightness(int level) {
+        WindowManager.LayoutParams params = activity.getWindow().getAttributes();
+        params.screenBrightness = Math.max(0.02f, level / (float) KioskPresentation.Controls.MAX_BRIGHTNESS);
+        activity.getWindow().setAttributes(params);
+    }
+
+    private void resetWindowBrightness() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            // No Device Owner brightness call: the host keeps its own window level.
+            return;
+        }
+        WindowManager.LayoutParams params = activity.getWindow().getAttributes();
+        params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        activity.getWindow().setAttributes(params);
+    }
+
+    // ------------------------------------------------------------------ Wi-Fi
+
+    private void refreshWifi() {
+        Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            boolean enabled = KioskWifi.wifiEnabled(app);
+            boolean onWifi = KioskWifi.onWifi(app);
+            String ssid = KioskWifi.currentSsid(app);
+            List<KioskWifi.Visible> visible = enabled ? KioskWifi.visible(app) : List.of();
+            activity.runOnUiThread(() -> showWifi(enabled, onWifi, ssid, visible));
+        }).start();
+    }
+
+    private void showWifi(boolean enabled, boolean onWifi, String ssid, List<KioskWifi.Visible> visible) {
+        if (sheet == null || !sheet.isShowing()) {
+            return;
+        }
+        wifiStatus.setText(!enabled ? str(R.string.kiosk_admin_wifi_off)
+                : !onWifi ? str(R.string.kiosk_admin_wifi_disconnected)
+                : ssid.isEmpty() ? str(R.string.kiosk_admin_wifi_connected_unnamed)
+                : str(R.string.kiosk_admin_wifi_connected, BidiText.bidiIsolated(ssid)));
+        wifiList.removeAllViews();
+        if (enabled && visible.isEmpty()) {
+            wifiList.addView(body(str(R.string.kiosk_admin_wifi_none)));
+        }
+        for (KioskWifi.Visible network : visible) {
+            Button row = new Button(activity);
+            row.setAllCaps(false);
+            row.setText(BidiText.bidiIsolated(network.ssid()));
+            row.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+            row.setAlpha(network.supported() ? 1f : 0.5f);
+            row.setOnClickListener(view -> guarded(() -> {
+                if (!network.supported()) {
+                    message(str(R.string.kiosk_admin_wifi_unsupported));
+                } else if (network.security() == KioskWifi.Security.OPEN) {
+                    join(new KioskWifi.Network(network.ssid(), KioskWifi.Security.OPEN, false), "");
+                } else {
+                    askNetwork(network);
+                }
+            }));
+            wifiList.addView(row, matchWrap());
+        }
+    }
+
+    /**
+     * Asks for a password for {@code visible}, or for a whole network (name,
+     * security, password) when {@code visible} is null.
+     */
+    private void askNetwork(KioskWifi.Visible visible) {
+        LinearLayout content = column();
+        EditText name = new EditText(activity);
+        name.setSingleLine(true);
+        name.setHint(str(R.string.kiosk_admin_wifi_name));
+        RadioGroup security = new RadioGroup(activity);
+        RadioButton open = radio(str(R.string.kiosk_admin_wifi_security_open));
+        RadioButton wpa2 = radio(str(R.string.kiosk_admin_wifi_security_wpa2));
+        RadioButton wpa3 = radio(str(R.string.kiosk_admin_wifi_security_wpa3));
+        if (visible == null) {
+            content.addView(name, matchWrap());
+            security.addView(open);
+            security.addView(wpa2);
+            security.addView(wpa3);
+            security.check(wpa2.getId());
+            content.addView(security);
+        }
+        EditText password = new EditText(activity);
+        password.setSingleLine(true);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setHint(str(R.string.kiosk_admin_wifi_password));
+        password.setTextDirection(View.TEXT_DIRECTION_LTR);
+        content.addView(password, matchWrap());
+        TextView error = body("");
+        error.setTextColor(0xFFB3261E);
+        error.setVisibility(View.GONE);
+        content.addView(error);
+        security.setOnCheckedChangeListener((group, checked) ->
+                password.setVisibility(checked == open.getId() ? View.GONE : View.VISIBLE));
+
+        wifiDialog = new AlertDialog.Builder(activity)
+                .setTitle(visible == null ? str(R.string.kiosk_admin_wifi_add)
+                        : str(R.string.kiosk_admin_wifi_join_title, BidiText.bidiIsolated(visible.ssid())))
+                .setView(content)
+                .setPositiveButton(str(R.string.kiosk_admin_wifi_join), null)
+                .setNegativeButton(str(R.string.kiosk_admin_cancel), (dialog, which) -> dialog.dismiss())
+                .create();
+        secure(wifiDialog);
+        AlertDialog dialog = wifiDialog;
+        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            KioskWifi.Network network = visible != null
+                    ? new KioskWifi.Network(visible.ssid(), visible.security(), false)
+                    : new KioskWifi.Network(name.getText().toString().trim(),
+                            security.getCheckedRadioButtonId() == open.getId() ? KioskWifi.Security.OPEN
+                                    : security.getCheckedRadioButtonId() == wpa3.getId() ? KioskWifi.Security.WPA3
+                                    : KioskWifi.Security.WPA2,
+                            true);
+            String key = network.security() == KioskWifi.Security.OPEN ? "" : password.getText().toString();
+            String problem = KioskWifi.problem(network, key);
+            if (problem != null) {
+                showError(error, str(KioskWifi.SSID_INVALID.equals(problem)
+                        ? R.string.kiosk_admin_wifi_invalid_ssid : R.string.kiosk_admin_wifi_invalid_password));
+                return;
+            }
+            password.setText("");
+            dialog.dismiss();
+            guarded(() -> join(network, key));
+        }));
+        dialog.show();
+        direct(dialog);
+    }
+
+    private void join(KioskWifi.Network network, String passphrase) {
+        message(str(R.string.kiosk_admin_wifi_joining, BidiText.bidiIsolated(network.ssid())));
+        Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            KioskWifi.Outcome outcome = KioskAdminControls.addWifi(app, network, passphrase);
+            activity.runOnUiThread(() -> {
+                if (KioskAdminControls.SESSION_REQUIRED.equals(outcome.code())) {
+                    endSession();
+                    return;
+                }
+                if (!outcome.added()) {
+                    message(str(R.string.kiosk_admin_wifi_failed, outcome.code()));
+                }
+                if (wifiList != null) {
+                    wifiList.postDelayed(this::refreshWifi, 4_000L);
+                }
+            });
+        }).start();
+    }
+
+    // ---------------------------------------------------------------- views
+
+    private LinearLayout column() {
+        LinearLayout column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPaddingRelative(dp(24), dp(8), dp(24), dp(8));
+        column.setLayoutDirection(direction);
+        return column;
+    }
+
+    private TextView heading(String text) {
+        TextView view = body(text);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        view.setPaddingRelative(0, dp(16), 0, dp(4));
+        return view;
+    }
+
+    private TextView body(String text) {
+        TextView view = new TextView(activity);
+        view.setText(text);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        view.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        return view;
+    }
+
+    private RadioButton radio(String text) {
+        RadioButton button = new RadioButton(activity);
+        button.setId(View.generateViewId());
+        button.setText(text);
+        return button;
+    }
+
+    private static LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private static void secure(AlertDialog dialog) {
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+    }
+
+    private void direct(AlertDialog dialog) {
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().getDecorView().setLayoutDirection(direction);
+        }
+    }
+
+    /** A seek bar listener with only the callbacks the sheet needs. */
+    private abstract static class Slider implements SeekBar.OnSeekBarChangeListener {
+        @Override
+        public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {}
+
+        @Override
+        public void onStartTrackingTouch(SeekBar bar) {}
+    }
+}

@@ -201,7 +201,8 @@ internal class RemotePolicyProjection(
         if (!atCommit && section["mode"] == "SINGLE_APP") {
             return LocalPolicyDocument.KioskPlan(KioskConfig.singleApp(section["targetPackage"] as String),
                 KioskPresentation(section["statusBar"] as Boolean?, section["powerMenu"] as Boolean?, null, null,
-                    null, false, emptyList(), section["locale"] as String?),
+                    null, false, emptyList(), section["locale"] as String?,
+                    LocalPolicyDocument.controls(section)),
                 section["locked"] as Boolean?)
         }
         refuse("doc-field-invalid", "/policy/kiosk")

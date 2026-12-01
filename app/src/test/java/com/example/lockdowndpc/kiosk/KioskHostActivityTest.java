@@ -208,6 +208,55 @@ public class KioskHostActivityTest {
         assertEquals("קידום קריאה", card(host, 1).getContentDescription().toString());
     }
 
+    @Test
+    public void withoutALocalPinTheSettingsIconIsNotShown() {
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = launch();
+
+        assertTrue(host.adminIcons.size() >= 4);
+        for (android.widget.TextView icon : host.adminIcons) {
+            assertEquals(View.GONE, icon.getVisibility());
+        }
+        // The student still sees the read-only network status.
+        assertEquals(View.VISIBLE, host.networkStatus.getVisibility());
+    }
+
+    @Test
+    @Config(qualifiers = "iw-w1280dp-h800dp-land")
+    public void theSettingsIconNextToTheClockAsksForThePinFirst() {
+        java.security.Provider keystore = new com.example.lockdowndpc.security.ShellPinProviderCallTest
+                .TestKeyStoreProvider();
+        java.security.Security.addProvider(keystore);
+        try {
+            assertTrue(android.provider.Settings.Global.putInt(context.getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT, 1));
+            assertTrue(com.example.lockdowndpc.policy.ManagementModeStore.selectLocal(context));
+            assertTrue(com.example.lockdowndpc.security.AdminPinStore.setInitialPin(context, "123456"));
+            store(TWO, KioskPresentation.DEFAULT);
+            KioskHostActivity host = launch();
+
+            android.widget.TextView icon = host.adminIcons.get(0);
+            assertEquals(View.VISIBLE, icon.getVisibility());
+            icon.performClick();
+            ShadowLooper.idleMainLooper();
+
+            android.app.Dialog prompt = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue(prompt.isShowing());
+            assertEquals(View.LAYOUT_DIRECTION_RTL, prompt.getWindow().getDecorView().getLayoutDirection());
+            assertTrue((prompt.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+            // Nothing is unlocked by opening the prompt.
+            assertTrue(!com.example.lockdowndpc.security.AdminSession.isUnlocked());
+
+            store(TWO, KioskPresentation.DEFAULT.withControls(new KioskPresentation.Controls(false, null, null)));
+            host.onNewIntent(new android.content.Intent());
+            assertEquals(View.GONE, icon.getVisibility());
+            assertTrue(!prompt.isShowing());
+        } finally {
+            java.security.Security.removeProvider(keystore.getName());
+            com.example.lockdowndpc.security.AdminSession.lock();
+        }
+    }
+
     private static WebResourceRequest mainFrame(String url) {
         return new WebResourceRequest() {
             @Override public Uri getUrl() {

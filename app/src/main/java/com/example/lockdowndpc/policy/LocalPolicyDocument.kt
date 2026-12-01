@@ -156,6 +156,7 @@ object LocalPolicyDocument {
                 KioskPresentation.Tile(site["icon"] as String?, site["color"] as String?, translations[index])
             }.dropLastWhile { it == KioskPresentation.Tile.NONE },
             kiosk["locale"] as String?,
+            controls(kiosk),
         )
         val problems = KioskController.presentationProblems(context, config, presentation)
         if (problems.isNotEmpty()) {
@@ -168,6 +169,21 @@ object LocalPolicyDocument {
         }
         return KioskPlan(config, presentation, kiosk["locked"] as Boolean?)
     }
+
+    /**
+     * The kiosk administrator sheet and the device levels: `adminControls`,
+     * `brightness` (0-255 or `"auto"`) and `volume` (0-100). Absent leaves the
+     * device's own level alone.
+     */
+    internal fun controls(kiosk: Map<String, Any?>): KioskPresentation.Controls = KioskPresentation.Controls(
+        kiosk["adminControls"] as Boolean?,
+        when (val brightness = kiosk["brightness"]) {
+            "auto" -> KioskPresentation.Controls.BRIGHTNESS_AUTO
+            is Number -> brightness.toInt()
+            else -> null
+        },
+        (kiosk["volume"] as Number?)?.toInt(),
+    )
 
     private fun appsPlan(context: Context, apps: Map<String, Any?>, errors: MutableList<String>): AppsPlan? {
         val mode = when (apps["mode"]) {
@@ -289,6 +305,13 @@ object LocalPolicyDocument {
         if (presentation.locale().isNotEmpty()) kiosk["locale"] = presentation.locale()
         kiosk["statusBar"] = presentation.statusBarEnabled(mode)
         kiosk["powerMenu"] = presentation.powerMenuEnabled(mode)
+        val controls = presentation.controls()
+        // Exported only when set, so the export re-imports as exactly the stored presentation.
+        controls.adminControls()?.let { kiosk["adminControls"] = it }
+        controls.brightness()?.let {
+            kiosk["brightness"] = if (it == KioskPresentation.Controls.BRIGHTNESS_AUTO) "auto" else it.toLong()
+        }
+        controls.volume()?.let { kiosk["volume"] = it.toLong() }
         if (mode != KioskMode.SINGLE_APP) {
             kiosk["siteHeader"] = presentation.siteHeader().wire
             kiosk["homeButtonCorner"] = presentation.homeButtonCorner().wire

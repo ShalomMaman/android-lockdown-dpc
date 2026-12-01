@@ -1,0 +1,184 @@
+package com.example.lockdowndpc.kiosk;
+
+import android.content.Context;
+
+import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.policy.AdminAuthority;
+import com.example.lockdowndpc.policy.AuditEvent;
+import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.policy.ManagementMode;
+import com.example.lockdowndpc.policy.ManagementModeStore;
+import com.example.lockdowndpc.security.AdminPinStore;
+import com.example.lockdowndpc.security.AdminSession;
+
+/**
+ * The rules behind the kiosk administrator sheet: the small settings icon next
+ * to the kiosk clock, its PIN gate, and the three things the sheet may change
+ * (Wi-Fi, brightness, media volume).
+ *
+ * <ul>
+ *   <li>The PIN goes through {@link AdminPinStore#verifyAndUnlock}, the console's
+ *       own verification, so a wrong PIN counts toward the same progressive
+ *       lockout and a locked store refuses here exactly as in the console.</li>
+ *   <li>A match opens the ordinary three-minute administrator session; every
+ *       change re-checks it through {@link AdminAuthority#localSession}, and
+ *       closing the sheet ends it.</li>
+ *   <li>A recovery code never opens the sheet: its grant belongs to the console's
+ *       PIN reset screen.</li>
+ *   <li>The sheet never leaves lock task and never opens a maintenance window.
+ *       Brightness and volume are stored as {@code kiosk.brightness} and
+ *       {@code kiosk.volume}, the same fields a policy document sets.</li>
+ *   <li>Every change is audited, and no audit line holds a PIN or a Wi-Fi
+ *       passphrase.</li>
+ * </ul>
+ */
+public final class KioskAdminControls {
+
+    /** What a PIN attempt did. */
+    public enum Gate {
+        /** The PIN matched: the sheet opens. */
+        OPEN,
+        /** Wrong PIN; counted toward the lockout. */
+        WRONG,
+        /** The lockout is running; nothing was compared. */
+        LOCKED,
+        /** A recovery code matched; the console's PIN reset takes over. */
+        RECOVERY,
+        /** No local PIN authority here (remote management, no PIN, controls off). */
+        UNAVAILABLE
+    }
+
+    public record Unlock(Gate gate, long remainingMillis) {}
+
+    /** What a change did. */
+    public enum Change {
+        /** Stored and applied to the device. */
+        SAVED,
+        /** Stored, but the device refused it (reported, retried by the next kiosk pass). */
+        NOT_APPLIED,
+        /** The administrator session ended or never existed; nothing changed. */
+        DENIED,
+        /** Refused before anything was stored. */
+        FAILED
+    }
+
+    /** The outcome code when the administrator session has ended. */
+    public static final String SESSION_REQUIRED = "admin-authentication-required";
+
+    private KioskAdminControls() {}
+
+    /**
+     * Whether the settings icon is offered: the presentation keeps it, the
+     * device is under its local PIN (a remotely managed device has none), a
+     * PIN exists, and the kiosk holds the device.
+     */
+    public static boolean available(Context context, KioskPresentation presentation) {
+        return presentation.controls().adminControlsEnabled()
+                && ManagementModeStore.read(context) == ManagementMode.LOCAL_PIN
+                && !ManagementModeStore.hasCommittedRemoteIntent(context)
+                && AdminPinStore.hasPin(context)
+                && KioskConfigStore.requiresContainment(context);
+    }
+
+    /** Checks {@code pin} with the console's verification and lockout. */
+    public static Unlock unlock(Context context, String pin) {
+        if (!available(context, KioskConfigStore.readPresentation(context))) {
+            return new Unlock(Gate.UNAVAILABLE, 0L);
+        }
+        AdminPinStore.Verification verification = AdminPinStore.verifyAndUnlock(context, pin);
+        switch (verification.status()) {
+            case SUCCESS -> {
+                if (verification.recoveryGrant() != null) {
+                    return new Unlock(Gate.RECOVERY, 0L);
+                }
+                AuditLog.append(context, AuditEvent.KIOSK_ADMIN_CONTROLS_OPENED,
+                        context.getString(R.string.audit_kiosk_admin_controls_opened));
+                return new Unlock(Gate.OPEN, 0L);
+            }
+            case INVALID -> {
+                AuditLog.append(context, AuditEvent.KIOSK_ADMIN_CONTROLS_REFUSED,
+                        context.getString(R.string.audit_kiosk_admin_controls_refused));
+                return new Unlock(Gate.WRONG, 0L);
+            }
+            case LOCKED -> {
+                return new Unlock(Gate.LOCKED, verification.remainingMillis());
+            }
+            default -> {
+                return new Unlock(Gate.UNAVAILABLE, 0L);
+            }
+        }
+    }
+
+    /** Whether the session the sheet was opened with is still live. */
+    public static boolean sessionLive(Context context) {
+        return AdminAuthority.localSession(context) != null;
+    }
+
+    /** Closes the sheet's administrator session. */
+    public static void close() {
+        AdminSession.lock();
+    }
+
+    /** Sets {@code kiosk.brightness}: 0-255, or {@link KioskPresentation.Controls#BRIGHTNESS_AUTO}. */
+    public static Change setBrightness(Context context, int brightness) {
+        KioskPresentation.Controls current = KioskConfigStore.readPresentation(context).controls();
+        Change change = store(context, current.withBrightness(brightness));
+        if (change == Change.SAVED || change == Change.NOT_APPLIED) {
+            String level = brightness == KioskPresentation.Controls.BRIGHTNESS_AUTO
+                    ? context.getString(R.string.audit_value_auto) : String.valueOf(brightness);
+            AuditLog.append(context, AuditEvent.KIOSK_BRIGHTNESS_CHANGED,
+                    context.getString(R.string.audit_kiosk_brightness, level));
+        }
+        return change;
+    }
+
+    /** Sets {@code kiosk.volume}: 0-100 percent of the media stream. */
+    public static Change setVolume(Context context, int percent) {
+        KioskPresentation.Controls current = KioskConfigStore.readPresentation(context).controls();
+        Change change = store(context, current.withVolume(percent));
+        if (change == Change.SAVED || change == Change.NOT_APPLIED) {
+            AuditLog.append(context, AuditEvent.KIOSK_VOLUME_CHANGED,
+                    context.getString(R.string.audit_kiosk_volume, percent));
+        }
+        return change;
+    }
+
+    /**
+     * Joins or adds a Wi-Fi network through {@link KioskWifi}. The audit line
+     * names the network and its security type, never the passphrase.
+     */
+    public static KioskWifi.Outcome addWifi(Context context, KioskWifi.Network network, String passphrase) {
+        if (!sessionLive(context)) {
+            return new KioskWifi.Outcome(false, SESSION_REQUIRED);
+        }
+        AdminSession.extend();
+        KioskWifi.Outcome outcome = KioskWifi.add(context, network, passphrase);
+        String ssid = network == null || network.ssid() == null ? "" : BidiText.bidiIsolated(network.ssid());
+        String security = network == null || network.security() == null ? "" : network.security().name();
+        if (outcome.added()) {
+            AuditLog.append(context, AuditEvent.KIOSK_WIFI_ADDED,
+                    context.getString(R.string.audit_kiosk_wifi_added, ssid, security));
+        } else {
+            AuditLog.append(context, AuditEvent.KIOSK_WIFI_FAILED,
+                    context.getString(R.string.audit_kiosk_wifi_failed, ssid, security, outcome.code()));
+        }
+        return outcome;
+    }
+
+    private static Change store(Context context, KioskPresentation.Controls controls) {
+        AdminAuthority authority = AdminAuthority.localSession(context);
+        if (authority == null) {
+            return Change.DENIED;
+        }
+        AdminSession.extend();
+        KioskController.Result result = KioskController.requestControls(context, controls, authority);
+        if (result.allowed()) {
+            return Change.SAVED;
+        }
+        return switch (result.reason()) {
+            case "controls-not-applied" -> Change.NOT_APPLIED;
+            case SESSION_REQUIRED -> Change.DENIED;
+            default -> Change.FAILED;
+        };
+    }
+}

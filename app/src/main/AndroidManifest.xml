@@ -17,6 +17,25 @@
         See policy/ScheduleAlarm.java.
     -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!--
+        The PIN-guarded Wi-Fi picker in the kiosk (kiosk/KioskWifi.java). The
+        Device Owner adds and joins networks through WifiManager even while
+        DISALLOW_CONFIG_WIFI holds. Scan results need NEARBY_WIFI_DEVICES (API 33+,
+        never used for location) or fine location (API 26-32); the Device Owner
+        grants itself that permission only when an administrator opens the picker.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
 
     <application
         android:allowBackup="false"
