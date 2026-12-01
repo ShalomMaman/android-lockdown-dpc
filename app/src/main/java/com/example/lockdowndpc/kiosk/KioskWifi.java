@@ -8,12 +8,12 @@ import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.wifi.ScanResult;
-import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
+import com.example.lockdowndpc.wifi.AndroidWifiGateway;
 import com.example.lockdowndpc.wifi.WifiNetworkInstaller;
 import com.example.lockdowndpc.wifi.WifiNetworkSpec;
 import com.example.lockdowndpc.wifi.WifiNetworkStore;
@@ -35,10 +35,8 @@ import java.util.regex.Pattern;
  * <p>The sheet never talks to {@link WifiManager} itself: it validates a
  * {@link Network} here and hands it to the installed {@link Adder}. Today that
  * is {@link StoreAdder}, which saves it through the Wi-Fi store's Device Owner
- * gateway, the same path as {@code localPolicy.wifi.networks}. A
- * managed network store ({@code localPolicy.wifi.networks}) can replace it with
- * {@link #install} and record the network as policy instead; the sheet does not
- * change.
+ * gateway, the same path as {@code localPolicy.wifi.networks}. Tests replace
+ * it with {@link #install}; the sheet does not change.
  *
  * <p>Why this works while {@code DISALLOW_CONFIG_WIFI} is held: the restriction
  * limits the user and ordinary apps. {@code WifiManager.addNetwork},
@@ -80,6 +78,8 @@ public final class KioskWifi {
 
     /** The problem code for an empty or over-long SSID. */
     public static final String SSID_INVALID = "wifi-ssid-invalid";
+    /** The SSID is managed by the policy document or the QR code with another security type. */
+    public static final String MANAGED_NETWORK = "wifi-managed-network";
     private static final int MAX_SSID_BYTES = 32;
     private static final Pattern HEX_PSK = Pattern.compile("^[0-9A-Fa-f]{64}$");
 
@@ -254,10 +254,9 @@ public final class KioskWifi {
     }
 
     /**
-     * Grants this DPC the scan permission as the Device Owner when it is missing.
-     * API 33+ uses {@code NEARBY_WIFI_DEVICES} declared {@code neverForLocation};
-     * API 26-32 needs fine location, which Android 12 and later may refuse to a
-     * Device Owner that was provisioned with the sensor opt-out.
+     * Grants this DPC the scan permission ({@code NEARBY_WIFI_DEVICES}, declared
+     * {@code neverForLocation}) as the Device Owner when it is missing; false
+     * before API 33, where listing networks would need location access.
      */
     static boolean ensureScanPermission(Context context) {
         String permission = scanPermission();
@@ -319,19 +318,44 @@ public final class KioskWifi {
                 return Outcome.failed(SSID_INVALID);
             }
             char[] secret = spec.security().needsPassphrase() ? passphrase.toCharArray() : null;
+            AndroidWifiGateway gateway = new AndroidWifiGateway(context);
             try {
                 WifiNetworkInstaller.Result result;
                 synchronized (WifiNetworkStore.class) {
-                    WifiNetworkStore.Source source = WifiNetworkStore.Source.DEVICE;
+                    WifiNetworkStore.Entry existing = null;
                     for (WifiNetworkStore.Entry entry : WifiNetworkStore.read(context)) {
                         if (entry.ssid().equals(spec.ssid())) {
-                            source = entry.source();
+                            existing = entry;
                         }
                     }
+                    WifiNetworkStore.Source source = WifiNetworkStore.Source.DEVICE;
+                    if (existing != null && existing.source() != WifiNetworkStore.Source.DEVICE) {
+                        // The document or the QR code manages this SSID: the sheet may
+                        // re-enter its password, never change what the document set.
+                        if (existing.security() != spec.security()) {
+                            return Outcome.failed(MANAGED_NETWORK);
+                        }
+                        source = existing.source();
+                        spec = existing.spec();
+                    }
                     result = WifiNetworks.save(context, spec, secret, source);
+                    if (result.state() != WifiNetworkInstaller.State.FAILED && existing != null
+                            && existing.security() != spec.security()
+                            && existing.networkId() >= 0 && existing.networkId() != result.networkId()) {
+                        // Another security is another platform configuration: drop the old one.
+                        WifiNetworkInstaller.uninstall(gateway, existing.networkId());
+                    }
                 }
-                return result.state() == WifiNetworkInstaller.State.FAILED
-                        ? Outcome.failed(result.code()) : Outcome.ok();
+                if (result.state() == WifiNetworkInstaller.State.FAILED
+                        || result.state() == WifiNetworkInstaller.State.MISSING) {
+                    return Outcome.failed(result.code());
+                }
+                // Chosen by an administrator standing at the tablet: join it now, not
+                // only when auto-join next decides to.
+                if (result.networkId() >= 0) {
+                    gateway.enable(result.networkId(), true);
+                }
+                return new Outcome(true, result.code());
             } finally {
                 WifiNetworkSpec.wipe(secret);
             }
