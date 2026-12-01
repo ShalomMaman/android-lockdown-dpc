@@ -214,12 +214,14 @@ every device. Fixed now:
 
 Before PR 9, still to do:
 
-- **One on-device test.** AndroidKeyStore (the journal and recovery HMAC keys,
-  attestation key generation) and ICU never run in unit tests. Add an
-  instrumented `RemoteOnArtTest` on the API 29/33/34/36 emulators of the device
-  matrix, against the minified remote-test APK. It should replay every contract
-  vector through `WireJson`, `RemoteSchema` and `RemoteVerifier`, use the
-  Keystore keys, and check the pinned trust manager against a real Funnel chain.
+- **On-device test: done** (`RemoteOnArtTest`, #188). The device matrix runs it on
+  API 26, 30, 34 and 37 on every change to the app or the contract. It replays
+  the signed-document, shape, hash, sync, client-wire and re-anchor vectors on
+  ART, compiles every schema pattern with samples, checks local documents (valid
+  ones and refusals with their exact path), uses the AndroidKeyStore HMAC keys
+  and attestation key generation, and refuses an untrusted chain. Not covered:
+  the minified remote-test APK itself, the journal, dispatch and recovery
+  engine replay (JVM only), and the pinned trust manager against a real chain.
 - **TLS pins.** Leave `dg.remote.tls` empty (section 4). API 34+ devices end the
   Let's Encrypt chain at ISRG X2, and pinned devices would break when Android
   starts trusting the new Root YE/YR.
