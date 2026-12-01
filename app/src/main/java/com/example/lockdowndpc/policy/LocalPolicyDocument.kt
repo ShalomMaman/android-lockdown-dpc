@@ -1,6 +1,7 @@
 package com.example.lockdowndpc.policy
 
 import android.content.Context
+import com.example.lockdowndpc.kiosk.KioskApp
 import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskConfigValidator
@@ -92,10 +93,14 @@ object LocalPolicyDocument {
             "SINGLE_SITE" -> KioskConfig.singleSite(kiosk["siteUrl"] as String)
             "MULTI_SITE" -> KioskConfig.multiSite(
                 sites.indices.map { KioskSite(canonical(it), sites[it]["url"] as String) },
-                (kiosk["allowedOrigins"] as List<*>?).orEmpty().map { it as String })
+                (kiosk["allowedOrigins"] as List<*>?).orEmpty().map { it as String },
+                (kiosk["apps"] as List<*>?).orEmpty().map { it.asObject() }.map {
+                    KioskApp(it["label"] as String?, it["package"] as String)
+                })
             else -> KioskConfig.OFF
         }
-        val validation = KioskConfigValidator.validate(raw, KioskController.resolveTarget(context, raw.targetPackage()))
+        // App tiles are checked against this device, like a single-app target.
+        val validation = KioskController.validate(context, raw)
         if (!validation.valid()) {
             validation.errors().forEach { errors += "kiosk:$it" }
             return null
@@ -103,8 +108,7 @@ object LocalPolicyDocument {
         // Stored exactly as the console stores it, so an unchanged document is a no-op.
         val config = when (raw.mode()) {
             KioskMode.SINGLE_SITE -> KioskConfig.singleSite(validation.normalizedSiteUrl())
-            KioskMode.MULTI_SITE -> KioskConfig.multiSite(
-                validation.sites().sites(), validation.sites().extraOriginValues())
+            KioskMode.MULTI_SITE -> validation.sites().toConfig()
             else -> raw
         }
         val presentation = KioskPresentation(
@@ -189,6 +193,14 @@ object LocalPolicyDocument {
                     }
                 }
                 if (config.extraOrigins().isNotEmpty()) kiosk["allowedOrigins"] = config.extraOrigins()
+                if (config.apps().isNotEmpty()) {
+                    kiosk["apps"] = config.apps().map { app ->
+                        linkedMapOf<String, Any?>().apply {
+                            if (app.label().isNotEmpty()) this["label"] = app.label()
+                            this["package"] = app.packageName()
+                        }
+                    }
+                }
             }
         }
         if (presentation.locale().isNotEmpty()) kiosk["locale"] = presentation.locale()

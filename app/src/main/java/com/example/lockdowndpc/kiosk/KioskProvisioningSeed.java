@@ -113,16 +113,15 @@ public final class KioskProvisioningSeed {
         }
 
         KioskConfig config = parsed.config();
-        KioskConfigValidator.Validation validation = KioskConfigValidator.validate(
-                config, KioskController.resolveTarget(app, config.targetPackage()));
+        // App tiles are checked against this tablet like a single-app target:
+        // a tile app must already be installed when the QR code is scanned.
+        KioskConfigValidator.Validation validation = KioskController.validate(app, config);
         if (!validation.valid()) {
             String first = validation.errors().isEmpty() ? "invalid" : validation.errors().get(0);
             return Result.refused(CONFIG_INVALID + ":" + first);
         }
         // Stored normalized, exactly like KioskController.requestConfigure.
-        KioskConfig stored = validation.sites() == null
-                ? config
-                : KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
+        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig();
         KioskState state = parsed.enter() ? KioskState.ACTIVE : KioskState.ARMED;
         if (!KioskConfigStore.writeConfig(app, stored, validation.normalizedSiteUrl(), state)) {
             return Result.refused(SAVE_FAILED);
