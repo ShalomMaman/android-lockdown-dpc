@@ -4,6 +4,7 @@
   dg.py status                      kiosk, protection, filter and FRP state
   dg.py get [--out FILE]            the whole local policy document
   dg.py apply FILE                  validate, then apply a local policy document
+                                    (Wi-Fi passwords from passwordEnv / passwordPrompt)
   dg.py add-site LABEL URL          add a kiosk tile (multi-site kiosk)
   dg.py remove-site LABEL_OR_URL    remove a kiosk tile
   dg.py lock | unlock               enter or leave the kiosk
@@ -35,6 +36,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Callable, Sequence
+
+import wifi_networks
 
 DEFAULT_PACKAGE = "il.co.shalommaman.deviceguard"
 PILOT_PACKAGE = "com.example.lockdowndpc"
@@ -173,7 +176,8 @@ class Adb:
         except subprocess.TimeoutExpired:
             raise DgError("the device did not answer within 120 s") from None
         if result.returncode != 0:
-            raise DgError(f"adb failed: {redact((result.stderr or result.stdout).strip()[:300], stdin)}")
+            # Redact first: a cut could split a secret so it no longer matches.
+            raise DgError(f"adb failed: {redact((result.stderr or result.stdout).strip(), stdin)[:300]}")
         return redact(result.stdout, stdin) if stdin is not None else result.stdout
 
     def prop(self, name: str) -> str:
@@ -184,10 +188,10 @@ class Adb:
 
 
 def redact(text: str, stdin: str | None) -> str:
-    """Removes any secret that went in on stdin (the PIN) from text that may be shown."""
+    """Removes any secret that went in on stdin (the PIN, a document with Wi-Fi passwords)."""
     if not stdin:
         return text
-    for secret in re.findall(r"pin:s:([0-9]+)", stdin):
+    for secret in re.findall(r"pin:s:([0-9]+)", stdin) + re.findall(r"policy-b64:s:([A-Za-z0-9+/=]+)", stdin):
         text = text.replace(secret, "******")
     return text
 
@@ -245,7 +249,9 @@ class Device:
         return CREDENTIAL_TEMPLATE.format(model=self.model)
 
     def call(self, authority: str, method: str, extras: dict[str, str] | None = None,
-             pin: bool = False) -> dict[str, str]:
+             pin: bool = False, private: bool = False) -> dict[str, str]:
+        """One shell-bridge call. ``pin`` adds the PIN; ``private`` (a document with Wi-Fi
+        passwords) sends the extras over stdin too, so they are on no command line here."""
         parts = ["content", "call", "--uri", f"content://{self.package}.{authority}", "--method", method]
         for key, value in (extras or {}).items():
             parts += ["--extra", f"{key}:s:{value}"]
@@ -255,23 +261,27 @@ class Device:
             secret = self.pin_reader(self.credential)
             command += " --extra " + shlex.quote(f"pin:s:{secret}")
             answer = parse_bundle(self.adb.shell("", stdin=command + "\nexit\n"))
+        elif private:
+            answer = parse_bundle(self.adb.shell("", stdin=command + "\nexit\n"))
         else:
             answer = parse_bundle(self.adb.shell(command))
         return answer
 
-    def kiosk(self, method: str, extras: dict[str, str] | None = None, pin: bool = False) -> dict[str, str]:
-        return self.call("shellkiosk", method, extras, pin)
+    def kiosk(self, method: str, extras: dict[str, str] | None = None, pin: bool = False,
+              private: bool = False) -> dict[str, str]:
+        return self.call("shellkiosk", method, extras, pin, private)
 
     def get_policy(self) -> dict:
         answer = self.kiosk("get-policy")
         require_ok(answer)
         return json.loads(unb64(answer["policy-b64"]))
 
-    def apply(self, document: dict) -> dict[str, str]:
+    def apply(self, document: dict, private: bool = False) -> dict[str, str]:
+        """Validates, then applies. ``private``: the document carries Wi-Fi passwords."""
         encoded = b64(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
-        checked = self.kiosk("validate-policy", {"policy-b64": encoded})
+        checked = self.kiosk("validate-policy", {"policy-b64": encoded}, private=private)
         require_ok(checked)
-        return self.kiosk("apply-policy", {"policy-b64": encoded}, pin=True)
+        return self.kiosk("apply-policy", {"policy-b64": encoded}, pin=True, private=private)
 
 
 def require_ok(answer: dict[str, str]) -> None:
@@ -402,8 +412,23 @@ def report(answer: dict[str, str]) -> int:
     return 0 if answer.get("status") == "ok" else 1
 
 
+def with_wifi_passwords(document: dict, read_secret: Callable[[str], str] | None = None) -> tuple[dict, bool]:
+    """The document with each Wi-Fi password read from its passwordEnv or prompt.
+
+    A file never holds a Wi-Fi password. A protected network without a source is sent
+    without one, which the device reads as "keep the saved network unchanged".
+    """
+    try:
+        resolved, carried = wifi_networks.resolve(
+            document, **({"read_secret": read_secret} if read_secret else {}))
+    except wifi_networks.WifiSecretError as exc:
+        raise DgError(str(exc)) from None
+    return resolved, bool(carried)
+
+
 def cmd_apply(device: Device, args: argparse.Namespace) -> int:
-    return report(device.apply(read_document(Path(args.file))))
+    document, private = with_wifi_passwords(read_document(Path(args.file)))
+    return report(device.apply(document, private=private))
 
 
 def cmd_add_site(device: Device, args: argparse.Namespace) -> int:

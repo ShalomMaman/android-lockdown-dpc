@@ -157,6 +157,36 @@ public class LocalPolicySettingsTest {
     }
 
     @Test
+    public void wifiNetworksAreWriteOnlyAndAppliedLastThenWiped() {
+        LocalPolicyDocument.Checked checked = check(doc("\"locale\":\"en\",\"wifi\":{\"networks\":["
+                + "{\"ssid\":\"School\",\"security\":\"WPA\",\"password\":\"correct-horse\"},"
+                + "{\"ssid\":\"Guest\",\"security\":\"NONE\"}]}"));
+        assertTrue(checked.errors.toString(), checked.getValid());
+        com.example.lockdowndpc.wifi.WifiPolicyPlan wifi = checked.plan.settings.wifi;
+        assertEquals(2, wifi.save.size());
+        Recorder device = new Recorder();
+        LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(checked.plan, null, device);
+        assertTrue(outcome.code(), outcome.ok());
+        assertEquals(List.of("locale:saved", "wifi:networks"), outcome.steps());
+        assertEquals("correct-horse", new String(device.wifiSecretSeen));
+        // The applier wipes the plan's passphrase once the call returns.
+        assertEquals(new String(new char[13]), new String(wifi.save.get(0).secret()));
+        assertFalse(outcome.toString().contains("correct-horse"));
+    }
+
+    @Test
+    public void aNewProtectedNetworkWithoutItsPasswordIsRefusedByPosition() {
+        assertEquals(List.of("wifi:networks:password-required:0"), check(doc(
+                "\"wifi\":{\"networks\":[{\"ssid\":\"School\",\"security\":\"WPA\"}]}")).errors);
+        // The schema refuses WEP and EAP before the console rules run.
+        assertEquals(List.of("doc-field-invalid:/wifi/networks/0/security"), check(doc(
+                "\"wifi\":{\"networks\":[{\"ssid\":\"School\",\"security\":\"WEP\"}]}")).errors);
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"wifi\":{\"networks\":[]}"));
+        assertFalse(exported.contains("password"));
+    }
+
+    @Test
     public void exemptionsAndLanguageAreChecked() {
         // Protection on, as the console requires for an exemption edit.
         assertTrue(AllowedAppsStore.projectSelection(context, AllowedAppsStore.ProtectionMode.BLOCK_SELECTED, Set.of()));
@@ -243,6 +273,13 @@ public class LocalPolicySettingsTest {
 
         @Override public String saveApps(LocalPolicyDocument.AppsPlan apps, AdminAuthority a) {
             return call("apps", "apps:refused");
+        }
+
+        char[] wifiSecretSeen;
+
+        @Override public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority a) {
+            wifiSecretSeen = wifi.save.isEmpty() ? null : wifi.save.get(0).secret().clone();
+            return call("wifi", "wifi:refused");
         }
 
         @Override public boolean reconcileApps(Consumer<Boolean> done) {

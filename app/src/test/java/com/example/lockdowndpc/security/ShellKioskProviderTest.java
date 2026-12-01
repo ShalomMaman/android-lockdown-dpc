@@ -510,8 +510,8 @@ public class ShellKioskProviderTest {
         assertEquals("invalid-policy", call("apply-policy", http, backend).code());
 
         Map<String, String> unknownKey = pin();
-        unknownKey.put("policy", "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\"},\"wifi\":{}}");
-        assertEquals("doc-field-unknown:/wifi", call("apply-policy", unknownKey, backend).get("errors"));
+        unknownKey.put("policy", "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\"},\"bluetooth\":{}}");
+        assertEquals("doc-field-unknown:/bluetooth", call("apply-policy", unknownKey, backend).get("errors"));
 
         Map<String, String> iconElsewhere = pin();
         iconElsewhere.put("policy", schoolDocument(true).replace("📚", "https://evil.example/icon.png"));
@@ -541,6 +541,9 @@ public class ShellKioskProviderTest {
         assertTrue(json, json.contains("\"schemaVersion\":1"));
         assertEquals(json, new String(Base64.getDecoder().decode((String) exported.get("policy-b64")),
                 StandardCharsets.UTF_8));
+        // get-policy says which Wi-Fi networks it leaves out of wifi.networks on purpose.
+        assertEquals("0", exported.get(ShellKioskProvider.KEY_WIFI_OUTSIDE));
+        assertTrue(((String) exported.get(ShellKioskProvider.KEY_WIFI_NOTE)).contains("added on the device"));
         Map<String, String> args = new LinkedHashMap<>();
         args.put("policy", json);
         assertEquals("valid", call("validate-policy", args, backend).code());

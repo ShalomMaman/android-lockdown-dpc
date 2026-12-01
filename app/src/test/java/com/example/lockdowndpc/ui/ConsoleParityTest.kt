@@ -161,7 +161,7 @@ class ConsoleParityTest {
         assertEquals("doc:kiosk.adminControls", ConsoleParity.lookup(ConsoleParity.KIOSK_ADMIN_CONTROLS)!!.headless())
         assertEquals("doc:kiosk.brightness", ConsoleParity.lookup(ConsoleParity.KIOSK_BRIGHTNESS)!!.headless())
         assertEquals("doc:kiosk.volume", ConsoleParity.lookup(ConsoleParity.KIOSK_VOLUME)!!.headless())
-        assertEquals("doc:kiosk.adminControls", ConsoleParity.lookup(ConsoleParity.KIOSK_WIFI)!!.headless())
+        assertEquals("doc:wifi.networks", ConsoleParity.lookup(ConsoleParity.KIOSK_WIFI)!!.headless())
         for (field in listOf("adminControls", "brightness", "volume")) {
             assertTrue(field, localPolicyNode("kiosk.$field") != null)
         }

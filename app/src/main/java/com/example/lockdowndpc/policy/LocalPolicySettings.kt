@@ -8,6 +8,8 @@ import com.example.lockdowndpc.ui.AppLocales
 import com.example.lockdowndpc.ui.LanguageChoice
 import com.example.lockdowndpc.ui.loadInventory
 import com.example.lockdowndpc.ui.riskAcceptanceFor
+import com.example.lockdowndpc.wifi.WifiNetworkStore
+import com.example.lockdowndpc.wifi.WifiPolicyPlan
 
 /**
  * The console settings a [LocalPolicyDocument] carries besides the kiosk, the app
@@ -34,7 +36,7 @@ object LocalPolicySettings {
     )
 
     /** The changed settings; null fields (and empty maps) are left exactly as they are. */
-    class Plan(
+    class Plan @JvmOverloads constructor(
         /** true: protection on (a verified pass); false: paused. */
         @JvmField val protection: Boolean? = null,
         @JvmField val homeFilter: HomeFilterPlan? = null,
@@ -47,11 +49,17 @@ object LocalPolicySettings {
         @JvmField val exemptions: BuiltInBlockExemptions.Settings? = null,
         /** "system", "he" or "en". */
         @JvmField val locale: String? = null,
+        /**
+         * The Device Owner's Wi-Fi networks; null when `wifi` is absent or changes
+         * nothing. Holds passphrases as `char[]`: wipe it ([WifiPolicyPlan.wipe]).
+         */
+        @JvmField val wifi: WifiPolicyPlan? = null,
     ) {
         /** Whether any setting other than protection changes. */
         val changesSettings: Boolean
             get() = homeFilter != null || controls.isNotEmpty() || pins.isNotEmpty() || updateWindow != null ||
-                frpAccounts != null || scheduleEnabled != null || exemptions != null || locale != null
+                frpAccounts != null || scheduleEnabled != null || exemptions != null || locale != null ||
+                wifi != null
 
         val isEmpty: Boolean get() = protection == null && !changesSettings
     }
@@ -131,8 +139,16 @@ object LocalPolicySettings {
             // protected pass; change them in a document that leaves protection on.
             errors += "builtInExemptions:needs-protection-on"
         }
+        // Wi-Fi last: it is the only section that holds secrets, so nothing after it can
+        // refuse the document once its passphrases are copied into the plan.
+        val wifi = if (errors.isNotEmpty()) null else (document["wifi"] as Map<*, *>?)?.asObject()?.let { section ->
+            @Suppress("UNCHECKED_CAST")
+            val networks = (section["networks"] as List<*>).map { it.asObject() as Map<String, Any?> }
+            WifiPolicyPlan.plan(networks, WifiNetworkStore.read(context), errors)
+        }
         if (errors.size > before) return null
-        return Plan(protection, homeFilter, controls, pins, updateWindow, frp, schedule, exemptions, locale)
+        return Plan(protection, homeFilter, controls, pins, updateWindow, frp, schedule, exemptions, locale,
+            wifi?.takeIf { it.changes() })
     }
 
     private fun homeFilterPlan(context: Context, section: JsonObject, errors: MutableList<String>): HomeFilterPlan? {
@@ -236,6 +252,15 @@ object LocalPolicySettings {
             }
         }
         document["locale"] = localeWire(AppLocales.current())
+        // The networks the documents keep, never a password: the device has none to
+        // give. The QR code's network and the ones a teacher added on the device (kiosk
+        // settings) are not in this set, so re-applying the export never removes them;
+        // get-policy reports how many it left out (wifi-networks-outside-document).
+        document["wifi"] = linkedMapOf("networks" to WifiNetworkStore.read(context).filter {
+            it.source() == WifiNetworkStore.Source.POLICY
+        }.map {
+            linkedMapOf<String, Any?>("ssid" to it.ssid(), "security" to it.security().name, "hidden" to it.hidden())
+        })
     }
 
     private fun homeFilterWire(settings: HomeFilterPolicy.Settings): Map<String, Any?> {
