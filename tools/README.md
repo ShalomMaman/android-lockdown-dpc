@@ -211,11 +211,14 @@ note). `--audit-note`, `--previous` and `--version` are per push.
   token goes only into the `Authorization` header; it is never printed, logged
   or written to a file, and no redirect is followed.
 - Uploading needs the server's bootstrap admin token: a scoped `read` or
-  `command` credential gets `403 scope-insufficient`. `fleet status` needs only `read`.
+  `command` credential cannot upload. `push` asks `GET /v1/admin/credentials/self`
+  first and stops before signing when the scope is not `admin`. `fleet status`
+  needs only `read`.
 - The state file (`fleet-state.json` next to the default `fleet.json`, or
   `--state`) keeps, per fleet, the last signed version, its envelope path and
   whether it was uploaded. The next version is one more than the larger of that
-  and the newest version the server holds for the targets; that envelope is the
+  and the newest version the server holds for any device of the fleet (it
+  refuses a version that is not above it); that envelope is the
   `--previous` for the diff. Signed envelopes are kept under
   `fleet-policies/<fleetId>/` next to the state file. If the upload fails, the
   signed envelope stays; send it with `py tools\dg.py fleet upload <envelope>`.

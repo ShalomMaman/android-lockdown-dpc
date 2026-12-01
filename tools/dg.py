@@ -698,10 +698,30 @@ class FleetServer:
     def device_policy(self, device_id: str) -> dict:
         return self.request("GET", f"/v1/admin/devices/{device_id}/policy")
 
-    def devices(self) -> list[str]:
+    def devices(self, fleet: str | None = None) -> list[str]:
         listed = self.request("GET", "/v1/admin/devices").get("devices") or []
         return [item["deviceId"] for item in listed
-                if isinstance(item, dict) and DEVICE_ID.fullmatch(str(item.get("deviceId")))]
+                if isinstance(item, dict) and DEVICE_ID.fullmatch(str(item.get("deviceId")))
+                and (fleet is None or item.get("fleetId") == fleet)]
+
+    def require_admin(self) -> None:
+        """Only the bootstrap admin token may upload; found out before anything is signed."""
+        scope = self.request("GET", "/v1/admin/credentials/self").get("scope")
+        if scope != "admin":
+            raise DgError(f"the token stored as {self.token_name} has scope {plain(scope)}; uploading a fleet "
+                          "policy needs the server's bootstrap admin token (scope admin)")
+
+    def fleet_version(self, fleet: str, targets: Sequence[str]) -> int:
+        """The newest fleet policy version the server holds for the fleet (it refuses any not above it)."""
+        newest = 0
+        for device_id in dict.fromkeys([*targets, *self.devices(fleet)]):
+            answer = self.device_policy(device_id)
+            if answer.get("fleetId") != fleet:
+                raise DgError(f"the server has device {device_id} in another fleet")
+            latest = answer.get("latest") if isinstance(answer.get("latest"), dict) else {}
+            if type(latest.get("version")) is int:
+                newest = max(newest, latest["version"])
+        return newest
 
     def upload_policy(self, envelope: bytes) -> dict:
         return self.request("POST", FLEET_POLICY_UPLOAD, envelope)
@@ -800,11 +820,10 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
         raise DgError("contract fixture keys are refused as device IDs")
     # The token is read before anything is signed, so a missing one costs no version.
     server = fleet_server(settings)
+    server.require_admin()
     state_file = state_path(args)
     entry = load_state(state_file)["fleets"].get(fleet)
-    published = [server.device_policy(device_id).get("latest") or {} for device_id in devices]
-    on_server = max((latest.get("version") for latest in published if type(latest.get("version")) is int),
-                    default=0)
+    on_server = server.fleet_version(fleet, devices)
     if args.version is not None and args.version < 1:
         raise DgError("--version must be 1 or more")
     version = args.version or max(entry["version"] if entry else 0, on_server) + 1
@@ -840,6 +859,15 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
     lines = fleet_admin.policy_diff({field: before[field] for field in fields if field in before},
                                     {field: document[field] for field in fields if field in document})
     print("\n".join(lines) if lines else "No field changes.")
+    # fleet_admin repeats these after signing; they matter before the question.
+    if body.get("systemControls", {}).get("app_stores_and_installers") is False:
+        print("GLOBAL INSTALL EXPOSURE: app stores and installers are allowed.")
+    if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
+        print("KIOSK NEEDS A RECOVERY CODE: a device that holds no recovery verifier refuses this policy "
+              "(remote-kiosk-needs-recovery). Deliver a `fleet_admin.py recovery` verifier to every target first.")
+    if settings.get("allowUntrusted"):
+        print("allowUntrusted: fleet_admin names every target without a verified enrolment record "
+              "in the signed audit note.")
     if not args.yes and not confirm(f"Sign version {version} and upload it?"):
         print("Nothing was signed or uploaded.")
         return 1
@@ -912,7 +940,7 @@ def cmd_fleet_status(device: Device | None, args: argparse.Namespace) -> int:
     """The device's own report, read back through the server (device-reported, so untrusted)."""
     settings = fleet_settings(args)
     server = fleet_server(settings)
-    devices = args.device_ids or settings.get("deviceIds") or server.devices()
+    devices = args.device_ids or settings.get("deviceIds") or server.devices(settings.get("fleetId"))
     if not devices:
         print("The server lists no device for this token.")
         return 0

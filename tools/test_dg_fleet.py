@@ -42,6 +42,7 @@ class FakeAdminApi(ThreadingHTTPServer):
         self.requests = []
         self.policies = {}  # version -> envelope bytes
         self.report = None  # the device's last sync, as the server returns it
+        self.upload_down = False
 
     @property
     def url(self):
@@ -73,9 +74,14 @@ class FakeHandler(BaseHTTPRequestHandler):
         if token not in (f"Bearer {TOKEN}", f"Bearer {READ_TOKEN}"):
             return self.answer(401, {"code": "admin-unauthorized"})
         device = server.device_id
+        if self.command == "GET" and self.path == "/v1/admin/credentials/self":
+            return self.answer(200, {"credentialId": "x", "fleetId": None,
+                                     "scope": "admin" if token == f"Bearer {TOKEN}" else "read"})
         if self.command == "POST" and self.path == "/v1/admin/documents/fleet-policy":
             if token != f"Bearer {TOKEN}":
                 return self.answer(403, {"code": "scope-insufficient"})
+            if server.upload_down:
+                return self.answer(503, {"code": "server-unavailable"})
             if self.headers.get("Content-Type") != "application/json":
                 return self.answer(415, {"code": "content-type-invalid"})
             document = parse_wire(decode(parse_wire(body)["payload"]))
@@ -101,7 +107,10 @@ class FakeHandler(BaseHTTPRequestHandler):
                                          "homeFilter": {"status": "off"}, "filterPassErrors": []},
                                      "alerts": []})
         if self.command == "GET" and self.path == "/v1/admin/devices":
-            return self.answer(200, {"devices": [{"deviceId": device}], "truncated": False})
+            other = "o" * 43  # another fleet's device: not part of this fleet's version
+            return self.answer(200, {"devices": [{"deviceId": device, "fleetId": "test-fleet"},
+                                                 {"deviceId": other, "fleetId": "other-fleet"}],
+                                     "truncated": False})
         return self.answer(404, {"code": "route-unknown"})
 
 
@@ -153,7 +162,7 @@ class FleetPushTest(unittest.TestCase):
     def write_document(self, document):
         self.document.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
 
-    def run_dg(self, *args, token=TOKEN, answer=True, status=0):
+    def run_dg(self, *args, token=TOKEN, answer=True, status=0, config=None):
         out, err = io.StringIO(), io.StringIO()
         asked = []
 
@@ -163,12 +172,20 @@ class FleetPushTest(unittest.TestCase):
 
         with patch("dg.read_token", return_value=token), patch("dg.confirm", confirm), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = dg.main(["fleet", *args, "--config", str(self.config), "--state", str(self.state)])
+            code = dg.main(["fleet", *args, "--config", str(config or self.config), "--state", str(self.state)])
         text = out.getvalue() + err.getvalue()
         for secret in (TOKEN, READ_TOKEN, self.passphrase):
             self.assertNotIn(secret, text)
         self.assertEqual(status, code, text)
         return text, asked
+
+    def no_devices(self):
+        """A fleet.json without deviceIds: status then lists the devices the token sees."""
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        del config["deviceIds"]
+        path = self.directory / "status-fleet.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        return path
 
     def saved_state(self):
         return json.loads(self.state.read_text(encoding="utf-8"))["fleets"]["test-fleet"]
@@ -231,10 +248,18 @@ class FleetPushTest(unittest.TestCase):
         self.assertEqual([], asked)
         self.assertEqual([1], sorted(self.server.policies))
 
-    def test_a_refused_upload_keeps_the_envelope_for_dg_fleet_upload(self):
-        text, _ = self.run_dg("push", str(self.document), token=READ_TOKEN, status=2)
-        self.assertIn("HTTP 403 scope-insufficient", text)
+    def test_a_read_token_is_refused_before_anything_is_signed(self):
+        text, asked = self.run_dg("push", str(self.document), token=READ_TOKEN, status=2)
+        self.assertIn("has scope read", text)
         self.assertIn("bootstrap admin token", text)
+        self.assertEqual([], asked)
+        self.assertFalse(self.state.exists())
+
+    def test_a_failed_upload_keeps_the_envelope_for_dg_fleet_upload(self):
+        self.server.upload_down = True
+        text, _ = self.run_dg("push", str(self.document), status=2)
+        self.assertIn("HTTP 503 server-unavailable", text)
+        self.server.upload_down = False
         entry = self.saved_state()
         self.assertEqual((1, False), (entry["version"], entry["uploaded"]))
         text, _ = self.run_dg("upload", entry["envelope"])
@@ -265,11 +290,18 @@ class FleetPushTest(unittest.TestCase):
         self.assertEqual([], asked)
         self.assertEqual([], self.uploads())
 
+    def test_warnings_come_before_the_question(self):
+        self.write_document({**DOCUMENT, "kiosk": {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/"}})
+        text, asked = self.run_dg("push", str(self.document), answer=False, status=1)
+        self.assertIn("KIOSK NEEDS A RECOVERY CODE", text)
+        self.assertIn("allowUntrusted", text)
+        self.assertEqual(1, len(asked))
+
     def test_status_shows_the_verified_generation_and_filter_status(self):
         self.run_dg("push", str(self.document))
         self.server.report = {"fleetPolicyVersion": 1, "keySetVersion": 1, "verifiedGeneration": {
             "fleetPolicyVersion": 1, "committedSha256": "a" * 64, "overrides": [], "verifiedSha256": "b" * 64}}
-        text, _ = self.run_dg("status", token=READ_TOKEN)
+        text, _ = self.run_dg("status", config=self.no_devices(), token=READ_TOKEN)
         self.assertIn(f"device {self.device_id} (fleet test-fleet)", text)
         self.assertIn("verified generation: policy version 1, verified " + "b" * 64, text)
         self.assertIn("applied: yes, verified on the device", text)
