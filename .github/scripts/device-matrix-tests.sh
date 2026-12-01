@@ -9,8 +9,9 @@
 set -euo pipefail
 
 OUT="${1:-device-matrix-output}"
-APP_ID="com.example.lockdowndpc"
-ADMIN="${APP_ID}/.admin.LockdownAdminReceiver"
+# applicationId; the classes keep the com.example.lockdowndpc namespace.
+APP_ID="il.co.shalommaman.deviceguard"
+ADMIN="${APP_ID}/com.example.lockdowndpc.admin.LockdownAdminReceiver"
 APP_APK="app/build/outputs/apk/debug/app-debug.apk"
 TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 RUNNER="${APP_ID}.test/androidx.test.runner.AndroidJUnitRunner"
