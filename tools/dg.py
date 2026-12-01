@@ -40,6 +40,9 @@ DEFAULT_PACKAGE = "il.co.shalommaman.deviceguard"
 PILOT_PACKAGE = "com.example.lockdowndpc"
 CREDENTIAL_TEMPLATE = "DeviceGuard/{model}/admin-pin"
 MAX_SITES = 4
+# Installed-app tiles (KioskSites.MAX_APPS) count toward this, next to the site tiles.
+MAX_APPS = 4
+MAX_TILES = 6
 # Sections a v1 fleet policy carries (docs/remote-contract/v1.schema.json, $defs/policy).
 FLEET_SECTIONS = ("apps", "systemControls", "homeFilter", "managementPins", "kiosk", "locale")
 
@@ -300,7 +303,7 @@ def read_document(path: Path) -> dict:
 
 
 def add_site(policy: dict, label: str, url: str) -> dict:
-    """A kiosk-only document with one more tile; the rest of the kiosk is kept."""
+    """A kiosk-only document with one more tile; the rest of the kiosk (app tiles too) is kept."""
     kiosk = dict(policy.get("kiosk") or {"mode": "OFF"})
     if kiosk.get("mode") not in ("OFF", "MULTI_SITE"):
         raise DgError(f"the kiosk is {kiosk.get('mode')}; add-site works on a multi-site kiosk")
@@ -309,6 +312,8 @@ def add_site(policy: dict, label: str, url: str) -> dict:
         raise DgError("that site is already a tile")
     if len(sites) >= MAX_SITES:
         raise DgError(f"a kiosk has at most {MAX_SITES} tiles")
+    if len(sites) + len(kiosk.get("apps") or []) >= MAX_TILES:
+        raise DgError(f"a kiosk has at most {MAX_TILES} tiles, app tiles included")
     sites.append({"label": label, "url": url})
     if kiosk.get("mode") == "OFF":
         kiosk = {"mode": "MULTI_SITE", "locked": True}
@@ -369,6 +374,10 @@ def cmd_status(device: Device, args: argparse.Namespace) -> int:
         if f"site{index}-url" in status:
             label = unb64(status[f"site{index}-label-b64"]) if f"site{index}-label-b64" in status else ""
             print(f"site{index}: {label} {status[f'site{index}-url']}")
+    for index in range(1, MAX_APPS + 1):
+        if f"app{index}-package" in status:
+            label = unb64(status[f"app{index}-label-b64"]) if f"app{index}-label-b64" in status else ""
+            print(f"app{index}: {label} {status[f'app{index}-package']}")
     frp = device.kiosk("frp-status")
     if frp.get("status") == "ok":
         print(summarize(frp, ("frp-outcome", "frp-confirmed")))
