@@ -604,6 +604,9 @@ public final class KioskController {
             List<String> errors
     ) {
         KioskConfigStore.Settings settings = KioskConfigStore.read(context);
+        // Before lock task changes: an app tile is never permitted while the
+        // browsers it could open in its own task are still available.
+        reconcileTileContainment(context, dpm, admin, settings, errors);
         if (!KioskConfigStore.isContainmentState(settings.state())) {
             boolean kioskOff = settings.state() == KioskState.OFF
                     && settings.config().mode() == KioskMode.OFF;
@@ -627,6 +630,133 @@ public final class KioskController {
                 errors
         );
         return false;
+    }
+
+    /**
+     * Suspends every browser, store and social app while a kiosk with app tiles
+     * contains the device, and releases what this kiosk suspended once it no
+     * longer does. See {@link KioskTileContainment} for why lock task alone is
+     * not enough. Runs whether or not managed filtering is paused.
+     *
+     * <p>Only packages that were not already suspended are recorded as owned, so
+     * a release never lifts a suspension another policy put in place.
+     */
+    public static void reconcileTileContainment(
+            Context context,
+            DevicePolicyManager dpm,
+            ComponentName admin,
+            KioskConfigStore.Settings settings,
+            List<String> errors
+    ) {
+        boolean required = KioskTileContainment.required(settings.state(), settings.config());
+        Set<String> recorded = KioskConfigStore.readTileSuspended(context);
+        if (!required && recorded.isEmpty()) {
+            if (KioskConfigStore.isTileContainmentVerified(context)
+                    && !KioskConfigStore.writeTileContainment(context, recorded, false)) {
+                errors.add("kiosk-tile-containment-save-failed");
+            }
+            return;
+        }
+        PackageManager pm = context.getPackageManager();
+        Set<String> candidates = new LinkedHashSet<>();
+        if (required) {
+            candidates.addAll(com.example.lockdowndpc.policy.LockdownPackages.ALWAYS_BLOCKED);
+            candidates.addAll(com.example.lockdowndpc.policy.LockdownPackages.KNOWN_BROWSER_AND_SOCIAL);
+            try {
+                candidates.addAll(browserPackages(pm));
+            } catch (RuntimeException unreadable) {
+                errors.add("kiosk-tile-containment-unreadable:" + unreadable.getClass().getSimpleName());
+            }
+            candidates.removeIf(packageName -> !isPresent(pm, packageName));
+        }
+        KioskTileContainment.Plan plan = KioskTileContainment.plan(required,
+                KioskTileContainment.targets(candidates, context.getPackageName(),
+                        settings.config().pinnedPackages()),
+                recorded);
+        Set<String> owned = new LinkedHashSet<>(recorded);
+        boolean verified = required && errors.stream().noneMatch(
+                error -> error.startsWith("kiosk-tile-containment"));
+        for (String packageName : plan.suspend()) {
+            try {
+                boolean already = dpm.isPackageSuspended(admin, packageName);
+                if (!already) {
+                    String[] failed = dpm.setPackagesSuspended(admin, new String[]{packageName}, true);
+                    if (failed == null || failed.length == 0) {
+                        owned.add(packageName);
+                    }
+                }
+                if (!dpm.isPackageSuspended(admin, packageName)) {
+                    errors.add("kiosk-tile-containment-unverified:" + packageName);
+                    verified = false;
+                }
+            } catch (PackageManager.NameNotFoundException gone) {
+                owned.remove(packageName);
+            } catch (RuntimeException exception) {
+                errors.add("kiosk-tile-containment:" + packageName + ":" + exception.getClass().getSimpleName());
+                verified = false;
+            }
+        }
+        for (String packageName : plan.release()) {
+            try {
+                String[] failed = dpm.setPackagesSuspended(admin, new String[]{packageName}, false);
+                if (failed == null || failed.length == 0) {
+                    owned.remove(packageName);
+                } else if (!isPresent(pm, packageName)) {
+                    owned.remove(packageName);
+                } else {
+                    errors.add("kiosk-tile-release-failed:" + packageName);
+                }
+            } catch (RuntimeException exception) {
+                errors.add("kiosk-tile-release:" + packageName + ":" + exception.getClass().getSimpleName());
+            }
+        }
+        if (!KioskConfigStore.writeTileContainment(context, owned, verified)) {
+            errors.add("kiosk-tile-containment-save-failed");
+        }
+    }
+
+    /** Every installed package with browser evidence, hidden and disabled entries included. */
+    private static Set<String> browserPackages(PackageManager pm) {
+        Set<String> packages = new LinkedHashSet<>();
+        List<Intent> probes = List.of(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
+                new Intent(Intent.ACTION_VIEW, Uri.parse("http://policy-check.invalid"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE),
+                new Intent(Intent.ACTION_VIEW, Uri.parse("https://policy-check.invalid"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE));
+        for (Intent probe : probes) {
+            List<ResolveInfo> matches;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                matches = pm.queryIntentActivities(probe, PackageManager.ResolveInfoFlags.of(TARGET_QUERY_FLAGS));
+            } else {
+                //noinspection deprecation
+                matches = pm.queryIntentActivities(probe, (int) TARGET_QUERY_FLAGS);
+            }
+            if (matches == null) {
+                throw new IllegalStateException("Activity query unavailable");
+            }
+            for (ResolveInfo match : matches) {
+                if (match.activityInfo != null) {
+                    packages.add(match.activityInfo.packageName);
+                }
+            }
+        }
+        return packages;
+    }
+
+    private static boolean isPresent(PackageManager pm, String packageName) {
+        try {
+            ApplicationInfo info;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                info = pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(TARGET_QUERY_FLAGS));
+            } else {
+                //noinspection deprecation
+                info = pm.getApplicationInfo(packageName, (int) TARGET_QUERY_FLAGS);
+            }
+            return (info.flags & ApplicationInfo.FLAG_INSTALLED) != 0;
+        } catch (PackageManager.NameNotFoundException absent) {
+            return false;
+        }
     }
 
     /**
@@ -839,9 +969,16 @@ public final class KioskController {
         // and the administrator PIN screen remain reachable for recovery.
         packages.add(context.getPackageName());
         // An active single-app target, or the app tiles of an active multi-site
-        // kiosk. Lock task refuses to start any other package, which is what
-        // keeps an app tile from opening a browser, a store or Settings.
-        packages.addAll(allowedLockTaskApps(context, settings));
+        // kiosk. Lock task refuses any other package as a new task; within an
+        // app tile's own task, reconcileTileContainment is what keeps browsers,
+        // stores and social apps out. Tiles are permitted only once that holds.
+        List<String> apps = allowedLockTaskApps(context, settings);
+        if (settings.config().mode() != KioskMode.MULTI_SITE
+                || KioskConfigStore.isTileContainmentVerified(context)) {
+            packages.addAll(apps);
+        } else if (!apps.isEmpty()) {
+            errors.add("kiosk-app-tiles-withheld:containment-unverified");
+        }
         String[] allowlist = packages.toArray(new String[0]);
         try {
             dpm.setLockTaskPackages(admin, allowlist);

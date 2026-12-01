@@ -155,6 +155,38 @@ public final class KioskAppTilesDeviceTest {
     }
 
     @Test
+    public void browsersStoresAndSocialAppsAreSuspendedSoAnAppCannotOpenThemInItsOwnTask() throws Exception {
+        assertTrue(KioskConfigStore.writeConfig(context, school(READER), "", KioskState.ACTIVE));
+        reconcile();
+
+        for (String escape : List.of(CHROME, STORE, FACEBOOK, LINK_HANDLER)) {
+            assertTrue(escape, dpm.isPackageSuspended(admin, escape));
+        }
+        assertFalse(dpm.isPackageSuspended(admin, READER));
+        assertFalse(dpm.isPackageSuspended(admin, SETTINGS));
+        assertTrue(KioskConfigStore.isTileContainmentVerified(context));
+        assertEquals(Set.of(CHROME, STORE, FACEBOOK, LINK_HANDLER), KioskConfigStore.readTileSuspended(context));
+    }
+
+    @Test
+    public void suspensionsAreReleasedWhenTheKioskNoLongerHasAppTilesButNotOthers() throws Exception {
+        // Suspended by another policy before the kiosk: never the kiosk's to release.
+        dpm.setPackagesSuspended(admin, new String[]{FACEBOOK}, true);
+        assertTrue(KioskConfigStore.writeConfig(context, school(READER), "", KioskState.ACTIVE));
+        reconcile();
+        assertFalse(KioskConfigStore.readTileSuspended(context).contains(FACEBOOK));
+
+        assertTrue(KioskConfigStore.writeConfig(
+                context, KioskConfig.multiSite(SITES, List.of()), "", KioskState.ACTIVE));
+        reconcile();
+        assertFalse(dpm.isPackageSuspended(admin, CHROME));
+        assertFalse(dpm.isPackageSuspended(admin, STORE));
+        assertTrue(dpm.isPackageSuspended(admin, FACEBOOK));
+        assertEquals(Set.of(), KioskConfigStore.readTileSuspended(context));
+        assertFalse(KioskConfigStore.isTileContainmentVerified(context));
+    }
+
+    @Test
     public void appTilesRoundTripThroughTheStore() {
         KioskConfig config = KioskConfig.multiSite(SITES, List.of("https://kvofzfquirmrvuvmyceu.supabase.co"),
                 List.of(new KioskApp("ספרייה", READER), new KioskApp("", "org.example.math")));

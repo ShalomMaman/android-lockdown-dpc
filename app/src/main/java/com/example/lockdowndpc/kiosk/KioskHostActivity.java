@@ -998,7 +998,10 @@ public final class KioskHostActivity extends AppCompatActivity {
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
         boolean configured = settings.state() == KioskState.ACTIVE
                 && settings.config().mode() == KioskMode.MULTI_SITE
-                && settings.config().pinnedPackages().contains(packageName);
+                && settings.config().pinnedPackages().contains(packageName)
+                // Browsers, stores and social apps are verified suspended, so the
+                // app cannot open one inside its own task.
+                && KioskConfigStore.isTileContainmentVerified(this);
         if (!configured || !KioskController.validate(this, settings.config()).valid()) {
             showNotice(str(R.string.kiosk_app_tile_unavailable));
             render();

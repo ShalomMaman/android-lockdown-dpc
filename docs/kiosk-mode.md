@@ -382,11 +382,23 @@ name and an optional label; without a label the tile shows the app's own
   only what that rule accepts, and the controller, the host and the shell
   bridge check it again against the device.
 - **Containment.** While the kiosk is `ACTIVE` the app tiles are added to the
-  lock-task allowlist and nothing else is. The platform refuses to start an
-  activity of any package outside that allowlist, so a link or intent from an app
-  tile to a browser, the store or Settings goes nowhere. The policy engine keeps
-  app tiles visible and unsuspended while the kiosk contains the device, as it
-  does a single-app target.
+  lock-task allowlist and nothing else is, so no other package can start as a
+  new task. Lock task does **not** stop an app from starting another package's
+  activity inside its own task (a Custom Tab, a store's detail page, a share
+  sheet target). So while a kiosk with app tiles contains the device, Device
+  Guard suspends every installed browser, store and social app (the catalogued
+  ones and every package with browser evidence; `KioskTileContainment`), even
+  when managed filtering is paused, and re-asserts that at the end of every
+  policy pass. App tiles are allowlisted, and open from the launcher, only once
+  every suspension is verified. Only packages that were not already suspended
+  are recorded as Device Guard's, and those are released when the kiosk stops
+  containing the device or loses its app tiles. The policy engine keeps the app
+  tiles themselves visible and unsuspended, as it does a single-app target.
+- **Settings.** Essential system components, Settings among them, are never
+  suspended. An app that opens a Settings screen in its task reaches only what
+  the student kiosk floor's system policies leave (see "Reset, Safe Boot and
+  debugging in the student kiosk" below). A single-app kiosk has the same
+  exposure.
 - **Not contained.** The WebView navigation guard covers Device Guard's own
   WebView only. An app's own embedded web view is the app's business; choose
   apps that do not browse the open web.

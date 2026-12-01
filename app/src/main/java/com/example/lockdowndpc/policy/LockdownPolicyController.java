@@ -398,6 +398,11 @@ public final class LockdownPolicyController {
         // After every step that changes visibility: no step above may have
         // re-exposed a browser or moved the links away from their target.
         verifyLinksAtPassEnd(context, dpm, admin, linkKeep, chrome.shown(), errors);
+        // The package steps may lift a suspension (a shown social app, a
+        // released link handler); a kiosk with app tiles re-asserts its own.
+        if (!strictRemote) {
+            KioskController.reconcileTileContainment(context, dpm, admin, KioskConfigStore.read(context), errors);
+        }
         if (strictRemote && !stillCurrent.getAsBoolean()) errors.add("remote-policy-target-changed");
         boolean verified = errors.isEmpty();
         if (!strictRemote) recordScheduleOutcome(context, schedule, scheduleNow, verified);

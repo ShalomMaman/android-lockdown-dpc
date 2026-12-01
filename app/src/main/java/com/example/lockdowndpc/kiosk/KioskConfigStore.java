@@ -279,6 +279,33 @@ public final class KioskConfigStore {
                 prefs.edit().putBoolean(KEY_ESCAPE_SURFACES_HIDDEN, applied), KEY_ESCAPE_SURFACES_HIDDEN);
     }
 
+    /**
+     * Escape packages this kiosk suspended for its app tiles and still owns
+     * ({@link KioskTileContainment}). Runtime state, not policy.
+     */
+    private static final String KEY_TILE_SUSPENDED = "kiosk_tile_suspended";
+    /** Whether the last pass verified every tile containment suspension. */
+    private static final String KEY_TILE_CONTAINED = "kiosk_tile_contained";
+
+    public static synchronized java.util.Set<String> readTileSuspended(Context context) {
+        return new java.util.LinkedHashSet<>(
+                KioskSites.decodeValues(prefs(context).getString(KEY_TILE_SUSPENDED, "")));
+    }
+
+    /** Whether app tiles may open: the escape packages are verified suspended. */
+    public static boolean isTileContainmentVerified(Context context) {
+        return prefs(context).getBoolean(KEY_TILE_CONTAINED, false);
+    }
+
+    static synchronized boolean writeTileContainment(
+            Context context, java.util.Set<String> owned, boolean verified) {
+        SharedPreferences prefs = prefs(context);
+        return DurablePreferences.commit(prefs, prefs.edit()
+                        .putString(KEY_TILE_SUSPENDED, KioskSites.encodeValues(new java.util.ArrayList<>(owned)))
+                        .putBoolean(KEY_TILE_CONTAINED, verified),
+                KEY_TILE_SUSPENDED, KEY_TILE_CONTAINED);
+    }
+
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
