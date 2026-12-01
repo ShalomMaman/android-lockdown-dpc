@@ -148,6 +148,11 @@ public final class KioskWifi {
      * Empty when the platform withholds scan results (no permission, or location
      * off on API 28-32); the sheet then still offers "add a network".
      */
+    // getScanResults is annotated with fine location, which this DPC never declares.
+    // From API 33 an app targeting 33+ that holds NEARBY_WIFI_DEVICES declared
+    // neverForLocation may read scan results; ensureScanPermission returns false
+    // before API 33 and unless that permission is granted.
+    @android.annotation.SuppressLint("MissingPermission")
     public static List<Visible> visible(Context context) {
         WifiManager wifi = wifi(context);
         if (wifi == null || !ensureScanPermission(context)) {
