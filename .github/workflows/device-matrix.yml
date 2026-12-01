@@ -1,13 +1,17 @@
 name: Device matrix
 
-# Instrumented smoke suite (app/src/androidTest) on emulators across the API
-# range the app supports, with the app provisioned as device owner. Free on
-# this public repository: standard ubuntu runners with KVM, no paid minutes.
+# Instrumented suite (app/src/androidTest) on emulators across the API range
+# the app supports, with the app provisioned as device owner: the multi-site
+# kiosk smoke test, and RemoteOnArtTest, which replays the remote contract
+# vectors and schema samples on ART and uses AndroidKeyStore. Free on this
+# public repository: standard ubuntu runners with KVM, no paid minutes.
 on:
   pull_request:
     branches: [main]
     paths:
       - "app/**"
+      # RemoteOnArtTest ships the contract vectors as test assets.
+      - "docs/remote-contract/**"
       - ".github/workflows/device-matrix.yml"
       - ".github/scripts/device-matrix-tests.sh"
   schedule:
