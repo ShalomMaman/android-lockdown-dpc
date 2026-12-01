@@ -408,8 +408,12 @@
     <string name="kiosk_tiles_launcher_title">מה לפתוח?</string>
     <string name="kiosk_app_tile_description">פתיחת האפליקציה %1$s</string>
     <string name="kiosk_app_tile_unavailable">האפליקציה הזאת אינה זמינה כרגע.</string>
-    <string name="kiosk_offline_title">הדף לא נטען</string>
+    <string name="kiosk_offline_title">אין חיבור לאינטרנט – קראו למורה</string>
     <string name="kiosk_offline_body">כדאי לבדוק את החיבור לרשת. הדף ייטען שוב מעצמו ברגע שהרשת תחזור.</string>
+    <string name="kiosk_offline_body_site">האתר לא עונה כרגע. הוא ייטען שוב מעצמו.</string>
+    <string name="kiosk_offline_status_waiting">ממתינים לרשת…</string>
+    <string name="kiosk_offline_status_retrying">מנסים שוב אוטומטית…</string>
+    <string name="kiosk_offline_banner">אין חיבור לאינטרנט</string>
     <string name="kiosk_try_again">לנסות שוב</string>
     <string name="kiosk_blocked_friendly">הקישור הזה מוביל אל מחוץ לאתרים המותרים, ולכן הוא לא נפתח כאן.</string>
     <string name="kiosk_show_header">הצגת הסרגל העליון</string>

@@ -1233,7 +1233,7 @@ field nor a shell method.
 | `kiosk.targetPackage` / `kiosk.siteUrl` | package / HTTPS URL | — | Single-app / single-site target. |
 | `kiosk.sites[]` | `label` (≤ 40, or a translation map such as `{"he": "מעקב למידה", "en": "Learning Tracker"}`), `url` (HTTPS), optional `icon`, optional `color` | — | One to four tiles. A map stores its Hebrew label (else English) as the site label and shows the translation for the kiosk language. |
 | `kiosk.locale` | `he`, `en` | the device / console language | Language and direction of the kiosk screens (Hebrew right-to-left, English left-to-right), including the clock and date format. |
-| `kiosk.sites[].icon` | an HTTPS URL on an allowed origin, or a short glyph (an emoji) | the site's own `apple-touch-icon`/`favicon`, fetched once and cached, else a letter | Tile icon. |
+| `kiosk.sites[].icon` | an HTTPS URL on an allowed origin, or a short glyph (an emoji) | the icons the site's start page declares (`<link rel="apple-touch-icon">`, `<link rel="icon">`), then `/apple-touch-icon.png` and `/favicon.ico`, on an allowed origin only, fetched once and cached, else a letter | Tile icon. |
 | `kiosk.sites[].color` | `#RRGGBB` | a built-in palette | Tile colour. |
 | `kiosk.allowedOrigins` | bare HTTPS origins, ≤ 8 | none | Extra navigable origins (sign-in). |
 | `kiosk.apps[]` | `package` (an installed app), optional `label` (≤ 40) | none | `MULTI_SITE` only. One to four installed-app tiles after the site tiles, six tiles at most. Each app must pass the single-app rule on the device (no browser, store, Settings or social app; installed, enabled, launchable). While the kiosk is locked lock task permits exactly these apps, and Home returns to the tiles. See [kiosk-mode.md — App tiles](kiosk-mode.md#app-tiles). |
@@ -1307,10 +1307,15 @@ decode it, edit it, and apply it.
 - The tile screen shows a large clock and date, the battery level, the title,
   and one large rounded card per site with its icon, in a responsive grid, in
   light or dark mode.
-- A thin progress line while a page loads; a Hebrew "the page did not load"
-  page with a large "לנסות שוב" (try again) button, which also retries by itself
-  when the network comes back; a short friendly notice when a link leads
-  outside the allowed sites.
+- A thin progress line while a page loads. When a site cannot load (no
+  network at start, a network error, an HTTP 5xx on the page itself, or 45 s
+  with nothing on screen) a full-screen "אין חיבור לאינטרנט – קראו למורה"
+  ("No internet connection – please call your teacher") with a large
+  "לנסות שוב" button; it retries by itself when the network returns, and backs
+  off from 5 s to 60 s while the network is up but the site is not. A page
+  already on screen stays when the network drops, under a small "no internet"
+  banner. See [No internet](kiosk-mode.md#no-internet).
+- A short friendly notice when a link leads outside the allowed sites.
 - Sign-ins survive app restarts and reboots: cookies are flushed to disk and
   WebView storage is never cleared.
 - Page alerts appear as an in-app notice; confirmations as an in-app dialog;

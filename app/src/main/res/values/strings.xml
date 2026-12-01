@@ -385,8 +385,12 @@
     <string name="kiosk_tiles_launcher_title">What would you like to open?</string>
     <string name="kiosk_app_tile_description">Open the app %1$s</string>
     <string name="kiosk_app_tile_unavailable">This app is not available right now.</string>
-    <string name="kiosk_offline_title">The page did not load</string>
+    <string name="kiosk_offline_title">No internet connection – please call your teacher</string>
     <string name="kiosk_offline_body">Check the network connection. The page loads again by itself as soon as the network is back.</string>
+    <string name="kiosk_offline_body_site">The website is not answering right now. It will load again by itself.</string>
+    <string name="kiosk_offline_status_waiting">Waiting for the network…</string>
+    <string name="kiosk_offline_status_retrying">Trying again automatically…</string>
+    <string name="kiosk_offline_banner">No internet connection</string>
     <string name="kiosk_try_again">Try again</string>
     <string name="kiosk_blocked_friendly">That link leads outside the allowed websites, so it does not open here.</string>
     <string name="kiosk_show_header">Show the top bar</string>

@@ -236,6 +236,37 @@ lifted to join a network. Lock task does not limit any of these calls. Without
 location permission Android hides the current network's name, so on API 33+
 the sheet may say "Connected to Wi-Fi" without the SSID.
 
+### No internet
+
+A student never looks at a blank or white page. `KioskOfflineState` (a small
+state machine, tested on its own) decides, and the kiosk host draws:
+
+| Situation | What the student sees |
+| --- | --- |
+| The site opens while there is no network | The full-screen message at once; nothing is loaded. |
+| A main-frame network error (DNS, refused, reset, timeout in the network stack) | The full-screen message over the WebView's own error page, which never replaces it. |
+| HTTP 5xx on the page itself | The full-screen message. A 4xx page is left as the site draws it: sign-in pages answer 401 and 403 with real content. |
+| 45 s of loading with nothing on screen | The full-screen message (the load is stopped). |
+| The network drops under a page already on screen | The page stays (the student may still be reading) and a small "no internet" banner appears over it. |
+
+The message is "אין חיבור לאינטרנט – קראו למורה" in Hebrew and "No internet
+connection – please call your teacher" in English, in the kiosk language,
+with a line that says whether the kiosk is waiting for the network or the site
+is not answering, a large "try again" button, "All websites" when there are
+other tiles, and the administrator settings icon (so a teacher can join a
+network right there). When the network returns the page loads again after
+1.5 s without a tap; while the network is up but the site keeps failing, the
+kiosk retries after 5, 10, 20, 40 and then every 60 s. The tile screen's
+read-only status shows "connected" or "no network".
+
+There is deliberately no `kiosk.offlineMessage`. The default says what a
+student needs in both shipped languages; a free-text override would be a new
+field in the signed fleet contract (every v1 field stays forever), could not be
+checked for Hebrew/English parity the way the shipped strings are, and would
+put administrator-entered text on the one screen that must stay clear when
+everything else has failed. A school that wants a different wording changes
+the string resources, where the locale-parity check covers it.
+
 ## Lock Task
 
 `KioskController.reconcile` sets:
