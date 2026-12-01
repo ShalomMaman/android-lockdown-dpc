@@ -152,6 +152,7 @@ Follow the [production roadmap](docs/production-roadmap.md), [hardware validatio
 | --- | --- |
 | Product boundary and release sequence | [Production roadmap](docs/production-roadmap.md) |
 | Device Owner setup and QR/ADB paths | [Provisioning](docs/provisioning.md) |
+| Setting up a class of tablets: one policy file, one QR, then commands or Claude (Hebrew, one page) | [הקמת כיתת טאבלטים](docs/class-setup.he.md) |
 | Application policy and fail-closed reconciliation | [Package reconciliation](docs/package-reconciliation.md) |
 | Single-app, single-site and multi-site containment | [Kiosk mode](docs/kiosk-mode.md) |
 | Applications that require the Google Play Store | [Play Store compatibility](docs/play-store-compatibility.md) |

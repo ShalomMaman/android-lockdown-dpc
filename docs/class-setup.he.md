@@ -1,0 +1,96 @@
+<div dir="rtl">
+
+# הקמת כיתת טאבלטים
+
+עמוד אחד, מההתחלה ועד כיתה שעובדת: **קובץ מדיניות אחד ← קוד QR אחד ← סריקה**.
+מכאן והלאה כל שינוי הוא פקודה אחת במחשב, או בקשה אחת מ־Claude. לא מקלידים
+דבר בטאבלט ולא פותחים את מסך הניהול.
+
+## 1. כותבים קובץ מדיניות (פעם אחת)
+
+קובץ קצר. מה שלא כתוב בו נשאר בברירת המחדל של המכשיר. דוגמה מוכנה:
+[`docs/examples/school-class-policy.json`](examples/school-class-policy.json).
+
+```json
+{
+  "kiosk": {
+    "mode": "MULTI_SITE",
+    "sites": [
+      {"label": "מעקב למידה", "url": "https://maakav-lemida.com"},
+      {"label": "קידום קריאה", "url": "https://kidumlemida.com"}
+    ],
+    "allowedOrigins": ["https://kvofzfquirmrvuvmyceu.supabase.co"]
+  },
+  "systemUpdateWindow": "02:00-04:00",
+  "locale": "he",
+  "frp": {"accounts": ["<מזהה חשבון Google מספרי>"], "confirmed": true}
+}
+```
+
+- הקיוסק ננעל מיד, אלא אם כתוב `"locked": false`.
+- נעילת ה־Wi-Fi, איפוס היצרן ומצב בטוח ננעלים אוטומטית בקיוסק התלמידים.
+- את כל השדות האפשריים מפרט [המדריך באנגלית](provisioning.md#the-local-policy-document).
+
+## 2. יוצרים קוד QR (פעם אחת לכיתה)
+
+שומרים פעם אחת את ה־PIN של המנהל במחשב. ב־Windows הפקודה שואלת את הערך ולא מציגה אותו:
+
+```powershell
+cmdkey /generic:DeviceGuard/SM-X230/admin-pin /user:deviceguard /pass
+```
+
+ואז יוצרים את קוד ה־QR. הפקודה תשאל את סיסמת ה־Wi-Fi:
+
+```powershell
+py tools\provisioning_payload.py --pilot-channel --github-release pilot-v0.6.1 --policy docs\examples\school-class-policy.json --wifi-ssid School --wifi-security-type WPA --wifi-password-prompt --locale iw_IL --time-zone Asia/Jerusalem --output $env:TEMP\class.json --qr-png $env:TEMP\class.png
+```
+
+הכלי בודק את הקובץ לפני שהוא יוצר משהו. אם יש טעות, הוא אומר איפה. קוד ה־QR
+מכיל את סיסמת ה־Wi-Fi, ולכן מדפיסים אותו לכיתה ומשמידים אחרי ההקמה.
+
+## 3. סורקים (לכל טאבלט)
+
+1. מאפסים את הטאבלט להגדרות היצרן.
+2. במסך הפתיחה מקישים שש פעמים על אותה נקודה וסורקים את הקוד.
+3. הטאבלט מתחבר ל־Wi-Fi, מתקין את מעקה, נכנס לקיוסק וננעל לבד.
+
+אחרי הסריקה מחברים את הטאבלט פעם אחת למחשב ב־USB ומריצים:
+
+```powershell
+py tools\dg.py set-pin
+py tools\dg.py apply docs\examples\school-class-policy.json
+```
+
+- `set-pin` קובע את ה־PIN מהכספת של Windows. קוד השחזור נשמר שם גם הוא, ולא מוצג על המסך.
+- `apply` מאשר את חשבונות ה־FRP שהגיעו בקוד ה־QR.
+
+## 4. מכאן והלאה: פקודה אחת
+
+| מה רוצים | פקודה |
+| --- | --- |
+| לראות מה מצב הטאבלט | `py tools\dg.py status` |
+| לשמור את כל המדיניות לקובץ | `py tools\dg.py get --out class.json` |
+| להחיל קובץ ששיניתם | `py tools\dg.py apply class.json` |
+| להוסיף אתר | `py tools\dg.py add-site "ספרייה" https://library.example.org` |
+| להסיר אתר | `py tools\dg.py remove-site "ספרייה"` |
+| לנעול או לשחרר את הקיוסק | `py tools\dg.py lock` / `py tools\dg.py unlock` |
+
+כמה טאבלטים מחוברים? מוסיפים `-s <מספר סידורי>`. את המספרים מציג `adb devices`.
+
+## 5. או פשוט מבקשים מ־Claude
+
+ב־Claude Code, בתיקיית הפרויקט:
+
+- "הוסף את האתר של הספרייה לכל הטאבלטים המחוברים."
+- "מה מצב הסינון בטאבלט של הכיתה?"
+- "נעל מחדש את הקיוסק בכל הטאבלטים."
+
+Claude מריץ את אותן פקודות `dg.py`, ומראה מה ישתנה לפני שהוא מחיל.
+
+## 6. מה לא משתנה בלי המחשב
+
+- ה־PIN וקוד השחזור נשארים רק אצלכם, בכספת המחשב. הם אף פעם לא נכנסים לקובץ, לקוד QR או לשרת.
+- ניהול מרחוק (בלי USB) עובר רק דרך מדיניות שנחתמת במחשב שלכם (`fleet_admin.py`). השרת רק מעביר אותה הלאה.
+- ה־MCP של Claude יכול להציג מצב, כולל מצב הסינון, אבל לא יכול לשנות מדיניות.
+
+</div>

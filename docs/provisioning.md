@@ -342,6 +342,9 @@ in them.
 
 ## The whole local policy in the QR code
 
+The one-page Hebrew walkthrough for a school class is
+[הקמת כיתת טאבלטים](class-setup.he.md).
+
 `--policy FILE` puts a whole [local policy document](#the-local-policy-document)
 into the QR code, so one scan (plus Wi-Fi) configures the tablet completely: the
 kiosk with its look, the app selection, the light filter, the system controls,
