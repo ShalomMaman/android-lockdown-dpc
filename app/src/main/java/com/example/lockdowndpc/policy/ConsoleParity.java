@@ -121,6 +121,9 @@ public final class ConsoleParity {
                 "doc:schedule.enabled");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body",
                 "doc:builtInExemptions");
+        put(r, "writer:setWifiNetworks", Kind.LATER,
+                "Wi-Fi networks stay local: a fleet policy is signed but not encrypted and the server "
+                        + "relays it, so it never carries a Wi-Fi password", "doc:wifi.networks");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,
                 "accounts and ownership stay outside the pilot (#129)", "doc:frp.accounts");
         put(r, "writer:recordScheduleOwnership", Kind.INTERNAL, "schedule pass bookkeeping", NONE);

@@ -473,6 +473,7 @@
     <string name="audit_wifi_failed">לא ניתן היה לשמור את רשת ה-Wi-Fi: %1$s (%2$s)</string>
     <string name="audit_wifi_missing">רשת Wi-Fi שמורה כבר לא נמצאת במכשיר: %1$s</string>
     <string name="audit_wifi_restored">רשת Wi-Fi שמורה חזרה למכשיר: %1$s</string>
+    <string name="audit_wifi_removed">רשת Wi-Fi שמורה הוסרה לפי מסמך המדיניות: %1$s</string>
     <string name="health_section_wifi">רשתות Wi-Fi</string>
     <string name="health_wifi_configured">%1$s: שמורה, מתחברת אוטומטית</string>
     <string name="health_wifi_unverified">%1$s: שמורה, אבל גרסת Android הזו לא מאפשרת לאמת אותה</string>

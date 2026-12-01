@@ -19,6 +19,7 @@ from shlex import quote
 from urllib.parse import urlsplit
 
 import publish_update
+import wifi_networks
 from remote_contract import SCHEMA, schema_error, ticket_bytes, write_private_bundle
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -180,6 +181,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help=(
             "Use the provisioning Wi-Fi network for setup only; by default the device owner "
             "also saves it as its own network, so it stays after setup and reboots"
+        ),
+    )
+    parser.add_argument(
+        "--wifi-network",
+        action="append",
+        metavar="ssid=NAME,security=WPA,password-env=VAR",
+        help=(
+            "Repeatable (up to 3): a Wi-Fi network the device saves and roams between, as "
+            "ssid=,security=NONE|WPA|SAE and password-env=VAR or password-prompt, optionally "
+            "hidden. Never the password itself. Goes into the local policy (wifi.networks)"
         ),
     )
     parser.add_argument("--locale", help="Provisioning locale, for example en_US or iw_IL")
@@ -611,11 +622,40 @@ def policy_extras(policy: object) -> dict[str, str]:
     return {POLICY_EXTRA: encoded}
 
 
-def read_policy(path: Path) -> dict[str, str]:
+def load_policy(path: Path) -> dict:
     try:
         policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ProvisioningError(f"policy is not readable JSON: {path}") from exc
+    if not isinstance(policy, dict):
+        raise ProvisioningError("policy must be a JSON object")
+    return policy
+
+
+def policy_with_wifi(policy: dict | None, cli_networks: list[str] | None,
+                     read_secret=getpass.getpass) -> tuple[dict | None, list[str]]:
+    """The policy with its Wi-Fi passwords read from env vars or the prompt.
+
+    --wifi-network entries and a policy file's wifi section are two ways to write
+    the same wifi.networks; one document takes one of them. Every protected network
+    needs passwordEnv or passwordPrompt here, because a QR code saves it new.
+    Returns the document (None when there is none) and the SSIDs that carry a password.
+    """
+    try:
+        if cli_networks:
+            if policy is not None and "wifi" in policy:
+                raise ProvisioningError("pass Wi-Fi networks either with --wifi-network or in the policy file")
+            networks = [wifi_networks.cli_network(value) for value in cli_networks]
+            policy = {**(policy or {}), "wifi": {"networks": networks}}
+        if policy is None:
+            return None, []
+        return wifi_networks.resolve(policy, read_secret=read_secret, require_passwords=True)
+    except wifi_networks.WifiSecretError as exc:
+        raise ProvisioningError(str(exc)) from None
+
+
+def read_policy(path: Path) -> dict[str, str]:
+    policy, _ = policy_with_wifi(load_policy(path), None)
     return policy_extras(policy)
 
 
@@ -1035,7 +1075,9 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             "device takes its policy from the fleet instead"
         )
     policy_file = getattr(args, "policy", None)
-    policy_extra = read_policy(policy_file) if policy_file is not None else {}
+    policy_document, wifi_carried = policy_with_wifi(
+        load_policy(policy_file) if policy_file is not None else None, getattr(args, "wifi_network", None))
+    policy_extra = policy_extras(policy_document) if policy_document is not None else {}
     if policy_extra and (kiosk_extras or frp_extras):
         raise ProvisioningError(
             "--policy carries the kiosk, FRP, update window and filter itself; drop --kiosk-policy, "
@@ -1099,7 +1141,8 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         args.time_zone,
         admin_extras | kiosk_extras | remote_extras | frp_extras | policy_extra | wifi_extras,
     )
-    embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload
+    # The provisioning network's passphrase, or a wifi.networks password inside dg.policy.
+    embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload or bool(wifi_carried)
     if tickets:
         bundle = payload[EXTRA_ADMIN_EXTRAS_BUNDLE]
         files = {}
@@ -1148,6 +1191,8 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     if policy_extra:
         decoded = json.loads(base64.urlsafe_b64decode(policy_extra[POLICY_EXTRA] + "=="))
         summary["policySections"] = sorted(key for key in decoded if key != "schemaVersion")
+        if "wifi" in decoded:
+            summary["wifiNetworks"] = wifi_networks.ssids(decoded)
         if isinstance(decoded.get("kiosk"), dict):
             summary["kioskMode"] = decoded["kiosk"].get("mode")
             summary["kioskEntersImmediately"] = decoded["kiosk"].get("locked") is True

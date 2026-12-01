@@ -133,7 +133,14 @@ public final class LocalPolicySeed {
         if (unsupported != null) {
             return KioskProvisioningSeed.Result.refusedWith(UNSUPPORTED + ":" + unsupported);
         }
-        String failed = store(app, plan);
+        String failed;
+        try {
+            failed = store(app, plan);
+        } finally {
+            if (settings.wifi != null) {
+                settings.wifi.wipe();
+            }
+        }
         if (failed != null) {
             return KioskProvisioningSeed.Result.refusedWith(SAVE_FAILED + ":" + failed);
         }
@@ -185,6 +192,15 @@ public final class LocalPolicySeed {
         }
         if (plan.apps != null && !storeApps(app, plan.apps)) {
             return "apps";
+        }
+        // The QR code's Wi-Fi networks, saved as the Device Owner's own. A platform that
+        // will not save one does not stop setup: health reports it, and the tablet keeps
+        // the network it joined.
+        if (settings.wifi != null) {
+            String wifi = com.example.lockdowndpc.wifi.WifiNetworks.apply(app, settings.wifi);
+            if (wifi != null) {
+                Log.w(TAG, wifi);
+            }
         }
         // The seed runs on the main thread during setup. Android 13 and later keep the
         // language in the platform, set without touching the screen; earlier releases

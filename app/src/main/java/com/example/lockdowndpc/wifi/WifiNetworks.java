@@ -99,6 +99,45 @@ public final class WifiNetworks {
         }
     }
 
+    /**
+     * Applies a checked {@code wifi.networks} plan ({@link WifiPolicyPlan}): removes the
+     * saved networks the list leaves out, then saves each network that carries a
+     * passphrase, or is new and open. Null on success, else the first error code.
+     * The caller owns the plan and wipes its passphrases.
+     */
+    public static String apply(Context context, WifiPolicyPlan plan) {
+        AndroidWifiGateway gateway = new AndroidWifiGateway(context);
+        String first = null;
+        List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
+        for (WifiNetworkStore.Entry entry : plan.remove) {
+            if (!WifiNetworkInstaller.uninstall(gateway, entry.networkId())) {
+                first = first == null ? "wifi:remove-failed" : first;
+                continue;
+            }
+            stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
+            AuditLog.append(context, AuditEvent.WIFI_NETWORK_CHANGED,
+                    context.getString(R.string.audit_wifi_removed, isolate(entry.ssid())));
+        }
+        if (!plan.remove.isEmpty() && !WifiNetworkStore.write(context, stored)) {
+            first = first == null ? "wifi:store-failed" : first;
+        }
+        for (WifiPolicyPlan.Save network : plan.save) {
+            for (WifiNetworkStore.Entry previous : stored) {
+                if (previous.ssid().equals(network.spec().ssid())
+                        && previous.security() != network.spec().security()) {
+                    // Another security is another platform configuration: drop the old one.
+                    WifiNetworkInstaller.uninstall(gateway, previous.networkId());
+                }
+            }
+            WifiNetworkInstaller.Result result = save(context, network.spec(), network.secret(),
+                    WifiNetworkStore.Source.POLICY);
+            if (result.state() == State.FAILED) {
+                first = first == null ? "wifi:save-failed" : first;
+            }
+        }
+        return first;
+    }
+
     /** Saves one network through the platform, records it (no passphrase) and audits it. */
     public static WifiNetworkInstaller.Result save(Context context, WifiNetworkSpec spec, char[] secret,
                                                    WifiNetworkStore.Source source) {

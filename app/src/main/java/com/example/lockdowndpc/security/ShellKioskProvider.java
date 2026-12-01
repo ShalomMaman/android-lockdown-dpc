@@ -509,6 +509,7 @@ public final class ShellKioskProvider extends ContentProvider {
             return error;
         }
         LocalPolicyDocument.Checked checked = backend.checkPolicy((byte[]) bytes);
+        wipe(checked);
         return checked.getValid()
                 ? Result.ok("valid")
                 : Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
@@ -644,8 +645,20 @@ public final class ShellKioskProvider extends ContentProvider {
         if (!checked.getValid()) {
             return Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
         }
-        return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
-                authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
+        try {
+            return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
+                    authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
+        } finally {
+            // Also when the PIN was refused and nothing was applied.
+            wipe(checked);
+        }
+    }
+
+    /** Overwrites the Wi-Fi passphrases a checked document holds. */
+    private static void wipe(LocalPolicyDocument.Checked checked) {
+        if (checked.plan != null && checked.plan.settings.wifi != null) {
+            checked.plan.settings.wifi.wipe();
+        }
     }
 
     private static Result unknownExtra(Map<String, String> args, Set<String> known) {
@@ -1362,6 +1375,11 @@ public final class ShellKioskProvider extends ContentProvider {
                 case APPLIED, UNCHANGED -> null;
                 default -> "builtInExemptions:" + outcome.status().name().toLowerCase(java.util.Locale.ROOT);
             };
+        }
+
+        @Override
+        public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setWifiNetworks(context, authority, wifi);
         }
 
         @Override
