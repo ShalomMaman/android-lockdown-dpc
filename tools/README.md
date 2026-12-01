@@ -151,6 +151,80 @@ entered unless it says `locked: false`. The light filter (`filter`) and
 `profile` are carried too; `fleet-body` refuses `profile: light`, which the
 device would refuse (`remote-light-unsupported`).
 
+### The remote path in one command: `dg.py fleet`
+
+```powershell
+# The key passphrase, for this shell only (never saved):
+$env:DG_POLICY_KEY_PASS = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'Key passphrase')).Password
+py tools\dg.py fleet push class.json        # fleet body, review, sign, upload
+py tools\dg.py fleet status                 # what each tablet reported back
+```
+
+`fleet push FILE` takes the same local document as `dg.py apply`:
+
+1. It builds the fleet body (`fleet-body`), lists the sections a v1 fleet
+   policy cannot carry and leaves them out.
+2. It shows `fleet_admin.py`'s field diff against the last envelope it signed
+   and asks before anything is signed (`--yes` skips the question for scripts;
+   with no terminal it refuses without `--yes`). Then it calls
+   `fleet_admin.py policy` in-process, with all of its checks: schema, trusted
+   enrolment, the ADB drill guard, and refusal of contract fixture keys.
+3. It uploads the exact envelope to `POST /v1/admin/documents/fleet-policy`.
+   The server only relays it (ADR 43); it never signs or changes a policy.
+
+The signing inputs live in `fleet.json`, in the user's config folder
+(`%APPDATA%\DeviceGuard`, `~/Library/Application Support/DeviceGuard`, or
+`$XDG_CONFIG_HOME/DeviceGuard`); `--config` names another one. It names files and
+an environment variable only, never a secret, and an unknown key is refused.
+Relative paths are relative to `fleet.json`. Every key has a command-line option
+of the same `fleet_admin.py` name that overrides it:
+
+```json
+{
+  "serverUrl": "https://admin.example.invalid",
+  "fleetId": "class-fleet",
+  "privateKey": "E:/OWNER-KEYS/fleet-policy.pem",
+  "keyPassphraseEnv": "DG_POLICY_KEY_PASS",
+  "keyset": "keyset.json",
+  "rootPublicKey": "root.pub.pem",
+  "keySetVersion": 1,
+  "deviceIds": ["<deviceId>"],
+  "enrolmentRecords": ["records/<deviceId>.json"],
+  "inventory": ["inventory.json"],
+  "attestationRoots": "roots.pem",
+  "revocationList": "status.json",
+  "expectedPackage": "il.co.shalommaman.deviceguard",
+  "expectedSignerSha256": "<APK signer sha256>",
+  "drillEvidence": "drill.json"
+}
+```
+
+`allowUntrusted: true` passes `--allow-untrusted` (recorded in the signed audit
+note). `--audit-note`, `--previous` and `--version` are per push.
+
+- The server URL comes from `--server`, `DG_FLEET_SERVER_URL` or `serverUrl`:
+  `https://host[:port]`, or `http://` to a loopback address only.
+- The admin token is read from Windows Credential Manager or the macOS Keychain
+  as `DeviceGuard/fleet/admin-token` (`--token-name` or `tokenName` changes the
+  name). Save it once with `py tools\dg.py fleet set-token`, which asks with no
+  echo. On Linux and in CI, a secret manager fills `DG_FLEET_ADMIN_TOKEN`. The
+  token goes only into the `Authorization` header; it is never printed, logged
+  or written to a file, and no redirect is followed.
+- Uploading needs the server's bootstrap admin token: a scoped `read` or
+  `command` credential gets `403 scope-insufficient`. `fleet status` needs only `read`.
+- The state file (`fleet-state.json` next to the default `fleet.json`, or
+  `--state`) keeps, per fleet, the last signed version, its envelope path and
+  whether it was uploaded. The next version is one more than the larger of that
+  and the newest version the server holds for the targets; that envelope is the
+  `--previous` for the diff. Signed envelopes are kept under
+  `fleet-policies/<fleetId>/` next to the state file. If the upload fails, the
+  signed envelope stays; send it with `py tools\dg.py fleet upload <envelope>`.
+- `fleet status [DEVICE_ID ...]` reads `GET /v1/admin/devices/<id>` and
+  `GET /v1/admin/devices/<id>/policy` (default: `deviceIds`, else every device the
+  token sees). It shows the uploaded and the reported policy version, the
+  `verifiedGeneration` and whether it matches, `filterStatus` and the alerts. All
+  of it is device-reported, so untrusted.
+
 ## Offline fleet administration
 
 Run `python3 tools/fleet_admin.py --help` or add `--help` after a subcommand.
