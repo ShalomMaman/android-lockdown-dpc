@@ -44,7 +44,7 @@ as the workflow. It is used only when Actions is unavailable. Its rules:
 3. **The same publication order.** First a draft release with the APK,
    envelope and drill record. Then the metadata PR. Then the release is
    published. The metadata merges last, by the owner's admin-merge with
-   `local-verified` green ([ci.md](../ci.md#when-github-actions-is-unavailable-local-verified)).
+   `local-verified` green ([ci.md](../ci.md#the-required-check-local-verified)).
 4. **The update-channel key stays separate from the APK key.** It has its own
    keystore entry and its own unlock prompt, and it is never derived from or
    wrapped by the APK key. Signing the APK and signing the envelope are
