@@ -1,6 +1,7 @@
 /*
- * Applied only by production.init.gradle.kts. Normal Gradle invocations keep
- * the existing pilot application ID and debug-compatible release signature.
+ * Applied only by production.init.gradle.kts. Normal Gradle invocations use
+ * the same application ID with the pilot-compatible release signature and the
+ * PILOT system-policy profile.
  * Groovy is used here because applied Kotlin scripts do not inherit AGP's typed
  * extension classpath.
  */
@@ -107,6 +108,9 @@ plugins.withId('com.android.application') {
             }
             buildConfigField 'String', 'UPDATE_MANIFEST_URL', asBuildConfigString(updateManifestUrlValue)
             buildConfigField 'String', 'UPDATE_PUBLIC_KEY', asBuildConfigString(updatePublicKeyValue)
+            // Pilot and production share the application ID; this flag, not
+            // the ID, selects the hardened SystemPolicyProfile.PRODUCTION.
+            buildConfigField 'boolean', 'PRODUCTION_PROFILE', 'true'
         }
         signingConfigs {
             production {

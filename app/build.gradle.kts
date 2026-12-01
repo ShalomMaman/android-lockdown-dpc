@@ -55,12 +55,15 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.lockdowndpc"
+        // The real application ID. It replaced the template ID
+        // com.example.lockdowndpc, so a device enrolled under the old ID cannot
+        // update in place and must be re-enrolled (docs/app-id-migration.md).
+        // The Kotlin/Java namespace above is deliberately unchanged: it names
+        // classes, not the installed package. updates/pilot/channel.json
+        // packageName must equal this value.
+        applicationId = "il.co.shalommaman.deviceguard"
         minSdk = 26
         targetSdk = 36
-        // Pilot compatibility: the applicationId and the release signing config
-        // below are deliberately unchanged, so this build updates the already
-        // provisioned pilot device in place. Only the version identity moves.
         // Every published pilot increments this identity so Android and the
         // signed update channel can perform an in-place, replay-safe update.
         versionCode = 21
@@ -69,6 +72,10 @@ android {
         // this app provisioned as device owner; see .github/workflows/device-matrix.yml.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "REMOTE_ENROLMENT_ENABLED", "false")
+        // Production hardening defaults (debugging off, for example) follow
+        // this build switch, not the application ID, which pilot and production
+        // now share. Only gradle/production-identity.gradle turns it on.
+        buildConfigField("boolean", "PRODUCTION_PROFILE", "false")
         // Update channels are an explicit build choice. Ordinary builds never
         // consume ambient properties or environment variables.
         buildConfigField("String", "UPDATE_MANIFEST_URL", "".asBuildConfigString())

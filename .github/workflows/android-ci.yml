@@ -52,6 +52,9 @@ jobs:
           DEVICE_GUARD_UPDATE_PUBLIC_KEY: attacker-controlled
         run: ./gradlew -I gradle/pilot-update.init.gradle.kts --no-daemon --max-workers=2 -PdeviceGuardUnpublishedReleaseSigner=true clean ciPilotChannelRelease verifyReleaseHardening
 
+      - name: Install the pinned QR provisioning dependency
+        run: python3 -m pip install --require-hashes --no-deps -r tools/requirements-provisioning.txt
+
       - name: Test release publisher
         run: python3 -m unittest discover -s tools -p 'test_*.py'
 

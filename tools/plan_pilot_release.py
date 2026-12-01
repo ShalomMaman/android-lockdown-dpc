@@ -34,6 +34,13 @@ PAYLOAD_FIELDS = {
     "expiresAt",
 }
 SAFE_VERSION_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,63}")
+# Application IDs the pilot channel used before the current one. A signed
+# envelope still naming one of these is accepted exactly once as the starting
+# point of an identity reset: the next envelope names the new ID, and devices
+# enrolled under the old ID reject it (their package differs), so they keep
+# their installed build until they are re-enrolled. There is no way back to a
+# retired ID. See docs/app-id-migration.md.
+RETIRED_PILOT_PACKAGES = frozenset({"com.example.lockdowndpc"})
 
 
 class ReleasePlanError(Exception):
@@ -111,7 +118,13 @@ def plan(args: argparse.Namespace) -> dict[str, str | int]:
         raise ReleasePlanError(str(exc)) from exc
     if set(current) != PAYLOAD_FIELDS or current.get("schemaVersion") != 1:
         raise ReleasePlanError("current signed pilot payload has an unsupported schema")
-    if package_name != channel["packageName"] or current.get("packageName") != package_name:
+    if package_name != channel["packageName"]:
+        raise ReleasePlanError("pilot package identity does not match the configured channel")
+    current_package = current.get("packageName")
+    identity_reset = current_package != package_name
+    if identity_reset and (
+        current_package not in RETIRED_PILOT_PACKAGES or package_name in RETIRED_PILOT_PACKAGES
+    ):
         raise ReleasePlanError("pilot package identity does not match the configured channel")
     current_version_code = current.get("versionCode")
     if not isinstance(current_version_code, int) or current_version_code <= 0:
@@ -140,6 +153,11 @@ def plan(args: argparse.Namespace) -> dict[str, str | int]:
     )
     return {
         "package_name": package_name,
+        # "true" only for the first release under a new application ID. The
+        # previous APK is then a different application, so the in-place update
+        # rehearsal does not apply; the workflow skips it and says so.
+        "identity_reset": "true" if identity_reset else "false",
+        "current_package_name": current_package,
         "version_code": version_code,
         "version_name": version_name,
         "current_version_code": current_version_code,

@@ -1,5 +1,7 @@
 package com.example.lockdowndpc.policy;
 
+import com.example.lockdowndpc.BuildConfig;
+
 /**
  * Which deployment an installation belongs to, which is what decides whether a
  * control that removes the pilot break-glass path may default to on.
@@ -11,14 +13,14 @@ package com.example.lockdowndpc.policy;
  * relying on it, with no administrator action and no way back short of
  * re-provisioning. The profile is the seam that prevents it.
  *
- * <p>The identity is not invented here. {@code gradle/production-identity.gradle}
- * already fixes a distinct production application ID, applied only by an explicit
- * {@code production.init.gradle.kts} build; ordinary pilot builds keep the
- * {@code com.example.lockdowndpc} identity from {@code app/build.gradle.kts}. So
- * the running application ID <em>is</em> the profile, and it is one Android
- * refuses to change underneath a device: an in-place update must carry the same
- * application ID, so a provisioned pilot cannot become a production install. A
- * production device is a separate provisioning of a separately signed package.
+ * <p>Pilot and production builds share the application ID
+ * {@value #PRODUCTION_APPLICATION_ID} (it replaced the template ID
+ * {@code com.example.lockdowndpc}; see {@code docs/app-id-migration.md}). The ID
+ * alone therefore no longer separates them. A device is {@link #PRODUCTION} only
+ * when it runs that application ID <em>and</em> was built by the explicit
+ * {@code production.init.gradle.kts} path, which alone sets
+ * {@code BuildConfig.PRODUCTION_PROFILE}. Every pilot-channel APK keeps the
+ * safe default.
  *
  * <p>Everything unrecognised is {@link #PILOT}. A renamed, forked or
  * white-labelled build therefore keeps the safe default rather than silently
@@ -29,25 +31,29 @@ public enum SystemPolicyProfile {
     /** Pilot and every unrecognised build. Debugging stays available by default. */
     PILOT,
 
-    /** The separately provisioned production identity. Hardened by default. */
+    /** The separately built and signed production release. Hardened by default. */
     PRODUCTION;
 
     /**
-     * The application ID {@code gradle/production-identity.gradle} assigns to a
-     * production build.
-     *
-     * <p>This is deliberately a literal rather than a {@code BuildConfig} field:
-     * adding one would mean editing the Gradle files, which this change does not
-     * own. See the integration request in {@code docs/production-roadmap.md} — if
-     * the production application ID is ever changed, this constant has to move
-     * with it, and the safe failure mode if it is forgotten is that a production
-     * device is treated as a pilot.
+     * The application ID of every Maakeh build, pilot and production alike.
+     * {@code app/build.gradle.kts} and {@code gradle/production-identity.gradle}
+     * both set it; if it ever changes, this constant moves with it, and the safe
+     * failure mode if it is forgotten is that a production device is treated as
+     * a pilot.
      */
     public static final String PRODUCTION_APPLICATION_ID = "il.co.shalommaman.deviceguard";
 
-    /** The profile implied by a running application ID. Unknown means pilot. */
+    /** The profile of this build running as {@code applicationId}. Unknown means pilot. */
     public static SystemPolicyProfile detect(String applicationId) {
-        return PRODUCTION_APPLICATION_ID.equals(applicationId) ? PRODUCTION : PILOT;
+        return detect(applicationId, BuildConfig.PRODUCTION_PROFILE);
+    }
+
+    /**
+     * The profile implied by a running application ID and the build's
+     * production switch. Both must agree for {@link #PRODUCTION}.
+     */
+    public static SystemPolicyProfile detect(String applicationId, boolean productionBuild) {
+        return productionBuild && PRODUCTION_APPLICATION_ID.equals(applicationId) ? PRODUCTION : PILOT;
     }
 
     /**

@@ -236,12 +236,11 @@ live administrator session of its own.
 
 One item remains:
 
-1. **Production identity constant.** `SystemPolicyProfile.PRODUCTION_APPLICATION_ID`
-   duplicates the application ID literal in `gradle/production-identity.gradle`.
-   If issue #25 changes that ID, the constant must move with it. The safe failure
-   mode if it is forgotten is that a production device is treated as a pilot.
-   Publishing the flag as a `BuildConfig` field from the Gradle files would
-   remove the duplication.
+1. **Production identity constant.** Resolved: pilot and production share the
+   application ID `il.co.shalommaman.deviceguard`, and the profile is selected by
+   `BuildConfig.PRODUCTION_PROFILE`, which only `gradle/production-identity.gradle`
+   sets. `SystemPolicyProfile.PRODUCTION_APPLICATION_ID` must still equal the
+   application ID; if it drifts, a production device is treated as a pilot.
 
 ## Maintenance mode
 

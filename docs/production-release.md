@@ -2,9 +2,9 @@
 
 The production path is intentionally separate from the existing pilot:
 
-- A normal build keeps the `com.example.lockdowndpc` identity and pilot signer but deliberately embeds no update channel.
+- Every build uses the application ID `il.co.shalommaman.deviceguard`, which replaced the template ID `com.example.lockdowndpc` (see [app-id-migration](app-id-migration.md)). A normal build uses the pilot signer and deliberately embeds no update channel.
 - The explicit pilot init path embeds only the committed public pilot URL/key and can update the existing Device Owner test device.
-- A production build uses the temporary `il.co.shalommaman.deviceguard` identity and requires an external signing key. Keys and secrets never live in this repository.
+- A production build uses the same application ID, requires an external signing key, and sets `BuildConfig.PRODUCTION_PROFILE`, which alone selects the hardened `SystemPolicyProfile.PRODUCTION` defaults. Keys and secrets never live in this repository.
 
 > Finalize the organization name and application ID before provisioning the first customer device. Changing either after release is a migration, not a normal update.
 
@@ -52,9 +52,9 @@ Do not distribute an APK if its application ID is not `il.co.shalommaman.deviceg
 
 ## Provisioning
 
-The source namespace remains `com.example.lockdowndpc` so the pilot's administration component stays stable. The component below applies **only** to an APK built with `production.init.gradle.kts`. Every pilot APK (including the one `publish-pilot-release` builds) is `com.example.lockdowndpc`, and is provisioned with `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` instead; see the identity table in [provisioning](provisioning.md#the-identity-being-provisioned).
+The source namespace remains `com.example.lockdowndpc`, so the receiver class keeps that package while the application ID is `il.co.shalommaman.deviceguard`. Pilot and production APKs therefore share one provisioning component; see the identity table in [provisioning](provisioning.md#the-identity-being-provisioned).
 
-Use the fully qualified component name for production provisioning:
+Use the fully qualified component name:
 
 ```bash
 adb shell dpm set-device-owner \
@@ -65,7 +65,7 @@ The same value is required in `android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPO
 
 ## Recovery caveats before a customer rollout
 
-`0.5.1` keeps the pilot `applicationId` and debug-compatible signing config. Only the explicit pilot-channel build embeds its update endpoint and public verification key. Nothing in this repository configures a production secret, and none is required for the pilot build.
+Ordinary and pilot builds use the pilot-compatible signing config. Only the explicit pilot-channel build embeds its update endpoint and public verification key. Nothing in this repository configures a production secret, and none is required for the pilot build.
 
 Before enabling kiosk mode on any device that is not physically at hand:
 
@@ -74,8 +74,10 @@ Before enabling kiosk mode on any device that is not physically at hand:
 - Treat kiosk mode as unproven until it has been exercised on a Device Owner-provisioned handset of the same model and Android build. Lock task behaviour, HOME-preference persistence across reboot, and the completeness of the escape-surface catalogue are all OEM-specific and are **not** verified by the unit tests.
 - Verify that a kiosk-off device still reports a verified policy apply on the target hardware, so that the kiosk reconciliation added in 0.5 has not turned ordinary managed filtering into a reported failure.
 
-## No in-place pilot-to-production migration
+## Pilot-to-production migration
 
-The production APK is a different application and cannot update `com.example.lockdowndpc`. Device Owner ownership is also bound to the existing administrator component. Moving a pilot device to the production identity requires a planned migration, normally management removal or a factory reset followed by fresh provisioning.
+Pilot and production now share the application ID, so the remaining difference is the signing certificate. Android accepts an update only from the same signer or from a rotated signer whose signing lineage includes it (APK Signature Scheme v3, Android 9+). Without such a rotation, moving a pilot device to a production-signed APK is a factory reset followed by fresh provisioning.
+
+Devices still enrolled under the retired template ID `com.example.lockdowndpc` are a different application altogether and must be re-enrolled; see [app-id-migration](app-id-migration.md).
 
 Official references: [application ID and namespace](https://developer.android.com/build/configure-app-module), [app signing and updates](https://developer.android.com/studio/publish/app-signing), and [building a DPC](https://developer.android.com/work/dpc/build-dpc).

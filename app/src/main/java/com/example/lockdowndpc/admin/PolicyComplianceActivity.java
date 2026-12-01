@@ -23,6 +23,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.kiosk.KioskProvisioningSeed;
 import com.example.lockdowndpc.policy.AllowedAppsStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
@@ -124,6 +125,15 @@ public final class PolicyComplianceActivity extends AppCompatActivity {
                 return;
             }
             Log.w(TAG, "Local mode could not be saved; continuing with baseline verification");
+        }
+        // A kiosk profile in the QR code's admin extras is stored before the
+        // pass below, which then enforces it like any other kiosk state. A
+        // malformed or unusable profile stops setup with its code on screen.
+        KioskProvisioningSeed.Result seed = KioskProvisioningSeed.seedFrom(this, getIntent());
+        if (seed.refused()) {
+            Log.w(TAG, seed.code());
+            failWith(seed.code());
+            return;
         }
 
         Context appContext = getApplicationContext();

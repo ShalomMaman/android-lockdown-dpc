@@ -112,7 +112,7 @@ The explicitly gated pilot-channel build is:
 ```bash
 adb install -t app/build/outputs/apk/debug/app-debug.apk
 adb shell dpm set-device-owner \
-  com.example.lockdowndpc/.admin.LockdownAdminReceiver
+  il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver
 ```
 
 Open Maakeh, create an administrator PIN, store the recovery code away from the device, choose a policy profile, and apply protection. For repeatable deployments and QR enrolment constraints, follow the [Device Owner provisioning runbook](docs/provisioning.md).

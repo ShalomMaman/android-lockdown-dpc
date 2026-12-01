@@ -136,6 +136,19 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("tools/verify_pilot_keystore.py", self.workflow[preflight:build])
         self.assertIn("--store-password-env", self.workflow[preflight:build])
 
+    def test_identity_reset_skips_only_the_in_place_rehearsal_and_records_it(self):
+        rehearsal = self.workflow.index("Rehearse the signed in-place update offline")
+        draft = self.workflow.index("Create a draft release with verified artifacts")
+        step = self.workflow[rehearsal:draft]
+        self.assertIn("steps.plan.outputs.identity_reset", step)
+        reset = step.index('if [[ "$IDENTITY_RESET" == "true" ]]')
+        self.assertLess(reset, step.index("tools/update_drill.py"))
+        self.assertIn('"inPlaceUpdate": False', step)
+        self.assertIn("update-drill.json", step[reset:step.index("tools/update_drill.py")])
+        # Signing and APK verification happen before the rehearsal, for every release.
+        self.assertLess(self.workflow.index("tools/publish_update.py"), rehearsal)
+        self.assertLess(self.workflow.index("--minimum-version-code"), rehearsal)
+
 
 if __name__ == "__main__":
     unittest.main()
