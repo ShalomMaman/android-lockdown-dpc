@@ -461,6 +461,11 @@ def validate_policy_body(body: dict) -> None:
     # A kiosk is accepted (blocker 10): the device validates it with the console's
     # rules before commit, and its kiosk-off recovery override is the local way out.
     home_filter = body.get("homeFilter", {})
+    if body.get("profile") == "light":
+        raise FleetError("the v1 device refuses profile light (remote-light-unsupported); use standard")
+    family = body.get("filter", {}).get("familyDns", {})
+    if family.get("enabled") and home_filter.get("enabled"):
+        raise FleetError("the family DNS filter and the full home filter are exclusive; turn one off")
     if home_filter.get("enabled") and "routing" not in home_filter:
         raise FleetError("an enabled home filter requires routing for device read-back")
     ca = home_filter.get("caCertificate")

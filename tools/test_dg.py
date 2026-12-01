@@ -221,6 +221,17 @@ class DocumentTest(unittest.TestCase):
         with self.assertRaisesRegex(dg.DgError, "apps"):
             dg.fleet_body({"locale": "he"})
 
+    def test_fleet_body_carries_the_light_filter_and_refuses_light(self):
+        family = {"familyDns": {"enabled": True, "host": "family-dns.example.org", "onMacDown": "closed"}}
+        document = dict(POLICY, filter=family, profile="standard")
+        with contextlib.redirect_stderr(io.StringIO()):
+            body = dg.fleet_body(document)
+        self.assertEqual(family, body["filter"])
+        self.assertEqual("standard", body["profile"])
+        with self.assertRaisesRegex(dg.DgError, "remote-light-unsupported"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            dg.fleet_body(dict(document, profile="light"))
+
 
 if __name__ == "__main__":
     unittest.main()

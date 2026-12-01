@@ -90,6 +90,16 @@ This is a contract change, so it gets its own design note and review. It does
 not change who can sign: a kiosk still comes only from an offline-signed fleet
 policy.
 
+### Fleet filter (PR5, device half)
+
+A fleet policy now carries the light family filter (`filter`, the `localFilter`
+shape) and `profile`. **Owner decision:** `profile: light` is refused before
+commit with `remote-light-unsupported`. LIGHT stops hiding apps, and the strict
+remote pass does not yet verify that hiding change with the rigour of the local
+LIGHT pass; a fleet policy carries `profile: standard`. Allowing LIGHT remotely
+needs its own design note and remote pass tests. `network-off` now turns the
+family filter off together with the home filter.
+
 ## 4. Hosting, keys and audit (free, no cloud bills)
 
 - **Relay host.** The owner's always-on Mac mini, next to the home filter.

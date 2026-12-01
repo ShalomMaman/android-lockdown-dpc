@@ -41,7 +41,7 @@ PILOT_PACKAGE = "com.example.lockdowndpc"
 CREDENTIAL_TEMPLATE = "DeviceGuard/{model}/admin-pin"
 MAX_SITES = 4
 # Sections a v1 fleet policy carries (docs/remote-contract/v1.schema.json, $defs/policy).
-FLEET_SECTIONS = ("apps", "systemControls", "homeFilter", "managementPins", "kiosk", "locale")
+FLEET_SECTIONS = ("apps", "systemControls", "homeFilter", "managementPins", "kiosk", "filter", "profile", "locale")
 
 
 class DgError(Exception):
@@ -345,6 +345,9 @@ def fleet_body(document: dict) -> dict:
             body[section] = document[section]
     if "apps" not in body:
         raise DgError("a fleet policy needs an apps section")
+    if body.get("profile") == "light":
+        # The strict remote pass cannot verify LIGHT yet; the device refuses it before commit.
+        raise DgError("a fleet policy cannot carry profile light (remote-light-unsupported); use standard")
     # kiosk.locked is kept: in a fleet policy a kiosk profile is entered unless it says
     # locked: false, so dropping a false would turn an armed kiosk into a locked one.
     if local_only:

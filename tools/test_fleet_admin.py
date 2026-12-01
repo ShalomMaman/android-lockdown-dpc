@@ -378,6 +378,17 @@ class FleetAdminTest(unittest.TestCase):
         with self.assertRaisesRegex(fleet_admin.FleetError, "routing"):
             fleet_admin.validate_policy_body({"kiosk": {"mode": "OFF"}, "homeFilter": {"enabled": True}})
 
+    def test_policy_body_carries_the_light_filter(self):
+        # PR5: filter.familyDns and profile standard are fleet policy fields; profile light is refused.
+        family = {"familyDns": {"enabled": True, "host": "family-dns.example.org", "macDns": "100.101.102.103",
+                                "onMacDown": "closed", "tailscale": {"tailnet": "Ttest1",
+                                "loginUrl": "https://login.example.org", "organization": "TEST ONLY"}}}
+        fleet_admin.validate_policy_body({"filter": family, "profile": "standard"})
+        with self.assertRaisesRegex(fleet_admin.FleetError, "remote-light-unsupported"):
+            fleet_admin.validate_policy_body({"filter": family, "profile": "light"})
+        with self.assertRaisesRegex(fleet_admin.FleetError, "exclusive"):
+            fleet_admin.validate_policy_body({"filter": family, "homeFilter": {"enabled": True, "routing": {}}})
+
     def test_policy_guards_trust_diff_and_signature(self):
         self.run_cli("keyset", *self.keyset_args())
         record, trust = self.enrolment()

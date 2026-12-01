@@ -757,7 +757,10 @@ tools/provisioning_payload.py ... --profile light --family-dns adult \
 - These travel as the `dg.profile`, `dg.filter.familyDns`, `dg.filter.macDns`,
   `dg.filter.onMacDown`, `dg.filter.tailnet`, `dg.filter.loginUrl` and
   `dg.filter.org` admin extras.
-- They're refused together with the remote options.
+- They're refused together with the remote options. A remote-managed device
+  gets the family filter from its signed fleet policy instead (`filter`, the
+  same shape as below). A fleet policy carries `profile: standard` only; the
+  device refuses `light` (`remote-light-unsupported`).
 - Install Tailscale from the Play Store and sign in. Until the tunnel is up, the
   phone is on the public filter with lockdown off. The next watchdog run after
   sign-in (within 15 minutes) turns lockdown on.
@@ -1188,8 +1191,9 @@ Rules:
 `get-policy` returns, and `apply-policy` takes, the `localPolicy` shape of the
 bundled v1 contract (`app/src/main/assets/v1.schema.json`). It carries every
 console setting except the PIN and the recovery code, which stay on the device by
-design. Its `kiosk`, `apps`, `homeFilter`, `systemControls` and `managementPins`
-sections are exactly the shapes a fleet policy carries, so a server path pushes
+design. Its `kiosk`, `apps`, `homeFilter`, `systemControls`, `managementPins`,
+`filter` and `profile` sections are exactly the shapes a fleet policy carries
+(a fleet policy refuses `profile: light`), so a server path pushes
 the same document through the same pipeline (`LocalPolicyApplier`).
 `ConsoleParityTest` fails the build when a console action has neither a document
 field nor a shell method.
