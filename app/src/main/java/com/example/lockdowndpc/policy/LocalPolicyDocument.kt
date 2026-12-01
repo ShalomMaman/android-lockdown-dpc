@@ -2,6 +2,8 @@ package com.example.lockdowndpc.policy
 
 import android.content.Context
 import com.example.lockdowndpc.classroom.DeviceName
+import com.example.lockdowndpc.classroom.SessionReset
+import java.time.LocalTime
 import com.example.lockdowndpc.kiosk.KioskApp
 import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskConfigStore
@@ -58,7 +60,15 @@ object LocalPolicyDocument {
     class ClassroomPlan(
         /** The normalized name; `""` clears it. */
         @JvmField val deviceName: String?,
-    )
+        @JvmField val sessionResetMode: SessionReset.Mode?,
+        @JvmField val sessionResetTime: LocalTime?,
+    ) {
+        constructor(deviceName: String?) : this(deviceName, null, null)
+
+        /** The stored reset with this plan's fields over it. */
+        fun sessionReset(current: SessionReset): SessionReset =
+            SessionReset(sessionResetMode ?: current.mode(), sessionResetTime ?: current.nightlyAt())
+    }
 
     /** What a document asks for; a missing section is left exactly as it is. */
     class Plan @JvmOverloads constructor(
@@ -112,7 +122,10 @@ object LocalPolicyDocument {
                 null
             }
         }
-        return if (errors.isEmpty()) ClassroomPlan(deviceName) else null
+        // The schema already holds both to their closed shapes; these cannot fail after it.
+        val resetMode = (classroom["sessionReset"] as String?)?.let { SessionReset.Mode.fromWire(it) }
+        val resetTime = (classroom["sessionResetTime"] as String?)?.let { SessionReset.parseTime(it) }
+        return if (errors.isEmpty()) ClassroomPlan(deviceName, resetMode, resetTime) else null
     }
 
     private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
@@ -263,9 +276,14 @@ object LocalPolicyDocument {
 
     /** Every classroom switch, its default included, so the export re-applies as `unchanged`. */
     @JvmStatic
-    fun exportClassroom(context: Context): Map<String, Any?> = linkedMapOf(
-        "deviceName" to ClassroomStore.readDeviceName(context),
-    )
+    fun exportClassroom(context: Context): Map<String, Any?> {
+        val reset = ClassroomStore.readSessionReset(context)
+        return linkedMapOf(
+            "deviceName" to ClassroomStore.readDeviceName(context),
+            "sessionReset" to reset.mode().wire,
+            "sessionResetTime" to reset.timeText(),
+        )
+    }
 
     @JvmStatic
     fun exportKiosk(settings: KioskConfigStore.Settings, presentation: KioskPresentation): Map<String, Any?> {

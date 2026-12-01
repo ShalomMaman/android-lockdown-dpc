@@ -4,6 +4,7 @@
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import provisioning_payload
@@ -68,6 +69,43 @@ class DeviceNameTest(unittest.TestCase):
             output.mkdir()
             with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "already exists"):
                 provisioning_payload.create(_namespace(output=output, name_prefix="T", count=2))
+
+
+def _remote_namespace(**overrides: object):
+    from test_provisioning_payload import _remote_options
+    return _namespace(**_remote_options(), enrolment_ticket_env="DG_TEST_TICKET", **overrides)
+
+
+class SessionResetTest(unittest.TestCase):
+    def test_mode_and_time_travel_as_admin_extras(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(
+                output=output, session_reset="nightly", session_reset_time="03:15"))
+            bundle = json.loads(output.read_bytes())[BUNDLE]
+            self.assertEqual("nightly", bundle["dg.class.reset"])
+            self.assertEqual("03:15", bundle["dg.class.reset.time"])
+
+    def test_without_options_the_device_default_applies(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(output=output))
+            self.assertNotIn(BUNDLE, json.loads(output.read_bytes()))
+
+    def test_malformed_values_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            for options in ({"session_reset": "weekly"}, {"session_reset_time": "2:30"},
+                            {"session_reset_time": "24:00"}):
+                with self.subTest(options=options), self.assertRaises(provisioning_payload.ProvisioningError):
+                    provisioning_payload.create(_namespace(output=output, **options))
+
+    def test_local_only_switches_are_refused_with_remote_enrolment(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            with unittest.mock.patch.dict("os.environ", {"DG_TEST_TICKET": "A" * 32}), \
+                    self.assertRaisesRegex(provisioning_payload.ProvisioningError, "local provisioning only"):
+                provisioning_payload.create(_remote_namespace(output=output, session_reset="off"))
 
 
 if __name__ == "__main__":

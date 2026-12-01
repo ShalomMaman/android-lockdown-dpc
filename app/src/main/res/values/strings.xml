@@ -450,4 +450,26 @@
     <string name="audit_classroom_name_saved">Tablet name saved: %1$s</string>
     <string name="audit_classroom_name_cleared">Tablet name cleared</string>
     <string name="audit_classroom_provisioning_invalid">The classroom setting %1$s in the provisioning code was invalid and was ignored</string>
+    <string name="kiosk_end_lesson">End lesson</string>
+    <string name="kiosk_end_lesson_hold">Press and hold to end the lesson</string>
+    <string name="kiosk_end_lesson_confirm_title">End the lesson?</string>
+    <string name="kiosk_end_lesson_confirm_body">Everyone is signed out of the sites on this tablet and their data is cleared, ready for the next student.</string>
+    <string name="kiosk_end_lesson_confirm">End lesson</string>
+    <string name="kiosk_end_lesson_cancel">Cancel</string>
+    <string name="kiosk_end_lesson_done">Lesson ended. The tablet is ready for the next student.</string>
+    <string name="classroom_reset_section">End of lesson</string>
+    <string name="classroom_reset_body">Clears the sign-ins, cookies, storage and cache of the kiosk sites so the next student starts fresh.</string>
+    <string name="classroom_reset_mode_both">Button and every night</string>
+    <string name="classroom_reset_mode_button">\"End lesson\" button only</string>
+    <string name="classroom_reset_mode_nightly">Every night only</string>
+    <string name="classroom_reset_mode_off">Never (students stay signed in)</string>
+    <string name="classroom_reset_time_label">Nightly time (HH:MM)</string>
+    <string name="classroom_reset_time_invalid">Enter the time as HH:MM, for example 02:30.</string>
+    <string name="classroom_reset_save">Save end of lesson</string>
+    <string name="classroom_reset_last">Last cleared: %1$s</string>
+    <string name="classroom_reset_never">Last cleared: never</string>
+    <string name="classroom_reset_now">End the lesson now</string>
+    <string name="classroom_reset_now_done">The kiosk sites were cleared.</string>
+    <string name="audit_classroom_reset_saved">End of lesson set to %1$s</string>
+    <string name="audit_kiosk_session_cleared">Kiosk site sign-ins and data cleared (%1$s)</string>
 </resources>

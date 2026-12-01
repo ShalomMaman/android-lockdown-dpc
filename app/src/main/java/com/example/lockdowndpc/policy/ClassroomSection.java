@@ -25,6 +25,12 @@ public final class ClassroomSection {
             require(AuthorizedPolicyWriter.setDeviceName(context, authority, plan.deviceName), "device-name");
             changed.add("device-name");
         }
+        com.example.lockdowndpc.classroom.SessionReset currentReset = ClassroomStore.readSessionReset(context);
+        com.example.lockdowndpc.classroom.SessionReset reset = plan.sessionReset(currentReset);
+        if (!reset.equals(currentReset)) {
+            require(AuthorizedPolicyWriter.setSessionReset(context, authority, reset), "session-reset");
+            changed.add("session-reset");
+        }
         return changed;
     }
 

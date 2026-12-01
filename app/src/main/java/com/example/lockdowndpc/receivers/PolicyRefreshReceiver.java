@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.maintenance.MaintenanceGuard;
 import com.example.lockdowndpc.policy.AllowedAppsStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
@@ -22,6 +23,10 @@ public final class PolicyRefreshReceiver extends BroadcastReceiver {
         String action = intent == null ? null : intent.getAction();
         if (action == null) {
             return;
+        }
+        if (!ScheduleAlarm.ACTION_BOUNDARY.equals(action)) {
+            // A reboot, an update or a clock change moves the nightly session reset.
+            SessionResetScheduler.onSystemEvent(context, action);
         }
         if (isScheduleTrigger(action)) {
             reconcileForSchedule(context, action);

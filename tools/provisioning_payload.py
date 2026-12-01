@@ -227,6 +227,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         metavar="N",
         help=f"Local batch: write N numbered payloads (2-{MAX_LOCAL_BATCH}) into a new --output directory; needs --name-prefix",
     )
+    parser.add_argument(
+        "--session-reset",
+        choices=SESSION_RESET_MODES,
+        help="When the kiosk clears site sign-ins and data between students (device default: both)",
+    )
+    parser.add_argument(
+        "--session-reset-time",
+        metavar="HH:MM",
+        help="Local time of the nightly clear (device default 02:30)",
+    )
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
     parser.add_argument("--remote-tls-pin", action="append", help="Optional SPKI pin (up to two)")
@@ -755,6 +765,11 @@ DEVICE_NAME_EXTRA = "dg.class.name"
 # Mirrors com.example.lockdowndpc.classroom.DeviceName on the device.
 DEVICE_NAME_MAX_LENGTH = 40
 MAX_LOCAL_BATCH = 200
+SESSION_RESET_EXTRA = "dg.class.reset"
+SESSION_RESET_TIME_EXTRA = "dg.class.reset.time"
+# Mirrors com.example.lockdowndpc.classroom.SessionReset.Mode.
+SESSION_RESET_MODES = ("off", "button", "nightly", "both")
+CLOCK_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 # Controls, and the text-direction marks and overrides a name could hide behind.
 _DEVICE_NAME_FORBIDDEN = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]"
@@ -794,6 +809,23 @@ def classroom_options(
     count = getattr(args, "count", None)
     if name is not None:
         extras[DEVICE_NAME_EXTRA] = device_name(name)
+    local: dict[str, str] = {}
+    reset = getattr(args, "session_reset", None)
+    if reset is not None:
+        if reset not in SESSION_RESET_MODES:
+            raise ProvisioningError(f"--session-reset must be one of {', '.join(SESSION_RESET_MODES)}")
+        local[SESSION_RESET_EXTRA] = reset
+    reset_time = getattr(args, "session_reset_time", None)
+    if reset_time is not None:
+        if not CLOCK_TIME.fullmatch(reset_time.strip()):
+            raise ProvisioningError("--session-reset-time takes HH:MM (24-hour), for example 02:30")
+        local[SESSION_RESET_TIME_EXTRA] = reset_time.strip()
+    if local and remote_extras:
+        raise ProvisioningError(
+            "the classroom options other than the tablet's name apply to local provisioning only; "
+            "v1 fleet policies do not carry them"
+        )
+    extras |= local
     if count is not None:
         if prefix is None:
             raise ProvisioningError("--count needs --name-prefix, so every tablet in the batch gets its own name")

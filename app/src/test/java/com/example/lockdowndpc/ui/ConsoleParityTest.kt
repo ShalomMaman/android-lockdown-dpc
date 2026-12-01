@@ -20,14 +20,14 @@ class ConsoleParityTest {
 
     private companion object {
         /** One writer per classroom switch. */
-        val CLASSROOM_WRITERS = setOf("writer:setDeviceName")
+        val CLASSROOM_WRITERS = setOf("writer:setDeviceName", "writer:setSessionReset")
     }
 
     private val handListed = setOf(
         ConsoleParity.PROTECTION_APPLY, ConsoleParity.PROTECTION_PAUSE, ConsoleParity.PIN_SET,
         ConsoleParity.RECOVERY_CODE_ROTATE, ConsoleParity.RECOVERY_CODE_USE, ConsoleParity.LOCK_SCREEN,
         ConsoleParity.HEALTH_EXPORT, ConsoleParity.AUDIT_VIEW, ConsoleParity.UPDATE_CHECK,
-        ConsoleParity.LOCALE_SET,
+        ConsoleParity.LOCALE_SET, ConsoleParity.SESSION_CLEAR,
     )
 
     private fun discovered(): Set<String> {

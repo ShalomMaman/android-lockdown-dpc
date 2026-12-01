@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.kiosk.KioskProvisioningSeed;
 import com.example.lockdowndpc.policy.ClassroomStore;
 import com.example.lockdowndpc.policy.FactoryResetProtectionStore;
@@ -68,6 +69,7 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
             // The classroom switches (dg.class.*): the tablet's name and, where
             // given, the values that replace their defaults.
             ClassroomStore.recordFromProvisioning(context, intent);
+            SessionResetScheduler.schedule(context);
             // Normally PolicyComplianceActivity has already seeded the QR code's
             // kiosk profile and this is SKIPPED. Where the platform never ran the
             // compliance step, seed here and let a policy pass enforce it.
