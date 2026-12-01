@@ -1644,6 +1644,124 @@
       }
     },
     {
+      "id": "kiosk-multi-site-with-apps",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          },
+          {
+            "label": "קידום קריאה",
+            "url": "https://kidumlemida.com/"
+          }
+        ],
+        "apps": [
+          {
+            "label": "ספרייה",
+            "package": "org.example.reader"
+          },
+          {
+            "package": "org.example.math"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-multi-site-apps-too-many",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          }
+        ],
+        "apps": [
+          {
+            "package": "org.example.appa"
+          },
+          {
+            "package": "org.example.appb"
+          },
+          {
+            "package": "org.example.appc"
+          },
+          {
+            "package": "org.example.appd"
+          },
+          {
+            "package": "org.example.appe"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/apps"
+      }
+    },
+    {
+      "id": "kiosk-multi-site-app-without-package",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          }
+        ],
+        "apps": [
+          {
+            "label": "ספרייה"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/apps/0/package"
+      }
+    },
+    {
+      "id": "kiosk-single-site-with-apps",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_SITE",
+        "siteUrl": "https://kiosk.example.org/",
+        "apps": [
+          {
+            "package": "org.example.reader"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk"
+      }
+    },
+    {
       "id": "sync-upper-bound",
       "section": "6",
       "document": "policy-5",

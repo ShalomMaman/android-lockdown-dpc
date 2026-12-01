@@ -114,6 +114,32 @@ class KioskPolicyExtrasTest(unittest.TestCase):
                 with self.assertRaisesRegex(provisioning_payload.ProvisioningError, message):
                     provisioning_payload.kiosk_policy_extras(policy)
 
+    def test_app_tiles_become_numbered_extras(self):
+        extras = provisioning_payload.kiosk_policy_extras(dict(TWO_SITES, apps=[
+            {"package": "org.example.reader", "label": "ספרייה"},
+            {"package": "org.example.math"},
+        ]))
+        self.assertEqual("org.example.reader", extras["dg.kiosk.app.1.package"])
+        self.assertEqual("ספרייה", extras["dg.kiosk.app.1.label"])
+        self.assertEqual("org.example.math", extras["dg.kiosk.app.2.package"])
+        self.assertNotIn("dg.kiosk.app.2.label", extras)
+
+    def test_app_tile_shape_errors_are_refused(self):
+        many = [{"package": f"org.example.app{c}"} for c in "abcde"]
+        cases = [
+            (dict(TWO_SITES, apps=many), "at most 4 app tiles"),
+            (dict(TWO_SITES, apps=many[:4] + []) | {"sites": TWO_SITES["sites"] * 2}, "at most 6 tiles"),
+            (dict(TWO_SITES, apps=[{"label": "x"}]), "needs package"),
+            (dict(TWO_SITES, apps=[{"package": "nope"}]), "application ID"),
+            (dict(TWO_SITES, apps=[{"package": "org.example.a"}, {"package": "org.example.a"}]), "repeats"),
+            (dict(TWO_SITES, apps=[{"package": "org.example.a", "label": "x" * 41}]), "label must be"),
+            ({"mode": "SINGLE_SITE", "url": "https://a.example.org/", "apps": []}, "do not apply"),
+        ]
+        for policy, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(provisioning_payload.ProvisioningError, message):
+                    provisioning_payload.kiosk_policy_extras(policy)
+
     def test_a_pin_has_no_place_in_the_kiosk_policy(self):
         with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "unknown fields: adminPin"):
             provisioning_payload.kiosk_policy_extras(dict(TWO_SITES, adminPin="123456"))

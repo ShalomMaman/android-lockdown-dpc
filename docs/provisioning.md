@@ -369,9 +369,13 @@ console step:
 }
 ```
 
-`mode` is `SINGLE_SITE` (with `url`), `MULTI_SITE` (with 1–4 `sites` and up to
-8 `extraOrigins`) or `SINGLE_APP` (with `app`, only for an app that is already
-on a factory-reset tablet). `enter` defaults to `true`, which locks the
+`mode` is `SINGLE_SITE` (with `url`), `MULTI_SITE` (with 1–4 `sites`, up to
+8 `extraOrigins` and up to 4 optional app tiles in `apps`, each
+`{"package": "…", "label": "…"}` with an optional label, six tiles at most) or
+`SINGLE_APP` (with `app`). A single-app target or an app tile must already be on
+the factory-reset tablet (a preloaded app); otherwise setup stops with
+`config-invalid:app:not-installed` and the tool prints a reminder. App tiles are
+written as `dg.kiosk.app.N.package` / `dg.kiosk.app.N.label`. `enter` defaults to `true`, which locks the
 kiosk at once; `false` only arms it. The tool writes the profile as `dg.kiosk.*`
 string extras and refuses unknown fields, and plain `--admin-extra` cannot set
 `dg.kiosk.*` keys.
@@ -1205,7 +1209,7 @@ tile labels, and because driving the console over ADB is fragile.
 | `get-policy` | none | The whole local policy as one JSON document (`policy`, and `policy-b64`). See [the local policy document](#the-local-policy-document). |
 | `validate-policy` | `policy` or `policy-b64` | Dry run: the schema and the console's rules, nothing is written, no PIN. |
 | `apply-policy` | `pin`, `policy` or `policy-b64` | Validates the whole document first, then applies it section by section through the console's own writers and audit log. |
-| `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `extra-origins`, optional `lock:b:true` or `lock:b:false` | Shortcut for a kiosk-only `apply-policy`. Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`. Saving re-arms a locked kiosk, as in the console; without a `lock` extra the previous lock state is restored in the same call. |
+| `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `app1-package` … `app4-package` with optional `appN-label`, optional `extra-origins`, optional `lock:b:true` or `lock:b:false` | Shortcut for a kiosk-only `apply-policy`. Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`. Saving re-arms a locked kiosk, as in the console; without a `lock` extra the previous lock state is restored in the same call. |
 | `lock` | `pin` | Same as the console's "lock the device now": enters kiosk and brings the kiosk host forward. |
 | `unlock` | `pin` | Same as the console's exit. |
 | `frp-status`, `frp-set`, `frp-confirm` | see [FRP](#factory-reset-protection-accounts) | The owner's factory reset protection accounts. |
@@ -1284,6 +1288,7 @@ field nor a shell method.
 | `kiosk.sites[].icon` | an HTTPS URL on an allowed origin, or a short glyph (an emoji) | the site's own `apple-touch-icon`/`favicon`, fetched once and cached, else a letter | Tile icon. |
 | `kiosk.sites[].color` | `#RRGGBB` | a built-in palette | Tile colour. |
 | `kiosk.allowedOrigins` | bare HTTPS origins, ≤ 8 | none | Extra navigable origins (sign-in). |
+| `kiosk.apps[]` | `package` (an installed app), optional `label` (≤ 40) | none | `MULTI_SITE` only. One to four installed-app tiles after the site tiles, six tiles at most. Each app must pass the single-app rule on the device (no browser, store, Settings or social app; installed, enabled, launchable). While the kiosk is locked lock task permits exactly these apps, and Home returns to the tiles. See [kiosk-mode.md — App tiles](kiosk-mode.md#app-tiles). |
 | `kiosk.title` | text, ≤ 40 | "בחרו אתר" / "Choose a website" | Launcher title. |
 | `kiosk.statusBar` | boolean | `true` for site kiosks, `false` for single-app | Read-only status bar (clock, battery, Wi-Fi): `LOCK_TASK_FEATURE_SYSTEM_INFO`. |
 | `kiosk.powerMenu` | boolean | `true` for site kiosks, `false` for single-app | Power long-press menu (power off, restart): `LOCK_TASK_FEATURE_GLOBAL_ACTIONS`. |
@@ -1395,6 +1400,20 @@ Store the two sites with Hebrew labels and lock, in one call:
 ```powershell
 adb shell content call --uri $uri --method set-multi-site --extra "pin:s:$pin" --extra "site1-label-b64:s:$(B64 'מעקב למידה')" --extra "site1-url:s:https://maakav-lemida.com" --extra "site2-label-b64:s:$(B64 'קידום קריאה')" --extra "site2-url:s:https://kidumlemida.com" --extra "extra-origins:s:https://kvofzfquirmrvuvmyceu.supabase.co" --extra lock:b:true
 ```
+
+Add an installed reading app as a third tile (`appN-package`, optional
+`appN-label` or `appN-label-b64`; up to four, six tiles in total). Like the
+sites, `set-multi-site` replaces the whole tile list, so a call without `app`
+extras removes the app tiles. The `status` method lists them as
+`appN-package` / `appN-label`:
+
+```powershell
+adb shell content call --uri $uri --method set-multi-site --extra "pin:s:$pin" --extra "site1-label-b64:s:$(B64 'מעקב למידה')" --extra "site1-url:s:https://maakav-lemida.com" --extra "site2-label-b64:s:$(B64 'קידום קריאה')" --extra "site2-url:s:https://kidumlemida.com" --extra "extra-origins:s:https://kvofzfquirmrvuvmyceu.supabase.co" --extra "app1-package:s:org.example.reader" --extra "app1-label-b64:s:$(B64 'ספרייה')" --extra lock:b:true
+```
+
+A browser, a store, Settings, a social app, or an app that is not installed is
+refused with `invalid-configuration` and an `errors` code such as
+`app:essential-system-component` or `app:not-installed`; nothing is stored.
 
 Check, unlock and lock again:
 

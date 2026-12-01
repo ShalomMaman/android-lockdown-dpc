@@ -95,7 +95,7 @@ public final class KioskController {
     ) {
         Context app = context.getApplicationContext();
         KioskConfigValidator.Validation validation =
-                KioskConfigValidator.validate(config, resolveTarget(app, config.targetPackage()));
+                validate(app, config);
         KioskState from = KioskConfigStore.readState(app);
         KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
                 from,
@@ -111,9 +111,7 @@ public final class KioskController {
         }
         // A multi-site kiosk is stored normalized, exactly like a single-site URL:
         // what the device later reads back is what the validator accepted.
-        KioskConfig stored = validation.sites() == null
-                ? config
-                : KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
+        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig();
         if (!AuthorizedPolicyWriter.commitKioskChange(app, authority,
                 () -> KioskConfigStore.writeConfig(app, stored, validation.normalizedSiteUrl(), outcome.state()))) {
             return settle(Result.denied(from, "kiosk-save-failed"), onPolicyReconciled);
@@ -141,7 +139,7 @@ public final class KioskController {
     ) {
         Context app = context.getApplicationContext();
         KioskConfigValidator.Validation validation =
-                KioskConfigValidator.validate(config, resolveTarget(app, config.targetPackage()));
+                validate(app, config);
         KioskState from = KioskConfigStore.readState(app);
         boolean inPlace = keepLocked && KioskConfigStore.isContainmentState(from);
         KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
@@ -153,9 +151,7 @@ public final class KioskController {
         if (!outcome.allowed()) {
             return settle(new Result(false, from, outcome.reason(), validation.errors()), onPolicyReconciled);
         }
-        KioskConfig stored = validation.sites() == null
-                ? config
-                : KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
+        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig();
         List<String> problems = presentationProblems(app, stored, presentation);
         if (!problems.isEmpty()) {
             return settle(new Result(false, from, "invalid-presentation", problems), onPolicyReconciled);
@@ -228,8 +224,13 @@ public final class KioskController {
             case SINGLE_SITE -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED, app.getString(
                     R.string.audit_kiosk_configured_site,
                     validation.origin() == null ? "" : validation.origin().value()));
-            case MULTI_SITE -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED, app.getString(
-                    R.string.audit_kiosk_configured_sites, originList(validation.allowedOrigins())));
+            case MULTI_SITE -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED,
+                    validation.sites() == null || validation.sites().apps().isEmpty()
+                            ? app.getString(R.string.audit_kiosk_configured_sites,
+                                    originList(validation.allowedOrigins()))
+                            : app.getString(R.string.audit_kiosk_configured_sites_apps,
+                                    originList(validation.allowedOrigins()),
+                                    String.join(", ", validation.sites().toConfig().pinnedPackages())));
             default -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED,
                     app.getString(R.string.audit_kiosk_configured_off));
         }
@@ -379,8 +380,52 @@ public final class KioskController {
     // ------------------------------------------------------------- validation
 
     public static KioskConfigValidator.Validation validate(Context context) {
-        KioskConfig config = KioskConfigStore.readConfig(context);
-        return KioskConfigValidator.validate(config, resolveTarget(context, config.targetPackage()));
+        return validate(context, KioskConfigStore.readConfig(context));
+    }
+
+    /**
+     * Validates {@code config} against this device: the single-app target and
+     * every multi-site app tile go through {@link #resolveTarget}, so an app tile
+     * is refused exactly where a pinned app would be (a browser, store, settings,
+     * social app or any other {@link KioskAppCatalog} escape surface included).
+     */
+    public static KioskConfigValidator.Validation validate(Context context, KioskConfig config) {
+        KioskConfig profile = config == null ? KioskConfig.OFF : config;
+        return KioskConfigValidator.validate(
+                profile,
+                resolveTarget(context, profile.targetPackage()),
+                packageName -> resolveTarget(context, packageName));
+    }
+
+    /**
+     * The packages lock task permits next to Device Guard for this stored state:
+     * the profile's pinned app or app tiles while it is {@code ACTIVE}, minus any
+     * that is now refused.
+     */
+    public static List<String> allowedLockTaskApps(Context context, KioskConfigStore.Settings settings) {
+        if (settings == null || settings.state() != KioskState.ACTIVE) {
+            return List.of();
+        }
+        return containedApps(context, settings, BuiltInExemptionsController.verifiedSocial(context));
+    }
+
+    /**
+     * The pinned app or app tiles that stay visible and unsuspended while kiosk
+     * contains the device ({@code ACTIVE} or {@code FAULT}), minus any that is
+     * refused, so nothing keeps a browser visible. Used by the policy engine.
+     */
+    public static List<String> containedApps(
+            Context context, KioskConfigStore.Settings settings, Set<String> verifiedSocialExemptions) {
+        if (settings == null || !KioskConfigStore.isContainmentState(settings.state())) {
+            return List.of();
+        }
+        List<String> kept = new ArrayList<>();
+        for (String packageName : settings.config().pinnedPackages()) {
+            if (!isRefusedTarget(context, packageName, verifiedSocialExemptions)) {
+                kept.add(packageName);
+            }
+        }
+        return List.copyOf(kept);
     }
 
     /**
@@ -567,6 +612,9 @@ public final class KioskController {
             List<String> errors
     ) {
         KioskConfigStore.Settings settings = KioskConfigStore.read(context);
+        // Before lock task changes: an app tile is never permitted while the
+        // browsers it could open in its own task are still available.
+        reconcileTileContainment(context, dpm, admin, settings, errors);
         if (!KioskConfigStore.isContainmentState(settings.state())) {
             boolean kioskOff = settings.state() == KioskState.OFF
                     && settings.config().mode() == KioskMode.OFF;
@@ -585,11 +633,138 @@ public final class KioskController {
                 admin,
                 KioskConfigStore.readPresentation(context).lockTaskFeatures(
                         settings.config().mode(),
-                        KioskRecoveryPolicy.allowHomeKey(
-                                settings.state(), settings.config().mode(), homeRegistered)),
+                        KioskRecoveryPolicy.allowHomeKeyFor(
+                                settings.state(), settings.config(), homeRegistered)),
                 errors
         );
         return false;
+    }
+
+    /**
+     * Suspends every browser, store and social app while a kiosk with app tiles
+     * contains the device, and releases what this kiosk suspended once it no
+     * longer does. See {@link KioskTileContainment} for why lock task alone is
+     * not enough. Runs whether or not managed filtering is paused.
+     *
+     * <p>Only packages that were not already suspended are recorded as owned, so
+     * a release never lifts a suspension another policy put in place.
+     */
+    public static void reconcileTileContainment(
+            Context context,
+            DevicePolicyManager dpm,
+            ComponentName admin,
+            KioskConfigStore.Settings settings,
+            List<String> errors
+    ) {
+        boolean required = KioskTileContainment.required(settings.state(), settings.config());
+        Set<String> recorded = KioskConfigStore.readTileSuspended(context);
+        if (!required && recorded.isEmpty()) {
+            if (KioskConfigStore.isTileContainmentVerified(context)
+                    && !KioskConfigStore.writeTileContainment(context, recorded, false)) {
+                errors.add("kiosk-tile-containment-save-failed");
+            }
+            return;
+        }
+        PackageManager pm = context.getPackageManager();
+        Set<String> candidates = new LinkedHashSet<>();
+        if (required) {
+            candidates.addAll(com.example.lockdowndpc.policy.LockdownPackages.ALWAYS_BLOCKED);
+            candidates.addAll(com.example.lockdowndpc.policy.LockdownPackages.KNOWN_BROWSER_AND_SOCIAL);
+            try {
+                candidates.addAll(browserPackages(pm));
+            } catch (RuntimeException unreadable) {
+                errors.add("kiosk-tile-containment-unreadable:" + unreadable.getClass().getSimpleName());
+            }
+            candidates.removeIf(packageName -> !isPresent(pm, packageName));
+        }
+        KioskTileContainment.Plan plan = KioskTileContainment.plan(required,
+                KioskTileContainment.targets(candidates, context.getPackageName(),
+                        settings.config().pinnedPackages()),
+                recorded);
+        Set<String> owned = new LinkedHashSet<>(recorded);
+        boolean verified = required && errors.stream().noneMatch(
+                error -> error.startsWith("kiosk-tile-containment"));
+        for (String packageName : plan.suspend()) {
+            try {
+                boolean already = dpm.isPackageSuspended(admin, packageName);
+                if (!already) {
+                    String[] failed = dpm.setPackagesSuspended(admin, new String[]{packageName}, true);
+                    if (failed == null || failed.length == 0) {
+                        owned.add(packageName);
+                    }
+                }
+                if (!dpm.isPackageSuspended(admin, packageName)) {
+                    errors.add("kiosk-tile-containment-unverified:" + packageName);
+                    verified = false;
+                }
+            } catch (PackageManager.NameNotFoundException gone) {
+                owned.remove(packageName);
+            } catch (RuntimeException exception) {
+                errors.add("kiosk-tile-containment:" + packageName + ":" + exception.getClass().getSimpleName());
+                verified = false;
+            }
+        }
+        for (String packageName : plan.release()) {
+            try {
+                String[] failed = dpm.setPackagesSuspended(admin, new String[]{packageName}, false);
+                if (failed == null || failed.length == 0) {
+                    owned.remove(packageName);
+                } else if (!isPresent(pm, packageName)) {
+                    owned.remove(packageName);
+                } else {
+                    errors.add("kiosk-tile-release-failed:" + packageName);
+                }
+            } catch (RuntimeException exception) {
+                errors.add("kiosk-tile-release:" + packageName + ":" + exception.getClass().getSimpleName());
+            }
+        }
+        if (!KioskConfigStore.writeTileContainment(context, owned, verified)) {
+            errors.add("kiosk-tile-containment-save-failed");
+        }
+    }
+
+    /** Every installed package with browser evidence, hidden and disabled entries included. */
+    private static Set<String> browserPackages(PackageManager pm) {
+        Set<String> packages = new LinkedHashSet<>();
+        List<Intent> probes = List.of(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
+                new Intent(Intent.ACTION_VIEW, Uri.parse("http://policy-check.invalid"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE),
+                new Intent(Intent.ACTION_VIEW, Uri.parse("https://policy-check.invalid"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE));
+        for (Intent probe : probes) {
+            List<ResolveInfo> matches;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                matches = pm.queryIntentActivities(probe, PackageManager.ResolveInfoFlags.of(TARGET_QUERY_FLAGS));
+            } else {
+                //noinspection deprecation
+                matches = pm.queryIntentActivities(probe, (int) TARGET_QUERY_FLAGS);
+            }
+            if (matches == null) {
+                throw new IllegalStateException("Activity query unavailable");
+            }
+            for (ResolveInfo match : matches) {
+                if (match.activityInfo != null) {
+                    packages.add(match.activityInfo.packageName);
+                }
+            }
+        }
+        return packages;
+    }
+
+    private static boolean isPresent(PackageManager pm, String packageName) {
+        try {
+            ApplicationInfo info;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                info = pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(TARGET_QUERY_FLAGS));
+            } else {
+                //noinspection deprecation
+                info = pm.getApplicationInfo(packageName, (int) TARGET_QUERY_FLAGS);
+            }
+            return (info.flags & ApplicationInfo.FLAG_INSTALLED) != 0;
+        } catch (PackageManager.NameNotFoundException absent) {
+            return false;
+        }
     }
 
     /**
@@ -641,8 +816,7 @@ public final class KioskController {
     /** The {@link KioskReadback} mismatches between the device and the stored profile. */
     static List<String> readBack(Context context, DevicePolicyManager dpm, ComponentName admin) {
         KioskConfigStore.Settings settings = KioskConfigStore.read(context);
-        KioskConfigValidator.Validation validation = KioskConfigValidator.validate(
-                settings.config(), resolveTarget(context, settings.config().targetPackage()));
+        KioskConfigValidator.Validation validation = validate(context, settings.config());
         PackageManager pm = context.getPackageManager();
         ComponentName host = new ComponentName(context.getPackageName(), HOST_ACTIVITY);
         String[] lockTask;
@@ -667,7 +841,7 @@ public final class KioskController {
                 actualFeatures = dpm.getLockTaskFeatures(admin);
                 expectedFeatures = KioskConfigStore.readPresentation(context).lockTaskFeatures(
                         settings.config().mode(),
-                        KioskRecoveryPolicy.allowHomeKey(settings.state(), settings.config().mode(),
+                        KioskRecoveryPolicy.allowHomeKeyFor(settings.state(), settings.config(),
                                 KioskConfigStore.isHomeRegistered(context)));
             } catch (RuntimeException unreadable) {
                 // Unreadable is never a match.
@@ -785,7 +959,7 @@ public final class KioskController {
         }
         if (!before.config().equals(config) || before.state() != state || !previous.equals(presentation)) {
             auditConfigured(context, config,
-                    KioskConfigValidator.validate(config, resolveTarget(context, config.targetPackage())));
+                    validate(context, config));
         }
         return true;
     }
@@ -902,13 +1076,16 @@ public final class KioskController {
         // The DPC host stays allowlisted so the kiosk host, its safe error state
         // and the administrator PIN screen remain reachable for recovery.
         packages.add(context.getPackageName());
-        if (settings.state() == KioskState.ACTIVE
-                && settings.config().mode() == KioskMode.SINGLE_APP
-                && !settings.config().targetPackage().isEmpty()
-                && !isRefusedTarget(context,
-                        settings.config().targetPackage(),
-                        BuiltInExemptionsController.verifiedSocial(context))) {
-            packages.add(settings.config().targetPackage());
+        // An active single-app target, or the app tiles of an active multi-site
+        // kiosk. Lock task refuses any other package as a new task; within an
+        // app tile's own task, reconcileTileContainment is what keeps browsers,
+        // stores and social apps out. Tiles are permitted only once that holds.
+        List<String> apps = allowedLockTaskApps(context, settings);
+        if (settings.config().mode() != KioskMode.MULTI_SITE
+                || KioskConfigStore.isTileContainmentVerified(context)) {
+            packages.addAll(apps);
+        } else if (!apps.isEmpty()) {
+            errors.add("kiosk-app-tiles-withheld:containment-unverified");
         }
         String[] allowlist = packages.toArray(new String[0]);
         try {
@@ -1026,8 +1203,7 @@ public final class KioskController {
         if (presentation == null) {
             return List.of("presentation:missing");
         }
-        KioskConfigValidator.Validation validation = KioskConfigValidator.validate(
-                config, resolveTarget(context, config.targetPackage()));
+        KioskConfigValidator.Validation validation = validate(context, config);
         int siteCount = config.mode() == KioskMode.MULTI_SITE ? config.sites().size()
                 : config.mode() == KioskMode.SINGLE_SITE ? 1 : 0;
         return presentation.validate(siteCount, validation.allowedOrigins());
