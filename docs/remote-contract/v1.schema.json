@@ -669,6 +669,44 @@
         },
         "sessionResetTime": {
           "$ref": "#/$defs/clockTime"
+        },
+        "schoolHours": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "days": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "sun",
+                  "mon",
+                  "tue",
+                  "wed",
+                  "thu",
+                  "fri",
+                  "sat"
+                ]
+              },
+              "uniqueItems": true,
+              "minItems": 1,
+              "maxItems": 7
+            },
+            "start": {
+              "$ref": "#/$defs/clockTime"
+            },
+            "end": {
+              "$ref": "#/$defs/clockTime"
+            },
+            "timeZone": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 64,
+              "pattern": "^(UTC|[A-Za-z][A-Za-z0-9+_-]*(/[A-Za-z0-9+_.-]+){1,2})(?![\\s\\S])"
+            }
+          }
         }
       }
     },

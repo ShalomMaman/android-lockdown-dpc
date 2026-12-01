@@ -108,5 +108,31 @@ class SessionResetTest(unittest.TestCase):
                 provisioning_payload.create(_remote_namespace(output=output, session_reset="off"))
 
 
+class SchoolHoursTest(unittest.TestCase):
+    def test_day_ranges_and_lists_normalize_to_the_device_form(self) -> None:
+        self.assertEqual("sun,mon,tue,wed,thu,fri 07:30-16:00",
+                         provisioning_payload.school_hours("sun-fri 07:30-16:00"))
+        self.assertEqual("sun,tue,wed,fri 08:00-13:00",
+                         provisioning_payload.school_hours(" FRI,sun,tue-wed  08:00-13:00 "))
+        self.assertEqual("off", provisioning_payload.school_hours("off"))
+
+    def test_malformed_hours_are_refused(self) -> None:
+        for bad in ("sun-fri", "sun-fri 16:00-07:30", "sun-fri 07:30-07:30", "fri-sun 07:30-16:00",
+                    "sun,sun 07:30-16:00", "sunday 07:30-16:00", "sun-fri 7:30-16:00"):
+            with self.subTest(bad=bad), self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.school_hours(bad)
+
+    def test_hours_and_zone_travel_as_admin_extras(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(
+                output=output, school_hours="sun-thu 08:00-14:30", school_hours_zone="Asia/Jerusalem"))
+            bundle = json.loads(output.read_bytes())[BUNDLE]
+            self.assertEqual("sun,mon,tue,wed,thu 08:00-14:30", bundle["dg.class.hours"])
+            self.assertEqual("Asia/Jerusalem", bundle["dg.class.hours.zone"])
+            with self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.create(_namespace(output=output, force=True, school_hours_zone="Jerusalem"))
+
+
 if __name__ == "__main__":
     unittest.main()

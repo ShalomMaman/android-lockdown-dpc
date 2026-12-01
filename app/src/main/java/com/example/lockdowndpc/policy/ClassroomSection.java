@@ -31,6 +31,10 @@ public final class ClassroomSection {
             require(AuthorizedPolicyWriter.setSessionReset(context, authority, reset), "session-reset");
             changed.add("session-reset");
         }
+        if (plan.schoolHours != null && !plan.schoolHours.equals(ClassroomStore.readSchoolHours(context))) {
+            require(AuthorizedPolicyWriter.setSchoolHours(context, authority, plan.schoolHours), "school-hours");
+            changed.add("school-hours");
+        }
         return changed;
     }
 

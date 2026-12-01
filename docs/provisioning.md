@@ -248,6 +248,20 @@ default.
 | `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 characters, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). Control and text-direction characters are refused. |
 | `--session-reset off\|button\|nightly\|both` | `dg.class.reset` | `both` | When the kiosk forgets the last student: the cookies (every site sign-in), web storage, HTTP cache and saved HTTP authentication of the kiosk WebView, and the remembered tile. |
 | `--session-reset-time HH:MM` | `dg.class.reset.time` | `02:30` | Local time of the nightly clear. |
+| `--school-hours "DAYS HH:MM-HH:MM"` or `off` | `dg.class.hours` | off (`sun-fri 07:30-16:00` when turned on) | Outside these hours a site kiosk rests. Days are `sun` … `sat`, as a list or a forward range (`sun-fri`, `sun,tue-thu`); the tool sends the device a plain list. Closing must be after opening on the same day. |
+| `--school-hours-zone ZONE` | `dg.class.hours.zone` | `Asia/Jerusalem` | Time zone of the school hours. |
+
+**School hours.** While they are on and the time is outside them, a site
+kiosk (single or multi-site) shows a calm "הטאבלט במנוחה" (the tablet is
+resting) screen with the next opening time instead of its sites and app
+tiles, and on Android 9 and later the screen turns off after 30 seconds (the
+previous timeout is remembered and put back when the kiosk opens). The kiosk
+checks every 10 seconds while it is on screen and again whenever it comes
+forward. An administrator opens it early from **Classroom settings** ("Open
+the sites now for one hour", behind the PIN); the resting screen's
+"Administrator: open for now" link opens the console for that. The opening
+ends by itself after an hour, or with "Close the sites again now". A
+single-app kiosk is not affected: its pinned app runs on its own.
 
 **End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
 an "End lesson" button below the tiles; a kiosk without a tiles screen (one
@@ -1221,6 +1235,7 @@ and a field that is absent keeps its stored value.
 | `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |
 | `classroom.sessionReset` | `off`, `button`, `nightly`, `both` | `both` | When the kiosk clears site sign-ins and data between students. |
 | `classroom.sessionResetTime` | `HH:MM` | `02:30` | Local time of the nightly clear. |
+| `classroom.schoolHours` | `enabled` (boolean), `days` (`sun` … `sat`), `start`, `end` (`HH:MM`), `timeZone` (IANA) | off, `sun`–`fri`, `07:30`–`16:00`, `Asia/Jerusalem` | When a site kiosk is open. Absent fields keep their stored values; the result must close after it opens. |
 
 Notifications, Overview and the keyguard always stay off in lock task. A
 section that is absent is left exactly as it is; a value equal to the stored

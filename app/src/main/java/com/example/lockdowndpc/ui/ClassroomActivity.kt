@@ -11,6 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalConfiguration
+import com.example.lockdowndpc.classroom.SchoolHours
+import java.time.format.TextStyle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -207,8 +216,109 @@ private fun ClassroomScreen(onBack: () -> Unit) {
             }
         })
 
+        Spacer(Modifier.height(20.dp))
+        SchoolHoursSection(
+            busy = busy,
+            onSave = { hours -> save({ authority -> AuthorizedPolicyWriter.setSchoolHours(context, authority, hours) }) },
+            onOverride = { until ->
+                save({ authority -> AuthorizedPolicyWriter.openOutsideSchoolHours(context, authority, until) })
+            },
+        )
+
         Spacer(Modifier.height(24.dp))
         SecondaryAction(text = stringResource(R.string.classroom_close), enabled = !busy, onClick = onBack)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SchoolHoursSection(
+    busy: Boolean,
+    onSave: (SchoolHours) -> Unit,
+    onOverride: (Long) -> Unit,
+) {
+    val context = LocalContext.current
+    val stored = ClassroomStore.readSchoolHours(context)
+    var enabled by remember { mutableStateOf(stored.enabled()) }
+    var days by remember { mutableStateOf(stored.days()) }
+    var start by remember { mutableStateOf(SessionReset.formatTime(stored.start())) }
+    var end by remember { mutableStateOf(SessionReset.formatTime(stored.end())) }
+    var zone by remember { mutableStateOf(stored.zone().id) }
+    val candidate = runCatching {
+        SchoolHours(enabled, days, SessionReset.parseTime(start), SessionReset.parseTime(end), SchoolHours.parseZone(zone))
+    }.getOrNull()
+    val locale = LocalConfiguration.current.locales[0]
+    SectionCard(title = stringResource(R.string.classroom_hours_section)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.classroom_hours_body), style = MaterialTheme.typography.bodyMedium)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .toggleable(value = enabled, enabled = !busy, role = Role.Switch, onValueChange = { enabled = it }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.classroom_hours_enabled), Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge)
+                Switch(checked = enabled, onCheckedChange = null, enabled = !busy)
+            }
+            Text(stringResource(R.string.classroom_hours_days), style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (day in SchoolHours.WEEK) {
+                    FilterChip(
+                        selected = day in days,
+                        enabled = !busy,
+                        onClick = { days = if (day in days) days - day else days + day },
+                        label = { Text(day.getDisplayName(TextStyle.SHORT, locale)) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ClockField(start, { start = it }, stringResource(R.string.classroom_hours_start),
+                    stringResource(R.string.classroom_reset_time_invalid), !busy, Modifier.weight(1f))
+                ClockField(end, { end = it }, stringResource(R.string.classroom_hours_end),
+                    stringResource(R.string.classroom_reset_time_invalid), !busy, Modifier.weight(1f))
+            }
+            OutlinedTextField(
+                value = zone,
+                onValueChange = { zone = it.trim().take(64) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.classroom_hours_zone)) },
+                singleLine = true,
+                isError = runCatching { SchoolHours.parseZone(zone) }.isFailure,
+                textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                enabled = !busy,
+            )
+            if (candidate == null) {
+                Text(stringResource(R.string.classroom_hours_invalid),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            ConsoleTextAction(
+                text = stringResource(R.string.classroom_hours_save),
+                enabled = candidate != null && candidate != stored,
+                loading = busy,
+                onClick = { candidate?.let(onSave) },
+            )
+            if (stored.enabled()) {
+                val until = ClassroomStore.readOverrideUntil(context)
+                val now = System.currentTimeMillis()
+                when {
+                    until > now -> {
+                        Text(stringResource(R.string.classroom_hours_override_active, formatDateTime(context, until)),
+                            style = MaterialTheme.typography.bodySmall)
+                        ConsoleTextAction(stringResource(R.string.classroom_hours_override_end),
+                            enabled = !busy, onClick = { onOverride(0L) })
+                    }
+                    !stored.open(java.time.Instant.ofEpochMilli(now)) -> {
+                        Text(stringResource(R.string.classroom_hours_resting_now),
+                            style = MaterialTheme.typography.bodySmall)
+                        ConsoleTextAction(stringResource(R.string.classroom_hours_override), enabled = !busy,
+                            onClick = { onOverride(now + SchoolHours.OVERRIDE_MINUTES * 60_000L) })
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -171,6 +171,23 @@ public final class AuthorizedPolicyWriter {
                 && ClassroomStore.setSessionReset(context, reset);
     }
 
+    /** When the kiosk is open to students; outside these hours it rests. */
+    public static boolean setSchoolHours(Context context, AdminAuthority authority,
+                                         com.example.lockdowndpc.classroom.SchoolHours hours) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setSchoolHours(context, hours);
+    }
+
+    /**
+     * Opens the kiosk outside school hours until {@code untilMillis} (wall
+     * clock), or with 0 ends such an opening. The administrator PIN at the
+     * tablet only: an opening is for the person standing in front of it.
+     */
+    public static boolean openOutsideSchoolHours(Context context, AdminAuthority authority, long untilMillis) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && ClassroomStore.setOverrideUntil(context, Math.max(0L, untilMillis));
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

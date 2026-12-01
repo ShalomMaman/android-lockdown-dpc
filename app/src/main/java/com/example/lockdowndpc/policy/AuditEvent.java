@@ -68,7 +68,9 @@ public enum AuditEvent {
     CLASSROOM_NAME_CHANGED("policy.classroom.name.changed"),
     CLASSROOM_PROVISIONING_INVALID("policy.classroom.provisioning.invalid"),
     CLASSROOM_SESSION_RESET_CHANGED("policy.classroom.reset.changed"),
-    KIOSK_SESSION_CLEARED("kiosk.session.cleared");
+    KIOSK_SESSION_CLEARED("kiosk.session.cleared"),
+    CLASSROOM_SCHOOL_HOURS_CHANGED("policy.classroom.hours.changed"),
+    CLASSROOM_SCHOOL_HOURS_OVERRIDE("policy.classroom.hours.override");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";
