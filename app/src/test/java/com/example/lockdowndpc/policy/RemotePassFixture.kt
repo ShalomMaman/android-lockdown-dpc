@@ -49,6 +49,8 @@ abstract class RemotePassFixture {
 
     @Before fun enterRemoteMode() {
         context = RuntimeEnvironment.getApplication()
+        // A device past Android's setup: setup.deferHides holds no hide back here.
+        android.provider.Settings.Secure.putInt(context.contentResolver, "user_setup_complete", 1)
         admin = LockdownAdminReceiver.componentName(context)
         dpm = context.getSystemService(DevicePolicyManager::class.java)
         device = Shadow.extract(dpm)

@@ -54,12 +54,14 @@ object LocalPolicySettings {
          * nothing. Holds passphrases as `char[]`: wipe it ([WifiPolicyPlan.wipe]).
          */
         @JvmField val wifi: WifiPolicyPlan? = null,
+        /** setup.deferHides; null when absent or equal to the stored value ([SetupPolicyStore]). */
+        @JvmField val setupDeferHides: Boolean? = null,
     ) {
         /** Whether any setting other than protection changes. */
         val changesSettings: Boolean
             get() = homeFilter != null || controls.isNotEmpty() || pins.isNotEmpty() || updateWindow != null ||
                 frpAccounts != null || scheduleEnabled != null || exemptions != null || locale != null ||
-                wifi != null
+                wifi != null || setupDeferHides != null
 
         val isEmpty: Boolean get() = protection == null && !changesSettings
     }
@@ -70,7 +72,11 @@ object LocalPolicySettings {
         val before = errors.size
         val protection = (document["protection"] as String?)?.let { it == "on" }
             ?.takeIf { it != AllowedAppsStore.isProtectionEnabled(context) }
-        if (protection == true && !AllowedAppsStore.isAllowlistConfigured(context) && document["apps"] == null) {
+        // LIGHT hides nothing by default, so it needs no app selection (issue #161, bug 6).
+        val lightAfter = (document["profile"] as String?)?.let { it == LightProfileStore.LIGHT }
+            ?: LightProfileStore.isEnabled(context)
+        if (protection == true && !lightAfter && !AllowedAppsStore.isAllowlistConfigured(context) &&
+            document["apps"] == null) {
             // The console refuses to apply before an app selection exists; so does the document.
             errors += "protection:apps-required"
         }
@@ -134,6 +140,8 @@ object LocalPolicySettings {
             }
         }?.takeIf { BuiltInBlockExemptionsStore.record(context).unreadable() || it != BuiltInBlockExemptionsStore.read(context) }
         val locale = (document["locale"] as String?)?.takeIf { it != localeWire(AppLocales.current()) }
+        val deferHides = ((document["setup"] as Map<*, *>?)?.asObject()?.get("deferHides") as Boolean?)
+            ?.takeIf { it != SetupPolicyStore.readDeferHides(context) }
         if (exemptions != null && (protection != null || !AllowedAppsStore.isProtectionEnabled(context))) {
             // The console edits exemptions only while protection runs, through a
             // protected pass; change them in a document that leaves protection on.
@@ -148,7 +156,7 @@ object LocalPolicySettings {
         }
         if (errors.size > before) return null
         return Plan(protection, homeFilter, controls, pins, updateWindow, frp, schedule, exemptions, locale,
-            wifi?.takeIf { it.changes() })
+            wifi?.takeIf { it.changes() }, deferHides)
     }
 
     private fun homeFilterPlan(context: Context, section: JsonObject, errors: MutableList<String>): HomeFilterPlan? {
@@ -252,6 +260,7 @@ object LocalPolicySettings {
             }
         }
         document["locale"] = localeWire(AppLocales.current())
+        document["setup"] = linkedMapOf("deferHides" to SetupPolicyStore.readDeferHides(context))
         // The networks the documents keep, never a password: the device has none to
         // give. The QR code's network and the ones a teacher added on the device (kiosk
         // settings) are not in this set, so re-applying the export never removes them;

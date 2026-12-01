@@ -154,6 +154,9 @@ public final class ConsoleParity {
                 "doc:schedule.enabled");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body",
                 "doc:builtInExemptions");
+        put(r, "writer:setSetupDeferHides", Kind.LATER,
+                "setup.deferHides: hide nothing until Android's setup completes; local (console, "
+                        + "localPolicy over ADB, the QR's dg.policy), not in the v1 fleet body", "doc:setup.deferHides");
         put(r, "writer:setWifiNetworks", Kind.LATER,
                 "Wi-Fi networks stay local: a fleet policy is signed but not encrypted and the server "
                         + "relays it, so it never carries a Wi-Fi password", "doc:wifi.networks");

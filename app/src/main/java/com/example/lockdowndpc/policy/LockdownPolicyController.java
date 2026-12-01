@@ -112,6 +112,9 @@ public final class LockdownPolicyController {
     private static int hideSelection(Context context, DevicePolicyManager dpm, ComponentName admin,
                                      Set<String> packages, List<String> errors) {
         int hidden = 0;
+        if (deferringHides(context)) {
+            return hidden;
+        }
         for (String packageName : packages) {
             if (!isInstalled(context.getPackageManager(), packageName)) continue;
             try {
@@ -957,7 +960,9 @@ public final class LockdownPolicyController {
         // The default-browser role holder hides every other catch-all browser
         // from resolution, the target included; it goes first (LinkHandlerSweep).
         LinkHandlerSweep.Gateway handlers = new LinkHandlerSweep.AndroidGateway(context, dpm, admin);
-        LinkHandlerSweep.sweep(handlers, keep, LinkHandlerSweep.owned(LinkHandlerSweep.recorded(context), keep));
+        if (!deferringHides(context)) {
+            LinkHandlerSweep.sweep(handlers, keep, LinkHandlerSweep.owned(LinkHandlerSweep.recorded(context), keep));
+        }
         if (toChrome) {
             ComponentName target = resolveBrowserViewActivity(
                     context.getPackageManager(), BuiltInBlockExemptions.CHROME);
@@ -1500,6 +1505,8 @@ public final class LockdownPolicyController {
             // Hide the wizard in the first pass after setup ends, not at the next reboot.
             SetupCompleteJobService.schedule(context);
         }
+        // setup.deferHides: nothing in the hide set changes until setup completes.
+        boolean deferHides = !userSetupComplete && SetupPolicyStore.readDeferHides(context);
 
         for (String packageName : packageNames) {
             // While the Chrome exemption is in scope, ChromeFilterExemption owns
@@ -1509,8 +1516,9 @@ public final class LockdownPolicyController {
                 continue;
             }
             // The setup wizard is not touched until setup has completed, in either
-            // direction (LockdownPackages.leftAloneDuringSetup).
-            if (LockdownPackages.leftAloneDuringSetup(packageName, userSetupComplete)) {
+            // direction (LockdownPackages.leftAloneDuringSetup); with setup.deferHides
+            // nothing else is either.
+            if (deferHides || LockdownPackages.leftAloneDuringSetup(packageName, userSetupComplete)) {
                 continue;
             }
             // A browser the link routing contained (LinkHandlerSweep) is its
@@ -1668,7 +1676,7 @@ public final class LockdownPolicyController {
             }
         }
         // Local reconciliation updates its escape-surface cleanup debt in this pass.
-        if (remoteReleases == null && reconcileEscapeSurfaces && (kioskActive || errors.isEmpty())
+        if (!deferHides && remoteReleases == null && reconcileEscapeSurfaces && (kioskActive || errors.isEmpty())
                 && !KioskController.recordEscapeSurfaceState(context, kioskActive)) {
             errors.add("kiosk-escape-surface-state-save-failed");
         }
@@ -1738,6 +1746,18 @@ public final class LockdownPolicyController {
         } catch (RuntimeException unreadable) {
             return false;
         }
+    }
+
+    /**
+     * Whether this pass must hide nothing: setup is incomplete and the owner's
+     * {@code setup.deferHides} switch is on (the default). Arms the end-of-setup pass.
+     */
+    static boolean deferringHides(Context context) {
+        if (isUserSetupComplete(context) || !SetupPolicyStore.readDeferHides(context)) {
+            return false;
+        }
+        SetupCompleteJobService.schedule(context);
+        return true;
     }
 
     static boolean reconcilePackageVisibility(
@@ -2114,6 +2134,9 @@ public final class LockdownPolicyController {
             SocialPass social,
             List<String> errors
     ) {
+        if (deferringHides(context)) {
+            return;
+        }
         PackageManager pm = context.getPackageManager();
         LinkedHashSet<String> refused = new LinkedHashSet<>();
         LinkedHashSet<String> confirmed = new LinkedHashSet<>();

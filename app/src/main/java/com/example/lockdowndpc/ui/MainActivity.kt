@@ -599,7 +599,10 @@ private fun AdminConsole(
             return
         }
         AdminSession.extend()
-        if (!AllowedAppsStore.isAllowlistConfigured(context)) {
+        // LIGHT hides nothing by default, so it needs no app selection first.
+        if (!AllowedAppsStore.isAllowlistConfigured(context) &&
+            !com.example.lockdowndpc.policy.LightProfileStore.isEnabled(context)
+        ) {
             haptics.reject()
             message = UiMessage(resources.getString(R.string.admin_error_allowlist), isError = true)
             onOpenAppList()

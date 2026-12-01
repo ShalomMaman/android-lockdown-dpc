@@ -575,4 +575,7 @@
     <string name="audit_classroom_hours_saved">School hours set to %1$s</string>
     <string name="audit_classroom_hours_override_started">The administrator opened the kiosk outside school hours</string>
     <string name="audit_classroom_hours_override_ended">The administrator ended the opening outside school hours</string>
+    <string name="system_policy_section_setup">Device setup</string>
+    <string name="system_policy_setup_defer_row">Hide apps only after setup finishes</string>
+    <string name="system_policy_setup_defer_body">While Android\'s setup is still running, nothing is hidden: not the setup wizard, the Play Store, the Google app or any other app. Everything is hidden as soon as setup finishes. Turn off only if apps must be hidden during setup; the setup wizard itself is always left alone.</string>
 </resources>

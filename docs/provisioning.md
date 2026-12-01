@@ -1281,6 +1281,7 @@ tile labels, and because driving the console over ADB is fragile.
 | `audit` | `pin` | The audit log as the console shows it (`audit`, `audit-b64`). |
 | `update-check` | `pin` | Checks the signed update channel now (`update-up_to_date`, `update-installing`, `update-busy`, `update-failed`, `update-disabled`). |
 | `maintenance` | `pin`, `open` (capabilities, e.g. `wifi_settings,app_store_access`) and `minutes` (1 to 240), or `cancel:b:true` | Opens a bounded maintenance window, or ends the open one, through the console's maintenance guard (same bounds, restore and audit). |
+| `session-clear` | `pin` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache (`code=session-cleared`). |
 
 Rules:
 
@@ -1368,7 +1369,7 @@ its stored value.
 | `apps.allowed` | package names | — | The selection for that mode. |
 | `apps.playCompatibility` | boolean | keep | Play Store compatibility. |
 | `apps.systemSelection[]` | `package`, `signerSha256`, `versionCode` | keep | System or OEM packages to manage. Each must be admin-selectable and installed with exactly that signer and version code; the risk acceptance is recorded as the console's review screen records it. `get-policy` exports the *accepted* identity, so after an OEM update in place re-applying it fails with `identity-mismatch` until someone reviews the new version. |
-| `protection` | `on`, `paused` | keep | Managed filtering. `paused` is applied first; `on` last, as a full verified pass. `on` needs an app selection (`apps`). |
+| `protection` | `on`, `paused` | keep | Managed filtering. `paused` is applied first; `on` last, as a full verified pass. `on` needs an app selection (`apps`), except under the LIGHT profile, which hides nothing by default. |
 | `profile` | `standard`, `light` | keep | The LIGHT protection profile; see [Light family filter](#light-family-filter-personal-phone). |
 | `filter.familyDns` | see [Turn it on](#turn-it-on) | keep | The light family DNS filter and its Tailscale route. |
 | `homeFilter` | the fleet policy's `homeFilter` shape (`enabled`, `vpnPackage`, `pacUrl`, `routing`, optional `vpnSignerSha256`, `caCertificate`, `canary`) | keep | The home filter (proxy over Tailscale). A different filter is changed in two steps: `{"enabled": false}` (read back), then the new one. |
@@ -1379,6 +1380,7 @@ its stored value.
 | `schedule.enabled` | boolean | keep | Night and work hours, both on or both off (the console's switch). |
 | `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). Only while protection is on, in a document that does not also change `protection`. |
 | `locale` | `system`, `he`, `en` | keep | The console language. |
+| `setup.deferHides` | boolean | `true` | While Android reports setup incomplete (`user_setup_complete`), a policy pass hides nothing: not the setup wizard, the Play Store, the Google app, the kiosk escape surfaces, the LIGHT selection, social apps or link handlers. Everything is hidden in the first pass after setup completes (a content-triggered job). `false` hides during setup as before, except the setup wizard, which is always left alone until setup completes. The same switch is a row on the console's system policy screen, and in a QR code it rides in `dg.policy` (`--policy`). Local only. |
 | `wifi.networks` | up to 3 of `ssid`, `security` (`NONE`, `WPA`, `SAE`), optional `hidden`, write-only `password` | keep | The Device Owner's Wi-Fi networks, the whole set; see [Pre-configured Wi-Fi networks](#pre-configured-wi-fi-networks). Local only: a fleet policy never carries it. |
 
 | `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |

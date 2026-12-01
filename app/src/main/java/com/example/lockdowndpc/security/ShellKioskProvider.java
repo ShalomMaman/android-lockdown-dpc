@@ -257,6 +257,11 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         /** Locks the screen now (the console's lock action). */
+        /** Whether the LIGHT profile is on: it hides nothing, so protection needs no app selection. */
+        default boolean lightProfile() {
+            return false;
+        }
+
         /** Clears the kiosk sites' data as the console's "End the lesson now" does; false on timeout. */
         default boolean clearSession() {
             return false;
@@ -409,8 +414,9 @@ public final class ShellKioskProvider extends ContentProvider {
                 case METHOD_UNLOCK -> withPin(METHOD_UNLOCK, args, Set.of(EXTRA_PIN), backend,
                         authority -> unlock(authority, backend));
                 case METHOD_REAPPLY -> withPin(METHOD_REAPPLY, args, Set.of(EXTRA_PIN), backend, authority -> {
-                    if (!backend.allowlistConfigured()) {
-                        // The console's apply needs an app selection first; so does this.
+                    if (!backend.allowlistConfigured() && !backend.lightProfile()) {
+                        // The console's apply needs an app selection first (LIGHT hides
+                        // nothing, so it needs none); so does this.
                         return Result.error("protection:apps-required");
                     }
                     String error = backend.setProtection(true, authority);
@@ -1417,6 +1423,11 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
+        public String saveSetupDeferHides(boolean defer, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setSetupDeferHides(context, authority, defer) ? null : "setup:save-failed";
+        }
+
+        @Override
         public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
             return AuthorizedPolicyWriter.setWifiNetworks(context, authority, wifi);
         }
@@ -1432,6 +1443,11 @@ public final class ShellKioskProvider extends ContentProvider {
         @Override
         public boolean allowlistConfigured() {
             return AllowedAppsStore.isAllowlistConfigured(context);
+        }
+
+        @Override
+        public boolean lightProfile() {
+            return com.example.lockdowndpc.policy.LightProfileStore.isEnabled(context);
         }
 
         @Override

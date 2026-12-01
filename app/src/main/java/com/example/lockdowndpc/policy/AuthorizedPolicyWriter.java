@@ -192,6 +192,22 @@ public final class AuthorizedPolicyWriter {
         return com.example.lockdowndpc.wifi.WifiNetworks.apply(context, plan);
     }
 
+    /**
+     * The owner's {@code setup.deferHides} switch: whether a policy pass waits for
+     * Android's end of setup before it hides anything ({@link SetupPolicyStore}).
+     */
+    public static boolean setSetupDeferHides(Context context, AdminAuthority authority, boolean defer) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+            return false;
+        }
+        boolean saved = SetupPolicyStore.setDefersHides(context, defer);
+        if (saved) {
+            AuditLog.append(context, AuditEvent.SYSTEM_POLICY_CHANGED, context.getString(
+                    com.example.lockdowndpc.R.string.audit_system_policy_changed, "setup.deferHides=" + defer));
+        }
+        return saved;
+    }
+
     public static boolean setSystemUpdateWindow(Context context, AdminAuthority authority,
                                                 SystemUpdateWindow.Window window) {
         return AdminAuthority.permitsLocalOrShell(context, authority)

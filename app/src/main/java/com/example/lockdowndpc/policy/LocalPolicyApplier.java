@@ -120,6 +120,11 @@ public final class LocalPolicyApplier {
             return "locale:unsupported";
         }
 
+        /** The owner's setup.deferHides switch; null on success, else an error code. */
+        default String saveSetupDeferHides(boolean defer, AdminAuthority authority) {
+            return "setup:unsupported";
+        }
+
         /** Saves and removes the Device Owner's Wi-Fi networks; null on success, else an error code. */
         default String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
             return "wifi:unsupported";
@@ -305,6 +310,8 @@ public final class LocalPolicyApplier {
                     || simple("builtInExemptions:saved", () -> device.saveExemptions(settings.exemptions, authority)))
                     && (settings.locale == null
                     || simple("locale:saved", () -> device.saveLocale(settings.locale, authority)))
+                    && (settings.setupDeferHides == null
+                    || simple("setup:saved", () -> device.saveSetupDeferHides(settings.setupDeferHides, authority)))
                     && (settings.wifi == null
                     || simple("wifi:networks", () -> device.saveWifi(settings.wifi, authority)));
             if (!ok) {

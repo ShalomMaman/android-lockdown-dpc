@@ -61,6 +61,8 @@ public class LockdownPolicyApplyTest {
     @Before
     public void setUp() throws Exception {
         context = RuntimeEnvironment.getApplication();
+        // A device past Android's setup: setup.deferHides holds no hide back here.
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
         admin = LockdownAdminReceiver.componentName(context);
         dpm = context.getSystemService(DevicePolicyManager.class);
         devicePolicy = Shadow.extract(dpm);
@@ -202,6 +204,26 @@ public class LockdownPolicyApplyTest {
         assertTrue(dpm.isApplicationHidden(admin, ALLOWED));
         assertFalse(dpm.isApplicationHidden(admin, SOCIAL));
         assertTrue(dpm.isPackageSuspended(admin, SOCIAL));
+    }
+
+    /** setup.deferHides (default on): nothing is hidden until Android reports setup complete. */
+    @Test
+    public void deferHidesHoldsEveryHideUntilSetupCompletes() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        LockdownPolicyController.apply(context);
+        assertFalse(dpm.isApplicationHidden(admin, BLOCKED));
+
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+    }
+
+    @Test
+    public void withDeferHidesOffTheHideSetAppliesDuringSetup() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        assertTrue(SetupPolicyStore.setDefersHides(context, false));
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
     }
 
     private static HomeFilterPolicy.Settings filterSettings(String packageName, String signerPin, boolean enabled) {

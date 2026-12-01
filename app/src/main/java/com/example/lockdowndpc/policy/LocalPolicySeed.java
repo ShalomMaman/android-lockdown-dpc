@@ -181,6 +181,10 @@ public final class LocalPolicySeed {
                 return "managementPins";
             }
         }
+        // setup.deferHides first: the provisioning pass that follows is the one it governs.
+        if (settings.setupDeferHides != null && !SetupPolicyStore.setDefersHides(app, settings.setupDeferHides)) {
+            return "setup";
+        }
         if (settings.updateWindow != null && !SystemUpdateWindowStore.setWindow(app, settings.updateWindow)) {
             return "systemUpdateWindow";
         }

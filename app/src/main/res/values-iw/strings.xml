@@ -588,4 +588,7 @@
     <string name="audit_classroom_hours_saved">שעות הלימודים הוגדרו: %1$s</string>
     <string name="audit_classroom_hours_override_started">המנהל פתח את הקיוסק מחוץ לשעות הלימודים</string>
     <string name="audit_classroom_hours_override_ended">המנהל סיים את הפתיחה מחוץ לשעות הלימודים</string>
+    <string name="system_policy_section_setup">הקמת המכשיר</string>
+    <string name="system_policy_setup_defer_row">להסתיר אפליקציות רק אחרי סוף ההקמה</string>
+    <string name="system_policy_setup_defer_body">כל עוד ההקמה של Android עדיין רצה, שום דבר לא מוסתר: לא אשף ההקמה, לא חנות Play, לא אפליקציית Google ולא אף אפליקציה אחרת. הכול מוסתר מיד כשההקמה מסתיימת. כדאי לכבות רק אם חייבים להסתיר אפליקציות כבר בזמן ההקמה; אשף ההקמה עצמו אף פעם לא מוסתר בזמן ההקמה.</string>
 </resources>

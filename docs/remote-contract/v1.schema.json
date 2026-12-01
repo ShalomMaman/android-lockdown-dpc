@@ -917,6 +917,18 @@
         },
         "classroom": {
           "$ref": "#/$defs/classroom"
+        },
+        "setup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deferHides": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "deferHides"
+          ]
         }
       },
       "required": [

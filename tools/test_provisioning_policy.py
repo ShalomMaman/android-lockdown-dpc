@@ -70,6 +70,14 @@ class PolicyExtrasTest(unittest.TestCase):
 
 
 class PolicyPayloadTest(unittest.TestCase):
+    def test_the_setup_switch_rides_in_the_policy_extra(self):
+        document = decoded(provisioning_payload.policy_extras({"setup": {"deferHides": False}}))
+        self.assertEqual({"deferHides": False}, document["setup"])
+        with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "not a valid local policy"):
+            provisioning_payload.policy_extras({"setup": {"deferHides": "yes"}})
+        with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "not a valid local policy"):
+            provisioning_payload.policy_extras({"setup": {"hideLater": True}})
+
     def test_payload_carries_one_policy_extra_and_reports_its_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "payload.json"
