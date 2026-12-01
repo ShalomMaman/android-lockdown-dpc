@@ -179,6 +179,9 @@ never verify or safely leave:
   the routing settings;
 - a `homeFilter.vpnPackage` or `apps.systemSelection` entry that names a
   built-in blocked or protected package;
+- a kiosk (`kiosk.mode` other than `OFF`) while the device holds no recovery
+  verifier, with `remote-kiosk-needs-recovery` at `/policy/kiosk`, because
+  `kiosk-off` is the kiosk's only local way out;
 - a `kiosk` section the console's own rules refuse (`KioskConfigValidator`
   and the presentation rules, through `LocalPolicyDocument.kioskPlan`), for
   example a single-app target that is not installed or a tile label map with

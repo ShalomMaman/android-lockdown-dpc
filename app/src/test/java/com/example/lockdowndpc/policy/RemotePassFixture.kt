@@ -62,11 +62,15 @@ abstract class RemotePassFixture {
         }
         projection = RemotePolicyProjection(context)
         install(VPN)
+        // The pass runs on a test harness, not the runtime's journal: kiosk-off is available
+        // unless a test says otherwise.
+        RemotePolicyRuntime.setKioskRecoveryForTests { true }
     }
 
     @After fun leaveRemoteMode() {
         RemoteTestGate.open(false)
         AdminAuthority.CommittedPolicy.bindJournal(null)
+        RemotePolicyRuntime.setKioskRecoveryForTests(null)
         RemotePolicyRuntime.closeForTests()
     }
 

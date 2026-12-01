@@ -1525,6 +1525,9 @@ A fleet policy carries the kiosk (activation blocker 10), and the `kiosk-off`
 recovery override is its local way out. This needs the one-use recovery code
 from R-1 step 4 (or a fresh one from `fleet_admin.py recovery`).
 
+0. Deliver a fresh recovery verifier first and confirm the report shows the
+   new `recoveryVersion`. A kiosk policy sent to a device without one is
+   refused with `remote-kiosk-needs-recovery`.
 1. Sign **policy v3** with
    `kiosk: {"mode": "MULTI_SITE", "locked": true, "sites": [maakav-lemida.com, kidumlemida.com]}`
    (`dg.py fleet-body` of a local document gives the same section) and upload
@@ -1541,8 +1544,10 @@ from R-1 step 4 (or a fresh one from `fleet_admin.py recovery`).
    opens, not the PIN screen. Choose only **Leave the kiosk**, enter the code.
    The kiosk ends, the tablet shows the launcher, the app restrictions and the
    filter stay as in v3, and the report lists `kiosk-off` with v3.
-7. Sign and upload **policy v4** (same kiosk). The override clears, the tablet
-   is back in the kiosk, and the report lists no override.
+7. Sign and upload **policy v4** (same kiosk) without a new verifier. The
+   report refuses it with `remote-kiosk-needs-recovery`, since step 6 used the
+   code. Deliver a fresh verifier; on the next sync v4 commits, the override
+   clears, the tablet is back in the kiosk, and the report lists no override.
 8. Sign a policy with a single-app kiosk on a package that is not installed.
    The report refuses it with `doc-field-invalid` at `/policy/kiosk`, and the
    previous generation stays verified.

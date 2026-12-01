@@ -83,6 +83,24 @@ Decisions made in that PR:
 - A remote pass enters a committed kiosk before its other steps and brings the
   kiosk host forward. It leaves a kiosk without waiting for the network
   read-back, so `kiosk-off` works while the filter cannot be verified.
+- **A kiosk needs a held recovery verifier.** A kiosk policy is refused before
+  commit with `remote-kiosk-needs-recovery` (at `/policy/kiosk`) while the
+  device holds no verifier: none was staged yet, or the last code was used.
+  The previous generation stays the target. Documents in one sync are
+  processed policy first, so when a fresh verifier arrives with the policy,
+  the policy is refused once and committed on the next sync. `fleet_admin.py
+  policy` warns on every kiosk policy.
+- **A remote kiosk holds the device only while kiosk-off can run**: the build
+  gate is on, the journal has no failure and has converged after any
+  re-anchor, and a verifier is held. Otherwise boot restore does not enter
+  it, the remote pass releases lock task, HOME and the host
+  (`remote-kiosk-recovery-unavailable`), and the host shows "Managed policy
+  unavailable" without lock task. So using the code for `network-off` alone
+  also releases the kiosk until the owner sends a fresh verifier. This is
+  deliberate: a kiosk without a working way out is worse than no kiosk.
+- A committed single-app target that is removed later is still projected;
+  the host's FAULT state and the read-back report it. Only a new policy
+  naming a missing target is refused.
 - Still open outside this repository: the server's report parsing must accept
   `kiosk-off` in the `overrides` list (private server repository).
 

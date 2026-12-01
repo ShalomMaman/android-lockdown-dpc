@@ -65,6 +65,7 @@ import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AppLabelSanitizer;
 
 import java.util.List;
@@ -329,6 +330,21 @@ public final class KioskHostActivity extends AppCompatActivity {
             finish();
             return;
         }
+        if (ManagementModeStore.hasCommittedRemoteIntent(this)) {
+            // A remote kiosk holds the device only while kiosk-off can run (the gate,
+            // a healthy converged journal and a recovery verifier). The answer comes
+            // from the policy thread, never waited for on this one.
+            Boolean recoverable = com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery();
+            if (recoverable == null) {
+                checkRemoteRecovery();
+            } else if (!recoverable) {
+                releaseLockTask();
+                renderedUsable = false;
+                showError(str(R.string.remote_policy_unavailable));
+                return;
+            }
+        }
+
         enterLockTask();
 
         KioskConfigValidator.Validation validation =
@@ -354,6 +370,30 @@ public final class KioskHostActivity extends AppCompatActivity {
             case RECOVERY_HOME -> showKioskHome(settings.config().targetPackage());
             default -> showError(errorTextFor(mode, usable));
         }
+    }
+
+    private boolean recoveryCheckRunning;
+
+    /** Asks the policy thread once whether kiosk-off can run, then renders again. */
+    private void checkRemoteRecovery() {
+        if (recoveryCheckRunning) {
+            return;
+        }
+        recoveryCheckRunning = true;
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                com.example.lockdowndpc.policy.RemotePolicyRuntime.kioskRecoveryAvailable(app);
+            } catch (RuntimeException unavailable) {
+                // The cache stays empty; the next render asks again.
+            }
+            runOnUiThread(() -> {
+                recoveryCheckRunning = false;
+                if (!isFinishing() && com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery() != null) {
+                    render();
+                }
+            });
+        }, "kiosk-recovery-check").start();
     }
 
     /**

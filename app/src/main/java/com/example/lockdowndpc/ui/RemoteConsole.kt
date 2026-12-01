@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lockdowndpc.R
 import com.example.lockdowndpc.policy.RemotePolicyProjection
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
+import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteReanchor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +105,7 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
             val refusalMessage = when (policyRefusal) {
                 RemotePolicyProjection.LOCALE_UNSUPPORTED -> R.string.remote_policy_locale_unsupported
                 RemotePolicyProjection.FILTER_CLEANUP_LIMIT -> R.string.remote_policy_filter_cleanup_limit
+                RemoteEngine.KIOSK_NEEDS_RECOVERY_CODE -> R.string.remote_policy_kiosk_needs_recovery
                 else -> null
             }
             if (refusalMessage != null) {
