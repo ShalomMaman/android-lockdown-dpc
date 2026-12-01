@@ -37,6 +37,9 @@ public final class WifiNetworks {
     private static final String PREFS = "wifi_provisioning";
     private static final String KEY_SEEDED = "seeded";
 
+    private static final String FSI = new String(Character.toChars(0x2068));
+    private static final String PDI = new String(Character.toChars(0x2069));
+
     private WifiNetworks() {}
 
     /**
@@ -200,6 +203,6 @@ public final class WifiNetworks {
 
     /** First-strong isolation, so a Hebrew or Latin SSID cannot reorder the sentence around it. */
     public static String isolate(String ssid) {
-        return "⁨" + ssid + "⁩";
+        return FSI + ssid + PDI;
     }
 }

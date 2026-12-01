@@ -116,10 +116,21 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Gateway {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             return ownNetworks();
         }
-        // Android 10 and 11 return an empty list without location access, so an
-        // empty list is not evidence that a network is gone.
-        List<WifiConfiguration> configs = wifi.getConfiguredNetworks();
+        // Android 10 and 11 return an empty list without location access (this app
+        // does not ask for it), so an empty list or a refusal is not evidence that a
+        // network is gone: both read as unreadable.
+        List<WifiConfiguration> configs;
+        try {
+            configs = configuredNetworks();
+        } catch (SecurityException refused) {
+            return null;
+        }
         return configs == null || configs.isEmpty() ? null : byId(configs);
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private List<WifiConfiguration> configuredNetworks() {
+        return wifi.getConfiguredNetworks();
     }
 
     private static Map<Integer, String> byId(List<WifiConfiguration> configs) {
