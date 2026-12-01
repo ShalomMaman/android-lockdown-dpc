@@ -65,6 +65,21 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("gh workflow run", self.workflow)
         self.assertNotIn("actions: write", self.workflow)
 
+    def test_release_reuses_green_ci_on_the_exact_commit(self):
+        gate = self.workflow.index("Require green Android CI on this exact commit")
+        keys = self.workflow.index("Restore release keys into the ephemeral runner")
+        build = self.workflow.index("Build and verify the enrolled pilot APK")
+        self.assertLess(gate, keys)
+        step = self.workflow[gate:keys]
+        self.assertIn("head_sha=$GITHUB_SHA&event=push&branch=main", step)
+        self.assertIn('*" completed:success "*', step)
+        self.assertIn("actions: read", self.workflow)
+        # Tests and lint are not repeated, and nothing weaker replaces the gate.
+        self.assertIn("clean verifyPilotRelease", self.workflow[build:])
+        self.assertNotIn("pilotChannelRelease", self.workflow)
+        android_ci = ANDROID_CI.read_text(encoding="utf-8")
+        self.assertIn("tasks: test lintRelease", android_ci)
+
     def test_release_build_never_writes_shared_gradle_caches(self):
         setup = self.workflow.index("Set up Gradle")
         self.assertIn("cache-read-only: true", self.workflow[setup : setup + 400])

@@ -176,6 +176,15 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    name: release-checks (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: hardening
+            tasks: verifyReleaseHardening verifyChannelDisabledRelease
+          - name: remote-isolation
+            tasks: verifyRemoteTestIsolation
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -191,14 +200,27 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      - name: Release hardening and remote-test isolation
-        run: ./gradlew $GRADLE_FLAGS verifyRemoteTestIsolation verifyReleaseHardening verifyChannelDisabledRelease
+      - name: Release checks (${{ matrix.name }})
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: ./gradlew $GRADLE_FLAGS $TASKS
 
   pilot-channel:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    name: pilot-channel (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: apk
+            tasks: clean verifyPilotChannelForCi verifyReleaseHardening
+          # Tests and lint compiled with the pilot channel. The release
+          # workflow relies on this leg instead of running them again.
+          - name: tests
+            tasks: test lintRelease
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -214,9 +236,8 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      # Tests and lint run in their own jobs; this checks only what the explicit
-      # pilot channel changes: the APK's embedded channel and its hardening.
-      - name: Verify explicit pilot update-channel build
+      - name: Explicit pilot update-channel build (${{ matrix.name }})
         env:
           DEVICE_GUARD_UPDATE_MANIFEST_URL: http://attacker.invalid/latest.json
-        run: ./gradlew -I gradle/pilot-update.init.gradle.kts $GRADLE_FLAGS clean verifyPilotChannelForCi verifyReleaseHardening
+          TASKS: ${{ matrix.tasks }}
+        run: ./gradlew -I gradle/pilot-update.init.gradle.kts $GRADLE_FLAGS $TASKS

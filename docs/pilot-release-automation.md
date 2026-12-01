@@ -153,8 +153,11 @@ enter release notes, and run it. The workflow then:
 
 1. proves it is running the current protected `main` commit;
 2. restores the two private files in the ephemeral runner;
-3. runs tests, lint, the channel-aware release build, exact signer verification,
-   and compiled-channel verification;
+3. requires a successful `Android CI` run on this exact commit, waiting for it
+   if it is still running. That run already covered the tests and lint,
+   including a leg compiled with the pilot channel, so the release does not
+   repeat them. It then runs the channel-aware release build, exact signer
+   verification, and compiled-channel verification;
 4. verifies the current signed envelope and requires a higher `versionCode`;
 5. creates and independently verifies the new signed envelope;
 6. downloads the current public APK, checks its signed hash and size, and runs
