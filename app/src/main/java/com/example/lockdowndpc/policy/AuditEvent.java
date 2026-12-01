@@ -64,7 +64,9 @@ public enum AuditEvent {
     UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified"),
     FAMILY_FILTER_CHANGED("policy.family.filter.changed"),
     FAMILY_FILTER_UNVERIFIED("policy.family.filter.unverified"),
-    LIGHT_PROFILE_CHANGED("policy.light.profile.changed");
+    LIGHT_PROFILE_CHANGED("policy.light.profile.changed"),
+    CLASSROOM_NAME_CHANGED("policy.classroom.name.changed"),
+    CLASSROOM_PROVISIONING_INVALID("policy.classroom.provisioning.invalid");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

@@ -234,6 +234,29 @@ The health report has a **System updates** section:
 The export carries the same facts under the `system-update.*` keys. Like
 `--frp-account`, this option is refused together with the remote options.
 
+### Classroom switches
+
+Each switch has a default, can be changed in the console (**Classroom
+settings**, behind the administrator PIN), in the local policy document
+(`classroom`, see [below](#the-local-policy-document)) and in the QR code as a
+`dg.class.*` admin extra. A malformed extra is ignored and audited as
+`policy.classroom.provisioning.invalid`; provisioning still completes with the
+default.
+
+| Option | Admin extra | Default | Meaning |
+| --- | --- | --- | --- |
+| `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 characters, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). Control and text-direction characters are refused. |
+
+For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
+writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
+each named `PREFIX1` … `PREFIXN`; with an enrolment ticket file each ticket
+line gets the next number. Keep a trailing space in the prefix if you want one
+(`--name-prefix "כיתה ג' – טאבלט "`). A tablet's name is a label, so unlike the
+other classroom switches it is accepted with the remote options too.
+
+The name is free text, so the health **export** never carries it; the local
+report shows it as its first line.
+
 ### Defaults this tool chooses, and why
 
 - `PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED` defaults to **true**. Letting
@@ -1124,7 +1147,9 @@ Rules:
 bundled v1 contract (`app/src/main/assets/v1.schema.json`). Its `kiosk` and
 `apps` sections are exactly the shapes a fleet policy carries, so a future
 server path pushes the same document through the same pipeline
-(`LocalPolicyApplier`).
+(`LocalPolicyApplier`). The `classroom` section is local only: v1 fleet
+policies do not carry it. It is applied first; every field in it is optional,
+and a field that is absent keeps its stored value.
 
 ```json
 {
@@ -1168,6 +1193,7 @@ server path pushes the same document through the same pipeline
 | `apps.mode` | `ALLOW_SELECTED`, `BLOCK_SELECTED` | — | App filtering mode. |
 | `apps.allowed` | package names | — | The selection for that mode. |
 | `apps.playCompatibility` | boolean | keep | Play Store compatibility. |
+| `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |
 
 Notifications, Overview and the keyguard always stay off in lock task. A
 section that is absent is left exactly as it is; a value equal to the stored

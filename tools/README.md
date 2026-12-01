@@ -102,6 +102,8 @@ download location from the committed pilot channel and a published release,
 `--kiosk-policy FILE` adds the initial kiosk profile as `dg.kiosk.*` admin
 extras, and `--qr-png FILE` renders and reads back the QR image with the pinned
 `segno` dependency in `requirements-provisioning.txt` (BSD-3-Clause). The
+classroom switches travel as `dg.class.*` extras: `--device-name`, or
+`--name-prefix` with `--count N` (or a ticket file) for a numbered batch. The
 operator runbook is
 [`../docs/provisioning.md`](../docs/provisioning.md).
 

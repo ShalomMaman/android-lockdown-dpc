@@ -63,6 +63,7 @@
     <string name="health_field_update_state">Update state</string>
     <string name="health_field_last_check">Last update check</string>
     <string name="health_field_installed_version">Installed version</string>
+    <string name="health_field_device_name">Tablet name</string>
     <string name="health_field_reconciliation">Result</string>
     <string name="health_field_reconciliation_at">When</string>
     <string name="health_field_android_release">Android release</string>

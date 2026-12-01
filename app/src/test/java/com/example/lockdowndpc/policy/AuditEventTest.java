@@ -71,7 +71,9 @@ public final class AuditEventTest {
             entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"),
             entry(AuditEvent.FAMILY_FILTER_CHANGED, "policy.family.filter.changed"),
             entry(AuditEvent.FAMILY_FILTER_UNVERIFIED, "policy.family.filter.unverified"),
-            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"));
+            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"),
+            entry(AuditEvent.CLASSROOM_NAME_CHANGED, "policy.classroom.name.changed"),
+            entry(AuditEvent.CLASSROOM_PROVISIONING_INVALID, "policy.classroom.provisioning.invalid"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

@@ -93,6 +93,8 @@ public final class ConsoleParity {
         put(r, "writer:setFamilyFilter", Kind.LATER, "family DNS filter; not in the v1 fleet body");
         put(r, "writer:setDnsOnlyHomeFilter", Kind.LATER, "light filter's Tailscale DNS route; not in the v1 fleet body");
         put(r, "writer:setLightProfile", Kind.LATER, "LIGHT protection profile; not in the v1 fleet body");
+        put(r, "writer:setDeviceName", Kind.LATER,
+                "classroom.deviceName: localPolicy over ADB and the QR (dg.class.name); not in the v1 fleet body");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,

@@ -24,7 +24,8 @@ import java.util.function.Consumer;
  * through the console's own entry points ({@link AuthorizedPolicyWriter},
  * {@link KioskController}) with the caller's authority, so the state machine,
  * the writers' authority checks and the audit log are the console's. Sections
- * apply in a fixed order: apps, kiosk profile, kiosk presentation, lock state.
+ * apply in a fixed order: classroom switches, protection profile and filter,
+ * apps, kiosk profile, kiosk presentation, lock state.
  * A step that is refused stops the steps after it. A section the plan does
  * not carry is left as it is; an unchanged value is not written again, so
  * re-applying the exported document changes nothing.
@@ -73,6 +74,15 @@ public final class LocalPolicyApplier {
         /** Saves the filter section; null on success, else an error code. */
         default String saveFilter(LocalPolicyDocument.FilterPlan filter, AdminAuthority authority) {
             return "filter:unsupported";
+        }
+
+        /**
+         * Saves the classroom switches that differ from the stored ones. Returns
+         * the names of the switches it changed, or throws
+         * {@link IllegalStateException} with an error code when a write was refused.
+         */
+        default List<String> saveClassroom(LocalPolicyDocument.ClassroomPlan classroom, AdminAuthority authority) {
+            throw new IllegalStateException("classroom:unsupported");
         }
 
         /** Starts a verified pass for the app section; false when protection is paused. */
@@ -137,6 +147,9 @@ public final class LocalPolicyApplier {
 
     public static Outcome apply(LocalPolicyDocument.Plan plan, AdminAuthority authority, Device device) {
         Run run = new Run(device);
+        if (plan.classroom != null && !run.classroom(plan.classroom, authority)) {
+            return run.finish();
+        }
         // LIGHT needs the filter on: turning LIGHT on goes after the filter, turning it
         // off goes before the filter may be turned off.
         if (Boolean.FALSE.equals(plan.light) && !run.profile(false, authority)) {
@@ -192,6 +205,19 @@ public final class LocalPolicyApplier {
                 record(device.await(waiter), List.of());
             }
             return true;
+        }
+
+        /** Classroom switches are plain settings: stored, audited, no policy pass to wait for. */
+        boolean classroom(LocalPolicyDocument.ClassroomPlan classroom, AdminAuthority authority) {
+            try {
+                for (String name : device.saveClassroom(classroom, authority)) {
+                    steps.add("classroom:" + name);
+                }
+                return true;
+            } catch (IllegalStateException refused) {
+                refusal = refused.getMessage() == null ? "classroom:save-failed" : refused.getMessage();
+                return false;
+            }
         }
 
         boolean apps(LocalPolicyDocument.AppsPlan apps, AdminAuthority authority) {
