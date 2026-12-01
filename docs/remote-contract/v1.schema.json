@@ -456,6 +456,27 @@
             ]
           }
         },
+        "apps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "$ref": "#/$defs/kioskLabel"
+              },
+              "package": {
+                "$ref": "#/$defs/packageName"
+              }
+            },
+            "required": [
+              "package"
+            ]
+          }
+        },
         "allowedOrigins": {
           "type": "array",
           "maxItems": 8,
@@ -564,6 +585,7 @@
               "const": "MULTI_SITE"
             },
             "sites": {},
+            "apps": {},
             "allowedOrigins": {},
             "statusBar": {},
             "powerMenu": {},

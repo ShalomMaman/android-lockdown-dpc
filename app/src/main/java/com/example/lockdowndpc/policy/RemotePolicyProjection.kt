@@ -194,10 +194,15 @@ internal class RemotePolicyProjection(
         val errors = mutableListOf<String>()
         val plan = LocalPolicyDocument.kioskPlan(context, section, errors)
         if (plan != null && errors.isEmpty()) return plan
-        // Only a single-app target depends on the device. It is checked at commit;
-        // a committed target that is later removed is stored as is, and the kiosk
-        // host's FAULT state and the read-back report it, instead of the whole
-        // committed policy being refused on every pass.
+        // Only a single-app target and the multi-site app tiles depend on the device.
+        // They are checked at commit; a committed target or tile app that is later
+        // removed is stored as is, and the kiosk host's FAULT state and the read-back
+        // report it, instead of the whole committed policy being refused on every pass.
+        if (!atCommit && section["mode"] == "MULTI_SITE") {
+            val deviceFree = mutableListOf<String>()
+            val stored = LocalPolicyDocument.kioskPlan(context, section, deviceFree, checkDevice = false)
+            if (stored != null && deviceFree.isEmpty()) return stored
+        }
         if (!atCommit && section["mode"] == "SINGLE_APP") {
             return LocalPolicyDocument.KioskPlan(KioskConfig.singleApp(section["targetPackage"] as String),
                 KioskPresentation(section["statusBar"] as Boolean?, section["powerMenu"] as Boolean?, null, null,

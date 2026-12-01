@@ -176,6 +176,15 @@ class DocumentTest(unittest.TestCase):
         with self.assertRaisesRegex(dg.DgError, "multi-site"):
             dg.add_site({"kiosk": {"mode": "SINGLE_APP", "targetPackage": "a.b"}}, "x", "https://x.org")
 
+    def test_add_and_remove_site_keep_the_app_tiles(self):
+        apps = [{"label": "Calculator", "package": "com.example.calc"}]
+        with_apps = {"kiosk": dict(POLICY["kiosk"], apps=apps)}
+        self.assertEqual(apps, dg.add_site(with_apps, "x", "https://x.org")["kiosk"]["apps"])
+        self.assertEqual(apps, dg.remove_site(with_apps, "Reading")["kiosk"]["apps"])
+        crowded = {"kiosk": dict(POLICY["kiosk"], apps=[{"package": f"a.b{n}"} for n in range(4)])}
+        with self.assertRaisesRegex(dg.DgError, "at most 6"):
+            dg.add_site(crowded, "x", "https://x.org")
+
     def test_add_site_on_an_empty_kiosk_makes_a_locked_multi_site_kiosk(self):
         kiosk = dg.add_site({"kiosk": {"mode": "OFF"}}, "x", "https://x.org")["kiosk"]
         self.assertEqual({"mode": "MULTI_SITE", "locked": True, "sites": [{"label": "x", "url": "https://x.org"}]},

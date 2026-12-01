@@ -317,4 +317,40 @@ class KioskSitesConsoleLogicTest {
             splitExtraOrigins("https://a.example.org,https://b.example.org\r\n  https://c.example.org\t"),
         )
     }
+
+    @Test
+    fun appTileErrorsNameWhatTheOperatorCanFix() {
+        assertEquals(KioskConfigProblem.APPS_TOO_MANY, kioskConfigProblemOf("apps:too-many"))
+        assertEquals(KioskConfigProblem.APPS_TOO_MANY, kioskConfigProblemOf("tiles:too-many"))
+        assertEquals(KioskConfigProblem.APPS_LABEL, kioskConfigProblemOf("apps:label-too-long"))
+        assertEquals(KioskConfigProblem.APPS_LABEL, kioskConfigProblemOf("apps:label-invalid"))
+        assertEquals(KioskConfigProblem.APPS_DUPLICATE, kioskConfigProblemOf("apps:duplicate-package"))
+        assertEquals(KioskConfigProblem.APP_PROTECTED, kioskConfigProblemOf("app:essential-system-component"))
+        assertEquals(KioskConfigProblem.APP_PROTECTED, kioskConfigProblemOf("app:is-device-guard"))
+        listOf(
+            "app:not-installed",
+            "app:not-enabled",
+            "app:not-launchable",
+            "app:unresolved",
+            "app:selection-mismatch",
+            "app:invalid-package-name",
+        ).forEach { assertEquals(it, KioskConfigProblem.APP_UNAVAILABLE, kioskConfigProblemOf(it)) }
+    }
+
+    @Test
+    fun theSitesPreviewCarriesTheAppTilesAndTheirShapeRules() {
+        val sites = listOf(KioskSiteDraft("A", "https://a.example.org"))
+        val reader = KioskAppTileDraft("org.example.reader", "", "Reader")
+        val ok = kioskSitesPreviewOf(sites, "", listOf(reader))
+        assertTrue(ok.problems.toString(), ok.usable)
+        assertEquals(listOf(reader), ok.apps)
+
+        val duplicate = kioskSitesPreviewOf(sites, "", listOf(reader, reader.copy(label = "B")))
+        assertFalse(duplicate.usable)
+        assertEquals(listOf(KioskConfigProblem.APPS_DUPLICATE), duplicate.problems)
+
+        val appsOnly = kioskSitesPreviewOf(emptyList(), "", listOf(reader))
+        assertTrue(appsOnly.entered)
+        assertEquals(listOf(KioskConfigProblem.SITES_NONE), appsOnly.problems)
+    }
 }
