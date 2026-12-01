@@ -327,6 +327,15 @@
     <string name="kiosk_sites_allowed">המקורות המותרים: %1$s</string>
     <string name="kiosk_sites_boundary">קישור שיוצא מהמקורות האלה נחסם ומוצגת הודעה קצרה. זהו ריסון ניווט ולא חומת אש רשתית: דף במקור מותר עדיין יכול לטעון סקריפטים, תמונות ונתונים ממארחים אחרים.</string>
     <string name="kiosk_sites_save">שמירת האתרים</string>
+    <string name="kiosk_apps_section_title">אריחי אפליקציות (לא חובה)</string>
+    <string name="kiosk_apps_section_note">אפליקציות מותקנות שמוצגות כאריחים נוספים אחרי האתרים: עד ארבע, ועד שישה אריחים בסך הכול. כשהקיוסק נעול רק האפליקציות האלה יכולות להיפתח, ולכן קישור מאפליקציה לדפדפן, לחנות או להגדרות לא עושה דבר. אי אפשר לבחור דפדפנים, חנויות, הגדרות ואפליקציות חברתיות. התלמידים חוזרים לאריחים בלחצן הבית או בסגירת האפליקציה. תצוגת האינטרנט המובנית של אפליקציה אינה מוגבלת למקורות המותרים, ולכן כדאי לבחור אפליקציות שאינן גולשות באינטרנט.</string>
+    <string name="kiosk_apps_add">הוספת אריח אפליקציה</string>
+    <string name="kiosk_apps_remove">הסרת %1$s</string>
+    <string name="kiosk_apps_label_field">שם האריח (לא חובה, ברירת המחדל היא שם האפליקציה)</string>
+    <string name="kiosk_apps_pick_title">בחירת אפליקציה לאריח</string>
+    <string name="kiosk_apps_pick_action">הוספה</string>
+    <string name="kiosk_apps_pick_close">סגירת רשימת האפליקציות</string>
+    <string name="kiosk_apps_none_available">אין אפליקציה מותקנת נוספת שאפשר להוסיף כאריח.</string>
 
     <!-- Kiosk profile: activation confirmation -->
     <string name="kiosk_confirm_title">לנעול את המכשיר?</string>
@@ -371,6 +380,11 @@
     <string name="kiosk_problem_sites_duplicate">אותה כתובת אתר הוזנה פעמיים.</string>
     <string name="kiosk_problem_origin_invalid">כל מקור מותר נוסף חייב להיות מקור ⁦HTTPS⁩ אחד, כגון ⁦https://accounts.google.com⁩, ללא נתיב.</string>
     <string name="kiosk_problem_origins_too_many">אפשר להגדיר לכל היותר שמונה מקורות מותרים נוספים.</string>
+    <string name="kiosk_problem_apps_too_many">אפשר להגדיר לכל היותר ארבעה אריחי אפליקציות, ועד שישה אריחים בסך הכול.</string>
+    <string name="kiosk_problem_apps_label">שם של אריח אפליקציה יכול להכיל עד ⁦40⁩ תווים, ללא תווי בקרה.</string>
+    <string name="kiosk_problem_apps_duplicate">אותה אפליקציה נוספה פעמיים.</string>
+    <string name="kiosk_problem_app_protected">אפליקציה שנבחרה לאריח היא דפדפן, חנות, הגדרות, אפליקציה חברתית או אפליקציה מוגנת אחרת, ולכן אי אפשר להוסיף אותה.</string>
+    <string name="kiosk_problem_app_unavailable">אפליקציה שנבחרה לאריח כבר אינה מותקנת, מופעלת או ניתנת לפתיחה.</string>
     <string name="kiosk_problem_unknown">תצורה בלתי שמישה (%1$s).</string>
 
     <!-- Kiosk profile: the locked surface -->
@@ -391,6 +405,9 @@
     <string name="kiosk_home_resume">חזרה לאפליקציה</string>
     <string name="kiosk_sites_launcher_title">בחרו אתר</string>
     <string name="kiosk_sites_home">כל האתרים</string>
+    <string name="kiosk_tiles_launcher_title">מה לפתוח?</string>
+    <string name="kiosk_app_tile_description">פתיחת האפליקציה %1$s</string>
+    <string name="kiosk_app_tile_unavailable">האפליקציה הזאת אינה זמינה כרגע.</string>
     <string name="kiosk_offline_title">הדף לא נטען</string>
     <string name="kiosk_offline_body">כדאי לבדוק את החיבור לרשת. הדף ייטען שוב מעצמו ברגע שהרשת תחזור.</string>
     <string name="kiosk_try_again">לנסות שוב</string>
@@ -449,6 +466,7 @@
     <string name="audit_kiosk_configured_app">תצורת קיוסק נשמרה: קיוסק אפליקציה יחידה, האפליקציה הנעולה %1$s</string>
     <string name="audit_kiosk_configured_site">תצורת קיוסק נשמרה: קיוסק אתר יחיד, המקור המותר %1$s</string>
     <string name="audit_kiosk_configured_sites">תצורת קיוסק נשמרה: קיוסק של כמה אתרים, המקורות המותרים %1$s</string>
+    <string name="audit_kiosk_configured_sites_apps">תצורת קיוסק נשמרה: קיוסק של כמה אתרים, המקורות המותרים %1$s, אריחי אפליקציות %2$s</string>
     <string name="audit_kiosk_presentation">מראה הקיוסק נשמר: שורת מצב %1$s, תפריט כיבוי %2$s, כותרת אתר %3$s</string>
     <string name="audit_value_on">פעיל</string>
     <string name="audit_value_off">כבוי</string>

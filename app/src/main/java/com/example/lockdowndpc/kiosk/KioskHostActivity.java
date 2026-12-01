@@ -361,9 +361,9 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         enterLockTask();
 
-        KioskConfigValidator.Validation validation =
-                KioskConfigValidator.validate(settings.config(), KioskController.resolveTarget(
-                        this, settings.config().targetPackage()));
+        // App tiles are re-checked here too: an app that became a browser, or
+        // was uninstalled, faults the kiosk instead of opening.
+        KioskConfigValidator.Validation validation = KioskController.validate(this, settings.config());
         if (!validation.valid()) {
             KioskController.reportFault(this, String.join(", ", validation.errors()));
         }
@@ -999,7 +999,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             int remembered = presentation.rememberLastSite() ? KioskConfigStore.readLastSite(this) : NO_SITE;
             openSite = remembered >= 0 && remembered < sites.sites().size()
                     ? remembered
-                    : KioskRecoveryPolicy.initialSiteIndex(sites.sites().size());
+                    : KioskRecoveryPolicy.initialSiteIndex(sites.sites().size(), sites.apps().size());
         }
         if (openSite < 0 || openSite >= sites.sites().size()) {
             openSite = NO_SITE;
@@ -1007,24 +1007,27 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         KioskSite site = sites.sites().get(openSite);
-        showSite(site.url(), sites.allowedOrigins(), presentation.label(openSite, site, language()), sites.sites().size() > 1);
+        showSite(site.url(), sites.allowedOrigins(), presentation.label(openSite, site, language()), sites.tileCount() > 1);
     }
 
-    /** One large card per configured site, in a responsive grid. */
+    /** One large card per configured site, then per app tile, in a responsive grid. */
     private void showLauncher(KioskSites.Normalized sites) {
         hideSite();
         errorView.setVisibility(View.GONE);
         homeView.setVisibility(View.GONE);
         launcherTitle.setText(presentation.title().isEmpty()
-                ? str(R.string.kiosk_sites_launcher_title)
+                ? str(sites.apps().isEmpty() ? R.string.kiosk_sites_launcher_title : R.string.kiosk_tiles_launcher_title)
                 : BidiText.bidiIsolated(presentation.title()));
         tileGrid.removeAllViews();
-        int count = sites.sites().size();
+        int siteCount = sites.sites().size();
+        int count = sites.tileCount();
         float widthDp = getResources().getDisplayMetrics().widthPixels
                 / getResources().getDisplayMetrics().density;
         int columns = Math.max(1, Math.min(count, (int) (widthDp / 300f)));
         if (count == 4 && columns == 3) {
             columns = 2;
+        } else if (count == 6 && columns >= 4) {
+            columns = 3;
         }
         LinearLayout row = null;
         for (int index = 0; index < count; index++) {
@@ -1034,10 +1037,12 @@ public final class KioskHostActivity extends AppCompatActivity {
                 tileGrid.addView(row, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
-            KioskSite site = sites.sites().get(index);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(240), 1f);
             params.setMargins(dp(12), dp(12), dp(12), dp(12));
-            row.addView(createCard(site, index, sites.allowedOrigins()), params);
+            View card = index < siteCount
+                    ? createCard(sites.sites().get(index), index, sites.allowedOrigins())
+                    : createAppCard(sites.apps().get(index - siteCount), index);
+            row.addView(card, params);
         }
         // Keep the last row's cards the same width as the others.
         int remainder = count % columns;
@@ -1103,6 +1108,95 @@ public final class KioskHostActivity extends AppCompatActivity {
         card.addView(label, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return card;
+    }
+
+    /**
+     * An installed-app tile: the application's own icon, and the administrator's
+     * label or else the application's sanitized name.
+     */
+    private View createAppCard(KioskApp app, int index) {
+        int color = Color.parseColor(TILE_COLORS[index % TILE_COLORS.length]);
+        String name = app.label().isEmpty() ? targetLabel(app.packageName()) : app.label();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPaddingRelative(dp(20), dp(20), dp(20), dp(20));
+        card.setElevation(dp(6));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(28));
+        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), shape, null));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setContentDescription(str(R.string.kiosk_app_tile_description, name));
+        card.setOnClickListener(view -> launchAppTile(app.packageName()));
+
+        FrameLayout badge = new FrameLayout(this);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(Color.parseColor("#F2FFFFFF"));
+        badge.setBackground(circle);
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        try {
+            image.setImageDrawable(getPackageManager().getApplicationIcon(app.packageName()));
+            badge.addView(image, new FrameLayout.LayoutParams(dp(68), dp(68), Gravity.CENTER));
+        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
+            TextView glyph = text(firstLetter(name), 44f, color, true);
+            badge.addView(glyph, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        card.addView(badge, new LinearLayout.LayoutParams(dp(104), dp(104)));
+
+        TextView label = text(BidiText.bidiIsolated(name), 30f, Color.WHITE, true);
+        label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPaddingRelative(0, dp(18), 0, 0);
+        card.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    /**
+     * Opens an app tile inside lock task. Re-checked against the stored profile
+     * first, so a tile drawn before a change can never open a package that is no
+     * longer configured. Lock task itself refuses anything outside the
+     * allowlist, which is what stops the app from opening a browser, a store or
+     * Settings. HOME (enabled for kiosks with app tiles) and the app finishing
+     * both land back on this launcher; nothing relaunches the app on its own.
+     */
+    private void launchAppTile(String packageName) {
+        KioskConfigStore.Settings settings = KioskConfigStore.read(this);
+        boolean configured = settings.state() == KioskState.ACTIVE
+                && settings.config().mode() == KioskMode.MULTI_SITE
+                && settings.config().pinnedPackages().contains(packageName)
+                // Browsers, stores and social apps are verified suspended, so the
+                // app cannot open one inside its own task.
+                && KioskConfigStore.isTileContainmentVerified(this);
+        if (!configured || !KioskController.validate(this, settings.config()).valid()) {
+            showNotice(str(R.string.kiosk_app_tile_unavailable));
+            render();
+            return;
+        }
+        Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
+        if (launch == null) {
+            showNotice(str(R.string.kiosk_app_tile_unavailable));
+            return;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ActivityOptions options = ActivityOptions.makeBasic();
+                options.setLockTaskEnabled(true);
+                startActivity(launch, options.toBundle());
+            } else {
+                startActivity(launch);
+            }
+        } catch (RuntimeException exception) {
+            Log.e(TAG, "Kiosk app tile launch failed: " + exception.getClass().getSimpleName());
+            showNotice(str(R.string.kiosk_app_tile_unavailable));
+        }
     }
 
     private static String firstLetter(String label) {
