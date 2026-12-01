@@ -10,7 +10,7 @@ It changes no rule from the [ADR](remote-v1-adr.md) or the
   `reapply`, signed with its own server key;
 - the update-channel key stays separate from every remote key.
 
-Status as of 2026-12-01. The gate is **off**, and it stays off until the owner
+Status as of 2026-12-02. The gate is **off**, and it stays off until the owner
 explicitly approves activation.
 
 ## 1. What PRs 1–8 already merged
@@ -37,14 +37,16 @@ Numbers 10 and 11 were found in this audit.
 | --- | --- | --- | --- | --- |
 | 1 | Hardware evidence for enrolment, cancel, server-down, interrupted apply, reboot before first unlock | Drill written | Run [Group R](hardware-validation.md#group-r--remote-v1-activation-drill-galaxy-tab-a11-sm-x230) R-1 to R-6 on a lab SM-X230 | Owner with a witness |
 | 2 | Enrolment identity on real hardware (attestation, locked bootloader, A7 inventory match) | Client and offline checks merged | Group R R-1 steps 4–5 | Owner |
-| 3 | Final production application ID and signer | #138 open (`il.co.shalommaman.deviceguard`) | Merge #138. The owner decides whether the pilot signer becomes the production signer (`apksigner rotate` with a lineage can change it later) | Owner, #138 session |
-| 4 | Verifiable audit export matched to signed device read-back | Hash-chained audit exists in the server | Server PR: `export-audit` / `verify-audit` with checkpoints. Copy checkpoints off the Mac (see section 4) | Server PR, then owner |
+| 3 | Final production application ID and signer | **ID done**: #138 merged (`il.co.shalommaman.deviceguard`, 0.7.0 onwards). Signer open | The owner decides whether the pilot signer becomes the production signer (`apksigner rotate` with a lineage can change it later) | Owner, #138 session |
+| 4 | Verifiable audit export matched to signed device read-back | **Server side done**: `export-audit` / `verify-audit` with checkpoints (private server #4) | Schedule the nightly export on the Mac and copy checkpoints off it (see section 4); check them against the signed reports in Group R | Owner |
 | 5 | Hosting approval; production relay, scoped access, server-key protection, relay recovery | **Hosting approved 2026-12-01** (section 4). The server PR adds the Mac mini kit; it is not deployed yet | Mac mini + Tailscale Funnel (free). The device API is public; the admin API and MCP are tailnet-only. The server key lives in the macOS Keychain instead of a KMS/HSM. Still to do: deploy, then run the restore and key-down drills | Mac session or owner runs the steps |
 | 6 | Fleet policy key custody | Not decided | Recommendation in section 4 | Owner decides |
 | 7 | Signed self-update drill before anything disables ADB | 0.6.1 self-updated in the field on 2026-12-01 | The remote baseline keeps ADB on (`RemoteProvisioning.baseline()` uses the pilot defaults), so activation does not depend on it. Run Group R R-8 before any fleet policy sets `developer_options_and_adb: false` | Owner |
-| 8 | A1–A7 on the activation candidate, plus an independent review | Pending | After 1–7 and 10–11: rerun the A1–A7 regression tests on the candidate and ask for a review of this tracker and the PR 9 diff | Reviewer |
+| 8 | A1–A7 on the activation candidate, plus an independent review | Pending. An Android-runtime audit of the remote path ran on 2026-12-02 (below) | After 1–7 and 10–11: rerun the A1–A7 regression tests on the candidate and ask for a review of this tracker and the PR 9 diff | Reviewer |
 | 9 | Consent, revocation, view-only phase, runbook rehearsal, owner-facing recovery flow | **Recovery code entry implemented** (this PR). Other items pending | Group R R-7 rehearses the one-use code. Start the pilot read-only (MCP read tools), then the app allow/block pilot, then commands after a separate approval | Owner |
 | 10 | **Remote kiosk.** A fleet policy carries the kiosk, and `kiosk-off` is its local way out | **Implemented** (remote-kiosk PR) | See section 3. Hardware evidence is Group R R-4; do not enrol school tablets in remote mode until R-4 has passed on the lab SM-X230 | Owner runs R-4 |
+| 12 | **Schema patterns on Android** (found 2026-12-02) | **Fixed** (#179, in 0.7.3) | `RemoteSchema` compiled every pattern with `Pattern.UNICODE_CHARACTER_CLASS`, which Android refuses. On a device every pattern-checked string threw, so every signed document and every local document with a host, URL or package would have been refused; JVM tests could not see it. Re-check on hardware: `validate-policy` with a filter host on the POCO, then Group R R-1 | Done in code; owner re-checks |
+| 13 | **Owner's tooling for the remote path** | **Done**: `dg.py fleet push` (#181) signs with `fleet_admin` offline and uploads with a fleet-scoped `fleet-upload` token (private server #7); the server's pinned contract is DPC main (private server #9) | Issue the `fleet-upload` token on the Mac once (`issue-credential --scope fleet-upload`), store it with `dg.py fleet set-token` | Owner |
 | 11 | Release transport | **Seam implemented** (this PR) | `remoteEnrolmentInRelease` in `app/build.gradle.kts` selects both the compiled gate and the transport source set, so activation cannot ship the flag without the transport, or the transport without the flag | Done |
 
 ## 3. Remote kiosk (blocker 10)
@@ -101,8 +103,8 @@ Decisions made in that PR:
 - A committed single-app target that is removed later is still projected;
   the host's FAULT state and the read-back report it. Only a new policy
   naming a missing target is refused.
-- Still open outside this repository: the server's report parsing must accept
-  `kiosk-off` in the `overrides` list (private server repository).
+- The server validates against the DPC contract at main (private server #9), so
+  reports and generations with `kiosk-off` are accepted.
 
 This is a contract change, so it gets its own design note and review. It does
 not change who can sign: a kiosk still comes only from an offline-signed fleet
@@ -151,9 +153,10 @@ family filter off together with the home filter.
   manager as a backup. `fleet_admin.py` reads the passphrase from an
   environment variable (`--key-passphrase-env`) that is set from Credential
   Manager only for that one command. Only the owner signs. These keys never go
-  to the Mac, the relay, GitHub or MCP. Run `fleet_admin.py` under WSL (or any
-  POSIX Python): it writes owner-only files with `os.fchmod`, which Windows
-  Python lacks, and its tests fail there for that reason.
+  to the Mac, the relay, GitHub or MCP. `fleet_admin.py` and `dg.py fleet` run on
+  native Windows Python: owner-only outputs get an owner-only ACL there
+  (`remote_contract.restrict_to_owner`), and OpenSSL comes from Git for Windows
+  (`C:\Program Files\Git\usr\bin` on `PATH`).
 - **Update key.** It is unchanged and separate. Nothing here reads or moves it.
 - **Audit.** The relay's hash chain is exported every night. Checkpoints are
   copied to storage the relay does not administer (the owner's laptop or a
@@ -191,3 +194,59 @@ PR 9 changes exactly these, and nothing else in the gate path:
    and `LocalRemoteTransportStubTest`: switch the release expectations. The
    last one runs only for debug after the flip.
 5. Release notes, plus the device matrix rows for Group R on the candidate.
+
+### Android-runtime audit (2026-12-02, part of blocker 8)
+
+The remote path had only ever run on the desktop JVM (Robolectric), which is how
+blocker 12 stayed hidden. An independent audit compared every remote code path
+with ART, ICU and Conscrypt on API 26–36. It found nothing else that fails on
+every device. Fixed now:
+
+- The Tailscale `loginUrl` pattern relied on `\s`, which ICU does not extend to
+  `\u000b` and `\u0085`. Control and C1 characters are now excluded explicitly,
+  so the device, the JVM and the Python validator agree.
+- `lintRelease` compiles the local stub while the gate is off, so the
+  remote-test transport was never lint-checked. `lintRemoteTest` now runs in
+  CI and in `tools/check.ps1` / `check.sh` (clean today).
+- Remote enrolment fell back from StrongBox to the TEE only on
+  `StrongBoxUnavailableException`. Other StrongBox failures come back as a
+  `ProviderException` on some vendors; the key is now regenerated in the TEE.
+
+Before PR 9, still to do:
+
+- **One on-device test.** AndroidKeyStore (the journal and recovery HMAC keys,
+  attestation key generation) and ICU never run in unit tests. Add an
+  instrumented `RemoteOnArtTest` on the API 29/33/34/36 emulators of the device
+  matrix, against the minified remote-test APK. It should replay every contract
+  vector through `WireJson`, `RemoteSchema` and `RemoteVerifier`, use the
+  Keystore keys, and check the pinned trust manager against a real Funnel chain.
+- **TLS pins.** Leave `dg.remote.tls` empty (section 4). API 34+ devices end the
+  Let's Encrypt chain at ISRG X2, and pinned devices would break when Android
+  starts trusting the new Root YE/YR.
+- **Time zones.** `ZoneId` data differs between the JVM and old device tzdata.
+  `Asia/Jerusalem` is safe; a brand-new zone ID can validate in tests and fail
+  on a device (`classroom:school-hours-zone-invalid`).
+
+## 7. Drill day: what the owner runs, in order
+
+Everything the code side can do before activation is merged. What is left needs
+the owner, the Mac mini or a tablet:
+
+1. **Mac mini** (blocker 5): deploy the relay from the private repository's
+   `deploy/macos` kit, publish only the device paths over Funnel, and issue
+   a `fleet-upload` token for the lab fleet (blocker 13).
+2. **Keys** (blocker 6): create the fleet root and fleet policy keys as in
+   section 4, then the key set with `fleet_admin.py keyset`.
+3. **Lab SM-X230 on 0.7.3 or later** (blockers 1, 2, 10, 12): build a remote QR
+   with `provisioning_payload.py`, enrol, and run Group R R-0 to R-7
+   ([hardware-validation.md](hardware-validation.md#group-r--remote-v1-activation-drill-galaxy-tab-a11-sm-x230)).
+   Push each policy with `dg.py fleet push`, and read the result back with
+   `dg.py fleet status` or the MCP `device_status`.
+4. **R-8** (blocker 7) before any fleet policy sets
+   `developer_options_and_adb: false`.
+5. **Review** (blocker 8): rerun A1–A7 on the candidate and get an independent
+   review of this tracker and the PR 9 diff.
+6. **Owner approval**, then PR 9 (section 6).
+
+The POCO F3 (PixelOS, Android 17) is available for non-Samsung checks of the
+same steps, once the coordinating session hands it over.

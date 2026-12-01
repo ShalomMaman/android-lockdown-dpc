@@ -65,6 +65,10 @@ internal class AndroidRemoteIdentity(private val context: Context) {
                 return generate(alias, challenge, strongBox = true)
             } catch (_: StrongBoxUnavailableException) {
                 // Some devices offer StrongBox without supporting this key and attestation combination.
+            } catch (_: java.security.ProviderException) {
+                // Other StrongBox failures (attestation, key parameters) surface as a
+                // ProviderException on some vendors: drop any half-made key, use the TEE.
+                runCatching { store().deleteEntry(alias) }
             }
         }
         return generate(alias, challenge, strongBox = false)

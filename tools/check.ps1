@@ -71,7 +71,7 @@ $env:DEVICE_GUARD_UPDATE_MANIFEST_URL = 'https://attacker.invalid/latest.json'
 $env:DEVICE_GUARD_UPDATE_PUBLIC_KEY = 'attacker-controlled'
 
 & "$root\gradlew.bat" @flags testDebugUnitTest testReleaseUnitTest testRemoteTestUnitTest `
-    lintRelease verifyRemoteTestIsolation verifyReleaseHardening verifyChannelDisabledRelease
+    lintRelease lintRemoteTest verifyRemoteTestIsolation verifyReleaseHardening verifyChannelDisabledRelease
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # The publisher tests in tools/ need POSIX file APIs (os.fchmod, O_NOFOLLOW)
