@@ -24,7 +24,9 @@ import java.util.function.Consumer;
  * through the console's own entry points ({@link AuthorizedPolicyWriter},
  * {@link KioskController}) with the caller's authority, so the state machine,
  * the writers' authority checks and the audit log are the console's. Sections
- * apply in a fixed order: apps, kiosk profile, kiosk presentation, lock state.
+ * apply in a fixed order: a pause, the profile and family filter, the other
+ * console settings ({@link LocalPolicySettings}), apps, kiosk profile, kiosk
+ * presentation, lock state, and last protection on.
  * A step that is refused stops the steps after it. A section the plan does
  * not carry is left as it is; an unchanged value is not written again, so
  * re-applying the exported document changes nothing.
@@ -73,6 +75,49 @@ public final class LocalPolicyApplier {
         /** Saves the filter section; null on success, else an error code. */
         default String saveFilter(LocalPolicyDocument.FilterPlan filter, AdminAuthority authority) {
             return "filter:unsupported";
+        }
+
+        /** Turns protection on (a pass the device verifies) or pauses it; null on success, else an error code. */
+        default String setProtection(boolean on, AdminAuthority authority) {
+            return "protection:unsupported";
+        }
+
+        /** Runs the console's home filter change; null on success, else an error code. */
+        default String saveHomeFilter(LocalPolicySettings.HomeFilterPlan plan, AdminAuthority authority) {
+            return "homeFilter:unsupported";
+        }
+
+        /** Saves the changed system controls (the Wi-Fi lock among them). */
+        default String saveControls(java.util.Map<SystemPolicyControl, Boolean> controls, AdminAuthority authority) {
+            return "systemControls:unsupported";
+        }
+
+        /** Saves the changed certificate pins, per management package. */
+        default String savePins(java.util.Map<String, java.util.Set<String>> pins, AdminAuthority authority) {
+            return "managementPins:unsupported";
+        }
+
+        default String saveUpdateWindow(SystemUpdateWindow.Window window, AdminAuthority authority) {
+            return "systemUpdateWindow:unsupported";
+        }
+
+        /** Saves the owner's FRP accounts, confirmed: the document is what the owner reviewed. */
+        default String saveFrpAccounts(List<String> accounts, AdminAuthority authority) {
+            return "frp:unsupported";
+        }
+
+        /** Both night and work hours on, or both off: the console's single switch. */
+        default String saveSchedule(boolean enabled, AdminAuthority authority) {
+            return "schedule:unsupported";
+        }
+
+        default String saveExemptions(BuiltInBlockExemptions.Settings exemptions, AdminAuthority authority) {
+            return "builtInExemptions:unsupported";
+        }
+
+        /** The console language: "system", "he" or "en". */
+        default String saveLocale(String locale, AdminAuthority authority) {
+            return "locale:unsupported";
         }
 
         /** Starts a verified pass for the app section; false when protection is paused. */
@@ -136,6 +181,13 @@ public final class LocalPolicyApplier {
 
     public static Outcome apply(LocalPolicyDocument.Plan plan, AdminAuthority authority, Device device) {
         Run run = new Run(device);
+        LocalPolicySettings.Plan settings = plan.settings;
+        // Pausing goes first, so nothing below is enforced half-way; turning protection
+        // on goes last, so its pass enforces everything the document changed.
+        if (Boolean.FALSE.equals(settings.protection) && !run.simple("protection:paused",
+                device.setProtection(false, authority))) {
+            return run.finish();
+        }
         // LIGHT needs the filter on: turning LIGHT on goes after the filter, turning it
         // off goes before the filter may be turned off.
         if (Boolean.FALSE.equals(plan.light) && !run.profile(false, authority)) {
@@ -147,11 +199,17 @@ public final class LocalPolicyApplier {
         if (Boolean.TRUE.equals(plan.light) && !run.profile(true, authority)) {
             return run.finish();
         }
+        if (settings.getChangesSettings() && !run.settings(settings, authority)) {
+            return run.finish();
+        }
         if (plan.apps != null && !run.apps(plan.apps, authority)) {
             return run.finish();
         }
         if (plan.kiosk != null) {
             run.kiosk(plan.kiosk, authority);
+        }
+        if (Boolean.TRUE.equals(settings.protection) && !run.failed()) {
+            run.simple("protection:on", device.setProtection(true, authority));
         }
         return run.finish();
     }
@@ -167,6 +225,53 @@ public final class LocalPolicyApplier {
 
         Run(Device device) {
             this.device = device;
+        }
+
+        boolean failed() {
+            return refusal != null;
+        }
+
+        /** Records a step that is null on success, else the refusal code. */
+        boolean simple(String name, String error) {
+            if (error != null) {
+                refusal = error;
+                return false;
+            }
+            steps.add(name);
+            return true;
+        }
+
+        /**
+         * The console settings, each through its own writer, in a fixed order: home
+         * filter, controls, pins, update window, FRP, schedule, exemptions, language.
+         * One verified pass then enforces them together.
+         */
+        boolean settings(LocalPolicySettings.Plan settings, AdminAuthority authority) {
+            boolean ok = (settings.homeFilter == null
+                    || simple("homeFilter:" + settings.homeFilter.op.name().toLowerCase(java.util.Locale.ROOT),
+                            device.saveHomeFilter(settings.homeFilter, authority)))
+                    && (settings.controls.isEmpty()
+                    || simple("systemControls:saved", device.saveControls(settings.controls, authority)))
+                    && (settings.pins.isEmpty()
+                    || simple("managementPins:saved", device.savePins(settings.pins, authority)))
+                    && (settings.updateWindow == null
+                    || simple("systemUpdateWindow:saved", device.saveUpdateWindow(settings.updateWindow, authority)))
+                    && (settings.frpAccounts == null
+                    || simple("frp:saved", device.saveFrpAccounts(settings.frpAccounts, authority)))
+                    && (settings.scheduleEnabled == null
+                    || simple("schedule:saved", device.saveSchedule(settings.scheduleEnabled, authority)))
+                    && (settings.exemptions == null
+                    || simple("builtInExemptions:saved", device.saveExemptions(settings.exemptions, authority)))
+                    && (settings.locale == null
+                    || simple("locale:saved", device.saveLocale(settings.locale, authority)));
+            if (!ok) {
+                return false;
+            }
+            Waiter waiter = new Waiter();
+            if (device.reconcileApps(waiter)) {
+                record(device.await(waiter), List.of());
+            }
+            return true;
         }
 
         boolean profile(boolean light, AdminAuthority authority) {

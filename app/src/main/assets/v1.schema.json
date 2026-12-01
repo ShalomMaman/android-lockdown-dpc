@@ -248,6 +248,73 @@
         }
       ]
     },
+    "systemControls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "developer_options_and_adb": {
+          "type": "boolean"
+        },
+        "usb_file_transfer": {
+          "type": "boolean"
+        },
+        "unknown_source_installs": {
+          "type": "boolean"
+        },
+        "app_stores_and_installers": {
+          "type": "boolean"
+        },
+        "account_modification": {
+          "type": "boolean"
+        },
+        "vpn_configuration": {
+          "type": "boolean"
+        },
+        "network_reset": {
+          "type": "boolean"
+        },
+        "tethering": {
+          "type": "boolean"
+        },
+        "wifi_configuration": {
+          "type": "boolean"
+        },
+        "private_dns": {
+          "type": "boolean"
+        },
+        "date_and_time": {
+          "type": "boolean"
+        },
+        "safe_boot": {
+          "type": "boolean"
+        },
+        "factory_reset": {
+          "type": "boolean"
+        },
+        "user_and_profile_creation": {
+          "type": "boolean"
+        },
+        "app_uninstall": {
+          "type": "boolean"
+        },
+        "app_control_settings": {
+          "type": "boolean"
+        }
+      }
+    },
+    "managementPins": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "com.tailscale.ipn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sha256Hex"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
     "policy": {
       "type": "object",
       "additionalProperties": false,
@@ -271,58 +338,7 @@
           "$ref": "#/$defs/apps"
         },
         "systemControls": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "developer_options_and_adb": {
-              "type": "boolean"
-            },
-            "usb_file_transfer": {
-              "type": "boolean"
-            },
-            "unknown_source_installs": {
-              "type": "boolean"
-            },
-            "app_stores_and_installers": {
-              "type": "boolean"
-            },
-            "account_modification": {
-              "type": "boolean"
-            },
-            "vpn_configuration": {
-              "type": "boolean"
-            },
-            "network_reset": {
-              "type": "boolean"
-            },
-            "tethering": {
-              "type": "boolean"
-            },
-            "wifi_configuration": {
-              "type": "boolean"
-            },
-            "private_dns": {
-              "type": "boolean"
-            },
-            "date_and_time": {
-              "type": "boolean"
-            },
-            "safe_boot": {
-              "type": "boolean"
-            },
-            "factory_reset": {
-              "type": "boolean"
-            },
-            "user_and_profile_creation": {
-              "type": "boolean"
-            },
-            "app_uninstall": {
-              "type": "boolean"
-            },
-            "app_control_settings": {
-              "type": "boolean"
-            }
-          }
+          "$ref": "#/$defs/systemControls"
         },
         "homeFilter": {
           "$ref": "#/$defs/homeFilter",
@@ -331,17 +347,7 @@
           }
         },
         "managementPins": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "com.tailscale.ipn": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/sha256Hex"
-              },
-              "uniqueItems": true
-            }
-          }
+          "$ref": "#/$defs/managementPins"
         },
         "kiosk": {
           "$ref": "#/$defs/kiosk"
@@ -649,6 +655,95 @@
           "enum": [
             "standard",
             "light"
+          ]
+        },
+        "protection": {
+          "enum": [
+            "on",
+            "paused"
+          ]
+        },
+        "homeFilter": {
+          "$ref": "#/$defs/homeFilter"
+        },
+        "systemControls": {
+          "$ref": "#/$defs/systemControls"
+        },
+        "managementPins": {
+          "$ref": "#/$defs/managementPins"
+        },
+        "systemUpdateWindow": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
+        },
+        "frp": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "accounts": {
+              "type": "array",
+              "maxItems": 10,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{1,32}(?![\\s\\S])"
+              }
+            }
+          },
+          "required": [
+            "accounts"
+          ]
+        },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ]
+        },
+        "builtInExemptions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "chrome": {
+              "type": "boolean"
+            },
+            "social": {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "package": {
+                    "$ref": "#/$defs/packageName"
+                  },
+                  "signerSha256": {
+                    "$ref": "#/$defs/sha256Hex"
+                  }
+                },
+                "required": [
+                  "package",
+                  "signerSha256"
+                ]
+              }
+            }
+          },
+          "required": [
+            "chrome"
+          ]
+        },
+        "locale": {
+          "enum": [
+            "system",
+            "he",
+            "en"
           ]
         }
       },

@@ -15,8 +15,10 @@ import com.example.lockdowndpc.remote.asObject
 
 /**
  * The local policy as one JSON document: `$defs/localPolicy` of the bundled v1
- * contract, so the kiosk and app sections are exactly the shapes a fleet policy
- * (#129) carries. Used by the ADB shell bridge (`get-policy`, `validate-policy`,
+ * contract, so the kiosk, app, home filter, system control and pin sections are
+ * exactly the shapes a fleet policy (#129) carries. It carries every console
+ * setting except the PIN and the recovery code, which stay local by design
+ * ([ConsoleParity]); the other settings are in [LocalPolicySettings]. Used by the ADB shell bridge (`get-policy`, `validate-policy`,
  * `apply-policy`) and meant to be the one document model a server path pushes
  * too.
  *
@@ -39,11 +41,16 @@ object LocalPolicyDocument {
     )
 
     /** A validated app section. */
-    class AppsPlan(
+    class AppsPlan @JvmOverloads constructor(
         @JvmField val mode: AllowedAppsStore.ProtectionMode,
         @JvmField val selection: Set<String>,
         /** null: keep the current setting. */
         @JvmField val playCompatibility: Boolean?,
+        /**
+         * null: keep the admin-selected system packages. Otherwise the new set, each
+         * with the risk acceptance recorded for its current signer and version.
+         */
+        @JvmField val systemSelection: List<SystemAppRiskAcceptance>? = null,
     )
 
     /** A validated filter section: the light family filter, and its Tailscale route to the Mac. */
@@ -59,6 +66,8 @@ object LocalPolicyDocument {
         @JvmField val filter: FilterPlan? = null,
         /** null: keep the current profile. */
         @JvmField val light: Boolean? = null,
+        /** The other console settings; see [LocalPolicySettings]. */
+        @JvmField val settings: LocalPolicySettings.Plan = LocalPolicySettings.Plan(),
     )
 
     /** Either a plan or the reasons there is none. Error codes never echo document values. */
@@ -88,7 +97,12 @@ object LocalPolicyDocument {
         if (errors.isEmpty() && lightAfter && !filterAfter) {
             errors += "profile:light-needs-family-filter"
         }
-        return if (errors.isEmpty()) Checked(Plan(kiosk, apps, filter, light), errors) else Checked(null, errors)
+        val settings = LocalPolicySettings.plan(context, document, errors)
+        return if (errors.isEmpty() && settings != null) {
+            Checked(Plan(kiosk, apps, filter, light, settings), errors)
+        } else {
+            Checked(null, errors)
+        }
     }
 
     private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
@@ -152,28 +166,28 @@ object LocalPolicyDocument {
     }
 
     private fun appsPlan(context: Context, apps: Map<String, Any?>, errors: MutableList<String>): AppsPlan? {
-        if ((apps["systemSelection"] as List<*>?).orEmpty().isNotEmpty()) {
-            // System apps need a signer-pinned risk acceptance; the console flow
-            // remains the only local way to record one for now.
-            errors += "apps:system-selection-unsupported"
-            return null
-        }
-        val selection = (apps["allowed"] as List<*>).map { it as String }
-        // A system package the console already authorized (signer-pinned) may stay,
-        // so get-policy output re-imports unchanged; a new one may not be added here.
-        val authorized = AllowedAppsStore.getAdminSelectedSystemPackages(context)
-        if (selection.any { it !in authorized && isSystemPackage(context, it) }) {
-            // A system or OEM component is only managed through the console's
-            // signer-pinned risk acceptance; the document never makes it managed.
-            errors += "apps:system-package-needs-console"
-            return null
-        }
         val mode = when (apps["mode"]) {
             "ALLOW_SELECTED" -> AllowedAppsStore.ProtectionMode.ALLOW_SELECTED
             else -> AllowedAppsStore.ProtectionMode.BLOCK_SELECTED
         }
-        return AppsPlan(mode, (apps["allowed"] as List<*>).map { it as String }.toSortedSet(),
-            apps["playCompatibility"] as Boolean?)
+        // System and OEM packages become managed only with a signer-pinned risk
+        // acceptance, as in the console's review screen: the document names each one
+        // with the signer and version code it accepts, checked against the device.
+        val systemEntries = (apps["systemSelection"] as List<*>?)?.map { it.asObject() }
+        val acceptances = systemEntries?.let {
+            LocalPolicySettings.systemAcceptances(context, it,
+                mode == AllowedAppsStore.ProtectionMode.ALLOW_SELECTED, errors) ?: return null
+        }
+        val selection = (apps["allowed"] as List<*>).map { it as String }
+        // A system package already authorized (signer-pinned) may stay, so get-policy
+        // output re-imports unchanged; a new one needs its systemSelection entry.
+        val authorized = acceptances?.map { it.packageName() }?.toSet()
+            ?: AllowedAppsStore.getAdminSelectedSystemPackages(context)
+        if (selection.any { it !in authorized && isSystemPackage(context, it) }) {
+            errors += "apps:system-package-needs-systemSelection"
+            return null
+        }
+        return AppsPlan(mode, selection.toSortedSet(), apps["playCompatibility"] as Boolean?, acceptances)
     }
 
     private fun filterPlan(context: Context, filter: Map<String, Any?>, errors: MutableList<String>): FilterPlan? {
@@ -213,7 +227,10 @@ object LocalPolicyDocument {
             "mode" to AllowedAppsStore.getProtectionMode(context).name,
             "allowed" to (AllowedAppsStore.getAllowedPackages(context) - own).sorted(),
             "playCompatibility" to PlayStoreCompatibilityStore.isEnabled(context),
-        )
+        ).apply {
+            LocalPolicySettings.exportSystemSelection(context).takeIf { it.isNotEmpty() }
+                ?.let { this["systemSelection"] = it }
+        }
         val family = FamilyFilterStore.read(context)
         val familyDns = linkedMapOf<String, Any?>("enabled" to family.enabled(), "host" to family.host())
         if (family.throughMac()) {
@@ -230,6 +247,7 @@ object LocalPolicyDocument {
         }
         document["filter"] = linkedMapOf("familyDns" to familyDns)
         document["profile"] = if (LightProfileStore.isEnabled(context)) LightProfileStore.LIGHT else LightProfileStore.STANDARD
+        LocalPolicySettings.export(context, document)
         return String(WireJson.canonical(document), Charsets.UTF_8)
     }
 

@@ -620,6 +620,57 @@ public class ShellKioskProviderTest {
 
     // ------------------------------------------------------------------ helpers
 
+    @Test
+    public void theOneOffConsoleActionsNeedThePinAndAreAudited() {
+        for (String method : new String[]{"reapply", "lock-screen", "health", "audit", "update-check"}) {
+            FakeBackend backend = new FakeBackend();
+            assertError("pin-required", call(method, Map.of(), backend));
+            assertError("unknown-extra:x", call(method, Map.of("pin", PIN, "x", "1"), backend));
+            assertEquals(method, 0, backend.charges);
+        }
+        FakeBackend backend = new FakeBackend();
+        ShellKioskProvider.Result health = call("health", Map.of("pin", PIN), backend);
+        assertEquals("ok", health.status());
+        assertEquals("{\"health\":true}", health.get("health"));
+        assertEquals(b64("{\"health\":true}"), health.get("health-b64"));
+        ShellKioskProvider.Result reapply = call("reapply", Map.of("pin", PIN), backend);
+        assertEquals("applied", reapply.code());
+        assertEquals(List.of("on"), backend.protection);
+        assertEquals("update-up_to_date", call("update-check", Map.of("pin", PIN), backend).code());
+        assertTrue(backend.audits.toString(), backend.audits.contains("reapply applied"));
+        assertFalse(health.values.containsValue(PIN));
+    }
+
+    @Test
+    public void maintenanceIsCheckedBeforeThePin() {
+        FakeBackend backend = new FakeBackend();
+        assertError("missing-extra:open", call("maintenance", Map.of("pin", PIN, "minutes", "10"), backend));
+        assertError("invalid-extra:open", call("maintenance",
+                Map.of("pin", PIN, "open", "root_shell", "minutes", "10"), backend));
+        assertError("invalid-extra:minutes", call("maintenance",
+                Map.of("pin", PIN, "open", "wifi_settings", "minutes", "0"), backend));
+        assertError("invalid-extra:minutes", call("maintenance",
+                Map.of("pin", PIN, "open", "wifi_settings", "minutes", "100000"), backend));
+        assertError("cancel-with-open", call("maintenance",
+                Map.of("pin", PIN, "cancel", "true", "open", "wifi_settings"), backend));
+        assertEquals(0, backend.charges);
+
+        ShellKioskProvider.Result opened = call("maintenance",
+                Map.of("pin", PIN, "open", "wifi_settings", "minutes", "15"), backend);
+        assertEquals("opened", opened.code());
+        assertEquals("wifi_settings/15/false", backend.maintenance);
+        assertEquals("closed", call("maintenance", Map.of("pin", PIN, "cancel", "true"), backend).code());
+        assertEquals("/0/true", backend.maintenance);
+    }
+
+    @Test
+    public void everyServedMethodIsListed() {
+        FakeBackend backend = new FakeBackend();
+        assertError("unknown-method", call("reboot", Map.of("pin", PIN), backend));
+        assertTrue(ShellKioskProvider.METHODS.containsAll(List.of("status", "get-policy", "apply-policy",
+                "frp-set", "reapply", "lock-screen", "health", "audit", "update-check", "maintenance")));
+    }
+
     private static ShellKioskProvider.Result call(String method, Map<String, String> args, FakeBackend backend) {
         return ShellKioskProvider.handleCall(ShellPinProvider.SHELL_UID, method, new LinkedHashMap<>(args), backend);
     }
@@ -888,6 +939,35 @@ public class ShellKioskProviderTest {
         @Override public boolean confirmFrp(List<String> accounts, AdminAuthority authority) {
             return com.example.lockdowndpc.policy.AuthorizedPolicyWriter
                     .confirmFactoryResetProtectionAccounts(context, authority, accounts);
+        }
+
+        final List<String> protection = new ArrayList<>();
+        String maintenance;
+
+        @Override public String setProtection(boolean on, AdminAuthority authority) {
+            protection.add(on ? "on" : "paused");
+            return null;
+        }
+
+        @Override public boolean lockScreen() {
+            return true;
+        }
+
+        @Override public String healthReport() {
+            return "{\"health\":true}";
+        }
+
+        @Override public String auditText() {
+            return "audit";
+        }
+
+        @Override public String checkForUpdate() {
+            return "UP_TO_DATE";
+        }
+
+        @Override public String[] maintenance(Set<String> capabilities, long minutes, boolean cancel) {
+            maintenance = String.join(",", capabilities) + "/" + minutes + "/" + cancel;
+            return new String[] {"ok", cancel ? "closed" : "opened"};
         }
     }
 }

@@ -110,7 +110,7 @@ public final class HomeFilterController {
                                    UnaryOperator<HomeFilterPolicy.Settings> operation) {
         return PolicyReconciliationCoordinator.callOnPolicyThread(() -> {
             DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
-            if (!AdminAuthority.permitsLocal(context, authority) || dpm == null
+            if (!AdminAuthority.permitsLocalOrShell(context, authority) || dpm == null
                     || !dpm.isDeviceOwnerApp(context.getPackageName())) {
                 throw new SecurityException("An unlocked device owner is required");
             }

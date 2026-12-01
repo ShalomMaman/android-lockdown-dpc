@@ -1088,6 +1088,13 @@ tile labels, and because driving the console over ADB is fragile.
 | `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `extra-origins`, optional `lock:b:true` or `lock:b:false` | Shortcut for a kiosk-only `apply-policy`. Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`. Saving re-arms a locked kiosk, as in the console; without a `lock` extra the previous lock state is restored in the same call. |
 | `lock` | `pin` | Same as the console's "lock the device now": enters kiosk and brings the kiosk host forward. |
 | `unlock` | `pin` | Same as the console's exit. |
+| `frp-status`, `frp-set`, `frp-confirm` | see [FRP](#factory-reset-protection-accounts) | The owner's factory reset protection accounts. |
+| `reapply` | `pin` | The console's "apply protection": a full verified policy pass (`code=applied`). |
+| `lock-screen` | `pin` | Locks the screen now (`DevicePolicyManager.lockNow`). |
+| `health` | `pin` | The health report the console exports (`health`, `health-b64`). |
+| `audit` | `pin` | The audit log as the console shows it (`audit`, `audit-b64`). |
+| `update-check` | `pin` | Checks the signed update channel now (`update-up_to_date`, `update-installing`, `update-busy`, `update-failed`, `update-disabled`). |
+| `maintenance` | `pin`, `open` (capabilities, e.g. `wifi_settings,app_store_access`) and `minutes` (1 to 240), or `cancel:b:true` | Opens a bounded maintenance window, or ends the open one, through the console's maintenance guard (same bounds, restore and audit). |
 
 Rules:
 
@@ -1117,10 +1124,13 @@ Rules:
 ### The local policy document
 
 `get-policy` returns, and `apply-policy` takes, the `localPolicy` shape of the
-bundled v1 contract (`app/src/main/assets/v1.schema.json`). Its `kiosk` and
-`apps` sections are exactly the shapes a fleet policy carries, so a future
-server path pushes the same document through the same pipeline
-(`LocalPolicyApplier`).
+bundled v1 contract (`app/src/main/assets/v1.schema.json`). It carries every
+console setting except the PIN and the recovery code, which stay on the device by
+design. Its `kiosk`, `apps`, `homeFilter`, `systemControls` and `managementPins`
+sections are exactly the shapes a fleet policy carries, so a server path pushes
+the same document through the same pipeline (`LocalPolicyApplier`).
+`ConsoleParityTest` fails the build when a console action has neither a document
+field nor a shell method.
 
 ```json
 {
@@ -1163,6 +1173,18 @@ server path pushes the same document through the same pipeline
 | `apps.mode` | `ALLOW_SELECTED`, `BLOCK_SELECTED` | — | App filtering mode. |
 | `apps.allowed` | package names | — | The selection for that mode. |
 | `apps.playCompatibility` | boolean | keep | Play Store compatibility. |
+| `apps.systemSelection[]` | `package`, `signerSha256`, `versionCode` | keep | System or OEM packages to manage. Each must be admin-selectable and installed with exactly that signer and version code; the risk acceptance is recorded as the console's review screen records it. |
+| `protection` | `on`, `paused` | keep | Managed filtering. `paused` is applied first; `on` last, as a full verified pass. `on` needs an app selection (`apps`). |
+| `profile` | `standard`, `light` | keep | The LIGHT protection profile; see [Light family filter](#light-family-filter-personal-phone). |
+| `filter.familyDns` | see [Turn it on](#turn-it-on) | keep | The light family DNS filter and its Tailscale route. |
+| `homeFilter` | the fleet policy's `homeFilter` shape (`enabled`, `vpnPackage`, `pacUrl`, `routing`, optional `vpnSignerSha256`, `caCertificate`, `canary`) | keep | The home filter (proxy over Tailscale). A different filter is changed in two steps: `{"enabled": false}` (read back), then the new one. |
+| `systemControls` | `{"<control>": true\|false}`, the 16 keys of the fleet policy | keep | System restrictions. `wifi_configuration: true` is the Wi-Fi lock. The kiosk, filter and profile floors still apply on top. |
+| `managementPins` | `{"com.tailscale.ipn": ["<sha256>", …]}` | keep | Signing-certificate pins of management apps. |
+| `systemUpdateWindow` | `HH:MM-HH:MM` | `02:00-04:00` | Daily OS update install window. |
+| `frp.accounts` | numeric Google account IDs, ≤ 10 | keep | The owner's FRP accounts, confirmed (the document is the reviewed list). `[]` clears them. |
+| `schedule.enabled` | boolean | keep | Night and work hours, both on or both off (the console's switch). |
+| `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). |
+| `locale` | `system`, `he`, `en` | keep | The console language. |
 
 Notifications, Overview and the keyguard always stay off in lock task. A
 section that is absent is left exactly as it is; a value equal to the stored
@@ -1171,10 +1193,13 @@ changes nothing. Rejections come back as `code=invalid-policy` with
 `errors=<code>:<JSON pointer>` (schema) or `kiosk:<rule>` (console rules); the
 document's values are never echoed.
 
-Not in the document yet, still console-only: system-app opt-ins
-(`apps.systemSelection`), system restrictions, the home filter/VPN, schedules,
-maintenance windows, the display language, and turning managed filtering on
-or off. These are the follow-ups for the same document model. Arabic and Russian
+Sections apply in a fixed order, and a refused step stops the steps after it:
+a pause, the profile and family filter, the home filter, the system controls,
+pins, update window, FRP, schedule, exemptions and language (then one verified
+pass for all of them), apps, the kiosk, and last `protection: on`. Each goes
+through the console's own writer and audit line, with the shell PIN as the
+authority. Maintenance windows are deliberately not in the document, because they
+are bounded in time; open them with the `maintenance` method. Arabic and Russian
 screens are prepared (language-agnostic keys, label maps, the RTL switch) but
 not shipped: the build refuses a partial translation of the console strings,
 so they come with a complete one.

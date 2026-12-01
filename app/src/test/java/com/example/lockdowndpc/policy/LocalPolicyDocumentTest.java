@@ -118,7 +118,7 @@ public class LocalPolicyDocumentTest {
 
         assertTrue(LocalPolicyDocument.isSystemPackage(context, "com.oem.settingsprovider"));
         assertFalse(LocalPolicyDocument.isSystemPackage(context, "org.example.notinstalled"));
-        assertEquals(List.of("apps:system-package-needs-console"), check("{\"schemaVersion\":1,"
+        assertEquals(List.of("apps:system-package-needs-systemSelection"), check("{\"schemaVersion\":1,"
                 + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"com.oem.settingsprovider\"]}}").errors);
         assertTrue(check("{\"schemaVersion\":1,"
                 + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"org.example.game\"]}}").getValid());
@@ -154,11 +154,12 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
-    public void systemAppsAreLeftToTheConsoleForNow() {
+    public void aSystemSelectionNeedsAnAdminSelectableInstalledPackage() {
         LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"apps\":{\"mode\":\"ALLOW_SELECTED\","
                 + "\"allowed\":[],\"systemSelection\":[{\"package\":\"com.android.chrome\","
                 + "\"signerSha256\":\"" + "a".repeat(64) + "\",\"versionCode\":1}]}}");
-        assertEquals(List.of("apps:system-selection-unsupported"), checked.errors);
+        // Chrome is never admin-selectable, and nothing about it is installed here.
+        assertEquals(List.of("apps:systemSelection:not-selectable:0"), checked.errors);
     }
 
     @Test

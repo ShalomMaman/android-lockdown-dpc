@@ -25,19 +25,19 @@ public final class AuthorizedPolicyWriter {
 
     public static boolean recordSystemRiskAcceptance(Context context, AdminAuthority authority,
                                                       SystemAppRiskAcceptance acceptance) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.recordSystemRiskAcceptance(context, acceptance);
     }
 
     public static boolean setManagementCertificatePins(Context context, AdminAuthority authority,
                                                        String packageName, Set<String> digests) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.setManagementCertificatePins(context, packageName, digests);
     }
 
     public static boolean setSystemControl(Context context, AdminAuthority authority,
                                            SystemPolicyControl control, boolean requested) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && SystemPolicyStore.setRequested(context, control, requested);
     }
 
@@ -55,8 +55,27 @@ public final class AuthorizedPolicyWriter {
     public static synchronized boolean setAppSection(Context context, AdminAuthority authority,
                                                      AllowedAppsStore.ProtectionMode mode, Set<String> selection,
                                                      Boolean playCompatibility) {
+        return setAppSection(context, authority, mode, selection, playCompatibility, null);
+    }
+
+    /**
+     * The same, with {@code systemSelection} (when not null) replacing the
+     * admin-selected system packages: each one with the risk acceptance recorded
+     * for the signer and version the document named and the device showed.
+     */
+    public static synchronized boolean setAppSection(Context context, AdminAuthority authority,
+                                                     AllowedAppsStore.ProtectionMode mode, Set<String> selection,
+                                                     Boolean playCompatibility,
+                                                     java.util.List<SystemAppRiskAcceptance> systemSelection) {
         if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
             return false;
+        }
+        Set<String> systemPackages = AllowedAppsStore.getAdminSelectedSystemPackages(context);
+        if (systemSelection != null) {
+            systemPackages = new java.util.HashSet<>();
+            for (SystemAppRiskAcceptance acceptance : systemSelection) {
+                systemPackages.add(acceptance.packageName());
+            }
         }
         Map<String, ?> apps = AllowedAppsStore.snapshot(context);
         boolean play = PlayStoreCompatibilityStore.isEnabled(context);
@@ -69,9 +88,23 @@ public final class AuthorizedPolicyWriter {
             }
         }
         boolean saved = AllowedAppsStore.setProtectionMode(context, mode)
-                && AllowedAppsStore.setAllowedPackages(context, selection, managed,
-                        AllowedAppsStore.getAdminSelectedSystemPackages(context))
+                && AllowedAppsStore.setAllowedPackages(context, selection, managed, systemPackages)
                 && (playCompatibility == null || PlayStoreCompatibilityStore.setEnabled(context, playCompatibility));
+        if (saved && systemSelection != null) {
+            for (SystemAppRiskAcceptance acceptance : systemSelection) {
+                SystemAppRiskAcceptance stored = AllowedAppsStore.getSystemRiskAcceptance(
+                        context, acceptance.packageName());
+                // An acceptance already on file for the same identity is kept as recorded.
+                if (stored != null && stored.signerDigest().equals(acceptance.signerDigest())
+                        && stored.version().equals(acceptance.version())) {
+                    continue;
+                }
+                saved = AllowedAppsStore.recordSystemRiskAcceptance(context, acceptance);
+                if (!saved) {
+                    break;
+                }
+            }
+        }
         if (!saved) {
             AllowedAppsStore.restore(context, apps);
             if (PlayStoreCompatibilityStore.isEnabled(context) != play) {
@@ -141,12 +174,13 @@ public final class AuthorizedPolicyWriter {
     }
 
     /**
-     * Sets the daily OS update install window. Local administrator only. The
-     * system update policy is design section 14.8 (Later) for fleet policies.
+     * Sets the daily OS update install window. A console session or a PIN-proven
+     * shell call ({@code localPolicy.systemUpdateWindow}). The system update policy
+     * is design section 14.8 (Later) for fleet policies.
      */
     public static boolean setSystemUpdateWindow(Context context, AdminAuthority authority,
                                                 SystemUpdateWindow.Window window) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && SystemUpdateWindowStore.setWindow(context, window);
     }
 
@@ -155,7 +189,7 @@ public final class AuthorizedPolicyWriter {
             return false;
         }
         // Tightening remains available from the locked local console.
-        return (AdminAuthority.permitsLocal(context, authority)
+        return (AdminAuthority.permitsLocalOrShell(context, authority)
                 || ScheduleSettings.classify(ScheduleStore.read(context), settings)
                     != SchedulePolicy.Change.LOOSEN)
                 && ScheduleStore.write(context, settings);
@@ -167,7 +201,7 @@ public final class AuthorizedPolicyWriter {
             return false;
         }
         BuiltInBlockExemptions.Record current = BuiltInBlockExemptionsStore.record(context);
-        return (AdminAuthority.permitsLocal(context, authority)
+        return (AdminAuthority.permitsLocalOrShell(context, authority)
                 || (!current.unreadable() && !BuiltInBlockExemptionsStore.untrusted(context)
                     && !current.enforced().loosensTo(settings)))
                 && BuiltInBlockExemptionsStore.write(context, settings);
@@ -192,7 +226,7 @@ public final class AuthorizedPolicyWriter {
 
     static boolean setHomeFilter(Context context, AdminAuthority authority,
                                  HomeFilterPolicy.Settings settings) {
-        if (!AdminAuthority.permitsLocal(context, authority)) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
             return false;
         }
         HomeFilterStore.write(context, settings);

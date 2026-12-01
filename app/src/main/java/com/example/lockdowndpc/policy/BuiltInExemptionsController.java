@@ -108,7 +108,25 @@ public final class BuiltInExemptionsController {
                 operation,
                 () -> AdminAuthority.localSession(context) != null,
                 trigger,
-                androidSink(context)));
+                androidSink(context, null)));
+    }
+
+    /**
+     * The same change from a PIN-proven shell call ({@code localPolicy.builtInExemptions}):
+     * the shell authority stands in for the console session, on the policy thread.
+     */
+    public static Outcome change(
+            Context context,
+            AdminAuthority.ShellPin shell,
+            UnaryOperator<BuiltInBlockExemptions.Settings> operation,
+            String trigger
+    ) {
+        return shell.onPolicyThread(() -> change(
+                BuiltInBlockExemptionsStore.readForEdit(context),
+                operation,
+                () -> AdminAuthority.permitsLocalOrShell(context, shell),
+                trigger,
+                androidSink(context, shell)));
     }
 
     /**
@@ -118,15 +136,15 @@ public final class BuiltInExemptionsController {
      */
     public static Outcome clearApprovals(Context context) {
         return PolicyReconciliationCoordinator.callOnPolicyThread(() -> clear(
-                () -> AdminAuthority.localSession(context) != null, androidSink(context)));
+                () -> AdminAuthority.localSession(context) != null, androidSink(context, null)));
     }
 
-    private static Sink androidSink(Context context) {
+    private static Sink androidSink(Context context, AdminAuthority shell) {
         return new Sink() {
             @Override
             public boolean write(BuiltInBlockExemptions.Settings settings) {
                 return AuthorizedPolicyWriter.setBuiltInExemptions(
-                        context, AdminAuthority.localSession(context), settings);
+                        context, shell != null ? shell : AdminAuthority.localSession(context), settings);
             }
 
             @Override

@@ -4,6 +4,9 @@ import com.example.lockdowndpc.maintenance.MaintenanceCapability
 import com.example.lockdowndpc.policy.AuthorizedPolicyWriter
 import com.example.lockdowndpc.policy.ConsoleParity
 import com.example.lockdowndpc.policy.SystemPolicyControl
+import com.example.lockdowndpc.remote.WireJson
+import com.example.lockdowndpc.remote.asObject
+import com.example.lockdowndpc.security.ShellKioskProvider
 import java.io.File
 import java.lang.reflect.Modifier
 import org.junit.Assert.assertEquals
@@ -71,5 +74,66 @@ class ConsoleParityTest {
         assertEquals(ConsoleParity.Kind.LATER, ConsoleParity.lookup("maintenance:adb_debugging")!!.kind())
         assertEquals(ConsoleParity.Kind.LATER,
             ConsoleParity.lookup("writer:setFactoryResetProtectionAccounts")!!.kind())
+    }
+
+    private val schemaDefs: Map<String, Any?> by lazy {
+        @Suppress("UNCHECKED_CAST")
+        (WireJson.parse(File("src/main/assets/v1.schema.json").readBytes()) as Map<String, Any?>)["\$defs"]
+            .asObject()
+    }
+
+    /** The schema node at [path] under `$defs/localPolicy`, following `$ref`, or null. */
+    private fun localPolicyNode(path: String): Map<String, Any?>? {
+        var node: Map<String, Any?>? = schemaDefs["localPolicy"].asObject()
+        for (segment in path.split('.')) {
+            node = node?.let(::resolve)?.get("properties")?.asObject()?.get(segment)?.asObject() ?: return null
+        }
+        return node?.let(::resolve)
+    }
+
+    private fun resolve(node: Map<String, Any?>): Map<String, Any?> {
+        val ref = node["\$ref"] as String? ?: return node
+        return resolve(schemaDefs.getValue(ref.removePrefix("#/\$defs/")).asObject())
+    }
+
+    /**
+     * The headless rule: every console action an owner can take has a path that
+     * needs no tap on the tablet. Only the PIN and the recovery code are local by
+     * design; internal writers are not actions.
+     */
+    @Test fun everyConsoleActionHasAHeadlessPath() {
+        val missing = ConsoleParity.registry().filter { (key, entry) ->
+            entry.headless().isEmpty() && entry.kind() != ConsoleParity.Kind.INTERNAL && key !in ConsoleParity.LOCAL_ONLY
+        }.keys
+        assertTrue("Console actions without a headless path (add a localPolicy field or a shell method): $missing",
+            missing.isEmpty())
+    }
+
+    @Test fun onlyThePinAndRecoveryAreLocalByDesign() {
+        val local = ConsoleParity.registry().filterValues { it.kind() == ConsoleParity.Kind.LOCAL_BY_DESIGN }.keys
+        assertEquals(ConsoleParity.LOCAL_ONLY, local)
+        ConsoleParity.LOCAL_ONLY.forEach { assertEquals("", ConsoleParity.lookup(it)!!.headless()) }
+    }
+
+    @Test fun everyHeadlessPathExists() {
+        ConsoleParity.registry().forEach { (key, entry) ->
+            val path = entry.headless()
+            when {
+                path.isEmpty() -> Unit
+                path.startsWith("doc:") -> assertTrue("$key names ${path}, which is not in \$defs/localPolicy",
+                    localPolicyNode(path.removePrefix("doc:")) != null)
+                path.startsWith("shell:") -> assertTrue("$key names ${path}, which ShellKioskProvider does not serve",
+                    path.removePrefix("shell:") in ShellKioskProvider.METHODS)
+                else -> throw AssertionError("$key has an unknown headless path $path")
+            }
+        }
+    }
+
+    /** The Wi-Fi lock and every other restriction is one document field. */
+    @Test fun everySystemControlIsADocumentField() {
+        SystemPolicyControl.values().forEach {
+            assertEquals("doc:systemControls.${it.storageKey()}",
+                ConsoleParity.lookup("control:${it.storageKey()}")!!.headless())
+        }
     }
 }

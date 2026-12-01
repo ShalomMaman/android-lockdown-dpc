@@ -589,7 +589,7 @@ class RemoteContractTest(unittest.TestCase):
         self.assertEqual(PROTOCOL["hashes"]["generationSha256"]["separatorByte"], 0)
         app_source = CONTRACT.parents[1] / "app/src/main/java/com/example/lockdowndpc"
         controls_source = (app_source / "policy/SystemPolicyControl.java").read_text(encoding="utf-8")
-        controls = SCHEMA["$defs"]["policy"]["properties"]["systemControls"]["properties"]
+        controls = SCHEMA["$defs"]["systemControls"]["properties"]
         self.assertEqual(set(controls), set(re.findall(r'\n    [A-Z_]+\(\n\s+"([a-z_]+)"', controls_source)))
         lockout_source = (app_source / "security/PinLockoutPolicy.java").read_text(encoding="utf-8")
         lockout = PROTOCOL["recovery"]["lockout"]
