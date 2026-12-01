@@ -266,6 +266,25 @@ final class LinkHandlerSweep {
      *
      * @return whether links of {@code scheme} reach the target
      */
+    /**
+     * {@link #verify}, except while {@code setup.deferHides} holds hides back
+     * (Android's setup still running). Then a winner such as Chrome, the default
+     * browser, is neither contained nor reported: containing it is exactly the
+     * hide being deferred, and the pass at {@code user_setup_complete} verifies
+     * the filter. Failing here failed QR enrolment (0.7.3, MQ-F07ACDFF).
+     *
+     * @return {@code true} when verified or deferred
+     */
+    static boolean verifyUnlessDeferred(
+            Gateway gateway, Keep keep, String scheme, BooleanSupplier resolvesToTarget, boolean deferring,
+            List<String> errors
+    ) {
+        if (deferring) {
+            return true;
+        }
+        return verify(gateway, keep, scheme, resolvesToTarget, errors);
+    }
+
     static boolean verify(
             Gateway gateway, Keep keep, String scheme, BooleanSupplier resolvesToTarget, List<String> errors
     ) {

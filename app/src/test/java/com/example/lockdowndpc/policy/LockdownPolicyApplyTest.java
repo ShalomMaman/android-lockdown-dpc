@@ -218,6 +218,50 @@ public class LockdownPolicyApplyTest {
         assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
     }
 
+    /**
+     * Field regression (0.7.3, SM-X230 QR enrolment, MQ-F07ACDFF): with setup.deferHides,
+     * Chrome is still visible during setup and still wins http/https, so the link
+     * filter cannot verify yet. That must not fail the provisioning pass; the pass
+     * after user_setup_complete hides Chrome and verifies the filter.
+     */
+    @Test
+    public void deferredSetupPassDoesNotFailOnAChromeThatStillWinsLinks() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        installBrowser(BuiltInBlockExemptions.CHROME);
+        devicePolicy.preferredActivityIgnored = true;
+
+        LockdownPolicyController.PolicyResult during = LockdownPolicyController.apply(context);
+
+        assertTrue(during.errors().toString(), during.errors().stream()
+                .noneMatch(error -> error.startsWith(LinkHandlerSweep.UNVERIFIED)));
+        assertFalse(dpm.isApplicationHidden(admin, BuiltInBlockExemptions.CHROME));
+    }
+
+    @Test
+    public void afterSetupAChromeThatStillWinsLinksIsContained() throws Exception {
+        installBrowser(BuiltInBlockExemptions.CHROME);
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BuiltInBlockExemptions.CHROME)
+                || dpm.isPackageSuspended(admin, BuiltInBlockExemptions.CHROME));
+    }
+
+    private void installBrowser(String name) {
+        install(name);
+        ShadowPackageManager packages = Shadow.extract(context.getPackageManager());
+        ComponentName browser = new ComponentName(name, name + ".Main");
+        packages.addActivityIfNotPresent(browser);
+        for (String scheme : new String[]{"http", "https"}) {
+            android.content.IntentFilter view = new android.content.IntentFilter(android.content.Intent.ACTION_VIEW);
+            view.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+            view.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+            view.addDataScheme(scheme);
+            packages.addIntentFilterForActivity(browser, view);
+        }
+        android.content.IntentFilter main = new android.content.IntentFilter(android.content.Intent.ACTION_MAIN);
+        main.addCategory(android.content.Intent.CATEGORY_APP_BROWSER);
+        packages.addIntentFilterForActivity(browser, main);
+    }
+
     @Test
     public void withDeferHidesOffTheHideSetAppliesDuringSetup() throws Exception {
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
@@ -300,6 +344,16 @@ public class LockdownPolicyApplyTest {
         boolean refuseUninstallUnblock;
         boolean refuseManagedConfigChange;
         BiPredicate<String, Bundle> ignoreManagedConfigWrite = (packageName, restrictions) -> false;
+        /** The SM-X230 during setup: Chrome, the default browser, keeps winning http/https. */
+        boolean preferredActivityIgnored;
+
+        @Implementation
+        protected void addPersistentPreferredActivity(ComponentName admin, android.content.IntentFilter filter,
+                                                      ComponentName activity) {
+            if (!preferredActivityIgnored) {
+                super.addPersistentPreferredActivity(admin, filter, activity);
+            }
+        }
 
         @Implementation
         protected void setUninstallBlocked(ComponentName admin, String packageName, boolean blocked) {

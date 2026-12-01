@@ -492,7 +492,11 @@ public final class LockdownPolicyController {
         if (!strictRemote) recordExemptionReadback(context, dpm, admin, exemptions, chrome, errors);
         // After every step that changes visibility: no step above may have
         // re-exposed a browser or moved the links away from their target.
-        verifyLinksAtPassEnd(context, dpm, admin, linkKeep, chrome.shown(), errors);
+        // While setup.deferHides holds hides back, a visible browser may still own
+        // the links; the pass at user_setup_complete contains it and verifies them.
+        if (!deferringHides(context)) {
+            verifyLinksAtPassEnd(context, dpm, admin, linkKeep, chrome.shown(), errors);
+        }
         // The package steps may lift a suspension (a shown social app, a
         // released link handler); a kiosk with app tiles re-asserts its own.
         if (!strictRemote) {
@@ -1173,8 +1177,9 @@ public final class LockdownPolicyController {
                 Intent probe = LinkHandlerSweep.AndroidGateway.probe(scheme);
                 // A failure names the package that still wins, after hiding
                 // any winner the sweep may hide (a role handed on by Android).
-                LinkHandlerSweep.verify(handlers, keep, scheme,
-                        () -> eventuallyResolvesTo(context.getPackageManager(), probe, target), errors);
+                LinkHandlerSweep.verifyUnlessDeferred(handlers, keep, scheme,
+                        () -> eventuallyResolvesTo(context.getPackageManager(), probe, target),
+                        deferringHides(context), errors);
             } catch (RuntimeException exception) {
                 errors.add("link-filter:" + scheme + ":" + exception.getClass().getSimpleName());
             }
