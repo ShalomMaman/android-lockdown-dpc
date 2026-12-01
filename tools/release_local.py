@@ -229,7 +229,13 @@ def private_dir() -> Path:
     path = Path(tempfile.mkdtemp(prefix="dg-release-"))
     if os.name != "nt":
         os.chmod(path, 0o700)
-    # On Windows, %TEMP% is already readable only by this user and SYSTEM.
+    else:
+        # No inherited entries: other standard users cannot read the keys.
+        # SYSTEM and Administrators can always read any file; a machine with
+        # untrusted admins must not run this tool.
+        user = os.environ["USERDOMAIN"] + "\\" + os.environ["USERNAME"]
+        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)F"],
+                       check=True, capture_output=True)
     return path
 
 
