@@ -60,6 +60,11 @@ public final class WifiNetworkInstaller {
         }
     }
 
+    /** A gateway that can also say whether this device saves a security type at all. */
+    public interface Saving extends Gateway {
+        boolean supports(WifiNetworkSpec.Security security);
+    }
+
     /** How a saved network reads back. */
     public enum State {
         /** Saved by this app, enabled, and read back by SSID. */

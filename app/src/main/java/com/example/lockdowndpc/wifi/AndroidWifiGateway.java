@@ -25,12 +25,7 @@ import java.util.Map;
  * collector as soon as the call returns. Nothing here logs it.
  */
 @SuppressWarnings("deprecation")
-public final class AndroidWifiGateway implements AndroidWifiGateway.Saving {
-    /** A gateway that can also say whether this device saves a security type at all. */
-    public interface Saving extends WifiNetworkInstaller.Gateway {
-        boolean supports(WifiNetworkSpec.Security security);
-    }
-
+public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
     private final WifiManager wifi;
 
     public AndroidWifiGateway(Context context) {

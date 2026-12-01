@@ -28,7 +28,7 @@ import java.util.Map;
 public class WifiNetworksApplyTest {
     private final Context context = RuntimeEnvironment.getApplication();
 
-    static final class Fake extends WifiNetworkInstallerTest.FakeWifi implements AndroidWifiGateway.Saving {
+    static final class Fake extends WifiNetworkInstallerTest.FakeWifi implements WifiNetworkInstaller.Saving {
         @Override
         public boolean supports(Security security) {
             return true;

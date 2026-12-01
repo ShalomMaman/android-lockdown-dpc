@@ -110,7 +110,7 @@ public final class WifiNetworks {
         return apply(context, plan, new AndroidWifiGateway(context));
     }
 
-    static String apply(Context context, WifiPolicyPlan plan, AndroidWifiGateway.Saving gateway) {
+    static String apply(Context context, WifiPolicyPlan plan, WifiNetworkInstaller.Saving gateway) {
         synchronized (WifiNetworkStore.class) {
             String first = null;
             List<WifiNetworkStore.Entry> before = WifiNetworkStore.read(context);
@@ -159,7 +159,7 @@ public final class WifiNetworks {
         return save(context, new AndroidWifiGateway(context), spec, secret, source);
     }
 
-    static WifiNetworkInstaller.Result save(Context context, AndroidWifiGateway.Saving gateway, WifiNetworkSpec spec,
+    static WifiNetworkInstaller.Result save(Context context, WifiNetworkInstaller.Saving gateway, WifiNetworkSpec spec,
                                             char[] secret, WifiNetworkStore.Source source) {
         WifiNetworkInstaller.Result result = gateway.supports(spec.security())
                 ? WifiNetworkInstaller.install(gateway, spec, secret)
