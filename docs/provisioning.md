@@ -388,8 +388,9 @@ anything is stored. Each section is then stored as its console writer stores it,
 and audited; the provisioning pass enforces it all.
 
 - FRP accounts from the QR code wait for confirmation, exactly like
-  `--frp-account`. Confirm them by applying the same file once over ADB
-  (`tools/dg.py apply`), or in the console.
+  `--frp-account`. Write them as `"frp": {"accounts": ["<id>"], "confirmed": true}`:
+  the QR code still stores them waiting, and applying the same file once over ADB
+  (`tools/dg.py apply`) confirms them. The console can confirm them too.
 - Five sections need a live device and are refused in a QR code, both by the tool
   and by the device: `homeFilter` (its CA and read-back), `builtInExemptions`,
   `schedule` (the clock lock), `apps.systemSelection` (the apps are not installed
