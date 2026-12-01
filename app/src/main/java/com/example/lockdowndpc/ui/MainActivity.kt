@@ -1095,15 +1095,20 @@ private fun AdminConsole(
         ConsoleScreen.KIOSK_SITES -> KioskSitesScreen(
             initialSites = kiosk.sites,
             initialExtraOrigins = kiosk.extraOrigins,
+            initialApps = kiosk.apps,
             busy = kioskOperationInProgress,
             message = message,
-            onSave = { sites, extraOrigins ->
+            onSave = { sites, extraOrigins, apps ->
                 // KioskController re-validates with the same rule and stores the
                 // normalized form; this screen's preview is a courtesy.
                 runKioskAction(R.string.kiosk_saved) { appContext, authority, done ->
                     KioskController.requestConfigure(
                         appContext,
-                        KioskConfig.multiSite(sites.map { KioskSite(it.label, it.url) }, extraOrigins),
+                        KioskConfig.multiSite(
+                            sites.map { KioskSite(it.label, it.url) },
+                            extraOrigins,
+                            apps.map { it.toKioskApp() },
+                        ),
                         authority,
                         done,
                     )

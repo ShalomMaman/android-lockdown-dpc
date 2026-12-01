@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 
+import com.example.lockdowndpc.kiosk.KioskApp;
 import com.example.lockdowndpc.kiosk.KioskConfig;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.kiosk.KioskConfigValidator;
@@ -225,6 +226,69 @@ public class ShellKioskProviderTest {
         both.put("site1-label-b64", b64(MAAKAV));
         assertError("conflicting-extras:site1-label", call("set-multi-site", both, backend));
         assertEquals(0, backend.charges);
+    }
+
+    @Test
+    public void appTileExtrasAddInstalledAppTilesAfterTheSites() {
+        FakeBackend backend = new FakeBackend();
+        Map<String, String> args = schoolSites();
+        args.put("app1-package", "org.example.reader");
+        args.put("app1-label-b64", b64("ספרייה"));
+        args.put("app2-package", "org.example.math");
+
+        ShellKioskProvider.Result result = call("set-multi-site", args, backend);
+
+        assertEquals("ok", result.status());
+        assertEquals(List.of(new KioskApp("ספרייה", "org.example.reader"), new KioskApp("", "org.example.math")),
+                backend.configured.apps());
+        assertEquals(schoolConfig().sites(), backend.configured.sites());
+        assertEquals("org.example.reader", result.get("app1-package"));
+        assertEquals(b64("ספרייה"), result.get("app1-label-b64"));
+        assertEquals("org.example.math", result.get("app2-package"));
+        assertNull(result.get("app2-label"));
+    }
+
+    @Test
+    public void appTileSlotRulesAreCheckedBeforeThePin() {
+        FakeBackend backend = new FakeBackend();
+        Map<String, String> five = schoolSites();
+        for (int index = 1; index <= 5; index++) {
+            five.put("app" + index + "-package", "org.example.app" + (char) ('a' + index));
+        }
+        assertError("apps:too-many", call("set-multi-site", five, backend));
+
+        Map<String, String> labelOnly = schoolSites();
+        labelOnly.put("app1-label", "x");
+        assertError("app-missing:1", call("set-multi-site", labelOnly, backend));
+
+        Map<String, String> gap = schoolSites();
+        gap.put("app2-package", "org.example.reader");
+        assertError("app-missing:1", call("set-multi-site", gap, backend));
+
+        Map<String, String> typo = schoolSites();
+        typo.put("app1-pakage", "org.example.reader");
+        assertError("unknown-extra:app1-pakage", call("set-multi-site", typo, backend));
+
+        Map<String, String> malformed = schoolSites();
+        malformed.put("app1-package", "not a package");
+        ShellKioskProvider.Result invalid = call("set-multi-site", malformed, backend);
+        assertError("invalid-configuration", invalid);
+        assertEquals("app:invalid-package-name", invalid.get("errors"));
+
+        Map<String, String> sevenTiles = schoolSites();
+        sevenTiles.put("site3-label", "c");
+        sevenTiles.put("site3-url", "https://c.example.org");
+        sevenTiles.put("site4-label", "d");
+        sevenTiles.put("site4-url", "https://d.example.org");
+        for (int index = 1; index <= 3; index++) {
+            sevenTiles.put("app" + index + "-package", "org.example.app" + (char) ('a' + index));
+        }
+        ShellKioskProvider.Result tooMany = call("set-multi-site", sevenTiles, backend);
+        assertError("invalid-configuration", tooMany);
+        assertEquals("tiles:too-many", tooMany.get("errors"));
+
+        assertEquals(0, backend.charges);
+        assertNull(backend.configured);
     }
 
     @Test
@@ -823,7 +887,7 @@ public class ShellKioskProviderTest {
                 return new KioskController.Result(false, settings.state(), "invalid-presentation", problems);
             }
             presentation = next;
-            configured = KioskConfig.multiSite(validation.sites().sites(), validation.sites().extraOriginValues());
+            configured = validation.sites().toConfig();
             setState(outcome.state(), configured);
             if (failAfterConfigure != null) {
                 // A failure after the profile was stored and the kiosk re-armed.

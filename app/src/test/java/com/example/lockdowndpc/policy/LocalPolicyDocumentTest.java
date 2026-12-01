@@ -50,6 +50,54 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
+    public void appTilesAreCheckedAgainstTheDeviceAndRoundTrip() {
+        String sites = "\"sites\":[{\"label\":\"מעקב למידה\",\"url\":\"https://maakav-lemida.com\"}]";
+        // Not installed on this device: refused before anything is written.
+        assertEquals(List.of("kiosk:app:not-installed", "kiosk:app:not-enabled", "kiosk:app:not-launchable"),
+                check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\"," + sites
+                        + ",\"apps\":[{\"package\":\"org.example.reader\"}]}}").errors);
+        // A browser is refused even when it is installed.
+        installLaunchable("com.android.chrome");
+        assertEquals(List.of("kiosk:app:essential-system-component"),
+                check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\"," + sites
+                        + ",\"apps\":[{\"package\":\"com.android.chrome\"}]}}").errors);
+        // App tiles belong to a multi-site kiosk only.
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_SITE\","
+                + "\"siteUrl\":\"https://maakav-lemida.com\",\"apps\":[{\"package\":\"org.example.reader\"}]}}")
+                .getValid());
+
+        installLaunchable("org.example.reader");
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + sites + ",\"apps\":[{\"label\":\"ספרייה\",\"package\":\"org.example.reader\"}]}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertEquals(List.of(new com.example.lockdowndpc.kiosk.KioskApp("ספרייה", "org.example.reader")),
+                checked.plan.kiosk.config.apps());
+
+        java.util.Map<String, Object> exported = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        checked.plan.kiosk.config, ""), checked.plan.kiosk.presentation);
+        assertEquals(List.of(java.util.Map.of("label", "ספרייה", "package", "org.example.reader")),
+                exported.get("apps"));
+    }
+
+    private void installLaunchable(String packageName) {
+        org.robolectric.shadows.ShadowPackageManager packages =
+                org.robolectric.Shadows.shadowOf(context.getPackageManager());
+        android.content.pm.PackageInfo info = new android.content.pm.PackageInfo();
+        info.packageName = packageName;
+        info.applicationInfo = new android.content.pm.ApplicationInfo();
+        info.applicationInfo.packageName = packageName;
+        info.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+        info.applicationInfo.enabled = true;
+        packages.installPackage(info);
+        android.content.ComponentName main = new android.content.ComponentName(packageName, packageName + ".Main");
+        packages.addActivityIfNotPresent(main);
+        android.content.IntentFilter launcher = new android.content.IntentFilter(android.content.Intent.ACTION_MAIN);
+        launcher.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+        packages.addIntentFilterForActivity(main, launcher);
+    }
+
+    @Test
     public void labelsMayBeTranslatedAndTheKioskLanguageSet() {
         LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
                 + "\"sites\":[{\"label\":{\"he\":\"מעקב למידה\",\"en\":\"Learning Tracker\"},"
