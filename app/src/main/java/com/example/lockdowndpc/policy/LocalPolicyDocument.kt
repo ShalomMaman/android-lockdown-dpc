@@ -1,6 +1,7 @@
 package com.example.lockdowndpc.policy
 
 import android.content.Context
+import com.example.lockdowndpc.classroom.DeviceName
 import com.example.lockdowndpc.kiosk.KioskApp
 import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskConfigStore
@@ -53,6 +54,12 @@ object LocalPolicyDocument {
         @JvmField val tailscale: HomeFilterPolicy.Config? = null,
     )
 
+    /** A validated classroom section; a null field is left as it is. */
+    class ClassroomPlan(
+        /** The normalized name; `""` clears it. */
+        @JvmField val deviceName: String?,
+    )
+
     /** What a document asks for; a missing section is left exactly as it is. */
     class Plan @JvmOverloads constructor(
         @JvmField val kiosk: KioskPlan?,
@@ -60,6 +67,7 @@ object LocalPolicyDocument {
         @JvmField val filter: FilterPlan? = null,
         /** null: keep the current profile. */
         @JvmField val light: Boolean? = null,
+        @JvmField val classroom: ClassroomPlan? = null,
     )
 
     /** Either a plan or the reasons there is none. Error codes never echo document values. */
@@ -89,7 +97,22 @@ object LocalPolicyDocument {
         if (errors.isEmpty() && lightAfter && !filterAfter) {
             errors += "profile:light-needs-family-filter"
         }
-        return if (errors.isEmpty()) Checked(Plan(kiosk, apps, filter, light), errors) else Checked(null, errors)
+        val classroom = (document["classroom"] as Map<*, *>?)?.let { classroomPlan(it.asObject(), errors) }
+        return if (errors.isEmpty()) Checked(Plan(kiosk, apps, filter, light, classroom), errors)
+        else Checked(null, errors)
+    }
+
+    /** The classroom switches, checked with the same rules the console and the QR extras use. */
+    private fun classroomPlan(classroom: Map<String, Any?>, errors: MutableList<String>): ClassroomPlan? {
+        val deviceName = (classroom["deviceName"] as String?)?.let { raw ->
+            try {
+                DeviceName.normalize(raw)
+            } catch (invalid: IllegalArgumentException) {
+                errors += "classroom:${invalid.message}"
+                null
+            }
+        }
+        return if (errors.isEmpty()) ClassroomPlan(deviceName) else null
     }
 
     private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
@@ -234,8 +257,15 @@ object LocalPolicyDocument {
         }
         document["filter"] = linkedMapOf("familyDns" to familyDns)
         document["profile"] = if (LightProfileStore.isEnabled(context)) LightProfileStore.LIGHT else LightProfileStore.STANDARD
+        document["classroom"] = exportClassroom(context)
         return String(WireJson.canonical(document), Charsets.UTF_8)
     }
+
+    /** Every classroom switch, its default included, so the export re-applies as `unchanged`. */
+    @JvmStatic
+    fun exportClassroom(context: Context): Map<String, Any?> = linkedMapOf(
+        "deviceName" to ClassroomStore.readDeviceName(context),
+    )
 
     @JvmStatic
     fun exportKiosk(settings: KioskConfigStore.Settings, presentation: KioskPresentation): Map<String, Any?> {

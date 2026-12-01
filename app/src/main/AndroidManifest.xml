@@ -87,6 +87,12 @@
             android:name=".ui.DeviceHealthActivity"
             android:exported="false" />
 
+        <!-- The classroom switches. Not exported; it needs a live administrator session. -->
+        <activity
+            android:name=".ui.ClassroomActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+
         <!--
             Kiosk HOME surface. Disabled in the manifest so an upgrade never turns
             a managed device into a kiosk; KioskController enables the component

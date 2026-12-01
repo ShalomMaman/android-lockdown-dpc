@@ -447,4 +447,23 @@
     <string name="home_filter_apply_success">השינויים בסינון הביתי אומתו במכשיר.</string>
     <string name="home_filter_apply_unverified">המכשיר עדיין לא אישר את השינויים בסינון הביתי. אפשר לבדוק את המצב ולהחיל שוב לפי הצורך.</string>
     <string name="status_refresh_failed">לא ניתן לרענן את מצב המכשיר.</string>
+
+    <!-- מתגי כיתה: שם הטאבלט, סיום שיעור, שעות לימודים, עדכונים מדורגים. -->
+    <string name="console_title_named">%1$s · %2$s</string>
+    <string name="admin_section_classroom">כיתה</string>
+    <string name="classroom_row_title">הגדרות כיתה</string>
+    <string name="classroom_title">כיתה</string>
+    <string name="classroom_subtitle">איך הטאבלט הזה מתנהג בכיתה. כל שינוי דורש את קוד המנהל ונרשם ביומן.</string>
+    <string name="classroom_close">סגירה</string>
+    <string name="classroom_save_failed">השמירה נכשלה. נסו שוב.</string>
+    <string name="classroom_saved">נשמר.</string>
+    <string name="classroom_name_section">שם הטאבלט</string>
+    <string name="classroom_name_label">שם, עד 40 תווים</string>
+    <string name="classroom_name_hint">לדוגמה: כיתה ג׳, טאבלט 5</string>
+    <string name="classroom_name_none">לא הוגדר שם</string>
+    <string name="classroom_name_save">שמירת השם</string>
+    <string name="classroom_name_invalid">השם ארוך מ-40 תווים או כולל תווים שאינם מותרים.</string>
+    <string name="audit_classroom_name_saved">שם הטאבלט נשמר: %1$s</string>
+    <string name="audit_classroom_name_cleared">שם הטאבלט נמחק</string>
+    <string name="audit_classroom_provisioning_invalid">הגדרת הכיתה %1$s בקוד ההקצאה לא הייתה תקינה, והמערכת התעלמה ממנה</string>
 </resources>

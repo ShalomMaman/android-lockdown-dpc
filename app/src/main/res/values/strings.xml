@@ -431,4 +431,23 @@
     <string name="home_filter_apply_success">Home filter changes verified on this device.</string>
     <string name="home_filter_apply_unverified">The device has not confirmed the home filter changes. Review the status and reapply if needed.</string>
     <string name="status_refresh_failed">Could not refresh the device status.</string>
+
+    <!-- Classroom switches: tablet name, end of lesson, school hours, staged updates. -->
+    <string name="console_title_named">%1$s · %2$s</string>
+    <string name="admin_section_classroom">Classroom</string>
+    <string name="classroom_row_title">Classroom settings</string>
+    <string name="classroom_title">Classroom</string>
+    <string name="classroom_subtitle">How this tablet behaves in class. Changes need the administrator PIN and are recorded in the log.</string>
+    <string name="classroom_close">Close</string>
+    <string name="classroom_save_failed">Could not save. Try again.</string>
+    <string name="classroom_saved">Saved.</string>
+    <string name="classroom_name_section">Tablet name</string>
+    <string name="classroom_name_label">Name, up to 40 characters</string>
+    <string name="classroom_name_hint">For example: Class 3, tablet 5</string>
+    <string name="classroom_name_none">No name set</string>
+    <string name="classroom_name_save">Save name</string>
+    <string name="classroom_name_invalid">The name is longer than 40 characters or contains characters that are not allowed.</string>
+    <string name="audit_classroom_name_saved">Tablet name saved: %1$s</string>
+    <string name="audit_classroom_name_cleared">Tablet name cleared</string>
+    <string name="audit_classroom_provisioning_invalid">The classroom setting %1$s in the provisioning code was invalid and was ignored</string>
 </resources>

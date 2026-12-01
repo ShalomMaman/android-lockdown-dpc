@@ -150,6 +150,17 @@ public final class AuthorizedPolicyWriter {
                 && SystemUpdateWindowStore.setWindow(context, window);
     }
 
+    /**
+     * Names this tablet (a label; {@code ""} clears it). The console behind the
+     * administrator PIN, or a PIN-proven shell {@code apply-policy}.
+     *
+     * @throws IllegalArgumentException for a name {@link com.example.lockdowndpc.classroom.DeviceName} refuses
+     */
+    public static boolean setDeviceName(Context context, AdminAuthority authority, String name) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setDeviceName(context, name);
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

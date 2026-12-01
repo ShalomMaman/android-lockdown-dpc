@@ -65,6 +65,7 @@
     <string name="health_field_update_state">מצב העדכון</string>
     <string name="health_field_last_check">בדיקת העדכון האחרונה</string>
     <string name="health_field_installed_version">הגרסה המותקנת</string>
+    <string name="health_field_device_name">שם הטאבלט</string>
     <string name="health_field_reconciliation">תוצאה</string>
     <string name="health_field_reconciliation_at">מתי</string>
     <string name="health_field_android_release">גרסת ⁦Android⁩</string>

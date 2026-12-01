@@ -651,6 +651,16 @@
         }
       }
     },
+    "classroom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deviceName": {
+          "type": "string",
+          "maxLength": 40
+        }
+      }
+    },
     "localPolicy": {
       "type": "object",
       "additionalProperties": false,
@@ -672,6 +682,9 @@
             "standard",
             "light"
           ]
+        },
+        "classroom": {
+          "$ref": "#/$defs/classroom"
         }
       },
       "required": [

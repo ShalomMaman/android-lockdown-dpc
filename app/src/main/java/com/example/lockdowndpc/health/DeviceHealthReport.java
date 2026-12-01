@@ -82,6 +82,22 @@ public final class DeviceHealthReport {
             Strings strings,
             Timestamps timestamps
     ) {
+        return local(snapshot, assessment, generatedAtMillis, strings, timestamps, "");
+    }
+
+    /**
+     * The local report headed by the tablet's name. The name is administrator
+     * free text, so it is shown here, to someone holding the tablet, and never
+     * written into {@link #export}.
+     */
+    public static String local(
+            DeviceHealthSnapshot snapshot,
+            Assessment assessment,
+            long generatedAtMillis,
+            Strings strings,
+            Timestamps timestamps,
+            String deviceName
+    ) {
         DeviceHealthSnapshot device =
                 snapshot == null ? DeviceHealthSnapshot.unreadable() : snapshot;
         Assessment result = assessment == null
@@ -90,6 +106,9 @@ public final class DeviceHealthReport {
 
         StringBuilder report = new StringBuilder();
         report.append(strings.get(R.string.health_title)).append(NEW_LINE);
+        if (deviceName != null && !deviceName.isBlank()) {
+            line(report, strings, R.string.health_field_device_name, deviceName);
+        }
         report.append(strings.get(
                 R.string.health_generated_at, timestamps.format(generatedAtMillis)))
                 .append(NEW_LINE);

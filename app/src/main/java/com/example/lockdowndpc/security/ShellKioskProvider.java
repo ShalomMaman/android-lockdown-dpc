@@ -121,6 +121,7 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String KEY_LOCK_TASK = "lock-task";
     static final String KEY_POLICY = "policy";
     static final String KEY_POLICY_B64 = "policy-b64";
+    static final String KEY_DEVICE_NAME = "device-name";
 
     static final String STATUS_OK = "ok";
     static final String STATUS_ERROR = "error";
@@ -167,6 +168,11 @@ public final class ShellKioskProvider extends ContentProvider {
 
         default String exportPolicy() {
             throw new UnsupportedOperationException();
+        }
+
+        /** The tablet's name, or "" when none is set. */
+        default String deviceName() {
+            return "";
         }
 
         default LocalPolicyDocument.Checked checkPolicy(byte[] json) {
@@ -322,6 +328,12 @@ public final class ShellKioskProvider extends ContentProvider {
 
     static Result status(Backend backend) {
         Result result = Result.ok("status");
+        String deviceName = backend.deviceName();
+        if (deviceName != null && !deviceName.isEmpty()) {
+            result.put(KEY_DEVICE_NAME, deviceName);
+            // Windows consoles mangle Hebrew; the base64 form survives any shell.
+            result.put(KEY_DEVICE_NAME + "-b64", b64(deviceName));
+        }
         describe(result, backend.readKiosk());
         result.put(KEY_PROTECTION, backend.protectionEnabled() ? "enabled" : "paused");
         String policyError = backend.policyError();
@@ -1101,6 +1113,16 @@ public final class ShellKioskProvider extends ContentProvider {
         @Override
         public String saveProfile(boolean light, AdminAuthority authority) {
             return AuthorizedPolicyWriter.setLightProfile(context, authority, light) ? null : "profile:save-failed";
+        }
+
+        @Override
+        public List<String> saveClassroom(LocalPolicyDocument.ClassroomPlan classroom, AdminAuthority authority) {
+            return com.example.lockdowndpc.policy.ClassroomSection.save(context, classroom, authority);
+        }
+
+        @Override
+        public String deviceName() {
+            return com.example.lockdowndpc.policy.ClassroomStore.readDeviceName(context);
         }
 
         @Override
