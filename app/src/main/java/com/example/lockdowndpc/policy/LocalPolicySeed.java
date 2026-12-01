@@ -181,6 +181,21 @@ public final class LocalPolicySeed {
                 return "managementPins";
             }
         }
+        // The classroom switches, as the console stores them (the classroom QR extras do the same).
+        if (plan.classroom != null) {
+            LocalPolicyDocument.ClassroomPlan classroom = plan.classroom;
+            if (classroom.deviceName != null && !ClassroomStore.setDeviceName(app, classroom.deviceName)) {
+                return "classroom";
+            }
+            com.example.lockdowndpc.classroom.SessionReset reset =
+                    classroom.sessionReset(ClassroomStore.readSessionReset(app));
+            if (!ClassroomStore.setSessionReset(app, reset)) {
+                return "classroom";
+            }
+            if (classroom.schoolHours != null && !ClassroomStore.setSchoolHours(app, classroom.schoolHours)) {
+                return "classroom";
+            }
+        }
         // setup.deferHides first: the provisioning pass that follows is the one it governs.
         if (settings.setupDeferHides != null && !SetupPolicyStore.setDefersHides(app, settings.setupDeferHides)) {
             return "setup";

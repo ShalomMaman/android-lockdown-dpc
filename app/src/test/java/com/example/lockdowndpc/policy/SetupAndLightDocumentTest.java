@@ -95,6 +95,9 @@ public class SetupAndLightDocumentTest {
         assertTrue(FamilyFilterStore.write(context, new FamilyFilter.Settings(true, FamilyFilter.DEFAULT_HOST)));
         LocalPolicyDocument.Checked stored = check("{\"schemaVersion\":1,\"protection\":\"on\"}");
         assertTrue(stored.errors.toString(), stored.getValid());
+        // Leaving LIGHT with protection on needs the app selection standard protection uses.
+        assertTrue(check("{\"schemaVersion\":1,\"profile\":\"standard\",\"protection\":\"on\"}").errors
+                .contains("profile:standard-needs-apps"));
     }
 
     /** A device with no kiosk calls; the steps under test override what they need. */

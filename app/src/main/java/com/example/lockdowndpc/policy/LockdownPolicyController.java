@@ -298,7 +298,8 @@ public final class LockdownPolicyController {
             @Override
             public ChromeFilterExemption.Containment containChrome(
                     List<String> containErrors, boolean mayKeepAllowed) {
-                return chromeGateway == null ? null : ChromeFilterExemption.contain(
+                // setup.deferHides: Chrome is not hidden during setup either.
+                return chromeGateway == null || deferringHides(context) ? null : ChromeFilterExemption.contain(
                         exemptions.chrome(), filterEnabled, pacUrl, mayKeepAllowed, chromeGateway, containErrors);
             }
 
@@ -391,7 +392,7 @@ public final class LockdownPolicyController {
         // The credentials lock first, so the CA check that follows cannot be
         // undone from Android Settings before Chrome is released on it.
         boolean lockConfirmed = strictRemote || reconcileCredentialsLock(context, dpm, admin, errors);
-        if (strictRemote && KioskConfigStore.requiresContainment(context)
+        if (strictRemote && KioskConfigStore.requiresContainment(context) && !deferringHides(context)
                 && !KioskConfigStore.wasEscapeSurfaceHidingApplied(context)
                 && !KioskController.recordEscapeSurfaceState(context, true)) {
             errors.add("journal-write-failed");

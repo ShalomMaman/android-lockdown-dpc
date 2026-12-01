@@ -256,7 +256,6 @@ public final class ShellKioskProvider extends ContentProvider {
             return true;
         }
 
-        /** Locks the screen now (the console's lock action). */
         /** Whether the LIGHT profile is on: it hides nothing, so protection needs no app selection. */
         default boolean lightProfile() {
             return false;
@@ -267,6 +266,7 @@ public final class ShellKioskProvider extends ContentProvider {
             return false;
         }
 
+        /** Locks the screen now (the console's lock action). */
         default boolean lockScreen() {
             throw new UnsupportedOperationException();
         }

@@ -80,6 +80,12 @@ object LocalPolicySettings {
             // The console refuses to apply before an app selection exists; so does the document.
             errors += "protection:apps-required"
         }
+        if (!lightAfter && LightProfileStore.isEnabled(context) &&
+            (protection ?: AllowedAppsStore.isProtectionEnabled(context)) &&
+            !AllowedAppsStore.isAllowlistConfigured(context) && document["apps"] == null) {
+            // Leaving LIGHT for the standard profile needs the app selection LIGHT did not.
+            errors += "profile:standard-needs-apps"
+        }
         val homeFilter = (document["homeFilter"] as Map<*, *>?)?.let { homeFilterPlan(context, it.asObject(), errors) }
         val controls = linkedMapOf<SystemPolicyControl, Boolean>()
         val explicit = SystemPolicyStore.explicitChoices(context)
