@@ -38,33 +38,53 @@ final class KioskDeviceControls {
 
     private KioskDeviceControls() {}
 
-    /** What {@code controls} would apply, as recorded after a successful apply. */
-    static String signature(KioskPresentation.Controls controls) {
-        return "b=" + controls.brightness() + ";v=" + controls.volume();
-    }
-
     /**
-     * Applies {@code controls} when they differ from what was last applied.
-     * Called from the kiosk reconcile, on the policy thread.
+     * Applies each stored level that differs from what was last applied to this
+     * device, and records each one that took, separately: a brightness the
+     * platform refuses never makes the volume be set again (and override the
+     * volume keys) on every pass. Serialized, and re-reads the stored levels
+     * inside the lock, so a policy pass and the administrator sheet never apply
+     * a stale level after a newer one.
+     *
+     * @return the refusals, for the sheet; the policy pass only logs them
      */
-    static void reconcile(Context context, DevicePolicyManager dpm, ComponentName admin,
-                          KioskPresentation.Controls controls) {
-        String wanted = signature(controls);
-        if (wanted.equals(KioskConfigStore.readAppliedControls(context))) {
-            return;
-        }
+    static synchronized List<String> reconcile(Context context, DevicePolicyManager dpm, ComponentName admin) {
+        KioskPresentation.Controls controls = KioskConfigStore.readPresentation(context).controls();
+        String[] applied = split(KioskConfigStore.readAppliedControls(context));
+        String brightness = String.valueOf(controls.brightness());
+        String volume = String.valueOf(controls.volume());
         List<String> errors = new ArrayList<>();
-        applyBrightness(context, dpm, admin, controls.brightness(), errors);
-        applyVolume(context, controls.volume(), errors);
-        if (errors.isEmpty()) {
-            KioskConfigStore.writeAppliedControls(context, wanted);
-        } else {
+        if (!brightness.equals(applied[0])) {
+            List<String> refused = new ArrayList<>();
+            applyBrightness(context, dpm, admin, controls.brightness(), refused);
+            if (refused.isEmpty()) {
+                applied[0] = brightness;
+            }
+            errors.addAll(refused);
+        }
+        if (!volume.equals(applied[1])) {
+            List<String> refused = new ArrayList<>();
+            applyVolume(context, controls.volume(), refused);
+            if (refused.isEmpty()) {
+                applied[1] = volume;
+            }
+            errors.addAll(refused);
+        }
+        KioskConfigStore.writeAppliedControls(context, applied[0] + ";" + applied[1]);
+        if (!errors.isEmpty()) {
             Log.w(TAG, "Kiosk controls not applied: " + errors);
         }
+        return errors;
+    }
+
+    /** The recorded brightness and volume; an unknown record applies both again. */
+    private static String[] split(String applied) {
+        String[] parts = applied.split(";", -1);
+        return parts.length == 2 ? parts : new String[]{"", ""};
     }
 
     /** Forgets what was applied, so a kiosk entered again applies its levels again. */
-    static void forget(Context context) {
+    static synchronized void forget(Context context) {
         KioskConfigStore.writeAppliedControls(context, "");
     }
 
@@ -79,7 +99,7 @@ final class KioskDeviceControls {
             return;
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            errors.add("brightness-unsupported");
+            // No Device Owner call; the kiosk host dims its own window instead.
             return;
         }
         boolean automatic = brightness == KioskPresentation.Controls.BRIGHTNESS_AUTO;

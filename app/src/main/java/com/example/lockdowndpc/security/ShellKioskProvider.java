@@ -724,7 +724,8 @@ public final class ShellKioskProvider extends ContentProvider {
             tiles.remove(tiles.size() - 1);
         }
         return new KioskPresentation(stored.statusBar(), stored.powerMenu(), stored.siteHeader(),
-                stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(), tiles, stored.locale());
+                stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(), tiles, stored.locale(),
+                stored.controls());
     }
 
     /**

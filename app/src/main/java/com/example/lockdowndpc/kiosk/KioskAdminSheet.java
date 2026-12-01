@@ -195,22 +195,22 @@ final class KioskAdminSheet {
         level.setEnabled(!automatic.isChecked());
         level.setContentDescription(str(R.string.kiosk_admin_brightness));
         content.addView(level, matchWrap());
-        automatic.setOnCheckedChangeListener((box, checked) -> guarded(() -> {
+        automatic.setOnCheckedChangeListener((box, checked) -> {
             level.setEnabled(!checked);
-            report(KioskAdminControls.setBrightness(activity,
-                    checked ? KioskPresentation.Controls.BRIGHTNESS_AUTO : level.getProgress()));
-        }));
+            int value = checked ? KioskPresentation.Controls.BRIGHTNESS_AUTO : level.getProgress();
+            save(() -> KioskAdminControls.setBrightness(activity, value));
+        });
         level.setOnSeekBarChangeListener(new Slider() {
             @Override
-            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+            void moved(int progress, boolean fromUser) {
                 if (fromUser) {
                     previewWindowBrightness(progress);
                 }
             }
 
             @Override
-            public void onStopTrackingTouch(SeekBar bar) {
-                guarded(() -> report(KioskAdminControls.setBrightness(activity, bar.getProgress())));
+            void commit(int progress) {
+                save(() -> KioskAdminControls.setBrightness(activity, progress));
                 resetWindowBrightness();
             }
         });
@@ -229,13 +229,13 @@ final class KioskAdminSheet {
         content.addView(volumeRow, matchWrap());
         volume.setOnSeekBarChangeListener(new Slider() {
             @Override
-            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+            void moved(int progress, boolean fromUser) {
                 volumeValue.setText(str(R.string.kiosk_level_percent, progress));
             }
 
             @Override
-            public void onStopTrackingTouch(SeekBar bar) {
-                guarded(() -> report(KioskAdminControls.setVolume(activity, bar.getProgress())));
+            void commit(int progress) {
+                save(() -> KioskAdminControls.setVolume(activity, progress));
             }
         });
 
@@ -285,6 +285,21 @@ final class KioskAdminSheet {
     private void endSession() {
         dismiss();
         notice.accept(str(R.string.kiosk_admin_session_ended));
+    }
+
+    /**
+     * Stores a change off the main thread (a durable commit and Device Owner
+     * calls), then reports it here; only while the session is live.
+     */
+    private void save(java.util.function.Supplier<KioskAdminControls.Change> change) {
+        guarded(() -> new Thread(() -> {
+            KioskAdminControls.Change result = change.get();
+            activity.runOnUiThread(() -> {
+                if (sheet != null) {
+                    report(result);
+                }
+            });
+        }).start());
     }
 
     private void report(KioskAdminControls.Change change) {
@@ -501,12 +516,39 @@ final class KioskAdminSheet {
         }
     }
 
-    /** A seek bar listener with only the callbacks the sheet needs. */
+    /**
+     * A seek bar listener that commits once per gesture: on release for touch,
+     * and shortly after the last step for keys and accessibility actions.
+     */
     private abstract static class Slider implements SeekBar.OnSeekBarChangeListener {
-        @Override
-        public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {}
+        private static final long SETTLE_MILLIS = 600L;
+        private boolean tracking;
+        private Runnable pending;
+
+        void moved(int progress, boolean fromUser) {}
+
+        abstract void commit(int progress);
 
         @Override
-        public void onStartTrackingTouch(SeekBar bar) {}
+        public final void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+            moved(progress, fromUser);
+            if (fromUser && !tracking) {
+                bar.removeCallbacks(pending);
+                pending = () -> commit(bar.getProgress());
+                bar.postDelayed(pending, SETTLE_MILLIS);
+            }
+        }
+
+        @Override
+        public final void onStartTrackingTouch(SeekBar bar) {
+            tracking = true;
+            bar.removeCallbacks(pending);
+        }
+
+        @Override
+        public final void onStopTrackingTouch(SeekBar bar) {
+            tracking = false;
+            commit(bar.getProgress());
+        }
     }
 }

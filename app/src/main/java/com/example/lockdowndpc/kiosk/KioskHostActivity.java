@@ -331,6 +331,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     private void render() {
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
         presentation = KioskConfigStore.readPresentation(this);
+        updateAdminIcons();
         if (!presentation.locale().equals(stringsLocale)) {
             // The kiosk language changed while this screen existed: rebuild it
             // in the new language and direction.
@@ -376,7 +377,6 @@ public final class KioskHostActivity extends AppCompatActivity {
         renderedMode = mode;
         renderedUsable = usable;
         applySystemBars();
-        updateAdminIcons();
         applyWindowBrightness();
         switch (KioskRecoveryPolicy.surfaceFor(mode, usable, targetLaunched)) {
             case SITE -> showSite(

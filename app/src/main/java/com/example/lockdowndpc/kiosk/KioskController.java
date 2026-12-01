@@ -639,7 +639,7 @@ public final class KioskController {
                 errors
         );
         // Comfort settings, never containment: a refusal is retried, not reported.
-        KioskDeviceControls.reconcile(context, dpm, admin, presentation.controls());
+        KioskDeviceControls.reconcile(context, dpm, admin);
         return false;
     }
 
@@ -1212,7 +1212,7 @@ public final class KioskController {
      */
     public static synchronized Result requestControls(
             Context context,
-            KioskPresentation.Controls controls,
+            java.util.function.UnaryOperator<KioskPresentation.Controls> change,
             AdminAuthority authority
     ) {
         Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
@@ -1223,7 +1223,10 @@ public final class KioskController {
         if (!KioskConfigStore.isContainmentState(settings.state())) {
             return Result.denied(settings.state(), "kiosk-not-active");
         }
-        KioskPresentation next = KioskConfigStore.readPresentation(app).withControls(controls);
+        // The one field the sheet changed is merged into what is stored now, so a
+        // policy written since the sheet opened is not overwritten.
+        KioskPresentation next = KioskConfigStore.readPresentation(app).withControls(
+                change.apply(KioskConfigStore.readPresentation(app).controls()));
         List<String> problems = presentationProblems(app, settings.config(), next);
         if (!problems.isEmpty()) {
             return new Result(false, settings.state(), "invalid-presentation", problems);
@@ -1237,12 +1240,7 @@ public final class KioskController {
         if (dpm == null || !dpm.isDeviceOwnerApp(app.getPackageName())) {
             errors.add("not-device-owner");
         } else {
-            ComponentName admin = LockdownAdminReceiver.componentName(app);
-            KioskDeviceControls.applyBrightness(app, dpm, admin, controls.brightness(), errors);
-            KioskDeviceControls.applyVolume(app, controls.volume(), errors);
-            if (errors.isEmpty()) {
-                KioskConfigStore.writeAppliedControls(app, KioskDeviceControls.signature(controls));
-            }
+            errors.addAll(KioskDeviceControls.reconcile(app, dpm, LockdownAdminReceiver.componentName(app)));
         }
         return new Result(errors.isEmpty(), settings.state(), errors.isEmpty() ? "controls" : "controls-not-applied",
                 errors);

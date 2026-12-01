@@ -153,7 +153,10 @@ public final class KioskWifi {
             @SuppressWarnings("deprecation")
             boolean ignored = wifi.startScan();
             results = wifi.getScanResults();
-        } catch (RuntimeException withheld) {
+        } catch (SecurityException withheld) {
+            // The grant above was refused or revoked: no list, "add a network" still works.
+            return List.of();
+        } catch (RuntimeException unavailable) {
             return List.of();
         }
         Map<String, Visible> bySsid = new LinkedHashMap<>();

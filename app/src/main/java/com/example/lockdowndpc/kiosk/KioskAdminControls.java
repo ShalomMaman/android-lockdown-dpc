@@ -121,8 +121,7 @@ public final class KioskAdminControls {
 
     /** Sets {@code kiosk.brightness}: 0-255, or {@link KioskPresentation.Controls#BRIGHTNESS_AUTO}. */
     public static Change setBrightness(Context context, int brightness) {
-        KioskPresentation.Controls current = KioskConfigStore.readPresentation(context).controls();
-        Change change = store(context, current.withBrightness(brightness));
+        Change change = store(context, current -> current.withBrightness(brightness));
         if (change == Change.SAVED || change == Change.NOT_APPLIED) {
             String level = brightness == KioskPresentation.Controls.BRIGHTNESS_AUTO
                     ? context.getString(R.string.audit_value_auto) : String.valueOf(brightness);
@@ -134,8 +133,7 @@ public final class KioskAdminControls {
 
     /** Sets {@code kiosk.volume}: 0-100 percent of the media stream. */
     public static Change setVolume(Context context, int percent) {
-        KioskPresentation.Controls current = KioskConfigStore.readPresentation(context).controls();
-        Change change = store(context, current.withVolume(percent));
+        Change change = store(context, current -> current.withVolume(percent));
         if (change == Change.SAVED || change == Change.NOT_APPLIED) {
             AuditLog.append(context, AuditEvent.KIOSK_VOLUME_CHANGED,
                     context.getString(R.string.audit_kiosk_volume, percent));
@@ -165,7 +163,8 @@ public final class KioskAdminControls {
         return outcome;
     }
 
-    private static Change store(Context context, KioskPresentation.Controls controls) {
+    private static Change store(Context context,
+                                java.util.function.UnaryOperator<KioskPresentation.Controls> controls) {
         AdminAuthority authority = AdminAuthority.localSession(context);
         if (authority == null) {
             return Change.DENIED;
