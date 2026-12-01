@@ -24,6 +24,7 @@ EXPORTED = {
     ("service", NAMESPACE + ".maintenance.MaintenanceGuardJobService"): "android.permission.BIND_JOB_SERVICE",
     ("service", NAMESPACE + ".policy.ScheduleSweepJobService"): "android.permission.BIND_JOB_SERVICE",
     ("service", NAMESPACE + ".policy.MacDnsWatchJobService"): "android.permission.BIND_JOB_SERVICE",
+    ("service", NAMESPACE + ".policy.SetupCompleteJobService"): "android.permission.BIND_JOB_SERVICE",
     ("provider", NAMESPACE + ".security.ShellPinProvider"): None,
     ("provider", NAMESPACE + ".security.ShellKioskProvider"): None,
     ("receiver", "androidx.profileinstaller.ProfileInstallReceiver"): "android.permission.DUMP",
