@@ -664,7 +664,7 @@
                 "loginUrl": {
                   "type": "string",
                   "maxLength": 2048,
-                  "pattern": "^https://[^\\s]+(?![\\s\\S])"
+                  "pattern": "^https://[^\\s\\x00-\\x20\\x7f-\\x9f]+(?![\\s\\S])"
                 },
                 "organization": {
                   "type": "string",

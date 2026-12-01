@@ -159,8 +159,8 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      - name: Lint (release variant)
-        run: ./gradlew $GRADLE_FLAGS lintRelease
+      - name: Lint (release and remote-test variants)
+        run: ./gradlew $GRADLE_FLAGS lintRelease lintRemoteTest
 
       - name: Upload lint report
         if: always()

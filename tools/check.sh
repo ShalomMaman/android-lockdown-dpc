@@ -59,7 +59,7 @@ export DEVICE_GUARD_UPDATE_PUBLIC_KEY=attacker-controlled
 
 ./gradlew "${FLAGS[@]}" \
   testDebugUnitTest testReleaseUnitTest testRemoteTestUnitTest \
-  lintRelease \
+  lintRelease lintRemoteTest \
   verifyRemoteTestIsolation verifyReleaseHardening verifyChannelDisabledRelease
 
 # The publisher tests need the pinned QR dependency; keep it in a private venv.
