@@ -41,6 +41,7 @@ object LocalPolicySettings {
         @JvmField val controls: Map<SystemPolicyControl, Boolean> = emptyMap(),
         @JvmField val pins: Map<String, Set<String>> = emptyMap(),
         @JvmField val updateWindow: SystemUpdateWindow.Window? = null,
+        /** Stored confirmed: a list the owner wrote in a document is the reviewed list. */
         @JvmField val frpAccounts: List<String>? = null,
         @JvmField val scheduleEnabled: Boolean? = null,
         @JvmField val exemptions: BuiltInBlockExemptions.Settings? = null,
@@ -90,7 +91,12 @@ object LocalPolicySettings {
                 null
             }
         }?.takeIf { it.text() != SystemUpdateWindowStore.readWindow(context).text() }
-        val frp = (document["frp"] as Map<*, *>?)?.asObject()?.let { section ->
+        val frpSection = (document["frp"] as Map<*, *>?)?.asObject()
+        // A list the owner wrote is the reviewed list, so new accounts are stored
+        // confirmed. Accounts already stored unconfirmed (from the QR code) are
+        // confirmed only by an explicit `"confirmed": true`: an exported document
+        // says false, so get-policy -> apply-policy never confirms them silently.
+        val frp = frpSection?.let { section ->
             try {
                 FactoryResetProtection.normalize((section["accounts"] as List<*>).map { it as String })
             } catch (_: IllegalArgumentException) {
@@ -98,8 +104,12 @@ object LocalPolicySettings {
                 null
             }
         }?.takeIf {
-            // Equal and confirmed is unchanged; equal but unconfirmed (from the QR) is a confirmation.
-            it != FactoryResetProtectionStore.readAccounts(context) || !FactoryResetProtectionStore.isConfirmed(context)
+            val stored = FactoryResetProtectionStore.readAccounts(context)
+            if (it != stored && frpSection?.get("confirmed") == false) {
+                // New accounts would be stored confirmed; "false" cannot describe them.
+                errors += "frp:new-accounts-need-confirmation"
+            }
+            it != stored || (frpSection?.get("confirmed") == true && !FactoryResetProtectionStore.isConfirmed(context))
         }
         val schedule = ((document["schedule"] as Map<*, *>?)?.asObject()?.get("enabled") as Boolean?)
             ?.takeIf { it != ScheduleStore.read(context).bothWindowsEnabled() }
@@ -116,6 +126,11 @@ object LocalPolicySettings {
             }
         }?.takeIf { BuiltInBlockExemptionsStore.record(context).unreadable() || it != BuiltInBlockExemptionsStore.read(context) }
         val locale = (document["locale"] as String?)?.takeIf { it != localeWire(AppLocales.current()) }
+        if (exemptions != null && (protection != null || !AllowedAppsStore.isProtectionEnabled(context))) {
+            // The console edits exemptions only while protection runs, through a
+            // protected pass; change them in a document that leaves protection on.
+            errors += "builtInExemptions:needs-protection-on"
+        }
         if (errors.size > before) return null
         return Plan(protection, homeFilter, controls, pins, updateWindow, frp, schedule, exemptions, locale)
     }
@@ -138,6 +153,16 @@ object LocalPolicySettings {
         }
         if (BuiltInBlockExemptions.isBuiltInBlocked(wanted.config().vpnPackage())) {
             errors += "homeFilter:vpn-built-in-blocked"
+            return null
+        }
+        if (wanted.config().routing() == null) {
+            // The VPN read-back needs the Tailscale routing; the console requires it too.
+            errors += "homeFilter:routing-required"
+            return null
+        }
+        if (current.removeCa()) {
+            // A certificate removal is still being read back; change nothing until it settles.
+            errors += "homeFilter:change-pending"
             return null
         }
         if (!current.configured()) return HomeFilterPlan(HomeFilterOp.ENABLE, wanted)
@@ -196,7 +221,8 @@ object LocalPolicySettings {
         }
         document["systemUpdateWindow"] = SystemUpdateWindowStore.readWindow(context).text()
         FactoryResetProtectionStore.readAccounts(context)?.takeIf { it.isNotEmpty() }?.let {
-            document["frp"] = linkedMapOf("accounts" to it)
+            document["frp"] = linkedMapOf("accounts" to it,
+                "confirmed" to FactoryResetProtectionStore.isConfirmed(context))
         }
         document["schedule"] = linkedMapOf("enabled" to ScheduleStore.read(context).bothWindowsEnabled())
         val exemptions = BuiltInBlockExemptionsStore.record(context)
@@ -222,7 +248,7 @@ object LocalPolicySettings {
                     "exitNodeId" to it.exitNodeId(), "organizationName" to it.organizationName())
             }
             this["pacUrl"] = config.pacUrl()
-            if (settings.ca() != null) this["caCertificate"] = settings.ca()
+            if (settings.ca() != null && !settings.removeCa()) this["caCertificate"] = settings.ca()
             config.canary()?.let { this["canary"] = linkedMapOf("url" to it.url(), "expectedBody" to it.expectedBody()) }
         }
     }
@@ -259,7 +285,12 @@ object LocalPolicySettings {
                 done.countDown()
             }
         }
-        return done.await(5, java.util.concurrent.TimeUnit.SECONDS) && AppLocales.current() == choice
+        return try {
+            done.await(5, java.util.concurrent.TimeUnit.SECONDS) && AppLocales.current() == choice
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
     }
 
     /**
@@ -294,18 +325,25 @@ object LocalPolicySettings {
         return if (accepted.size == entries.size) accepted else null
     }
 
-    /** The current admin-selected system packages, as `apps.systemSelection` entries. */
+    /**
+     * The current admin-selected system packages, as `apps.systemSelection` entries
+     * with the signer and version code that were *accepted*, not what is installed
+     * now: an OEM update in place then fails `identity-mismatch` on re-apply, and
+     * someone reviews it. Null (leave the key out, keep the selection) when any
+     * selected package has no readable acceptance.
+     */
     @JvmStatic
-    fun exportSystemSelection(context: Context): List<Map<String, Any?>> =
-        AllowedAppsStore.getAdminSelectedSystemPackages(context).sorted().mapNotNull { pkg ->
-            val version = installedVersionCode(context, pkg) ?: return@mapNotNull null
-            val signer = AllowedAppsStore.getSystemRiskAcceptance(context, pkg)?.signerDigest()
-                ?.takeIf { it.isNotEmpty() }
-                ?: PackageIdentity.currentSignerSha256IncludingHidden(context.packageManager, pkg)
-                ?: return@mapNotNull null
-            if (signer.isEmpty()) return@mapNotNull null
-            linkedMapOf("package" to pkg, "signerSha256" to signer, "versionCode" to version)
+    fun exportSystemSelection(context: Context): List<Map<String, Any?>>? =
+        AllowedAppsStore.getAdminSelectedSystemPackages(context).sorted().map { pkg ->
+            val accepted = AllowedAppsStore.getSystemRiskAcceptance(context, pkg) ?: return null
+            val version = ACCEPTED_VERSION_CODE.find(accepted.version())?.groupValues?.get(1)?.toLongOrNull()
+                ?: return null
+            if (accepted.signerDigest().isEmpty()) return null
+            linkedMapOf("package" to pkg, "signerSha256" to accepted.signerDigest(), "versionCode" to version)
         }
+
+    /** `PackageIdentity.versionText`: "name (code)". */
+    private val ACCEPTED_VERSION_CODE = Regex("""\(([0-9]+)\)$""")
 
     @Suppress("DEPRECATION")
     private fun installedVersionCode(context: Context, pkg: String): Long? = try {

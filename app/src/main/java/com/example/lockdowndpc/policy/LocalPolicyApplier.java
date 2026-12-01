@@ -185,7 +185,7 @@ public final class LocalPolicyApplier {
         // Pausing goes first, so nothing below is enforced half-way; turning protection
         // on goes last, so its pass enforces everything the document changed.
         if (Boolean.FALSE.equals(settings.protection) && !run.simple("protection:paused",
-                device.setProtection(false, authority))) {
+                () -> device.setProtection(false, authority))) {
             return run.finish();
         }
         // LIGHT needs the filter on: turning LIGHT on goes after the filter, turning it
@@ -209,7 +209,7 @@ public final class LocalPolicyApplier {
             run.kiosk(plan.kiosk, authority);
         }
         if (Boolean.TRUE.equals(settings.protection) && !run.failed()) {
-            run.simple("protection:on", device.setProtection(true, authority));
+            run.simple("protection:on", () -> device.setProtection(true, authority));
         }
         return run.finish();
     }
@@ -232,6 +232,17 @@ public final class LocalPolicyApplier {
         }
 
         /** Records a step that is null on success, else the refusal code. */
+        boolean simple(String name, java.util.function.Supplier<String> write) {
+            String error;
+            try {
+                error = write.get();
+            } catch (RuntimeException failed) {
+                // Steps already written stay reported; this one did not complete.
+                error = name.substring(0, name.indexOf(':')) + ":failed:" + failed.getClass().getSimpleName();
+            }
+            return simple(name, error);
+        }
+
         boolean simple(String name, String error) {
             if (error != null) {
                 refusal = error;
@@ -249,21 +260,21 @@ public final class LocalPolicyApplier {
         boolean settings(LocalPolicySettings.Plan settings, AdminAuthority authority) {
             boolean ok = (settings.homeFilter == null
                     || simple("homeFilter:" + settings.homeFilter.op.name().toLowerCase(java.util.Locale.ROOT),
-                            device.saveHomeFilter(settings.homeFilter, authority)))
+                            () -> device.saveHomeFilter(settings.homeFilter, authority)))
                     && (settings.controls.isEmpty()
-                    || simple("systemControls:saved", device.saveControls(settings.controls, authority)))
+                    || simple("systemControls:saved", () -> device.saveControls(settings.controls, authority)))
                     && (settings.pins.isEmpty()
-                    || simple("managementPins:saved", device.savePins(settings.pins, authority)))
+                    || simple("managementPins:saved", () -> device.savePins(settings.pins, authority)))
                     && (settings.updateWindow == null
-                    || simple("systemUpdateWindow:saved", device.saveUpdateWindow(settings.updateWindow, authority)))
+                    || simple("systemUpdateWindow:saved", () -> device.saveUpdateWindow(settings.updateWindow, authority)))
                     && (settings.frpAccounts == null
-                    || simple("frp:saved", device.saveFrpAccounts(settings.frpAccounts, authority)))
+                    || simple("frp:saved", () -> device.saveFrpAccounts(settings.frpAccounts, authority)))
                     && (settings.scheduleEnabled == null
-                    || simple("schedule:saved", device.saveSchedule(settings.scheduleEnabled, authority)))
+                    || simple("schedule:saved", () -> device.saveSchedule(settings.scheduleEnabled, authority)))
                     && (settings.exemptions == null
-                    || simple("builtInExemptions:saved", device.saveExemptions(settings.exemptions, authority)))
+                    || simple("builtInExemptions:saved", () -> device.saveExemptions(settings.exemptions, authority)))
                     && (settings.locale == null
-                    || simple("locale:saved", device.saveLocale(settings.locale, authority)));
+                    || simple("locale:saved", () -> device.saveLocale(settings.locale, authority)));
             if (!ok) {
                 return false;
             }

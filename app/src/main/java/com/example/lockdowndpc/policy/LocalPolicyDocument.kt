@@ -228,7 +228,7 @@ object LocalPolicyDocument {
             "allowed" to (AllowedAppsStore.getAllowedPackages(context) - own).sorted(),
             "playCompatibility" to PlayStoreCompatibilityStore.isEnabled(context),
         ).apply {
-            LocalPolicySettings.exportSystemSelection(context).takeIf { it.isNotEmpty() }
+            LocalPolicySettings.exportSystemSelection(context)?.takeIf { it.isNotEmpty() }
                 ?.let { this["systemSelection"] = it }
         }
         val family = FamilyFilterStore.read(context)

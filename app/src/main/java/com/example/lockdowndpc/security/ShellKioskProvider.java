@@ -226,6 +226,11 @@ public final class ShellKioskProvider extends ContentProvider {
             throw new UnsupportedOperationException();
         }
 
+        /** Whether an app selection exists, which the console's apply requires. */
+        default boolean allowlistConfigured() {
+            return true;
+        }
+
         /** Locks the screen now (the console's lock action). */
         default boolean lockScreen() {
             throw new UnsupportedOperationException();
@@ -374,6 +379,10 @@ public final class ShellKioskProvider extends ContentProvider {
                 case METHOD_UNLOCK -> withPin(METHOD_UNLOCK, args, Set.of(EXTRA_PIN), backend,
                         authority -> unlock(authority, backend));
                 case METHOD_REAPPLY -> withPin(METHOD_REAPPLY, args, Set.of(EXTRA_PIN), backend, authority -> {
+                    if (!backend.allowlistConfigured()) {
+                        // The console's apply needs an app selection first; so does this.
+                        return Result.error("protection:apps-required");
+                    }
                     String error = backend.setProtection(true, authority);
                     return error == null ? Result.ok("applied") : Result.error(error);
                 });
@@ -1304,6 +1313,11 @@ public final class ShellKioskProvider extends ContentProvider {
                 return "locale:refused";
             }
             return LocalPolicySettings.applyLocale(context, locale) ? null : "locale:unverified";
+        }
+
+        @Override
+        public boolean allowlistConfigured() {
+            return AllowedAppsStore.isAllowlistConfigured(context);
         }
 
         @Override

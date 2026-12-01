@@ -114,11 +114,57 @@ public class LocalPolicySettingsTest {
     }
 
     @Test
+    public void unconfirmedQrAccountsAreConfirmedOnlyByAnExplicitTrue() {
+        // What a QR code leaves behind: accounts waiting for confirmation.
+        assertTrue(FactoryResetProtectionStore.setAccounts(context, List.of("111"), false));
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"frp\":{\"accounts\":[\"111\"],\"confirmed\":false}"));
+        // get-policy -> apply-policy changes nothing, so it never confirms them silently.
+        assertNull(check(exported).plan.settings.frpAccounts);
+        assertNull(check(doc("\"frp\":{\"accounts\":[\"111\"]}")).plan.settings.frpAccounts);
+        assertEquals(List.of("111"),
+                check(doc("\"frp\":{\"accounts\":[\"111\"],\"confirmed\":true}")).plan.settings.frpAccounts);
+        // New accounts are stored confirmed; "false" cannot describe them.
+        assertEquals(List.of("frp:new-accounts-need-confirmation"),
+                check(doc("\"frp\":{\"accounts\":[\"222\"],\"confirmed\":false}")).errors);
+    }
+
+    @Test
+    public void exemptionsChangeOnlyWhileProtectionStaysOn() {
+        assertEquals(List.of("builtInExemptions:needs-protection-on"),
+                check(doc("\"builtInExemptions\":{\"chrome\":true}")).errors);
+    }
+
+    @Test
+    public void aHomeFilterNeedsItsRouting() {
+        assertEquals(List.of("homeFilter:routing-required"), check(doc("\"homeFilter\":{\"enabled\":true,"
+                + "\"vpnPackage\":\"com.tailscale.ipn\",\"pacUrl\":\"https://filter.example/proxy.pac\"}")).errors);
+    }
+
+    @Test
+    public void aWriteThatThrowsIsARefusalWithTheEarlierStepsKept() {
+        Recorder device = new Recorder() {
+            @Override public String saveFrpAccounts(List<String> accounts, AdminAuthority a) {
+                throw new IllegalStateException("boom");
+            }
+        };
+        LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(new LocalPolicyDocument.Plan(null, null, null,
+                null, new LocalPolicySettings.Plan(null, null, Map.of(), Map.of(),
+                        SystemUpdateWindow.parse("01:00-03:00"), List.of("111"), null, null, null)), null, device);
+        assertFalse(outcome.ok());
+        assertEquals("frp:failed:IllegalStateException", outcome.code());
+        assertEquals(List.of("systemUpdateWindow:saved"), outcome.steps());
+    }
+
+    @Test
     public void exemptionsAndLanguageAreChecked() {
-        LocalPolicyDocument.Checked checked = check(doc("\"builtInExemptions\":{\"chrome\":true},\"locale\":\"he\""));
+        // Protection on, as the console requires for an exemption edit.
+        assertTrue(AllowedAppsStore.projectSelection(context, AllowedAppsStore.ProtectionMode.BLOCK_SELECTED, Set.of()));
+        assertTrue(AllowedAppsStore.isProtectionEnabled(context));
+        LocalPolicyDocument.Checked checked = check(doc("\"builtInExemptions\":{\"chrome\":true}"));
         assertTrue(checked.errors.toString(), checked.getValid());
         assertTrue(checked.plan.settings.exemptions.chrome());
-        assertEquals("he", checked.plan.settings.locale);
+        assertEquals("he", check(doc("\"locale\":\"he\"")).plan.settings.locale);
         // Only a social app may be pinned as an exemption.
         assertEquals(List.of("builtInExemptions:invalid"), check(doc("\"builtInExemptions\":{\"chrome\":false,"
                 + "\"social\":[{\"package\":\"org.example.notsocial\",\"signerSha256\":\"" + "a".repeat(64)
@@ -162,7 +208,7 @@ public class LocalPolicySettingsTest {
     }
 
     /** A device that records the order of writes; every pass verifies. */
-    private static final class Recorder implements LocalPolicyApplier.Device {
+    private static class Recorder implements LocalPolicyApplier.Device {
         final List<String> calls = new ArrayList<>();
         String refuse;
 

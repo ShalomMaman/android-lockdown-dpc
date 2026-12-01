@@ -688,6 +688,9 @@
                 "type": "string",
                 "pattern": "^[0-9]{1,32}(?![\\s\\S])"
               }
+            },
+            "confirmed": {
+              "type": "boolean"
             }
           },
           "required": [

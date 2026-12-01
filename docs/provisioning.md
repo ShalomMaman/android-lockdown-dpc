@@ -1173,7 +1173,7 @@ field nor a shell method.
 | `apps.mode` | `ALLOW_SELECTED`, `BLOCK_SELECTED` | — | App filtering mode. |
 | `apps.allowed` | package names | — | The selection for that mode. |
 | `apps.playCompatibility` | boolean | keep | Play Store compatibility. |
-| `apps.systemSelection[]` | `package`, `signerSha256`, `versionCode` | keep | System or OEM packages to manage. Each must be admin-selectable and installed with exactly that signer and version code; the risk acceptance is recorded as the console's review screen records it. |
+| `apps.systemSelection[]` | `package`, `signerSha256`, `versionCode` | keep | System or OEM packages to manage. Each must be admin-selectable and installed with exactly that signer and version code; the risk acceptance is recorded as the console's review screen records it. `get-policy` exports the *accepted* identity, so after an OEM update in place re-applying it fails with `identity-mismatch` until someone reviews the new version. |
 | `protection` | `on`, `paused` | keep | Managed filtering. `paused` is applied first; `on` last, as a full verified pass. `on` needs an app selection (`apps`). |
 | `profile` | `standard`, `light` | keep | The LIGHT protection profile; see [Light family filter](#light-family-filter-personal-phone). |
 | `filter.familyDns` | see [Turn it on](#turn-it-on) | keep | The light family DNS filter and its Tailscale route. |
@@ -1181,9 +1181,9 @@ field nor a shell method.
 | `systemControls` | `{"<control>": true\|false}`, the 16 keys of the fleet policy | keep | System restrictions. `wifi_configuration: true` is the Wi-Fi lock. The kiosk, filter and profile floors still apply on top. |
 | `managementPins` | `{"com.tailscale.ipn": ["<sha256>", …]}` | keep | Signing-certificate pins of management apps. |
 | `systemUpdateWindow` | `HH:MM-HH:MM` | `02:00-04:00` | Daily OS update install window. |
-| `frp.accounts` | numeric Google account IDs, ≤ 10 | keep | The owner's FRP accounts, confirmed (the document is the reviewed list). `[]` clears them. |
+| `frp.accounts`, `frp.confirmed` | numeric Google account IDs, ≤ 10; boolean | keep | The owner's FRP accounts. A new list is stored confirmed (the document is the reviewed list); `[]` clears them. Accounts waiting for confirmation (from a QR code) are confirmed only by `"confirmed": true`; `get-policy` exports `false` for them, so re-applying an export never confirms them. |
 | `schedule.enabled` | boolean | keep | Night and work hours, both on or both off (the console's switch). |
-| `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). |
+| `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). Only while protection is on, in a document that does not also change `protection`. |
 | `locale` | `system`, `he`, `en` | keep | The console language. |
 
 Notifications, Overview and the keyguard always stay off in lock task. A
