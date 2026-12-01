@@ -43,6 +43,7 @@ public enum AuditEvent {
     KIOSK_RESTORE_FAILED("kiosk.restore.failed"),
     KIOSK_RESTORE_CRASHED("kiosk.restore.crashed"),
     KIOSK_FAULTED("kiosk.faulted"),
+    SHELL_COMMAND("shell.command"),
     MAINTENANCE_OPENED("maintenance.opened"),
     MAINTENANCE_OPEN_FAILED("maintenance.open.failed"),
     MAINTENANCE_CLOSED("maintenance.closed"),
@@ -56,7 +57,11 @@ public enum AuditEvent {
     UPDATE_INSTALL_RESULT_IGNORED("update.install.result.ignored"),
     UPDATE_INSTALLED("update.installed"),
     UPDATE_INSTALL_FAILED("update.install.failed"),
-    HEALTH_EXPORTED("health.exported");
+    HEALTH_EXPORTED("health.exported"),
+    FRP_CHANGED("policy.frp.changed"),
+    FRP_UNVERIFIED("policy.frp.unverified"),
+    UPDATE_WINDOW_CHANGED("policy.update.window.changed"),
+    UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

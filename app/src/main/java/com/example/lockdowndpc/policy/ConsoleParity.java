@@ -1,0 +1,146 @@
+package com.example.lockdowndpc.policy;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Console parity registry (remote design section 7.3, step 9c of issue #129).
+ *
+ * <p>Every action an administrator can take on the device console says how it
+ * reaches a remotely managed device in v1:
+ * <ul>
+ *   <li>{@link Kind#FLEET_POLICY}: changed only by signing a new fleet policy
+ *       offline with the owner's fleet policy key. The server and MCP cannot do it.</li>
+ *   <li>{@link Kind#COMMAND}: one of the two v1 commands, {@code lock_now} and
+ *       {@code reapply}, signed by the server key and bound to a sync nonce.</li>
+ *   <li>{@link Kind#READ}: visible through the signed report or MCP read tools.</li>
+ *   <li>{@link Kind#LATER}: no remote path in v1. The design section that would add
+ *       one is named in the note.</li>
+ *   <li>{@link Kind#LOCAL_BY_DESIGN}: deliberately local. These are the local
+ *       authority (PIN) and the offline recovery code, which exist so that the
+ *       person holding the device can recover it without the network (section 8).</li>
+ *   <li>{@link Kind#INTERNAL}: not a console action. A writer the policy pass or
+ *       the remote projection calls. Registered so that no new writer can appear
+ *       without someone deciding what it is.</li>
+ * </ul>
+ *
+ * <p>{@code ConsoleParityTest} enumerates every {@link AuthorizedPolicyWriter}
+ * method, every console screen, every {@link SystemPolicyControl} and every
+ * maintenance capability. It fails on anything unregistered, on a stale entry,
+ * and on a command beyond the two v1 commands.
+ */
+public final class ConsoleParity {
+
+    public enum Kind { FLEET_POLICY, COMMAND, READ, LATER, LOCAL_BY_DESIGN, INTERNAL }
+
+    public record Entry(Kind kind, String note) {}
+
+    /** Actions that no enum or writer method names, so they are listed by hand. */
+    public static final String PROTECTION_APPLY = "action:protection.apply";
+    public static final String PROTECTION_PAUSE = "action:protection.pause";
+    public static final String PIN_SET = "action:pin.set";
+    public static final String RECOVERY_CODE_ROTATE = "action:recovery.rotate";
+    public static final String RECOVERY_CODE_USE = "action:recovery.use";
+    public static final String LOCK_SCREEN = "action:lock.now";
+    public static final String HEALTH_EXPORT = "action:health.export";
+    public static final String AUDIT_VIEW = "action:audit.view";
+    public static final String UPDATE_CHECK = "action:update.check";
+    public static final String LOCALE_SET = "action:locale.set";
+
+    private static final Map<String, Entry> REGISTRY = build();
+
+    private ConsoleParity() {}
+
+    public static Map<String, Entry> registry() {
+        return REGISTRY;
+    }
+
+    public static Entry lookup(String key) {
+        return REGISTRY.get(key);
+    }
+
+    private static Map<String, Entry> build() {
+        LinkedHashMap<String, Entry> r = new LinkedHashMap<>();
+
+        // Hand-listed console actions.
+        put(r, PROTECTION_APPLY, Kind.COMMAND, "reapply (7.1)");
+        put(r, PROTECTION_PAUSE, Kind.LATER, "remote pause, 14.4; a fleet policy keeps protection.state ON");
+        put(r, PIN_SET, Kind.LOCAL_BY_DESIGN, "local authority; a remote device has no PIN (4.3)");
+        put(r, RECOVERY_CODE_ROTATE, Kind.LOCAL_BY_DESIGN, "local PIN recovery code");
+        put(r, RECOVERY_CODE_USE, Kind.LOCAL_BY_DESIGN, "offline recovery overrides (8.3)");
+        put(r, LOCK_SCREEN, Kind.COMMAND, "lock_now (7.1)");
+        put(r, HEALTH_EXPORT, Kind.READ, "redacted health snapshot in every report (7.2)");
+        put(r, AUDIT_VIEW, Kind.READ, "audit tail as event codes (7.2)");
+        put(r, UPDATE_CHECK, Kind.LATER, "update and self-update windows, 14.5");
+        put(r, LOCALE_SET, Kind.FLEET_POLICY, "locale");
+
+        // AuthorizedPolicyWriter: every entry point, by method name.
+        put(r, "writer:setProtectionMode", Kind.FLEET_POLICY, "apps.mode");
+        put(r, "writer:setAllowedPackages", Kind.FLEET_POLICY, "apps.allowed, apps.systemSelection");
+        put(r, "writer:recordSystemRiskAcceptance", Kind.FLEET_POLICY, "apps.systemSelection signer and version");
+        put(r, "writer:setAppSection", Kind.FLEET_POLICY,
+                "apps.mode, apps.allowed, apps.playCompatibility as one write (localPolicy over ADB)");
+        put(r, "writer:setManagementCertificatePins", Kind.FLEET_POLICY, "managementPins");
+        put(r, "writer:setSystemControl", Kind.FLEET_POLICY, "systemControls");
+        put(r, "writer:setPlayCompatibility", Kind.FLEET_POLICY, "apps.playCompatibility");
+        put(r, "writer:setHomeFilter", Kind.FLEET_POLICY, "homeFilter");
+        put(r, "writer:commitKioskChange", Kind.LATER,
+                "kiosk: a remote pass accepts only OFF (remote-kiosk-unsupported); #129 keeps it local");
+        put(r, "writer:confirmFactoryResetProtectionAccounts", Kind.LATER,
+                "accounts and ownership stay outside the pilot (#129)");
+        put(r, "writer:setSystemUpdateWindow", Kind.LATER, "system update policy, 14.8");
+        put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass");
+        put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body");
+        put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,
+                "accounts and ownership stay outside the pilot (#129)");
+        put(r, "writer:recordScheduleOwnership", Kind.INTERNAL, "schedule pass bookkeeping");
+        put(r, "writer:rememberManagedPackage", Kind.INTERNAL, "package pass bookkeeping");
+        put(r, "writer:projectSelection", Kind.INTERNAL, "remote projection of apps");
+        put(r, "writer:projectSystemSelection", Kind.INTERNAL, "remote projection of apps.systemSelection");
+        put(r, "writer:projectSystemAcceptance", Kind.INTERNAL, "remote projection of apps.systemSelection");
+        put(r, "writer:projectPlayCompatibility", Kind.INTERNAL, "remote projection of apps.playCompatibility");
+        put(r, "writer:projectControls", Kind.INTERNAL, "remote projection of systemControls");
+        put(r, "writer:projectManagementPins", Kind.INTERNAL, "remote projection of managementPins");
+        put(r, "writer:projectFilter", Kind.INTERNAL, "remote projection of homeFilter");
+        put(r, "writer:commitRemoteKioskChange", Kind.INTERNAL, "remote projection of kiosk");
+        put(r, "writer:finishRemoteFilterReadback", Kind.INTERNAL, "remote home filter read-back");
+        put(r, "writer:finishHomeFilterReadback", Kind.INTERNAL, "home filter read-back");
+
+        // Console screens.
+        put(r, "screen:ENROLLMENT", Kind.READ, "enrolment progress");
+        put(r, "screen:REMOTE_STATUS", Kind.READ, "remote diagnostics, read-only (8.4)");
+        put(r, "screen:PIN_SETUP", Kind.LOCAL_BY_DESIGN, "local authority");
+        put(r, "screen:LOCKED", Kind.READ, "status");
+        put(r, "screen:ADMIN", Kind.READ, "status hub; its actions are registered separately");
+        put(r, "screen:RECOVERY", Kind.LOCAL_BY_DESIGN, "offline recovery (8)");
+        put(r, "screen:KIOSK", Kind.LATER, "kiosk stays locally managed in v1");
+        put(r, "screen:KIOSK_APPS", Kind.LATER, "kiosk stays locally managed in v1");
+        put(r, "screen:KIOSK_SITE", Kind.LATER, "kiosk stays locally managed in v1");
+        put(r, "screen:KIOSK_SITES", Kind.LATER, "kiosk stays locally managed in v1");
+        put(r, "screen:KIOSK_CONFIRM", Kind.LATER, "kiosk stays locally managed in v1");
+
+        // System policy controls: every one is a systemControls key in the v1 schema.
+        for (SystemPolicyControl control : SystemPolicyControl.values()) {
+            put(r, "control:" + control.storageKey(), Kind.FLEET_POLICY,
+                    "systemControls." + control.storageKey());
+        }
+
+        // Maintenance windows are local, PIN-gated and bounded. Remote windows are 14.4.
+        put(r, "maintenance:app_store_access", Kind.LATER, "remote maintenance windows, 14.4");
+        put(r, "maintenance:local_apk_install", Kind.LATER, "remote maintenance windows, 14.4");
+        put(r, "maintenance:selected_settings", Kind.LATER, "remote maintenance windows, 14.4");
+        put(r, "maintenance:usb_file_transfer", Kind.LATER, "remote maintenance windows, 14.4");
+        put(r, "maintenance:wifi_settings", Kind.LATER, "remote maintenance windows, 14.4");
+        put(r, "maintenance:adb_debugging", Kind.LATER,
+                "remote maintenance windows, 14.4; reachable remotely is not a reason to open ADB");
+
+        return Collections.unmodifiableMap(r);
+    }
+
+    private static void put(Map<String, Entry> registry, String key, Kind kind, String note) {
+        if (registry.put(key, new Entry(kind, note)) != null) {
+            throw new IllegalStateException("Duplicate console parity entry " + key);
+        }
+    }
+}

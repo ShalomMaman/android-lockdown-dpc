@@ -195,8 +195,11 @@ corner.
 
 `KioskController.reconcile` sets:
 
-- `setLockTaskPackages(admin, {dpcPackage} ∪ {target if SINGLE_APP})` and verifies
-  each entry with `isLockTaskPermitted`.
+- `setLockTaskPackages(admin, {dpcPackage} ∪ {target if SINGLE_APP} ∪ {app tiles if
+  MULTI_SITE})` while the kiosk is `ACTIVE`, and verifies each entry with
+  `isLockTaskPermitted`. A pinned app or app tile is filtered through the refusal
+  rule again on every pass (`KioskController.allowedLockTaskApps`), so a stored
+  browser never reaches the allowlist.
 - The kiosk HOME preference: an `ACTION_MAIN` + `CATEGORY_HOME` persistent
   preferred activity pointing at `KioskHostActivity`, plus enabling that
   component. Both are removed on exit. This is applied **before** the feature set,
@@ -204,9 +207,9 @@ corner.
 - `setLockTaskFeatures` on **API 28+**, per profile:
   `LOCK_TASK_FEATURE_NONE` for single-site and for a fault state under managed
   filtering — no Home, no Overview, no notifications, no system info area, no
-  global actions, no keyguard — and `LOCK_TASK_FEATURE_HOME` for single-app, where
-  Home is the route back to the DPC's own kiosk home and to the administrator
-  gesture (see above). Everything else stays suppressed either way. The visible
+  global actions, no keyguard — and `LOCK_TASK_FEATURE_HOME` for single-app and
+  for a multi-site kiosk with app tiles, where Home is the route back to the DPC's
+  own kiosk home or tile launcher and to the administrator gesture (see above). Everything else stays suppressed either way. The visible
   cost is that the power-button menu is unavailable while kiosk holds; a device is
   still powered down by holding the power button. On **API 26–27** there is no
   feature selector at all and Lock Task uses the platform's legacy behaviour, so
@@ -358,7 +361,62 @@ On the device:
   tiles at the root; on the launcher it is swallowed — back never leaves the host.
 - The administrator corner gesture works on the launcher, the page and the error
   state, because all of them are this one activity.
-- Lock task holds only Device Guard itself. No browser is allowlisted.
+- Lock task holds only Device Guard itself, plus the app tiles below. No browser
+  is allowlisted.
+
+### App tiles
+
+A multi-site kiosk can also show **installed apps** as tiles, after the site
+tiles: at most four app tiles (`KioskSites.MAX_APPS`) and six tiles in total
+(`KioskSites.MAX_TILES`), with at least one site. Each app tile is a package
+name and an optional label; without a label the tile shows the app's own
+(sanitized) name and icon.
+
+- **Which apps.** An app tile goes through exactly the single-app target rule:
+  `KioskController.resolveTarget` and `KioskAppCatalog.isProtectedFromKiosk`, plus
+  browser evidence on the device. Browsers, app stores, Settings, social and
+  messaging apps (unless exempted and signer-verified), the setup wizard, file
+  managers and every other escape surface or essential system component are
+  refused (`app:essential-system-component`), as are Device Guard itself and an
+  app that is not installed, enabled and launchable. The console picker offers
+  only what that rule accepts, and the controller, the host and the shell
+  bridge check it again against the device.
+- **Containment.** While the kiosk is `ACTIVE` the app tiles are added to the
+  lock-task allowlist and nothing else is, so no other package can start as a
+  new task. Lock task does **not** stop an app from starting another package's
+  activity inside its own task (a Custom Tab, a store's detail page, a share
+  sheet target). So while a kiosk with app tiles contains the device, Device
+  Guard suspends every installed browser, store and social app (the catalogued
+  ones and every package with browser evidence; `KioskTileContainment`), even
+  when managed filtering is paused, and re-asserts that at the end of every
+  policy pass. App tiles are allowlisted, and open from the launcher, only once
+  every suspension is verified. Only packages that were not already suspended
+  are recorded as Device Guard's, and those are released when the kiosk stops
+  containing the device or loses its app tiles. The policy engine keeps the app
+  tiles themselves visible and unsuspended, as it does a single-app target.
+- **Settings.** Essential system components, Settings among them, are never
+  suspended. An app that opens a Settings screen in its task reaches only what
+  the student kiosk floor's system policies leave (see "Reset, Safe Boot and
+  debugging in the student kiosk" below). A single-app kiosk has the same
+  exposure.
+- **Not contained.** The WebView navigation guard covers Device Guard's own
+  WebView only. An app's own embedded web view is the app's business; choose
+  apps that do not browse the open web.
+- **Getting back.** A kiosk with app tiles enables `LOCK_TASK_FEATURE_HOME`
+  (`KioskRecoveryPolicy.allowHomeKeyFor`); HOME resolves to the kiosk host and
+  shows the tiles again. Closing the app (Back at its root) also lands on the
+  tiles. The launcher always shows first when there are app tiles, even with a
+  single site, and nothing reopens an app on its own, so there is no relaunch
+  loop. Overview and notifications stay disabled.
+- **Faults.** An app tile that is uninstalled or becomes a browser fails
+  validation, so the host moves the kiosk to `FAULT` (safe error screen, lock
+  task held) instead of opening it. A damaged stored value decodes to an
+  invalid tile and fails closed the same way.
+
+Configure app tiles in the console (**Set the locked websites → App tiles**),
+with `appN-package` / `appN-label` extras on the shell bridge's
+`set-multi-site`, or with `kiosk.apps[]` in a local policy document
+([provisioning.md](provisioning.md#remote-kiosk-configuration-over-adb)).
 
 ### Example: two school sites
 
@@ -372,6 +430,28 @@ auth server behind קידום קריאה). Email-and-password sign-in inside a s
 nothing more. Google sign-in additionally needs `https://accounts.google.com`, but
 Google refuses OAuth inside embedded WebViews (`disallowed_useragent`), so plan on
 email/password accounts for students.
+
+### Configuring it remotely
+
+The tiles, labels (including Hebrew), extra origins, and lock/unlock can also be
+set over an authorized ADB connection with the shell-only
+`<applicationId>.shellkiosk` provider, without driving the console. Commands,
+quoting for PowerShell and bash, and the PIN rules are in
+[provisioning.md — Remote kiosk configuration over ADB](provisioning.md#remote-kiosk-configuration-over-adb).
+
+### Verification while managed filtering is paused
+
+A kiosk change is normally confirmed by the full managed-filtering pass. On a
+kiosk-only device, where managed filtering is paused or was never enabled, that
+pass does not run. Up to 0.6.0 the console therefore said every kiosk change
+was recorded but not verified, even with lock task in place. From 0.6.1 such a
+change is verified on its own evidence (`KioskReadback`): the stored profile
+still validates (every tile and extra origin of a multi-site kiosk), lock task
+holds exactly Device Guard (plus the pinned app of a single-app kiosk or the
+app tiles of a multi-site kiosk), the
+kiosk host is enabled and HOME resolves to it, or, when kiosk is off or armed,
+lock task is released and the host is disabled. The shell provider's `status`
+reports the same readback.
 
 ## Reboot and package-update lifecycle
 
@@ -582,6 +662,40 @@ be installed.
 | < 28 | Signer digests read from the deprecated `PackageInfo.signatures`. |
 | 33+ (13) | `PackageManager` queries use the `…Flags.of` overloads, matching the rest of the policy engine. |
 | 34+ (14) | Policy application is asynchronous; the existing bounded-retry verification in `configureLinkHandler` and `PolicyUpdateAuditReceiver` still apply. Kiosk adds no new assumption here. |
+
+## Reset, Safe Boot and debugging in the student kiosk
+
+While containment is required (kiosk `ACTIVE` or `FAULT`), the system policy
+pass raises a floor under the stored choices, the same way the home filter
+does (`StudentKioskHardening`):
+
+| Control | In the kiosk | Can a maintenance window open it? |
+| --- | --- | --- |
+| `factory_reset` (`DISALLOW_FACTORY_RESET`) | Always on | No. No capability relaxes it |
+| `safe_boot` (`DISALLOW_SAFE_BOOT`) | Always on | No |
+| `wifi_configuration` (`DISALLOW_CONFIG_WIFI`) | Always on, in the kiosk only. Other profiles keep it opt-in | Yes. The `wifi_settings` window, for example after the school changes its Wi-Fi password. The network itself comes from the QR provisioning Wi-Fi extras |
+| `developer_options_and_adb` (`DISALLOW_DEBUGGING_FEATURES`) | On only when `StudentKioskHardening.ADB_LOCK_AFTER_DRILL` is `true`. It is `false` today | Yes. The `adb_debugging` maintenance window (PIN, bounded, audited, closed on reboot) is the only way to reopen it |
+
+The console shows the floored controls as locked, with "Kept on while the
+student kiosk is on".
+
+**Why ADB stays open for now.** Wireless ADB is the only out-of-band path to the
+pilot tablets until the signed self-update drill has passed on their firmware
+family ([design blocker 7](remote-management.md#blockers-for-pr-9-activation)).
+After the drill is recorded in [`hardware-validation.md`](hardware-validation.md),
+a reviewed release flips the flag and updates `StudentKioskHardeningTest`.
+
+**A reset from recovery mode** cannot be blocked by a device owner. Factory
+reset protection with the owner's accounts makes such a reset useless to a
+student. The tablet will not finish setup without one of those accounts.
+Deliver the accounts at provisioning with
+[`--frp-account`](provisioning.md#factory-reset-protection-accounts), then
+confirm them in the console. Nothing is applied before that confirmation. The
+policy pass writes them with `setFactoryResetProtectionPolicy` (Android 11+),
+reads them back, and records `policy.frp.changed` or
+`policy.frp.unverified` in the audit log. A failed read-back makes the pass
+unverified. A device without FRP support reports it, which does not fault
+protection.
 
 ## Recovery
 

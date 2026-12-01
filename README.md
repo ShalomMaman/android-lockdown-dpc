@@ -112,7 +112,7 @@ The explicitly gated pilot-channel build is:
 ```bash
 adb install -t app/build/outputs/apk/debug/app-debug.apk
 adb shell dpm set-device-owner \
-  com.example.lockdowndpc/.admin.LockdownAdminReceiver
+  il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver
 ```
 
 Open Maakeh, create an administrator PIN, store the recovery code away from the device, choose a policy profile, and apply protection. For repeatable deployments and QR enrolment constraints, follow the [Device Owner provisioning runbook](docs/provisioning.md).
@@ -137,6 +137,9 @@ The core implementation, JVM tests, emulator work, static analysis, lint, releas
 
 | Release stage | Meaning |
 | --- | --- |
+| Modules, data flow and trust model (start here) | [Architecture](docs/ARCHITECTURE.md) |
+| Operating the tablets: stuck, escape, re-enrol, rollback, keys, lost device, health (EN/HE) | [Runbook](docs/RUNBOOK.md) |
+| Largest code, unused features, simplification candidates | [Complexity audit 2026-11](docs/audit-2026-11.md) |
 | Current public pilot | Features implemented, protected publication and automated checks passing; dedicated-device evidence is still incomplete |
 | Hardware validation phase | Complete the physical-device, provisioning, kiosk, recovery, and signed-update gates for every supported firmware family |
 | 1.0 production candidate | Freeze the production identity and external signing process, then support only device/firmware combinations with recorded evidence |

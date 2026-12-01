@@ -1,0 +1,56 @@
+name: Update Metadata Expiry
+
+# Signed update envelopes are valid for a limited time and devices stop
+# updating once one expires. Renewal needs the offline metadata key, so this
+# only raises the alarm early: see docs/metadata-expiry-runbook.md.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: metadata-expiry
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check the pilot envelope lifetime
+        id: check
+        run: python3 tools/check_metadata_expiry.py --manifest updates/pilot/latest.json --min-days 10
+
+      - name: Open a reminder issue
+        if: failure() && steps.check.outcome == 'failure'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Pilot update metadata expires soon
+        run: |
+          set -euo pipefail
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            echo "Reminder issue #$existing is already open."
+            exit 0
+          fi
+          body_file="$RUNNER_TEMP/expiry-issue.md"
+          {
+            echo "The signed \`updates/pilot/latest.json\` envelope is close to (or past) its expiry."
+            echo "Enrolled devices stop accepting updates once it expires."
+            echo
+            echo "Follow [the renewal runbook](../blob/main/docs/metadata-expiry-runbook.md)."
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > "$body_file"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$body_file"

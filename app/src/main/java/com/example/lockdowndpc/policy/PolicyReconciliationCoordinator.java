@@ -8,6 +8,7 @@ import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.kiosk.KioskController;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ExecutionException;
@@ -16,6 +17,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadFactory;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -121,6 +123,15 @@ public final class PolicyReconciliationCoordinator {
                         if (HomeFilterController.needsReconciliation(appContext)) {
                             LockdownPolicyController.pause(appContext);
                         }
+                        if (KioskController.RECONCILE_REASON.equals(reason)) {
+                            // Kiosk is enforced while filtering is paused, so its
+                            // change is verified on its own evidence.
+                            return pausedKioskChangeVerified(
+                                    () -> !KioskConfigStore.requiresContainment(appContext)
+                                            && KioskConfigStore.wasEscapeSurfaceHidingApplied(appContext),
+                                    () -> LockdownPolicyController.pause(appContext).applied(),
+                                    errors -> KioskController.verifyWhilePaused(appContext, errors));
+                        }
                         Log.i(TAG, "Skipping reconciliation while protection is paused: " + reason);
                         return false;
                     }
@@ -129,6 +140,24 @@ public final class PolicyReconciliationCoordinator {
                 exception -> recordCrash(appContext, reason, exception),
                 completion
         ));
+    }
+
+    /**
+     * The verdict on a kiosk change while managed filtering is paused.
+     *
+     * <p>A kiosk that has just stopped containing the device may have left its
+     * escape surfaces hidden from an earlier protected pass; the pause pass is
+     * what shows them again, and the change is verified only when it did. The
+     * kiosk device state itself is always read back against the stored profile.
+     */
+    static boolean pausedKioskChangeVerified(
+            BooleanSupplier escapeSurfacesNeedRelease,
+            BooleanSupplier releaseEscapeSurfaces,
+            Predicate<List<String>> kioskReadback
+    ) {
+        boolean released = !escapeSurfacesNeedRelease.getAsBoolean() || releaseEscapeSurfaces.getAsBoolean();
+        boolean matched = kioskReadback.test(new ArrayList<>());
+        return released && matched;
     }
 
     /**

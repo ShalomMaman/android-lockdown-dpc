@@ -1,5 +1,6 @@
 package com.example.lockdowndpc.ui
 
+import com.example.lockdowndpc.kiosk.KioskApp
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskSite
 import com.example.lockdowndpc.kiosk.KioskSites
@@ -81,7 +82,7 @@ internal fun kioskFailureOf(reason: String?): KioskFailure = when (reason?.trim(
  * because "refused" and "applied but unverified" need opposite next steps.
  */
 private val KIOSK_SUCCESS_REASONS =
-    setOf("configured", "entered", "exited", "cleared", "restored")
+    setOf("configured", "entered", "exited", "cleared", "restored", "presented", "reconfigured")
 
 internal fun isKioskSuccessReason(reason: String?): Boolean =
     reason?.trim() in KIOSK_SUCCESS_REASONS
@@ -109,6 +110,11 @@ internal enum class KioskConfigProblem {
     SITES_DUPLICATE,
     ORIGIN_INVALID,
     ORIGINS_TOO_MANY,
+    APPS_TOO_MANY,
+    APPS_LABEL,
+    APPS_DUPLICATE,
+    APP_PROTECTED,
+    APP_UNAVAILABLE,
     UNKNOWN,
 }
 
@@ -143,10 +149,17 @@ private fun classifyProblem(code: String): KioskConfigProblem = when (code) {
         KioskConfigProblem.SITES_LABEL
     "sites:duplicate-url" -> KioskConfigProblem.SITES_DUPLICATE
     "origins:too-many" -> KioskConfigProblem.ORIGINS_TOO_MANY
+    "apps:too-many", "tiles:too-many" -> KioskConfigProblem.APPS_TOO_MANY
+    "apps:label-too-long", "apps:label-invalid" -> KioskConfigProblem.APPS_LABEL
+    "apps:duplicate-package" -> KioskConfigProblem.APPS_DUPLICATE
+    "app:essential-system-component", "app:is-device-guard" -> KioskConfigProblem.APP_PROTECTED
     else -> when {
         code.startsWith("site:") -> siteProblem(code.removePrefix("site:"))
         // Every extra-origin refusal reads the same: "one HTTPS origin, no path".
         code.startsWith("origin:") -> KioskConfigProblem.ORIGIN_INVALID
+        // Not installed, disabled, not launchable, unresolved or malformed: the
+        // fix is the same, pick the app again.
+        code.startsWith("app:") -> KioskConfigProblem.APP_UNAVAILABLE
         else -> KioskConfigProblem.UNKNOWN
     }
 }
@@ -201,6 +214,14 @@ internal fun kioskSitePreviewOf(raw: String): KioskSitePreview {
     )
 }
 
+/**
+ * One app tile of the multi-site editor: the chosen package, the label typed
+ * for it (empty shows the app's own name) and that name, for display only.
+ */
+internal data class KioskAppTileDraft(val packageName: String, val label: String, val appName: String) {
+    fun toKioskApp(): KioskApp = KioskApp(label, packageName)
+}
+
 /** One row of the multi-site editor, exactly as typed. */
 internal data class KioskSiteDraft(val label: String, val url: String) {
     val blank: Boolean get() = label.isBlank() && url.isBlank()
@@ -220,6 +241,7 @@ internal data class KioskSitesPreview(
     val extraOrigins: List<String>,
     val allowedOrigins: List<String>,
     val problems: List<KioskConfigProblem>,
+    val apps: List<KioskAppTileDraft> = emptyList(),
 ) {
     val usable: Boolean get() = entered && problems.isEmpty()
 }
@@ -232,10 +254,14 @@ internal fun splitExtraOrigins(raw: String): List<String> =
  * Validates the multi-site editor with the same [KioskSites.normalize] rule the
  * device applies, so nothing is accepted here that the device would refuse.
  */
-internal fun kioskSitesPreviewOf(drafts: List<KioskSiteDraft>, extraOrigins: String): KioskSitesPreview {
+internal fun kioskSitesPreviewOf(
+    drafts: List<KioskSiteDraft>,
+    extraOrigins: String,
+    apps: List<KioskAppTileDraft> = emptyList(),
+): KioskSitesPreview {
     val sites = drafts.filterNot { it.blank }
     val extras = splitExtraOrigins(extraOrigins)
-    if (sites.isEmpty() && extras.isEmpty()) {
+    if (sites.isEmpty() && extras.isEmpty() && apps.isEmpty()) {
         return KioskSitesPreview(
             entered = false,
             sites = sites,
@@ -244,10 +270,16 @@ internal fun kioskSitesPreviewOf(drafts: List<KioskSiteDraft>, extraOrigins: Str
             problems = emptyList(),
         )
     }
-    val result = KioskSites.normalize(sites.map { KioskSite(it.label, it.url) }, extras)
+    // The shape only; the controller checks each app against the device again.
+    val result = KioskSites.normalize(
+        sites.map { KioskSite(it.label, it.url) },
+        extras,
+        apps.map { it.toKioskApp() },
+    )
     return KioskSitesPreview(
         entered = true,
         sites = sites,
+        apps = apps,
         extraOrigins = extras,
         allowedOrigins = if (result.ok()) {
             result.value().allowedOrigins().map { it.value() }

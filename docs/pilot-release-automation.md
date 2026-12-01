@@ -51,6 +51,56 @@ The environment is intentionally restricted to protected branches. Adding a
 required deployment reviewer is supported, but changes the operator experience
 from one action (dispatch) to two actions (dispatch and deployment approval).
 
+### Release GitHub App for the metadata Pull Request
+
+GitHub treats a Pull Request opened with the workflow's `GITHUB_TOKEN`
+differently from other Pull Requests. Its `pull_request` Android CI run stops in
+`action_required` until someone approves it by hand. The protected-branch rule
+counts the `verify` check from that run, the newest one on the head commit, so
+the green `workflow_dispatch` run on the same commit does not unblock the merge.
+Every release then stalls at "pending channel activation".
+
+The workflow therefore opens the metadata Pull Request as a dedicated GitHub
+App. A Pull Request authored by an installed App runs CI normally, and its
+`verify` check counts. The required check, the strict up-to-date rule and
+Auto-merge stay exactly as they are; nothing is bypassed.
+
+**Why an App and not a token.** A personal access token is long-lived and
+tied to a person. Copied into a secret, it acts with that person's reach, and
+it must be rotated by hand. An App's private key cannot act directly. Each run
+mints its own installation token with `actions/create-github-app-token`
+(MIT). That token is limited to this repository, carries only `contents: read`
+and `pull-requests: write`, expires within an hour, and is revoked when the job
+ends. The App cannot push to `main`, approve reviews, change settings or read
+secrets. The workflow still pushes the metadata branch, and requests
+Auto-merge, with `GITHUB_TOKEN`.
+
+**Alternative considered.** The workflow could post the result of the
+dispatched run as a `verify` check on the head commit. That would teach the
+release job to write the very check that protects `main`, and it could still be
+overtaken by the pending `pull_request` run. It was rejected.
+
+One-time setup, by the repository owner:
+
+1. Create a GitHub App under *Settings → Developer settings → GitHub Apps*, for
+   example `maakeh-release-bot`. No webhook, no callback URL. Repository
+   permissions: **Contents: Read-only** and **Pull requests: Read and write**.
+   No other permissions, and no account permissions. Allow installation only on
+   this account.
+2. Install it on **only** `android-lockdown-dpc`.
+3. Generate a private key. Store it as the **environment** secret
+   `PILOT_RELEASE_APP_PRIVATE_KEY` in `pilot-release`, pasting the PEM straight
+   into the secret field. Then delete the downloaded `.pem` file; GitHub keeps
+   no copy and a new key can be generated at any time.
+4. Store the App's *Client ID* as the **environment** variable
+   `PILOT_RELEASE_APP_CLIENT_ID` in `pilot-release`. It is not a secret.
+
+Both live in the `pilot-release` environment, so only the protected release
+job on `main` can use them. To rotate, generate a new private key, replace the
+secret, then delete the old key in the App settings. If the variable is unset,
+the workflow falls back to `GITHUB_TOKEN` and prints a warning; the run then
+needs the manual approval described above.
+
 Repository Auto-merge must be enabled. The generated metadata Pull Request still
 obeys the protected `main` rules and the required `verify` check; Auto-merge does
 not bypass either control. It only lets GitHub complete the merge after those
@@ -84,8 +134,9 @@ enter release notes, and run it. The workflow then:
 6. downloads the current public APK, checks its signed hash and size, and runs
    the offline in-place update drill;
 7. creates a draft prerelease containing the APK, envelope, and drill record;
-8. opens a generated metadata Pull Request and explicitly runs Android CI on
-   that bot-created commit;
+8. opens a generated metadata Pull Request as the release GitHub App, so its
+   own `pull_request` CI run produces the required `verify` check, and also
+   explicitly runs Android CI on that commit as the gate for the next step;
 9. publishes the immutable GitHub Release;
 10. only after the APK is public, requests protected Auto-merge for the verified
     metadata Pull Request and checks its state for up to 30 minutes;

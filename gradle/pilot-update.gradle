@@ -93,8 +93,17 @@ plugins.withId('com.android.application') {
             || configuredVersionName == null || configuredVersionName.trim().isEmpty()) {
         throw new GradleException('Pilot identity/version is invalid for the configured channel')
     }
-    if (releaseSigningName != 'debug') {
+    // "pilot" is the external signer from pilot-signing.gradle. The throwaway
+    // unpublished signer is accepted only for the CI channel check below; the
+    // publishing gate refuses it before any work starts.
+    if (!(releaseSigningName in ['pilot', 'unpublishedRelease'])) {
         throw new GradleException('Pilot release no longer uses the pilot-compatible signing configuration')
+    }
+    gradle.taskGraph.whenReady { graph ->
+        if (graph.hasTask("${project.path}:verifyPilotRelease") && releaseSigningName != 'pilot') {
+            throw new GradleException(
+                'pilotChannelRelease requires the external pilot signer (DEVICE_GUARD_PILOT_* settings)')
+        }
     }
 
     android.defaultConfig {
@@ -124,7 +133,7 @@ plugins.withId('com.android.application') {
     tasks.register('verifyPilotChannelForCi', Exec) {
         dependsOn 'assembleRelease'
         group = 'verification'
-        description = 'CI-only channel check with the fresh runner single-signer certificate.'
+        description = 'CI-only channel check with a throwaway single-signer certificate.'
         commandLine 'python3', rootProject.file('tools/verify_pilot_apk.py'),
             '--apk', layout.buildDirectory.file('outputs/apk/release/app-release.apk').get().asFile,
             '--expected-package', expectedApplicationId,

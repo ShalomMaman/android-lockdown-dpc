@@ -1,0 +1,238 @@
+package com.example.lockdowndpc.kiosk;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.widget.FrameLayout;
+
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The student kiosk screens, rendered: header modes, the immersive re-apply,
+ * the keyboard resize, the offline page, and right-to-left versus
+ * left-to-right layout including the {@code kiosk.locale} override.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 32, qualifiers = "w1280dp-h800dp-land")
+public class KioskHostActivityTest {
+    private static final List<KioskSite> TWO = List.of(
+            new KioskSite("מעקב למידה", "https://maakav-lemida.com/"),
+            new KioskSite("קידום קריאה", "https://kidumlemida.com/"));
+
+    private Context context;
+
+    @Before
+    public void enableHost() {
+        context = RuntimeEnvironment.getApplication();
+        context.getPackageManager().setComponentEnabledSetting(
+                new ComponentName(context, KioskHostActivity.class),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+    }
+
+    private void store(List<KioskSite> sites, KioskPresentation presentation) {
+        assertTrue(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
+                .putString("kiosk_mode", "MULTI_SITE")
+                .putString("kiosk_state", "ACTIVE")
+                .putString("kiosk_sites", KioskSites.encodeSites(sites))
+                .commit());
+        assertTrue(KioskConfigStore.writePresentation(context, presentation));
+    }
+
+    private static KioskPresentation look(KioskPresentation.SiteHeader header, String locale,
+                                          List<KioskPresentation.Tile> tiles) {
+        return new KioskPresentation(null, null, header, KioskPresentation.Corner.BOTTOM_END, "", false,
+                tiles, locale);
+    }
+
+    private KioskHostActivity launch() {
+        ActivityController<KioskHostActivity> controller =
+                Robolectric.buildActivity(KioskHostActivity.class).setup();
+        KioskHostActivity host = controller.get();
+        layOut(host);
+        return host;
+    }
+
+    private static void layOut(KioskHostActivity host) {
+        int width = host.getResources().getDisplayMetrics().widthPixels;
+        int height = host.getResources().getDisplayMetrics().heightPixels;
+        host.root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        host.root.layout(0, 0, width, height);
+    }
+
+    private static View card(KioskHostActivity host, int index) {
+        return ((ViewGroup) host.tileGrid.getChildAt(0)).getChildAt(index);
+    }
+
+    private static KioskHostActivity openFirst(KioskHostActivity host) {
+        card(host, 0).performClick();
+        ShadowLooper.idleMainLooper();
+        layOut(host);
+        return host;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    @Test
+    public void compactHeaderIsASlimBarAboveThePage() {
+        store(TWO, look(KioskPresentation.SiteHeader.COMPACT, "", List.of()));
+        KioskHostActivity host = openFirst(launch());
+
+        assertEquals(View.VISIBLE, host.siteBar.getVisibility());
+        assertEquals(dp(40), host.siteBar.getLayoutParams().height);
+        assertEquals(dp(40), ((FrameLayout.LayoutParams) host.webContainer.getLayoutParams()).topMargin);
+        assertEquals(View.GONE, host.floatingHome.getVisibility());
+    }
+
+    @Test
+    public void autoHideHeaderSlidesAwayAndLeavesThePill() {
+        store(TWO, look(KioskPresentation.SiteHeader.AUTO_HIDE, "", List.of()));
+        KioskHostActivity host = openFirst(launch());
+
+        assertEquals(View.VISIBLE, host.siteBar.getVisibility());
+        assertEquals("the page gets the whole screen",
+                0, ((FrameLayout.LayoutParams) host.webContainer.getLayoutParams()).topMargin);
+        assertTrue(host.siteBar.getHeight() > 0);
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
+        assertEquals(View.VISIBLE, host.headerPill.getVisibility());
+
+        host.headerPill.performClick();
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertEquals(View.GONE, host.headerPill.getVisibility());
+    }
+
+    @Test
+    public void hiddenHeaderLeavesOnlyAFloatingButtonInTheChosenCorner() {
+        store(TWO, look(KioskPresentation.SiteHeader.HIDDEN, "", List.of()));
+        KioskHostActivity host = openFirst(launch());
+
+        assertEquals(View.GONE, host.siteBar.getVisibility());
+        assertEquals(View.VISIBLE, host.floatingHome.getVisibility());
+        assertEquals(Gravity.BOTTOM | Gravity.END,
+                ((FrameLayout.LayoutParams) host.floatingHome.getLayoutParams()).gravity);
+    }
+
+    @Test
+    public void aSingleSiteHasNoHeaderAtAll() {
+        store(List.of(TWO.get(0)), look(KioskPresentation.SiteHeader.COMPACT, "", List.of()));
+        KioskHostActivity host = launch();
+
+        assertEquals(View.GONE, host.siteBar.getVisibility());
+        assertEquals(View.GONE, host.floatingHome.getVisibility());
+        assertEquals(View.VISIBLE, host.webView.getVisibility());
+    }
+
+    @Test
+    public void theNavigationBarIsHiddenAgainOnFocus() {
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = launch();
+        host.onWindowFocusChanged(true);
+        WindowInsetsControllerCompat bars =
+                WindowCompat.getInsetsController(host.getWindow(), host.getWindow().getDecorView());
+        assertEquals(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+                bars.getSystemBarsBehavior());
+    }
+
+    @Test
+    public void theKeyboardResizesThePageSoLoginFieldsStayVisible() throws Exception {
+        ActivityInfo info = context.getPackageManager().getActivityInfo(
+                new ComponentName(context, KioskHostActivity.class), PackageManager.MATCH_DISABLED_COMPONENTS);
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                info.softInputMode & WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST);
+    }
+
+    @Test
+    public void aFailedLoadShowsTheFriendlyOfflinePage() {
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = openFirst(launch());
+        Shadows.shadowOf(host.webView).getWebViewClient()
+                .onReceivedError(host.webView, mainFrame("https://maakav-lemida.com/"), null);
+        ShadowLooper.idleMainLooper();
+
+        assertEquals(View.VISIBLE, host.offlineView.getVisibility());
+    }
+
+    @Test
+    @Config(qualifiers = "iw-w1280dp-h800dp-land")
+    public void hebrewIsRightToLeftWithTheFirstTileOnTheRight() {
+        store(TWO, KioskPresentation.DEFAULT);
+        KioskHostActivity host = launch();
+
+        assertEquals(View.LAYOUT_DIRECTION_RTL, host.root.getLayoutDirection());
+        assertEquals("he", host.language());
+        assertEquals("בחרו אתר", host.launcherTitle.getText().toString());
+        assertTrue(card(host, 0).getLeft() > card(host, 1).getLeft());
+    }
+
+    @Test
+    @Config(qualifiers = "iw-w1280dp-h800dp-land")
+    public void theKioskLocaleOverridesTheDeviceAndUsesTranslatedLabels() {
+        store(TWO, look(KioskPresentation.SiteHeader.AUTO_HIDE, "en", List.of(
+                new KioskPresentation.Tile("", "", Map.of("en", "Learning Tracker")))));
+        KioskHostActivity host = launch();
+
+        assertEquals(View.LAYOUT_DIRECTION_LTR, host.root.getLayoutDirection());
+        assertEquals("en", host.language());
+        assertEquals("Choose a website", host.launcherTitle.getText().toString());
+        assertTrue(card(host, 0).getLeft() < card(host, 1).getLeft());
+        assertEquals("Learning Tracker", card(host, 0).getContentDescription().toString());
+        // No translation for the second tile: its own label.
+        assertEquals("קידום קריאה", card(host, 1).getContentDescription().toString());
+    }
+
+    private static WebResourceRequest mainFrame(String url) {
+        return new WebResourceRequest() {
+            @Override public Uri getUrl() {
+                return Uri.parse(url);
+            }
+
+            @Override public boolean isForMainFrame() {
+                return true;
+            }
+
+            @Override public boolean isRedirect() {
+                return false;
+            }
+
+            @Override public boolean hasGesture() {
+                return false;
+            }
+
+            @Override public String getMethod() {
+                return "GET";
+            }
+
+            @Override public Map<String, String> getRequestHeaders() {
+                return Map.of();
+            }
+        };
+    }
+}

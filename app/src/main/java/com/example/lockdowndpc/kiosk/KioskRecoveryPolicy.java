@@ -72,9 +72,34 @@ public final class KioskRecoveryPolicy {
             KioskMode mode,
             boolean homeRegistered
     ) {
+        return allowHomeKey(state, mode, false, homeRegistered);
+    }
+
+    /**
+     * The same rule for a multi-site kiosk with app tiles: an opened app owns
+     * the screen exactly like a pinned single app, so HOME is how a student (and
+     * the administrator corner) gets back to the launcher when the app traps
+     * Back. HOME still lands on this DPC's host, inside the allowlist.
+     */
+    public static boolean allowHomeKey(
+            KioskStateMachine.KioskState state,
+            KioskMode mode,
+            boolean hasAppTiles,
+            boolean homeRegistered
+    ) {
         return state == KioskStateMachine.KioskState.ACTIVE
-                && mode == KioskMode.SINGLE_APP
+                && (mode == KioskMode.SINGLE_APP || (mode == KioskMode.MULTI_SITE && hasAppTiles))
                 && homeRegistered;
+    }
+
+    /** {@link #allowHomeKey(KioskStateMachine.KioskState, KioskMode, boolean, boolean)} for a stored profile. */
+    public static boolean allowHomeKeyFor(
+            KioskStateMachine.KioskState state,
+            KioskConfig config,
+            boolean homeRegistered
+    ) {
+        KioskConfig profile = config == null ? KioskConfig.OFF : config;
+        return allowHomeKey(state, profile.mode(), !profile.apps().isEmpty(), homeRegistered);
     }
 
     /**
@@ -105,7 +130,16 @@ public final class KioskRecoveryPolicy {
      * none otherwise. {@code -1} means the launcher.
      */
     public static int initialSiteIndex(int siteCount) {
-        return siteCount == 1 ? 0 : -1;
+        return initialSiteIndex(siteCount, 0);
+    }
+
+    /**
+     * With app tiles the launcher always shows first: opening the only site on
+     * its own would hide the app tiles behind it. An app tile never opens on
+     * its own either, so returning from an app is never a relaunch loop.
+     */
+    public static int initialSiteIndex(int siteCount, int appCount) {
+        return siteCount == 1 && appCount == 0 ? 0 : -1;
     }
 
     /**

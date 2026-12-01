@@ -3,6 +3,12 @@
  * must be configured when the Android plugin is applied, before AGP snapshots
  * variants. Channel metadata and release verification remain in
  * pilot-update.gradle after project evaluation.
+ *
+ * Fail closed: a complete external signer creates the dedicated "pilot"
+ * signing config, which app/build.gradle.kts selects for release. Nothing here
+ * modifies the shared Android debug signing config, and a missing signer never
+ * falls back to the debug keystore. pilot-update.gradle refuses the publishing
+ * gate (pilotChannelRelease / verifyPilotRelease) without this signer.
  */
 
 def pilotSigningEnvironment = [
@@ -24,11 +30,11 @@ plugins.withId('com.android.application') {
         if (!externalStoreFile.isFile()) {
             throw new GradleException('External pilot signing keystore does not exist')
         }
-        def debugSigning = android.signingConfigs.getByName('debug')
-        debugSigning.storeFile = externalStoreFile
-        debugSigning.storePassword = pilotSigningEnvironment.storePassword
-        debugSigning.keyAlias = pilotSigningEnvironment.keyAlias
-        debugSigning.keyPassword = pilotSigningEnvironment.keyPassword
+        android.signingConfigs.create('pilot') { pilotSigning ->
+            pilotSigning.storeFile = externalStoreFile
+            pilotSigning.storePassword = pilotSigningEnvironment.storePassword
+            pilotSigning.keyAlias = pilotSigningEnvironment.keyAlias
+            pilotSigning.keyPassword = pilotSigningEnvironment.keyPassword
+        }
     }
 }
-

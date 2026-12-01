@@ -189,8 +189,32 @@ jobs:
           RELEASE_URL: ${{ steps.plan.outputs.release_url }}
           PUBLIC_KEY: ${{ steps.plan.outputs.metadata_public_key }}
           ASSET_NAME: ${{ steps.plan.outputs.asset_name }}
+          IDENTITY_RESET: ${{ steps.plan.outputs.identity_reset }}
+          CURRENT_PACKAGE_NAME: ${{ steps.plan.outputs.current_package_name }}
         run: |
           set -euo pipefail
+          if [[ "$IDENTITY_RESET" == "true" ]]; then
+            # First release under a new application ID (docs/app-id-migration.md).
+            # The previous APK is a different application, so there is no
+            # in-place update to rehearse: devices enrolled under the old ID
+            # reject this envelope and must be re-enrolled. Record that instead.
+            echo "::warning::Identity reset from $CURRENT_PACKAGE_NAME to $PACKAGE_NAME: no in-place update; devices on the old ID must be re-enrolled."
+            python3 - "$RUNNER_TEMP/pilot-release/update-drill.json" <<'PY'
+          import json, os, sys
+          record = {
+              "result": "identity-reset",
+              "inPlaceUpdate": False,
+              "fromPackage": os.environ["CURRENT_PACKAGE_NAME"],
+              "toPackage": os.environ["PACKAGE_NAME"],
+              "fromVersionCode": int(os.environ["CURRENT_VERSION_CODE"]),
+              "reason": "application ID changed; devices on the old ID must be re-enrolled",
+          }
+          with open(sys.argv[1], "x", encoding="utf-8") as output:
+              json.dump(record, output, indent=2, sort_keys=True)
+              output.write("\n")
+          PY
+            exit 0
+          fi
           current_apk="$RUNNER_TEMP/pilot-release/current.apk"
           curl --fail --location --max-redirs 3 --proto '=https' --tlsv1.2 \
             --output "$current_apk" "$CURRENT_APK_URL"
@@ -241,11 +265,29 @@ jobs:
           fi
           gh release create "${arguments[@]}"
 
+      # A pull request opened with GITHUB_TOKEN gets a pull_request CI run that
+      # waits for manual approval, and that pending run's `verify` check is what
+      # the protected-branch rule waits on. A pull request opened by the release
+      # GitHub App runs CI normally. The token is minted per run, limited to this
+      # repository and to pull-request write, expires within an hour, and is
+      # revoked when the job ends. See docs/pilot-release-automation.md.
+      - name: Mint the metadata pull request token
+        id: pr-token
+        if: vars.PILOT_RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PILOT_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PILOT_RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: write
+
       - name: Open the verified metadata pull request
         id: metadata
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_TOKEN: ${{ steps.pr-token.outputs.token }}
           TAG: ${{ steps.plan.outputs.tag }}
           VERSION_NAME: ${{ steps.plan.outputs.version_name }}
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
@@ -276,7 +318,11 @@ jobs:
             '' \
             "המעטפת החתומה לגרסת הפיילוט $VERSION_NAME נוצרה ואומתה מול ה־APK המדויק. הריליס יפורסם לפני מיזוג המטא־דאטה, כך שהערוץ הפעיל לא יצביע על קובץ שאינו זמין." \
             > "$body_file"
-          pr_url="$(gh pr create \
+          if [[ -z "${PR_TOKEN:-}" ]]; then
+            echo "::warning::No release GitHub App is configured (PILOT_RELEASE_APP_CLIENT_ID). The metadata PR is opened with GITHUB_TOKEN, so its pull_request CI run needs manual approval before the required verify check can pass."
+            PR_TOKEN="$GH_TOKEN"
+          fi
+          pr_url="$(GH_TOKEN="$PR_TOKEN" gh pr create \
             --repo "$GITHUB_REPOSITORY" \
             --base main \
             --head "$METADATA_BRANCH" \

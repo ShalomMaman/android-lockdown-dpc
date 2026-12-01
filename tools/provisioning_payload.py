@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+import getpass
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -17,6 +20,24 @@ from urllib.parse import urlsplit
 
 import publish_update
 from remote_contract import SCHEMA, schema_error, ticket_bytes, write_private_bundle
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+PILOT_CHANNEL = REPOSITORY_ROOT / "updates" / "pilot" / "channel.json"
+# The receiver class keeps the source namespace, which differs from the
+# application ID; see docs/provisioning.md#the-identity-being-provisioned.
+ADMIN_RECEIVER_CLASS = "com.example.lockdowndpc.admin.LockdownAdminReceiver"
+RELEASE_DOWNLOAD_BASE = "https://github.com/ShalomMaman/android-lockdown-dpc/releases/download/"
+RELEASE_TAG = re.compile(r"pilot-v[0-9A-Za-z][0-9A-Za-z._-]{0,63}")
+
+KIOSK_EXTRA_PREFIX = "dg.kiosk."
+KIOSK_MODES = ("SINGLE_SITE", "MULTI_SITE", "SINGLE_APP")
+# Mirrors KioskSites.MAX_SITES / MAX_EXTRA_ORIGINS / MAX_LABEL_LENGTH on the device.
+KIOSK_MAX_SITES = 4
+KIOSK_MAX_EXTRA_ORIGINS = 8
+KIOSK_MAX_LABEL_LENGTH = 40
+# Mirrors KioskSites.MAX_APPS / MAX_TILES.
+KIOSK_MAX_APPS = 4
+KIOSK_MAX_TILES = 6
 
 EXTRA_COMPONENT = "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME"
 EXTRA_DOWNLOAD_LOCATION = (
@@ -75,18 +96,38 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--admin-component",
-        required=True,
         help="Fully qualified package/class of the device admin receiver",
     )
     parser.add_argument(
         "--download-location",
-        required=True,
         help="HTTPS URL the setup wizard downloads the DPC APK from",
     )
     parser.add_argument(
         "--signer-sha256",
-        required=True,
         help="Expected APK signing-certificate SHA-256 (hex, colons optional, or Base64)",
+    )
+    parser.add_argument(
+        "--pilot-channel",
+        action="store_true",
+        help=(
+            "Take the admin component and signer from updates/pilot/channel.json, "
+            "the same trust record the signed update channel uses"
+        ),
+    )
+    parser.add_argument(
+        "--github-release",
+        metavar="TAG",
+        help="Use the pilot APK asset of this GitHub release (e.g. pilot-v0.6.1) as the download location",
+    )
+    parser.add_argument(
+        "--kiosk-policy",
+        type=Path,
+        help="JSON file with the initial kiosk profile the device applies right after provisioning",
+    )
+    parser.add_argument(
+        "--qr-png",
+        type=Path,
+        help="Also render the payload as a QR PNG here (needs the segno package)",
     )
     parser.add_argument(
         "--apk",
@@ -104,10 +145,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         choices=SUPPORTED_WIFI_SECURITY_TYPES,
         help="Security of the provisioning Wi-Fi network",
     )
-    parser.add_argument(
+    wifi_secret = parser.add_mutually_exclusive_group()
+    wifi_secret.add_argument(
         "--wifi-password-env",
         metavar="ENV_NAME",
         help="Environment variable holding the Wi-Fi passphrase (never the value itself)",
+    )
+    wifi_secret.add_argument(
+        "--wifi-password-prompt",
+        action="store_true",
+        help="Ask for the Wi-Fi passphrase on the terminal, without echo",
     )
     parser.add_argument(
         "--wifi-hidden",
@@ -122,6 +169,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         metavar="KEY=VALUE",
         default=[],
         help="Repeatable non-secret entry for the admin extras bundle",
+    )
+    parser.add_argument(
+        "--frp-account",
+        action="append",
+        metavar="GOOGLE_ACCOUNT_ID",
+        help=(
+            "Repeatable numeric Google account ID (People API people/<id>) allowed to "
+            "unlock the tablet after a recovery-mode factory reset; local provisioning only"
+        ),
+    )
+    parser.add_argument(
+        "--update-window",
+        metavar="HH:MM-HH:MM",
+        help="Daily OS update install window in local time (device default 02:00-04:00); local provisioning only",
     )
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
@@ -236,9 +297,11 @@ def build_wifi_settings(
     security_type: str | None,
     password_environment: str | None,
     hidden: bool,
+    prompt: bool = False,
+    read_secret=getpass.getpass,
 ) -> dict[str, object]:
     if ssid is None:
-        if security_type or password_environment or hidden:
+        if security_type or password_environment or hidden or prompt:
             raise ProvisioningError("Wi-Fi options require --wifi-ssid")
         return {}
     if (
@@ -259,19 +322,28 @@ def build_wifi_settings(
     if hidden:
         settings[EXTRA_WIFI_HIDDEN] = True
     if security_type == "NONE":
-        if password_environment:
+        if password_environment or prompt:
             raise ProvisioningError("an open Wi-Fi network cannot carry a passphrase")
         return settings
-    if not password_environment:
+    if prompt:
+        source = "the prompted passphrase"
+        try:
+            passphrase = read_secret(f"Wi-Fi passphrase for {ssid}: ")
+        except (EOFError, KeyboardInterrupt) as exc:
+            raise ProvisioningError("no Wi-Fi passphrase was entered") from exc
+        if not passphrase:
+            raise ProvisioningError("no Wi-Fi passphrase was entered")
+    elif password_environment:
+        source = f"the Wi-Fi passphrase in {password_environment}"
+        passphrase = read_secret_from_environment(password_environment, "--wifi-password-env")
+    else:
         raise ProvisioningError(
-            "--wifi-password-env is required for a WPA network; the passphrase is never "
-            "accepted on the command line"
+            "--wifi-password-prompt or --wifi-password-env is required for a WPA network; "
+            "the passphrase is never accepted on the command line"
         )
-    passphrase = read_secret_from_environment(password_environment, "--wifi-password-env")
     if not (8 <= len(passphrase) <= 63) and not HEX_PSK.fullmatch(passphrase):
         raise ProvisioningError(
-            f"the Wi-Fi passphrase in {password_environment} must be 8-63 characters "
-            "or a 64-character hexadecimal PSK"
+            f"{source} must be 8-63 characters or a 64-character hexadecimal PSK"
         )
     settings[EXTRA_WIFI_PASSWORD] = passphrase
     return settings
@@ -288,6 +360,10 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
         lowered = key.lower()
         if lowered.startswith("dg.remote."):
             raise ProvisioningError("--admin-extra reserves dg.remote.* for dedicated remote options")
+        if lowered.startswith(("dg.frp.", "dg.update.")):
+            raise ProvisioningError("--admin-extra reserves dg.frp.* and dg.update.* for their dedicated options")
+        if lowered.startswith(KIOSK_EXTRA_PREFIX):
+            raise ProvisioningError("--admin-extra reserves dg.kiosk.* for --kiosk-policy")
         if key in extras:
             raise ProvisioningError(f"--admin-extra key is repeated: {key}")
         if any(fragment in lowered for fragment in FORBIDDEN_ADMIN_EXTRA_FRAGMENTS):
@@ -303,6 +379,213 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
             )
         extras[key] = value
     return extras
+
+
+def _https_url(value: object, what: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_ADMIN_EXTRA_VALUE_CHARACTERS:
+        raise ProvisioningError(f"kiosk policy {what} must be a non-empty string")
+    parsed = urlsplit(value.strip())
+    if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ProvisioningError(f"kiosk policy {what} must be a clean HTTPS URL")
+    return value.strip()
+
+
+def kiosk_policy_extras(policy: object) -> dict[str, str]:
+    """Translate a kiosk policy document into the dg.kiosk.* admin extras.
+
+    The device parses the same keys (KioskProvisioningExtras) and then runs the
+    console's own validator, so this check is an early, friendly copy of the
+    shape rules, not the security boundary. There is deliberately no field for
+    an administrator PIN.
+    """
+    if not isinstance(policy, dict):
+        raise ProvisioningError("kiosk policy must be a JSON object")
+    allowed = {"mode", "url", "app", "sites", "extraOrigins", "apps", "enter"}
+    unknown = sorted(set(policy) - allowed)
+    if unknown:
+        raise ProvisioningError(f"kiosk policy has unknown fields: {', '.join(unknown)}")
+    mode = policy.get("mode")
+    if mode not in KIOSK_MODES:
+        raise ProvisioningError(f"kiosk policy mode must be one of {', '.join(KIOSK_MODES)}")
+    extras = {"dg.kiosk.v": "1", "dg.kiosk.mode": mode}
+    present = set(policy) - {"mode", "enter"}
+    expected = {"SINGLE_SITE": {"url"}, "SINGLE_APP": {"app"},
+                "MULTI_SITE": {"sites", "extraOrigins", "apps"}}[mode]
+    if present - expected:
+        raise ProvisioningError(
+            f"kiosk policy fields {', '.join(sorted(present - expected))} do not apply to {mode}"
+        )
+    if mode == "SINGLE_SITE":
+        extras["dg.kiosk.url"] = _https_url(policy.get("url"), "url")
+    elif mode == "SINGLE_APP":
+        app = policy.get("app")
+        if not isinstance(app, str) or not is_dotted_name(app.strip()):
+            raise ProvisioningError("kiosk policy app must be an application ID")
+        extras["dg.kiosk.app"] = app.strip()
+    else:
+        sites = policy.get("sites")
+        if not isinstance(sites, list) or not 1 <= len(sites) <= KIOSK_MAX_SITES:
+            raise ProvisioningError(f"kiosk policy sites must list 1-{KIOSK_MAX_SITES} sites")
+        for number, site in enumerate(sites, 1):
+            if not isinstance(site, dict) or set(site) != {"label", "url"}:
+                raise ProvisioningError(f"kiosk policy site {number} needs exactly label and url")
+            label = site["label"]
+            if (not isinstance(label, str) or not label.strip()
+                    or len(label.strip()) > KIOSK_MAX_LABEL_LENGTH):
+                raise ProvisioningError(
+                    f"kiosk policy site {number} label must be 1-{KIOSK_MAX_LABEL_LENGTH} characters"
+                )
+            extras[f"dg.kiosk.site.{number}.label"] = label.strip()
+            extras[f"dg.kiosk.site.{number}.url"] = _https_url(site["url"], f"site {number} url")
+        origins = policy.get("extraOrigins", [])
+        if not isinstance(origins, list) or len(origins) > KIOSK_MAX_EXTRA_ORIGINS:
+            raise ProvisioningError(
+                f"kiosk policy extraOrigins must list at most {KIOSK_MAX_EXTRA_ORIGINS} origins"
+            )
+        cleaned = []
+        for origin in origins:
+            value = _https_url(origin, "extra origin")
+            if "," in value:
+                raise ProvisioningError("kiosk policy extra origin must not contain a comma")
+            cleaned.append(value)
+        if cleaned:
+            extras["dg.kiosk.origins"] = ",".join(cleaned)
+            if len(extras["dg.kiosk.origins"]) > MAX_ADMIN_EXTRA_VALUE_CHARACTERS:
+                raise ProvisioningError("kiosk policy extraOrigins are too long for one QR value")
+        apps = policy.get("apps", [])
+        if not isinstance(apps, list) or len(apps) > KIOSK_MAX_APPS:
+            raise ProvisioningError(f"kiosk policy apps must list at most {KIOSK_MAX_APPS} app tiles")
+        if len(sites) + len(apps) > KIOSK_MAX_TILES:
+            raise ProvisioningError(f"kiosk policy sites and apps together must be at most {KIOSK_MAX_TILES} tiles")
+        seen = set()
+        for number, tile in enumerate(apps, 1):
+            if not isinstance(tile, dict) or "package" not in tile or set(tile) - {"package", "label"}:
+                raise ProvisioningError(f"kiosk policy app {number} needs package and an optional label")
+            package = tile["package"]
+            if not isinstance(package, str) or not is_dotted_name(package.strip()):
+                raise ProvisioningError(f"kiosk policy app {number} package must be an application ID")
+            if package.strip() in seen:
+                raise ProvisioningError(f"kiosk policy app {number} repeats {package.strip()}")
+            seen.add(package.strip())
+            extras[f"dg.kiosk.app.{number}.package"] = package.strip()
+            if "label" in tile:
+                label = tile["label"]
+                if (not isinstance(label, str) or not label.strip()
+                        or len(label.strip()) > KIOSK_MAX_LABEL_LENGTH):
+                    raise ProvisioningError(
+                        f"kiosk policy app {number} label must be 1-{KIOSK_MAX_LABEL_LENGTH} characters"
+                    )
+                extras[f"dg.kiosk.app.{number}.label"] = label.strip()
+    enter = policy.get("enter", True)
+    if not isinstance(enter, bool):
+        raise ProvisioningError("kiosk policy enter must be true or false")
+    extras["dg.kiosk.enter"] = "true" if enter else "false"
+    return extras
+
+
+def read_kiosk_policy(path: Path) -> dict[str, str]:
+    try:
+        policy = json.loads(path.expanduser().read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ProvisioningError(f"kiosk policy is not readable JSON: {path}") from exc
+    return kiosk_policy_extras(policy)
+
+
+def pilot_channel_identity(channel_file: Path = PILOT_CHANNEL) -> tuple[str, str]:
+    """(admin component, signer SHA-256) from the committed pilot trust record."""
+    try:
+        channel = json.loads(channel_file.read_text(encoding="utf-8"))
+        package_name = channel["packageName"]
+        signer = channel["apkSignerSha256"]
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
+        raise ProvisioningError(f"pilot channel record is unreadable: {channel_file}") from exc
+    if not isinstance(package_name, str) or not isinstance(signer, str):
+        raise ProvisioningError("pilot channel record has an unexpected shape")
+    return f"{package_name}/{ADMIN_RECEIVER_CLASS}", signer
+
+
+def release_download_location(tag: str) -> str:
+    if not RELEASE_TAG.fullmatch(tag):
+        raise ProvisioningError("--github-release must be a pilot release tag such as pilot-v0.6.1")
+    # Asset naming is fixed by tools/plan_pilot_release.py.
+    return f"{RELEASE_DOWNLOAD_BASE}{tag}/device-guard-{tag}.apk"
+
+
+def resolve_identity(args: argparse.Namespace) -> tuple[str, str, str]:
+    component = args.admin_component
+    signer = args.signer_sha256
+    download = args.download_location
+    if getattr(args, "pilot_channel", False):
+        channel_component, channel_signer = pilot_channel_identity()
+        if component is not None and component.strip() != channel_component:
+            raise ProvisioningError("--admin-component disagrees with --pilot-channel")
+        if signer is not None and normalize_signature_digest(signer)[0] != \
+                normalize_signature_digest(channel_signer)[0]:
+            raise ProvisioningError("--signer-sha256 disagrees with --pilot-channel")
+        component, signer = channel_component, channel_signer
+    release = getattr(args, "github_release", None)
+    if release is not None:
+        if download is not None:
+            raise ProvisioningError("pass either --download-location or --github-release")
+        download = release_download_location(release)
+    missing = [name for name, value in (
+        ("--admin-component", component), ("--download-location", download),
+        ("--signer-sha256", signer)) if value is None]
+    if missing:
+        raise ProvisioningError(
+            f"missing {', '.join(missing)} (or use --pilot-channel / --github-release)"
+        )
+    return component, download, signer
+
+
+def render_qr_png(content: bytes, output: Path, force: bool, mode: int) -> str:
+    """Write the exact payload bytes as a QR PNG and try to read it back.
+
+    Encoding uses the established segno library (BSD-3-Clause), never a
+    home-grown encoder. Returns "verified" when an offline decoder reproduced the
+    payload, or "not-verified" when no decoder is installed.
+    """
+    try:
+        import segno  # noqa: PLC0415 - optional dependency, only for --qr-png
+    except ImportError as exc:
+        raise ProvisioningError(
+            "--qr-png needs the segno package: python3 -m pip install -r "
+            "tools/requirements-provisioning.txt"
+        ) from exc
+    import io  # noqa: PLC0415
+
+    symbol = segno.make_qr(content, error="m", mode="byte", boost_error=False)
+    buffer = io.BytesIO()
+    symbol.save(buffer, kind="png", scale=8, border=4)
+    write_atomic(output, buffer.getvalue(), force, mode)
+    return verify_qr_png(output.expanduser().resolve(), content)
+
+
+def verify_qr_png(image: Path, content: bytes) -> str:
+    zbarimg = shutil.which("zbarimg")
+    decoded: bytes | None = None
+    if zbarimg:
+        result = subprocess.run(
+            [zbarimg, "--raw", "--quiet", "-Sbinary", str(image)],
+            capture_output=True, check=False,
+        )
+        if result.returncode == 0:
+            decoded = result.stdout.rstrip(b"\r\n")
+    else:
+        try:
+            import zxingcpp  # noqa: PLC0415 - optional
+            from PIL import Image  # noqa: PLC0415 - optional
+        except ImportError:
+            return "not-verified"
+        with Image.open(image) as picture:
+            found = zxingcpp.read_barcodes(picture)
+        if found:
+            decoded = found[0].bytes
+    if decoded is None:
+        raise ProvisioningError(f"the QR image could not be decoded: {image}")
+    if json.loads(decoded) != json.loads(content):
+        raise ProvisioningError(f"the QR image does not reproduce the payload: {image}")
+    return "verified"
 
 
 def read_ticket_file(environment_name: str) -> list[str]:
@@ -332,6 +615,43 @@ def read_ticket_file(environment_name: str) -> list[str]:
     if not tickets:
         raise ProvisioningError("ticket file is empty")
     return tickets
+
+
+FRP_ACCOUNTS_EXTRA = "dg.frp.accounts"
+MAX_FRP_ACCOUNTS = 10
+FRP_ACCOUNT_ID = re.compile(r"[0-9]{1,32}")
+
+
+def frp_accounts(values: list[str] | None) -> dict[str, str]:
+    """The owner's factory reset protection accounts as one sorted admin extra.
+
+    The device parses the same format (FactoryResetProtection.parseAccounts).
+    """
+    if not values:
+        return {}
+    accounts = sorted({value.strip() for value in values})
+    if any(not FRP_ACCOUNT_ID.fullmatch(account) for account in accounts):
+        raise ProvisioningError(
+            "--frp-account takes a numeric Google account ID (People API people/<id>), "
+            "not an e-mail address"
+        )
+    if len(accounts) > MAX_FRP_ACCOUNTS:
+        raise ProvisioningError(f"--frp-account accepts at most {MAX_FRP_ACCOUNTS} accounts")
+    return {FRP_ACCOUNTS_EXTRA: ",".join(accounts)}
+
+
+UPDATE_WINDOW_EXTRA = "dg.update.window"
+UPDATE_WINDOW = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])")
+
+
+def update_window(value: str | None) -> dict[str, str]:
+    """The OS update window as an admin extra, in the format SystemUpdateWindow.parse reads."""
+    if value is None:
+        return {}
+    match = UPDATE_WINDOW.fullmatch(value.strip())
+    if not match or match.group(1, 2) == match.group(3, 4):
+        raise ProvisioningError("--update-window takes HH:MM-HH:MM (24-hour) with different start and end")
+    return {UPDATE_WINDOW_EXTRA: value.strip()}
 
 
 def remote_enrolment(args: argparse.Namespace) -> tuple[dict[str, str], list[str], bool]:
@@ -490,19 +810,44 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             "payload can carry credentials and is never committed"
         )
 
-    admin_component = validate_admin_component(args.admin_component)
+    qr_png = getattr(args, "qr_png", None)
+    if qr_png is not None:
+        qr_png = qr_png.expanduser().resolve()
+        if root is not None and qr_png.is_relative_to(root):
+            raise ProvisioningError("--qr-png must not be written inside the Maakeh repository")
+        if qr_png == output:
+            raise ProvisioningError("--qr-png must differ from --output")
+    raw_component, raw_download, raw_signer = resolve_identity(args)
+    admin_component = validate_admin_component(raw_component)
     package_name = admin_component.split("/", 1)[0]
-    download_location = validate_download_location(args.download_location)
-    signer_sha256, signature_checksum = normalize_signature_digest(args.signer_sha256)
+    download_location = validate_download_location(raw_download)
+    signer_sha256, signature_checksum = normalize_signature_digest(raw_signer)
     admin_extras = parse_admin_extras(args.admin_extra or [])
+    kiosk_policy = getattr(args, "kiosk_policy", None)
+    kiosk_extras = read_kiosk_policy(kiosk_policy) if kiosk_policy is not None else {}
     remote_extras, tickets, batch = remote_enrolment(args)
+    frp_extras = frp_accounts(getattr(args, "frp_account", None))
+    frp_extras |= update_window(getattr(args, "update_window", None))
+    if frp_extras and remote_extras:
+        raise ProvisioningError(
+            "--frp-account and --update-window apply to local provisioning only; v1 fleet "
+            "policies do not carry them"
+        )
+    if kiosk_extras and remote_extras:
+        raise ProvisioningError(
+            "--kiosk-policy applies to locally managed devices; a remotely enrolled "
+            "device takes its policy from the fleet instead"
+        )
     if batch and args.force:
         raise ProvisioningError("batch enrolment requires a new --output directory")
+    if batch and qr_png is not None:
+        raise ProvisioningError("--qr-png renders one payload; use the batch QR commands instead")
     wifi_settings = build_wifi_settings(
         args.wifi_ssid,
         args.wifi_security_type,
         args.wifi_password_env,
         args.wifi_hidden,
+        prompt=getattr(args, "wifi_password_prompt", False),
     )
 
     apk_verification = "skipped-by-operator"
@@ -540,7 +885,7 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         wifi_settings,
         args.locale,
         args.time_zone,
-        admin_extras | remote_extras,
+        admin_extras | kiosk_extras | remote_extras | frp_extras,
     )
     embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload
     if tickets:
@@ -562,6 +907,12 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             output, rendered, args.force,
             0o600 if embeds_wifi_password or tickets else 0o644,
         )
+    qr_readback = None
+    if qr_png is not None:
+        qr_readback = render_qr_png(
+            rendered, qr_png, args.force,
+            0o600 if embeds_wifi_password or tickets else 0o644,
+        )
 
     summary: dict[str, object] = {
         "adminComponent": admin_component,
@@ -581,6 +932,16 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     if version_code is not None:
         summary["versionCode"] = version_code
         summary["versionName"] = version_name
+    if kiosk_extras:
+        summary["kioskMode"] = kiosk_extras["dg.kiosk.mode"]
+        summary["kioskEntersImmediately"] = kiosk_extras["dg.kiosk.enter"] == "true"
+        app_tiles = sorted(value for key, value in kiosk_extras.items()
+                           if key.startswith("dg.kiosk.app.") and key.endswith(".package"))
+        if app_tiles:
+            summary["kioskAppTiles"] = app_tiles
+    if qr_png is not None:
+        summary["qrPng"] = str(qr_png)
+        summary["qrReadback"] = qr_readback
     if tickets:
         summary["enrolmentTicketEmbedded"] = True
         # Keep secret-bearing files private and verify QR images without printing their content.
@@ -616,6 +977,24 @@ def main(argv: list[str]) -> int:
         print(
             "warning: the payload file contains a Wi-Fi passphrase; it and any QR image "
             "made from it are credentials",
+            file=sys.stderr,
+        )
+    if summary.get("qrReadback") == "not-verified":
+        print(
+            "warning: no offline QR decoder (zbarimg, or zxing-cpp with Pillow) was found; "
+            "scan the PNG once with a phone and compare before enrolling a class",
+            file=sys.stderr,
+        )
+    if "kioskAppTiles" in summary:
+        print(
+            "note: app tiles must already be installed on the factory-reset tablet; "
+            "otherwise setup stops with config-invalid:app:not-installed",
+            file=sys.stderr,
+        )
+    if "kioskMode" in summary:
+        print(
+            "note: the QR carries no administrator PIN. Open the console on each tablet "
+            "with the admin entry gesture and set the PIN before handing it to a student",
             file=sys.stderr,
         )
     print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))

@@ -19,7 +19,7 @@ concurrency:
 env:
   # Gradle build cache plus configuration cache. A configuration-cache problem
   # degrades to a warning instead of failing the build.
-  GRADLE_FLAGS: --no-daemon --max-workers=2 --build-cache --configuration-cache --configuration-cache-problems=warn
+  GRADLE_FLAGS: --no-daemon --max-workers=2 -PdeviceGuardUnpublishedReleaseSigner=true --build-cache --configuration-cache --configuration-cache-problems=warn
   # Hostile ambient values must not affect ordinary builds or the
   # repository-pinned pilot channel.
   DEVICE_GUARD_UPDATE_MANIFEST_URL: https://attacker.invalid/latest.json
@@ -127,9 +127,17 @@ jobs:
           TASK: ${{ matrix.task }}
         run: ./gradlew $GRADLE_FLAGS "$TASK"
 
+      - name: Install the pinned QR provisioning dependency
+        if: matrix.task == 'testDebugUnitTest'
+        run: python3 -m pip install --require-hashes --no-deps -r tools/requirements-provisioning.txt
+
       - name: Test release publisher
         if: matrix.task == 'testDebugUnitTest'
         run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+      - name: Report update metadata lifetime
+        if: matrix.task == 'testDebugUnitTest'
+        run: python3 tools/check_metadata_expiry.py --manifest updates/pilot/latest.json --min-days 10 --warn-only
 
   lint:
     needs: changes

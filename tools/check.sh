@@ -48,7 +48,9 @@ if $PUBLISH_STATUS; then
   fi
 fi
 
-FLAGS=(--build-cache --configuration-cache --configuration-cache-problems=warn)
+# Release builds fail closed without a signer; like CI, use the throwaway,
+# never-distributed one.
+FLAGS=(-PdeviceGuardUnpublishedReleaseSigner=true --build-cache --configuration-cache --configuration-cache-problems=warn)
 started=$(date +%s)
 
 # Hostile ambient values, exactly as in CI: they must not reach any build.
@@ -60,7 +62,11 @@ export DEVICE_GUARD_UPDATE_PUBLIC_KEY=attacker-controlled
   lintRelease \
   verifyRemoteTestIsolation verifyReleaseHardening verifyChannelDisabledRelease
 
-python3 -m unittest discover -s tools -p 'test_*.py'
+# The publisher tests need the pinned QR dependency; keep it in a private venv.
+VENV=.gradle/check-python-posix
+[[ -x "$VENV/bin/python3" ]] || python3 -m venv "$VENV"
+"$VENV/bin/python3" -m pip install -q --require-hashes --no-deps -r tools/requirements-provisioning.txt
+"$VENV/bin/python3" -m unittest discover -s tools -p 'test_*.py'
 
 DEVICE_GUARD_UPDATE_MANIFEST_URL=http://attacker.invalid/latest.json \
   ./gradlew -I gradle/pilot-update.init.gradle.kts "${FLAGS[@]}" \

@@ -24,6 +24,33 @@ val generateRemoteTestSigner by tasks.registering(Exec::class) {
     )
 }
 
+// Release signing fails closed. A release APK is signed only by an external
+// signer (the pilot init script's DEVICE_GUARD_PILOT_* values, or the
+// production init script). The shared Android debug keystore is never used for
+// release. For CI and local release verification, an explicit
+// -PdeviceGuardUnpublishedReleaseSigner=true selects a throwaway key that no
+// device trusts; its APKs must never be distributed.
+val unpublishedReleaseSignerName = "unpublishedRelease"
+// GitHub code scanning (CodeQL autobuild) runs a plain `assemble` that cannot
+// pass the property; its extractor environment selects the same throwaway key.
+// This can only ever choose the untrusted key, never a distributable one.
+val unpublishedReleaseSignerAllowed =
+    providers.gradleProperty("deviceGuardUnpublishedReleaseSigner").orNull == "true" ||
+        providers.environmentVariable("CODEQL_EXTRACTOR_JAVA_ROOT").isPresent
+val unpublishedReleaseKeystore = rootProject.file(".gradle/device-guard-unpublished-release.p12")
+val generateUnpublishedReleaseSigner by tasks.registering(Exec::class) {
+    outputs.file(unpublishedReleaseKeystore)
+    onlyIf { !unpublishedReleaseKeystore.exists() }
+    doFirst { unpublishedReleaseKeystore.parentFile.mkdirs() }
+    commandLine(
+        File(System.getProperty("java.home"), "bin/keytool"), "-genkeypair",
+        "-keystore", unpublishedReleaseKeystore, "-storetype", "PKCS12",
+        "-storepass", "android", "-alias", "unpublished-release", "-keyalg", "RSA",
+        "-keysize", "2048", "-validity", "3650",
+        "-dname", "CN=Device Guard Unpublished Release",
+    )
+}
+
 android {
     namespace = "com.example.lockdowndpc"
     compileSdk {
@@ -31,17 +58,27 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.lockdowndpc"
+        // The real application ID. It replaced the template ID
+        // com.example.lockdowndpc, so a device enrolled under the old ID cannot
+        // update in place and must be re-enrolled (docs/app-id-migration.md).
+        // The Kotlin/Java namespace above is deliberately unchanged: it names
+        // classes, not the installed package. updates/pilot/channel.json
+        // packageName must equal this value.
+        applicationId = "il.co.shalommaman.deviceguard"
         minSdk = 26
         targetSdk = 36
-        // Pilot compatibility: the applicationId and the release signing config
-        // below are deliberately unchanged, so this build updates the already
-        // provisioned pilot device in place. Only the version identity moves.
         // Every published pilot increments this identity so Android and the
         // signed update channel can perform an in-place, replay-safe update.
-        versionCode = 20
-        versionName = "0.6.0"
+        versionCode = 22
+        versionName = "0.7.0"
+        // Device-matrix smoke suite (src/androidTest). CI runs it on emulators with
+        // this app provisioned as device owner; see .github/workflows/device-matrix.yml.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "REMOTE_ENROLMENT_ENABLED", "false")
+        // Production hardening defaults (debugging off, for example) follow
+        // this build switch, not the application ID, which pilot and production
+        // now share. Only gradle/production-identity.gradle turns it on.
+        buildConfigField("boolean", "PRODUCTION_PROFILE", "false")
         // Update channels are an explicit build choice. Ordinary builds never
         // consume ambient properties or environment variables.
         buildConfigField("String", "UPDATE_MANIFEST_URL", "".asBuildConfigString())
@@ -56,6 +93,13 @@ android {
             keyAlias = "remote-test"
             keyPassword = "android"
         }
+        create(unpublishedReleaseSignerName) {
+            storeFile = unpublishedReleaseKeystore
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "unpublished-release"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -63,7 +107,10 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            // "pilot" exists only when gradle/pilot-signing.gradle received a
+            // complete external signer. Never fall back to the debug keystore.
+            signingConfig = signingConfigs.findByName("pilot")
+                ?: signingConfigs.getByName(unpublishedReleaseSignerName)
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -148,6 +195,29 @@ tasks.matching { it.name == "validateSigningRemoteTest" }.configureEach {
     dependsOn(generateRemoteTestSigner)
 }
 
+fun releaseSigningConfigName(): String? =
+    android.buildTypes.getByName("release").signingConfig?.name
+
+// Checked when the task graph is ready (after every init script has chosen the
+// release signer) so a refusal happens before any work, including --dry-run.
+gradle.taskGraph.whenReady {
+    val packagesRelease = hasTask("${project.path}:packageRelease")
+    check(!packagesRelease
+            || releaseSigningConfigName() != unpublishedReleaseSignerName
+            || unpublishedReleaseSignerAllowed) {
+        "Release signing requires an external signer. Use the pilot or production init " +
+            "script with its signing settings, or pass -PdeviceGuardUnpublishedReleaseSigner=true " +
+            "for a throwaway-signed APK that must never be distributed."
+    }
+}
+
+generateUnpublishedReleaseSigner.configure {
+    onlyIf { releaseSigningConfigName() == unpublishedReleaseSignerName }
+}
+tasks.matching { it.name == "validateSigningRelease" }.configureEach {
+    dependsOn(generateUnpublishedReleaseSigner)
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.08.00")
     implementation(composeBom)
@@ -171,6 +241,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
     testImplementation("org.robolectric:robolectric:4.18.1")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
 
 tasks.register<Exec>("verifyRemoteTestIsolation") {

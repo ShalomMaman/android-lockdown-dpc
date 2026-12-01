@@ -143,7 +143,9 @@ if ($PublishStatus) {
 # output is redirected, for example by a git hook.
 $ErrorActionPreference = 'Continue'
 
-$flags = @('--build-cache', '--configuration-cache', '--configuration-cache-problems=warn')
+# Release builds fail closed without a signer; like CI, use the throwaway,
+# never-distributed one.
+$flags = @('-PdeviceGuardUnpublishedReleaseSigner=true', '--build-cache', '--configuration-cache', '--configuration-cache-problems=warn')
 $timer = [Diagnostics.Stopwatch]::StartNew()
 
 # Hostile ambient values, exactly as in CI: they must not reach any build.

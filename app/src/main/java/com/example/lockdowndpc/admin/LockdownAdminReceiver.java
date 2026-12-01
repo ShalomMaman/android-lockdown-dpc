@@ -8,7 +8,10 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.kiosk.KioskProvisioningSeed;
+import com.example.lockdowndpc.policy.FactoryResetProtectionStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
+import com.example.lockdowndpc.policy.SystemUpdateWindowStore;
 import com.example.lockdowndpc.policy.RemoteEnrolmentGate;
 import com.example.lockdowndpc.policy.RemoteTransport;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
@@ -52,6 +55,31 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
         if (dpm != null && dpm.isDeviceOwnerApp(context.getPackageName())
                 && ManagementModeStore.selectLocal(context)) {
             dpm.setProfileName(componentName(context), context.getString(R.string.admin_profile_name));
+            // The owner's FRP accounts, if the QR payload named them. The first
+            // policy pass applies them.
+            FactoryResetProtectionStore.recordFromProvisioning(context, intent);
+            SystemUpdateWindowStore.recordFromProvisioning(context, intent);
+            // Normally PolicyComplianceActivity has already seeded the QR code's
+            // kiosk profile and this is SKIPPED. Where the platform never ran the
+            // compliance step, seed here and let a policy pass enforce it.
+            KioskProvisioningSeed.Result seed = KioskProvisioningSeed.seedFrom(context, intent);
+            if (seed.refused()) {
+                Log.w("LockdownAdminReceiver", seed.code());
+            } else if (seed.outcome() == KioskProvisioningSeed.Outcome.SEEDED) {
+                // The ungated provisioning pass: on a fresh device protection has
+                // never been recorded, so the ordinary gated pass would skip it and
+                // leave the seeded kiosk unenforced.
+                PendingResult pending = goAsync();
+                PolicyReconciliationCoordinator.reconcileForProvisioning(context, verified -> {
+                    try {
+                        if (!Boolean.TRUE.equals(verified)) {
+                            Log.w("LockdownAdminReceiver", "kiosk-provisioning-unverified");
+                        }
+                    } finally {
+                        if (pending != null) pending.finish();
+                    }
+                });
+            }
         }
     }
 }

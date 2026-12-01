@@ -46,6 +46,8 @@ def _namespace(**overrides: object) -> argparse.Namespace:
         "remote_fleet": None,
         "enrolment_ticket_env": None,
         "enrolment_tickets_file_env": None,
+        "frp_account": None,
+        "update_window": None,
     }
     defaults.update(overrides)
     return argparse.Namespace(**defaults)
@@ -454,6 +456,41 @@ class ProvisioningPayloadTest(unittest.TestCase):
                 ["enrolment_site=north-branch", "fleet.id=il-01"]
             ),
         )
+
+    def test_frp_accounts_travel_as_one_sorted_admin_extra(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(output=output, frp_account=["222", "111", "222"]))
+            bundle = json.loads(output.read_bytes())[provisioning_payload.EXTRA_ADMIN_EXTRAS_BUNDLE]
+            self.assertEqual({"dg.frp.accounts": "111,222"}, bundle)
+
+    def test_frp_accounts_refuse_emails_too_many_ids_and_remote_enrolment(self) -> None:
+        for values in (["owner@example.com"], ["12a"], ["1" * 33], [str(n) for n in range(1, 12)]):
+            with self.subTest(values=values), self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.frp_accounts(values)
+        with self.assertRaises(provisioning_payload.ProvisioningError):
+            provisioning_payload.parse_admin_extras(["dg.frp.accounts=1"])
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {"TEST_ENROLMENT_TICKET": secrets.token_urlsafe(24)}
+        ):
+            with self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.create(_namespace(
+                    output=Path(directory) / "remote.json", frp_account=["111"],
+                    enrolment_ticket_env="TEST_ENROLMENT_TICKET", **_remote_options()))
+
+    def test_update_window_travels_as_an_admin_extra(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(output=output, update_window="23:30-01:00"))
+            bundle = json.loads(output.read_bytes())[provisioning_payload.EXTRA_ADMIN_EXTRAS_BUNDLE]
+            self.assertEqual({"dg.update.window": "23:30-01:00"}, bundle)
+
+    def test_update_window_refuses_malformed_or_empty_windows(self) -> None:
+        for value in ("2:00-4:00", "24:00-01:00", "02:00-02:00", "02:00 04:00", ""):
+            with self.subTest(value=value), self.assertRaises(provisioning_payload.ProvisioningError):
+                provisioning_payload.update_window(value)
+        with self.assertRaises(provisioning_payload.ProvisioningError):
+            provisioning_payload.parse_admin_extras(["dg.update.window=02:00-04:00"])
 
     def test_rendered_payload_is_ascii_compact_json_without_a_trailing_newline(self) -> None:
         payload = provisioning_payload.build_payload(

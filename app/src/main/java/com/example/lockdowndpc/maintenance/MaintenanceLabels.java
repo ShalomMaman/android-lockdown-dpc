@@ -29,6 +29,7 @@ public final class MaintenanceLabels {
             case LOCAL_APK_INSTALL -> R.string.maint_capability_local_apk_install_title;
             case SELECTED_SETTINGS -> R.string.maint_capability_selected_settings_title;
             case USB_FILE_TRANSFER -> R.string.maint_capability_usb_file_transfer_title;
+            case WIFI_SETTINGS -> R.string.maint_capability_wifi_settings_title;
             case ADB_DEBUGGING -> R.string.maint_capability_adb_debugging_title;
         };
     }
@@ -40,6 +41,7 @@ public final class MaintenanceLabels {
             case LOCAL_APK_INSTALL -> R.string.maint_capability_local_apk_install_consequence;
             case SELECTED_SETTINGS -> R.string.maint_capability_selected_settings_consequence;
             case USB_FILE_TRANSFER -> R.string.maint_capability_usb_file_transfer_consequence;
+            case WIFI_SETTINGS -> R.string.maint_capability_wifi_settings_consequence;
             case ADB_DEBUGGING -> R.string.maint_capability_adb_debugging_consequence;
         };
     }

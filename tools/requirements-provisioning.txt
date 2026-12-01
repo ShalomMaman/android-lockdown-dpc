@@ -1,0 +1,12 @@
+# Operator dependency for `provisioning_payload.py --qr-png`; CI installs it
+# to test QR rendering. Not bundled with Maakeh and not needed by the app or
+# the signed update channel.
+#
+# segno 1.6.6 - pure-Python QR encoder, no transitive dependencies.
+# License: BSD-3-Clause (https://github.com/heuer/segno/blob/master/LICENSE),
+# compatible with this repository's AGPL-3.0-only.
+segno==1.6.6 \
+    --hash=sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7
+#
+# Optional offline read-back, if `zbarimg` (zbar, LGPL-2.1) is not installed:
+#   zxing-cpp (Apache-2.0) and Pillow (MIT-CMU / HPND). Install them separately.

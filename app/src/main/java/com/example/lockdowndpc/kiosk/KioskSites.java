@@ -6,6 +6,7 @@ import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Normalization, containment and storage encoding of a multi-site kiosk.
@@ -27,6 +28,16 @@ public final class KioskSites {
     public static final int MAX_EXTRA_ORIGINS = 8;
     /** Longest tile label, in code points. */
     public static final int MAX_LABEL_LENGTH = 40;
+    /** Most installed-app tiles next to the site tiles. */
+    public static final int MAX_APPS = 4;
+    /** Most tiles of both kinds on one launcher. */
+    public static final int MAX_TILES = 6;
+    /** Longest Android package name the platform accepts. */
+    static final int MAX_PACKAGE_LENGTH = 255;
+
+    private static final Pattern PACKAGE_NAME = Pattern.compile(
+            "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$"
+    );
 
     private static final String UTF_8 = "UTF-8";
     private static final String FIELD_SEPARATOR = " ";
@@ -43,18 +54,42 @@ public final class KioskSites {
      * @param extraOrigins   extra allowed origins, deduplicated, in order
      * @param allowedOrigins the containment set: site origins, then extra origins,
      *                       each exactly once
+     * @param apps           the installed-app tiles, in order, each package once;
+     *                       shape-checked only, the device decides the rest
+     *                       ({@link KioskConfigValidator})
      */
     public record Normalized(
             List<KioskSite> sites,
             List<KioskOrigin> siteOrigins,
             List<KioskOrigin> extraOrigins,
-            List<KioskOrigin> allowedOrigins
+            List<KioskOrigin> allowedOrigins,
+            List<KioskApp> apps
     ) {
         public Normalized {
             sites = List.copyOf(sites);
             siteOrigins = List.copyOf(siteOrigins);
             extraOrigins = List.copyOf(extraOrigins);
             allowedOrigins = List.copyOf(allowedOrigins);
+            apps = apps == null ? List.of() : List.copyOf(apps);
+        }
+
+        public Normalized(
+                List<KioskSite> sites,
+                List<KioskOrigin> siteOrigins,
+                List<KioskOrigin> extraOrigins,
+                List<KioskOrigin> allowedOrigins
+        ) {
+            this(sites, siteOrigins, extraOrigins, allowedOrigins, List.of());
+        }
+
+        /** The normalized form as a stored configuration. */
+        public KioskConfig toConfig() {
+            return KioskConfig.multiSite(sites, extraOriginValues(), apps);
+        }
+
+        /** Every tile of the launcher: sites first, then apps. */
+        public int tileCount() {
+            return sites.size() + apps.size();
         }
 
         /** Extra origins in their serialized form, as stored and as displayed. */
@@ -89,6 +124,23 @@ public final class KioskSites {
      * appears at most once.
      */
     public static Result normalize(List<KioskSite> sites, List<String> extraOrigins) {
+        return normalize(sites, extraOrigins, List.of());
+    }
+
+    /**
+     * The same rule with installed-app tiles. Additional error codes:
+     * {@code apps:too-many}, {@code tiles:too-many}, {@code apps:label-too-long},
+     * {@code apps:label-invalid}, {@code apps:duplicate-package} and
+     * {@code app:invalid-package-name}. An app label may be empty: the launcher
+     * then shows the application's own name. Only the shape is decided here;
+     * whether the package is installed, launchable and not a browser, store,
+     * settings or social app is {@link KioskConfigValidator}'s device check.
+     */
+    public static Result normalize(
+            List<KioskSite> sites,
+            List<String> extraOrigins,
+            List<KioskApp> apps
+    ) {
         LinkedHashSet<String> errors = new LinkedHashSet<>();
         List<KioskSite> normalizedSites = new ArrayList<>();
         List<KioskOrigin> siteOrigins = new ArrayList<>();
@@ -161,15 +213,69 @@ public final class KioskSites {
             }
         }
 
+        List<KioskApp> normalizedApps = normalizeApps(apps, siteCount, errors);
+
         if (!errors.isEmpty()) {
             return new Result(null, new ArrayList<>(errors));
         }
         LinkedHashSet<KioskOrigin> allowed = new LinkedHashSet<>(siteOrigins);
         allowed.addAll(extras);
         return new Result(
-                new Normalized(normalizedSites, siteOrigins, extras, new ArrayList<>(allowed)),
+                new Normalized(normalizedSites, siteOrigins, extras, new ArrayList<>(allowed), normalizedApps),
                 List.of()
         );
+    }
+
+    private static List<KioskApp> normalizeApps(
+            List<KioskApp> apps, int siteCount, LinkedHashSet<String> errors) {
+        List<KioskApp> candidates = new ArrayList<>();
+        if (apps != null) {
+            for (KioskApp app : apps) {
+                if (app != null) {
+                    candidates.add(app);
+                }
+            }
+        }
+        if (candidates.size() > MAX_APPS) {
+            errors.add("apps:too-many");
+            return List.of();
+        }
+        if (siteCount + candidates.size() > MAX_TILES) {
+            errors.add("tiles:too-many");
+            return List.of();
+        }
+        List<KioskApp> normalized = new ArrayList<>();
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        for (KioskApp app : candidates) {
+            if (!app.label().isEmpty()) {
+                String labelError = labelError(app.label());
+                if (labelError != null) {
+                    errors.add(labelError.replace("sites:", "apps:"));
+                }
+            }
+            if (!isPackageName(app.packageName())) {
+                errors.add("app:invalid-package-name");
+                continue;
+            }
+            if (!seen.add(app.packageName())) {
+                errors.add("apps:duplicate-package");
+                continue;
+            }
+            normalized.add(app);
+        }
+        return normalized;
+    }
+
+    /** Whether {@code value} has the shape of an Android application ID. */
+    public static boolean isPackageName(String value) {
+        return value != null
+                && value.length() <= MAX_PACKAGE_LENGTH
+                && PACKAGE_NAME.matcher(value).matches();
+    }
+
+    /** The label rule, for other administrator-entered display text: null when acceptable. */
+    public static String labelProblem(String label) {
+        return labelError(label);
     }
 
     private static String labelError(String label) {

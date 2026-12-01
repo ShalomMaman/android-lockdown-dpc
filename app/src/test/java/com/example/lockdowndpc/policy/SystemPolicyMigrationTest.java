@@ -118,28 +118,38 @@ public final class SystemPolicyMigrationTest {
     }
 
     @Test
-    public void theProfileIsTheApplicationIdTheProductionBuildAssigns() {
-        // gradle/production-identity.gradle assigns this ID, and only an explicit
-        // production build applies it. Android refuses to change an application ID
-        // on an in-place update, so a provisioned pilot cannot become production.
+    public void productionNeedsTheApplicationIdAndTheProductionBuild() {
+        // Pilot and production share the application ID, so only the build switch
+        // set by gradle/production-identity.gradle makes a device production.
         assertEquals(
                 SystemPolicyProfile.PRODUCTION,
-                SystemPolicyProfile.detect("il.co.shalommaman.deviceguard"));
+                SystemPolicyProfile.detect("il.co.shalommaman.deviceguard", true));
         assertEquals(
                 SystemPolicyProfile.PILOT,
-                SystemPolicyProfile.detect("com.example.lockdowndpc"));
+                SystemPolicyProfile.detect("il.co.shalommaman.deviceguard", false));
+        assertEquals(
+                SystemPolicyProfile.PILOT,
+                SystemPolicyProfile.detect("com.example.lockdowndpc", true));
+    }
+
+    @Test
+    public void anOrdinaryBuildOfTheRealApplicationIdStaysPilot() {
+        // A unit-test build is not a production build; neither is any pilot APK.
+        assertEquals(
+                SystemPolicyProfile.PILOT,
+                SystemPolicyProfile.detect("il.co.shalommaman.deviceguard"));
     }
 
     @Test
     public void anUnrecognisedBuildIsTreatedAsAPilot() {
-        assertEquals(SystemPolicyProfile.PILOT, SystemPolicyProfile.detect(null));
-        assertEquals(SystemPolicyProfile.PILOT, SystemPolicyProfile.detect(""));
+        assertEquals(SystemPolicyProfile.PILOT, SystemPolicyProfile.detect(null, true));
+        assertEquals(SystemPolicyProfile.PILOT, SystemPolicyProfile.detect("", true));
         assertEquals(
                 SystemPolicyProfile.PILOT,
-                SystemPolicyProfile.detect("il.co.shalommaman.deviceguard.debug"));
+                SystemPolicyProfile.detect("il.co.shalommaman.deviceguard.debug", true));
         assertEquals(
                 SystemPolicyProfile.PILOT,
-                SystemPolicyProfile.detect("com.someone.whitelabel"));
+                SystemPolicyProfile.detect("com.someone.whitelabel", true));
     }
 
     @Test

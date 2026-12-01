@@ -447,6 +447,34 @@ public final class AllowedAppsStore {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /** Every stored value, for a caller that may have to undo a multi-step change. */
+    static synchronized Map<String, ?> snapshot(Context context) {
+        return new HashMap<>(prefs(context).getAll());
+    }
+
+    /** Puts a {@link #snapshot} back exactly; true when it is on disk. */
+    @SuppressWarnings("unchecked")
+    static synchronized boolean restore(Context context, Map<String, ?> snapshot) {
+        SharedPreferences.Editor editor = prefs(context).edit().clear();
+        for (Map.Entry<String, ?> entry : snapshot.entrySet()) {
+            Object value = entry.getValue();
+            if (value instanceof String text) {
+                editor.putString(entry.getKey(), text);
+            } else if (value instanceof Set<?> set) {
+                editor.putStringSet(entry.getKey(), (Set<String>) set);
+            } else if (value instanceof Boolean flag) {
+                editor.putBoolean(entry.getKey(), flag);
+            } else if (value instanceof Integer number) {
+                editor.putInt(entry.getKey(), number);
+            } else if (value instanceof Long number) {
+                editor.putLong(entry.getKey(), number);
+            } else if (value instanceof Float number) {
+                editor.putFloat(entry.getKey(), number);
+            }
+        }
+        return editor.commit();
+    }
+
     public enum ProtectionMode {
         BLOCK_SELECTED,
         ALLOW_SELECTED

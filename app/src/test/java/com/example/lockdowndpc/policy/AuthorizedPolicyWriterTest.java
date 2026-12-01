@@ -136,6 +136,17 @@ public class AuthorizedPolicyWriterTest {
         assertTrue(PlayStoreCompatibilityStore.isEnabled(faulted));
     }
 
+    @Test
+    public void localSessionSetsFactoryResetProtectionAccounts() {
+        AdminAuthority authority = localAuthority();
+        assertTrue(AuthorizedPolicyWriter.setFactoryResetProtectionAccounts(
+                context, authority, java.util.List.of("222", "111")));
+        assertEquals(java.util.List.of("111", "222"), FactoryResetProtectionStore.readAccounts(context));
+        assertThrows(IllegalArgumentException.class, () -> AuthorizedPolicyWriter
+                .setFactoryResetProtectionAccounts(context, authority, java.util.List.of("owner@example.com")));
+        assertEquals(java.util.List.of("111", "222"), FactoryResetProtectionStore.readAccounts(context));
+    }
+
     private AdminAuthority localAuthority() {
         assertTrue(ManagementModeStore.selectLocal(context));
         AdminSession.unlock();
@@ -161,6 +172,14 @@ public class AuthorizedPolicyWriterTest {
         assertFalse(AuthorizedPolicyWriter.commitKioskChange(context, authority, () -> {
             throw new AssertionError("A denied write must never execute");
         }));
+        assertFalse(AuthorizedPolicyWriter.setFactoryResetProtectionAccounts(
+                context, authority, java.util.List.of("123")));
+        assertEquals(java.util.List.of(), FactoryResetProtectionStore.readAccounts(context));
+        assertFalse(AuthorizedPolicyWriter.confirmFactoryResetProtectionAccounts(
+                context, authority, java.util.List.of("123")));
+        assertFalse(AuthorizedPolicyWriter.setSystemUpdateWindow(
+                context, authority, SystemUpdateWindow.parse("22:00-23:00")));
+        assertEquals(SystemUpdateWindow.DEFAULT, SystemUpdateWindowStore.readWindow(context));
         assertThrows(SecurityException.class, () -> HomeFilterController.retry(context, authority));
         assertEquals(AllowedAppsStore.ProtectionMode.BLOCK_SELECTED, AllowedAppsStore.getProtectionMode(context));
         assertFalse(AllowedAppsStore.isAllowlistConfigured(context));
@@ -185,8 +204,13 @@ public class AuthorizedPolicyWriterTest {
                     .contains(method);
             case "ManagementModeStore" -> method.equals("selectLocal");
             case "AllowedAppsStore" -> method.equals("rememberPackageLabel");
+            // The owner's QR provisioning payload, read once in onProfileProvisioningComplete.
+            case "FactoryResetProtectionStore", "SystemUpdateWindowStore" -> method.equals("recordFromProvisioning");
             case "BuiltInBlockExemptionsStore" -> Set.of("record", "chromeFlag", "readback").contains(method);
             case "PlayStoreCompatibilityStore" -> method.equals("changedAt");
+            // The tile a student last opened: runtime state the kiosk host keeps only
+            // while the stored presentation asks for it. No policy choice changes.
+            case "KioskConfigStore" -> method.equals("writeLastSite");
             case "SystemPolicyStore" -> Set.of("effectiveProfile", "explicitChoices", "baseChoices",
                     "saveReport", "lastOutcome", "lastDetail", "lastVerifiedAt").contains(method);
             case "MaintenanceStore" -> Set.of("deviceClock", "liveWindow", "restorePending",

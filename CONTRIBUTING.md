@@ -17,7 +17,7 @@ Thank you for helping improve Maakeh.
 4. Run:
 
    ```bash
-   ./gradlew test lintRelease assembleRelease
+   ./gradlew -PdeviceGuardUnpublishedReleaseSigner=true test lintRelease assembleRelease
    python3 -m unittest discover -s tools -p 'test_*.py'
    ```
 

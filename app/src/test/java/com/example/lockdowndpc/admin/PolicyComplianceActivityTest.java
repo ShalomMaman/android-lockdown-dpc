@@ -24,6 +24,10 @@ import android.widget.Button;
 import android.widget.TextView;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.kiosk.KioskConfigStore;
+import com.example.lockdowndpc.kiosk.KioskMode;
+import com.example.lockdowndpc.kiosk.KioskProvisioningSeed;
+import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.ManagementMode;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
@@ -129,6 +133,91 @@ public final class PolicyComplianceActivityTest {
             assertTrue(PolicyComplianceActivity.isComplianceDone(activity));
             assertEquals(RESULT_OK, shadowOf(activity).getResultCode());
             assertNull(activity.findViewById(R.id.provisioning_failure_root));
+        }
+    }
+
+    @Test
+    public void qrKioskProfileIsStoredActiveBeforeTheVerifiedPassRuns() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.kiosk.v", "1");
+        extras.putString("dg.kiosk.mode", "MULTI_SITE");
+        extras.putString("dg.kiosk.site.1.label", "מתמטיקה");
+        extras.putString("dg.kiosk.site.1.url", "https://math.example.org/class");
+        extras.putString("dg.kiosk.site.2.label", "Reading");
+        extras.putString("dg.kiosk.site.2.url", "https://read.example.org/");
+        Intent request = request().putExtra(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertEquals(1, PolicyPass.starts);
+            var settings = KioskConfigStore.read(activity);
+            assertEquals(KioskState.ACTIVE, settings.state());
+            assertEquals(KioskMode.MULTI_SITE, settings.config().mode());
+            assertEquals("מתמטיקה", settings.config().sites().get(0).label());
+            assertEquals(2, settings.config().sites().size());
+
+            PolicyPass.completion.accept(new ProvisioningResult(true, List.of()));
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(RESULT_OK, shadowOf(activity).getResultCode());
+        }
+        // A second compliance request never re-seeds or overwrites the profile.
+        assertEquals(KioskProvisioningSeed.Outcome.SKIPPED, KioskProvisioningSeed.seedFrom(
+                RuntimeEnvironment.getApplication(), request).outcome());
+    }
+
+    @Test
+    public void malformedQrKioskProfileStopsSetupWithItsCodeAndNoPass() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.kiosk.v", "1");
+        extras.putString("dg.kiosk.mode", "SINGLE_SITE");
+        extras.putString("dg.kiosk.url", "https://school.example.org/");
+        extras.putString("dg.kiosk.pin", "123456");
+        Intent request = request().putExtra(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertEquals(0, PolicyPass.starts);
+            assertEquals("kiosk-provisioning-extras-invalid:unexpected-key",
+                    text(activity, R.id.provisioning_failure_steps));
+            assertEquals(KioskState.OFF, KioskConfigStore.readState(activity));
+            activity.findViewById(R.id.provisioning_failure_finish).performClick();
+            assertEquals(RESULT_CANCELED, shadowOf(activity).getResultCode());
+        }
+    }
+
+    @Test
+    public void aQrAppTileThatIsNotInstalledStopsSetupBeforeAnythingIsStored() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.kiosk.v", "1");
+        extras.putString("dg.kiosk.mode", "MULTI_SITE");
+        extras.putString("dg.kiosk.site.1.label", "Reading");
+        extras.putString("dg.kiosk.site.1.url", "https://read.example.org/");
+        extras.putString("dg.kiosk.app.1.package", "org.example.notinstalled");
+        Intent request = request().putExtra(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertEquals(0, PolicyPass.starts);
+            assertEquals("kiosk-provisioning-config-invalid:app:not-installed",
+                    text(activity, R.id.provisioning_failure_steps));
+            assertEquals(KioskState.OFF, KioskConfigStore.readState(activity));
+        }
+    }
+
+    @Test
+    public void unusableQrKioskProfileIsRefusedByTheConsoleValidator() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.kiosk.v", "1");
+        extras.putString("dg.kiosk.mode", "SINGLE_SITE");
+        extras.putString("dg.kiosk.url", "http://school.example.org/");
+        Intent request = request().putExtra(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertEquals(0, PolicyPass.starts);
+            assertTrue(text(activity, R.id.provisioning_failure_steps)
+                    .startsWith("kiosk-provisioning-config-invalid"));
+            assertEquals(KioskState.OFF, KioskConfigStore.readState(activity));
         }
     }
 

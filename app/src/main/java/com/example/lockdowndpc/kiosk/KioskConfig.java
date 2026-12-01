@@ -15,13 +15,17 @@ import java.util.List;
  *                     empty for every other mode
  * @param extraOrigins extra allowed origins of a multi-site kiosk, as entered or
  *                     stored; empty for every other mode
+ * @param apps         installed-app tiles of a multi-site kiosk, shown after the
+ *                     site tiles and allowlisted for lock task while the kiosk is
+ *                     active; ignored by every other mode
  */
 public record KioskConfig(
         KioskMode mode,
         String targetPackage,
         String siteUrl,
         List<KioskSite> sites,
-        List<String> extraOrigins
+        List<String> extraOrigins,
+        List<KioskApp> apps
 ) {
 
     public static final KioskConfig OFF = new KioskConfig(KioskMode.OFF, "", "");
@@ -32,11 +36,23 @@ public record KioskConfig(
         siteUrl = siteUrl == null ? "" : siteUrl.trim();
         sites = withoutNulls(sites);
         extraOrigins = withoutNulls(extraOrigins);
+        apps = withoutNulls(apps);
+    }
+
+    /** The 0.6.0 shape: a multi-site kiosk without app tiles. */
+    public KioskConfig(
+            KioskMode mode,
+            String targetPackage,
+            String siteUrl,
+            List<KioskSite> sites,
+            List<String> extraOrigins
+    ) {
+        this(mode, targetPackage, siteUrl, sites, extraOrigins, List.of());
     }
 
     /** The pre-0.6 shape: every profile except multi-site. */
     public KioskConfig(KioskMode mode, String targetPackage, String siteUrl) {
-        this(mode, targetPackage, siteUrl, List.of(), List.of());
+        this(mode, targetPackage, siteUrl, List.of(), List.of(), List.of());
     }
 
     public static KioskConfig singleApp(String targetPackage) {
@@ -48,7 +64,15 @@ public record KioskConfig(
     }
 
     public static KioskConfig multiSite(List<KioskSite> sites, List<String> extraOrigins) {
-        return new KioskConfig(KioskMode.MULTI_SITE, "", "", sites, extraOrigins);
+        return multiSite(sites, extraOrigins, List.of());
+    }
+
+    public static KioskConfig multiSite(
+            List<KioskSite> sites,
+            List<String> extraOrigins,
+            List<KioskApp> apps
+    ) {
+        return new KioskConfig(KioskMode.MULTI_SITE, "", "", sites, extraOrigins, apps);
     }
 
     public boolean requiresAppTarget() {
@@ -61,6 +85,27 @@ public record KioskConfig(
 
     public boolean requiresSites() {
         return mode == KioskMode.MULTI_SITE;
+    }
+
+    /**
+     * The packages this profile asks lock task to permit next to Device Guard:
+     * the single-app target, or the app tiles of a multi-site kiosk, each once.
+     * Not checked against the device here; the controller drops a refused one.
+     */
+    public List<String> pinnedPackages() {
+        List<String> packages = new ArrayList<>();
+        if (mode == KioskMode.SINGLE_APP) {
+            if (!targetPackage.isEmpty()) {
+                packages.add(targetPackage);
+            }
+        } else if (mode == KioskMode.MULTI_SITE) {
+            for (KioskApp app : apps) {
+                if (!app.packageName().isEmpty() && !packages.contains(app.packageName())) {
+                    packages.add(app.packageName());
+                }
+            }
+        }
+        return List.copyOf(packages);
     }
 
     private static <T> List<T> withoutNulls(List<T> values) {

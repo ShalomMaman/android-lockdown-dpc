@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- הגנה מפני איפוס לנתוני יצרן עם חשבונות הבעלים (#129). -->
+<resources>
+    <string name="frp_section_title">הגנה מפני איפוס לנתוני יצרן</string>
+    <string name="frp_status_not_configured">לא הוגדרו חשבונות בעלים. אחרי איפוס ממצב שחזור, כל אחד יוכל להגדיר את הטאבלט.</string>
+    <string name="frp_status_applied">פעילה. חשבונות בעלים: %1$d. אחרי איפוס ממצב שחזור, השלמת ההגדרה תדרוש אחד מהם.</string>
+    <string name="frp_status_cleared">הוסרה. ההגנה המובנית של המכשיר חלה שוב.</string>
+    <string name="frp_status_unsupported">המכשיר אינו תומך במדיניות הגנה מפני איפוס לנתוני יצרן.</string>
+    <string name="frp_status_failed">לא אומתה: %1$s</string>
+    <string name="audit_frp_accounts_saved">חשבונות ההגנה מפני איפוס נשמרו: %1$d</string>
+    <string name="audit_frp_provisioning_invalid">חשבונות ההגנה מפני איפוס בקוד ההקצאה לא היו תקינים, והמערכת התעלמה מהם</string>
+    <string name="audit_frp_status">הגנה מפני איפוס לנתוני יצרן: %1$s</string>
+    <string name="frp_status_awaiting">ממתין לאישור: %1$s. החשבונות לא יוחלו עד שמנהל יאשר את מזהי החשבון האלה.</string>
+    <string name="audit_frp_accounts_confirmed">חשבונות ההגנה מפני איפוס אושרו: %1$d</string>
+    <string name="frp_action_confirm">אישור החשבונות האלה</string>
+    <string name="frp_action_edit">שינוי חשבונות</string>
+    <string name="frp_edit_label">מזהי חשבון Google, מופרדים בפסיקים</string>
+    <string name="frp_edit_invalid">יש להזין מזהי חשבון Google מספריים (עד 10), לא כתובות דוא״ל.</string>
+    <string name="frp_action_save">לבדיקה</string>
+    <string name="frp_confirm_title">להחיל את חשבונות הבעלים האלה?</string>
+    <string name="frp_confirm_body">אחרי איפוס ממצב שחזור, השלמת ההגדרה תדרוש אחד מהחשבונות האלה. יש לבדוק כל ספרה: מזהה שגוי עלול להשאיר את הטאבלט בלתי שמיש אחרי איפוס.</string>
+    <string name="frp_confirm_clear_title">להסיר את חשבונות הבעלים?</string>
+    <string name="frp_confirm_clear_body">אחרי איפוס ממצב שחזור, כל אחד יוכל להגדיר את הטאבלט.</string>
+    <string name="frp_confirm_apply">החלה</string>
+</resources>

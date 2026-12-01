@@ -344,109 +344,7 @@
           }
         },
         "kiosk": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "mode": {
-              "enum": [
-                "OFF",
-                "SINGLE_APP",
-                "SINGLE_SITE",
-                "MULTI_SITE"
-              ]
-            },
-            "targetPackage": {
-              "$ref": "#/$defs/packageName"
-            },
-            "siteUrl": {
-              "$ref": "#/$defs/kioskUrl"
-            },
-            "sites": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 4,
-              "uniqueItems": true,
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "label": {
-                    "type": "string",
-                    "pattern": "\\S",
-                    "maxLength": 40
-                  },
-                  "url": {
-                    "$ref": "#/$defs/kioskUrl"
-                  }
-                },
-                "required": [
-                  "label",
-                  "url"
-                ]
-              }
-            },
-            "allowedOrigins": {
-              "type": "array",
-              "maxItems": 8,
-              "uniqueItems": true,
-              "items": {
-                "$ref": "#/$defs/kioskUrl",
-                "pattern": "^https://[^/?#\\s]+/?(?![\\s\\S])"
-              }
-            }
-          },
-          "required": [
-            "mode"
-          ],
-          "default": {
-            "mode": "OFF"
-          },
-          "oneOf": [
-            {
-              "properties": {
-                "mode": {
-                  "const": "OFF"
-                }
-              },
-              "maxProperties": 1
-            },
-            {
-              "properties": {
-                "mode": {
-                  "const": "SINGLE_APP"
-                }
-              },
-              "required": [
-                "targetPackage"
-              ],
-              "maxProperties": 2
-            },
-            {
-              "properties": {
-                "mode": {
-                  "const": "SINGLE_SITE"
-                }
-              },
-              "required": [
-                "siteUrl"
-              ],
-              "maxProperties": 2
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "mode": {
-                  "const": "MULTI_SITE"
-                },
-                "sites": {},
-                "allowedOrigins": {}
-              },
-              "required": [
-                "sites"
-              ]
-            }
-          ]
+          "$ref": "#/$defs/kiosk"
         },
         "sync": {
           "type": "object",
@@ -472,6 +370,239 @@
         "managementMode",
         "protection",
         "apps"
+      ]
+    },
+    "kioskLabel": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 40
+    },
+    "kiosk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "OFF",
+            "SINGLE_APP",
+            "SINGLE_SITE",
+            "MULTI_SITE"
+          ]
+        },
+        "targetPackage": {
+          "$ref": "#/$defs/packageName"
+        },
+        "siteUrl": {
+          "$ref": "#/$defs/kioskUrl"
+        },
+        "sites": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/kioskLabel"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "he": {
+                        "$ref": "#/$defs/kioskLabel"
+                      },
+                      "en": {
+                        "$ref": "#/$defs/kioskLabel"
+                      }
+                    }
+                  }
+                ]
+              },
+              "url": {
+                "$ref": "#/$defs/kioskUrl"
+              },
+              "icon": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              }
+            },
+            "required": [
+              "label",
+              "url"
+            ]
+          }
+        },
+        "apps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "$ref": "#/$defs/kioskLabel"
+              },
+              "package": {
+                "$ref": "#/$defs/packageName"
+              }
+            },
+            "required": [
+              "package"
+            ]
+          }
+        },
+        "allowedOrigins": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/kioskUrl",
+            "pattern": "^https://[^/?#\\s]+/?(?![\\s\\S])"
+          }
+        },
+        "statusBar": {
+          "type": "boolean"
+        },
+        "powerMenu": {
+          "type": "boolean"
+        },
+        "siteHeader": {
+          "enum": [
+            "compact",
+            "autoHide",
+            "hidden"
+          ]
+        },
+        "homeButtonCorner": {
+          "enum": [
+            "topStart",
+            "topEnd",
+            "bottomStart",
+            "bottomEnd"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "rememberLastSite": {
+          "type": "boolean"
+        },
+        "locale": {
+          "enum": [
+            "he",
+            "en"
+          ]
+        },
+        "locked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "default": {
+        "mode": "OFF"
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "mode": {
+              "const": "OFF"
+            }
+          },
+          "maxProperties": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "SINGLE_APP"
+            },
+            "targetPackage": {},
+            "locale": {},
+            "statusBar": {},
+            "powerMenu": {},
+            "locked": {}
+          },
+          "required": [
+            "targetPackage"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "SINGLE_SITE"
+            },
+            "siteUrl": {},
+            "statusBar": {},
+            "powerMenu": {},
+            "siteHeader": {},
+            "homeButtonCorner": {},
+            "title": {},
+            "rememberLastSite": {},
+            "locale": {},
+            "locked": {}
+          },
+          "required": [
+            "siteUrl"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "MULTI_SITE"
+            },
+            "sites": {},
+            "apps": {},
+            "allowedOrigins": {},
+            "statusBar": {},
+            "powerMenu": {},
+            "siteHeader": {},
+            "homeButtonCorner": {},
+            "title": {},
+            "rememberLastSite": {},
+            "locale": {},
+            "locked": {}
+          },
+          "required": [
+            "sites"
+          ]
+        }
+      ]
+    },
+    "localPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kiosk": {
+          "$ref": "#/$defs/kiosk"
+        },
+        "apps": {
+          "$ref": "#/$defs/apps"
+        }
+      },
+      "required": [
+        "schemaVersion"
       ]
     },
     "keyset": {
