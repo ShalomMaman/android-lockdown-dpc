@@ -20,6 +20,7 @@ import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
 import com.example.lockdowndpc.policy.BuiltInExemptionsController;
+import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
 import com.example.lockdowndpc.policy.AdminAuthority;
 import com.example.lockdowndpc.policy.AuthorizedPolicyWriter;
@@ -267,9 +268,12 @@ public final class KioskController {
             return Result.denied(KioskState.OFF, "kiosk-off");
         }
         // On a remote-managed device the stored kiosk is what the journal projected
-        // from the committed fleet policy (or OFF under the kiosk-off override), so
-        // it is restored exactly like a local one. The journal pass that follows
-        // re-projects and reads it back.
+        // from the committed fleet policy (or OFF under the kiosk-off override). It is
+        // restored only where kiosk-off can run; otherwise it is not entered, and the
+        // host and the next pass release it.
+        if (!remoteKioskRecoverable(app)) {
+            return Result.denied(settings.state(), REMOTE_RECOVERY_UNAVAILABLE);
+        }
         KioskConfigValidator.Validation validation = validate(app);
         KioskStateMachine.Outcome outcome = KioskStateMachine.transition(new KioskStateMachine.Request(
                 settings.state(), KioskAction.BOOT_RESTORE, false, validation.valid()
@@ -685,6 +689,9 @@ public final class KioskController {
      */
     public static boolean reconcileRemote(Context context, DevicePolicyManager dpm, ComponentName admin,
                                           List<String> errors) {
+        if (KioskConfigStore.requiresContainment(context) && !remoteKioskRecoverable(context)) {
+            return releaseUnrecoverable(context, dpm, admin, errors);
+        }
         boolean cleared = reconcile(context, dpm, admin, errors);
         errors.addAll(readBack(context, dpm, admin));
         startHostIfIdle(context);
@@ -696,13 +703,43 @@ public final class KioskController {
      * fail, so a committed kiosk never waits for the network read-back. Leaving a
      * kiosk is {@link #reconcileRemote}'s job.
      */
-    public static void enterRemote(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                   List<String> errors) {
+    public static boolean enterRemote(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                      List<String> errors) {
+        if (holdsKioskToRelease(context)) {
+            // kiosk-off, or a policy without a kiosk: release now, so a pass that
+            // stops early never leaves HOME on a host that has nothing to show.
+            return reconcile(context, dpm, admin, errors);
+        }
         if (!KioskConfigStore.requiresContainment(context)) {
-            return;
+            return false;
+        }
+        if (!remoteKioskRecoverable(context)) {
+            return releaseUnrecoverable(context, dpm, admin, errors);
         }
         reconcile(context, dpm, admin, errors);
         startHostIfIdle(context);
+        return false;
+    }
+
+    /** Why a remote kiosk is not held: kiosk-off could not run on this device now. */
+    public static final String REMOTE_RECOVERY_UNAVAILABLE = "remote-kiosk-recovery-unavailable";
+
+    /**
+     * Whether a stored kiosk may hold this device. Locally always; in remote mode
+     * only while the runtime can offer kiosk-off (gate on, journal healthy and
+     * converged, a recovery verifier held). Policy thread.
+     */
+    static boolean remoteKioskRecoverable(Context context) {
+        Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        return !ManagementModeStore.hasCommittedRemoteIntent(app)
+                || com.example.lockdowndpc.policy.RemotePolicyRuntime.kioskRecoveryAvailable(app);
+    }
+
+    /** Releases lock task, the kiosk HOME preference and the host, and reports why. */
+    private static boolean releaseUnrecoverable(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                                List<String> errors) {
+        errors.add(REMOTE_RECOVERY_UNAVAILABLE);
+        return disableKiosk(context, dpm, admin, false, errors);
     }
 
     /** Whether a kiosk is no longer wanted but its HOME preference is still installed. */

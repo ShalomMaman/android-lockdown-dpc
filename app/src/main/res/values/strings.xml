@@ -17,6 +17,7 @@
     <string name="remote_policy_locale_unsupported">This policy asks to change the app language. That requires Android 13 or later.</string>
     <string name="remote_policy_filter_cleanup_limit">Too many previous filters are waiting to be removed. Finish the pending filter setup or send a policy that turns the filter off.</string>
     <string name="remote_policy_light_unsupported">This device refused the policy: a managed policy cannot set the light profile. Send a policy with the standard profile.</string>
+    <string name="remote_policy_kiosk_needs_recovery">This device refused a kiosk policy because it holds no recovery code. Send a new recovery code first; the kiosk policy follows on the next sync.</string>
     <string name="remote_policy_journal_lost">The device could not read its saved policy record. The existing restrictions are still in effect.</string>
     <string name="remote_policy_reenrolment_needed">The saved policy uses an older storage format. The existing restrictions are still in effect.</string>
     <string name="remote_policy_guard_blocked">The device could not verify its saved policy. The existing restrictions are still in effect.</string>

@@ -2,7 +2,9 @@ package com.example.lockdowndpc.policy
 
 import android.content.Context
 import android.os.Build
+import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskController
+import com.example.lockdowndpc.kiosk.KioskPresentation
 import com.example.lockdowndpc.remote.Generation
 import com.example.lockdowndpc.remote.JsonObject
 import com.example.lockdowndpc.remote.ReleaseLedger
@@ -42,7 +44,7 @@ internal class RemotePolicyProjection(
     }
 
     override fun validate(policy: JsonObject) {
-        plan(policy)
+        plan(policy, atCommit = true)
     }
 
     /**
@@ -50,7 +52,7 @@ internal class RemotePolicyProjection(
      * A policy this device could store but never verify is refused here, while
      * the previous generation is still the journal's target.
      */
-    private fun plan(policy: JsonObject): Plan {
+    private fun plan(policy: JsonObject, atCommit: Boolean = false): Plan {
         val apps = policy.obj("apps")
         val acceptances = (apps["systemSelection"] as List<*>?).orEmpty().map {
             val record = it.asObject()
@@ -85,7 +87,7 @@ internal class RemotePolicyProjection(
         if (!HomeFilterStore.canProjectRemote(context, filter)) {
             refuse(FILTER_CLEANUP_LIMIT, "/policy/homeFilter")
         }
-        val kiosk = kioskPlan(policy["kiosk"]?.asObject())
+        val kiosk = kioskPlan(policy["kiosk"]?.asObject(), atCommit)
         return Plan(
             mode = when (apps.text("mode")) {
                 "ALLOW_SELECTED" -> AllowedAppsStore.ProtectionMode.ALLOW_SELECTED
@@ -185,14 +187,24 @@ internal class RemotePolicyProjection(
      * override projects OFF. An absent section is OFF; a fleet policy has no
      * "keep what the device has".
      */
-    private fun kioskPlan(kiosk: JsonObject?): LocalPolicyDocument.KioskPlan {
+    private fun kioskPlan(kiosk: JsonObject?, atCommit: Boolean): LocalPolicyDocument.KioskPlan {
         val section = kiosk ?: mapOf("mode" to "OFF")
         // A mode this build does not know is refused, never read as OFF.
         if (section["mode"] !in KIOSK_MODES) refuse("doc-field-invalid", "/policy/kiosk/mode")
         val errors = mutableListOf<String>()
         val plan = LocalPolicyDocument.kioskPlan(context, section, errors)
-        if (plan == null || errors.isNotEmpty()) refuse("doc-field-invalid", "/policy/kiosk")
-        return plan
+        if (plan != null && errors.isEmpty()) return plan
+        // Only a single-app target depends on the device. It is checked at commit;
+        // a committed target that is later removed is stored as is, and the kiosk
+        // host's FAULT state and the read-back report it, instead of the whole
+        // committed policy being refused on every pass.
+        if (!atCommit && section["mode"] == "SINGLE_APP") {
+            return LocalPolicyDocument.KioskPlan(KioskConfig.singleApp(section["targetPackage"] as String),
+                KioskPresentation(section["statusBar"] as Boolean?, section["powerMenu"] as Boolean?, null, null,
+                    null, false, emptyList(), section["locale"] as String?),
+                section["locked"] as Boolean?)
+        }
+        refuse("doc-field-invalid", "/policy/kiosk")
     }
 
     /**

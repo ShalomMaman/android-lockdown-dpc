@@ -323,6 +323,11 @@ public final class LockdownPolicyController {
         }, errors);
         if (start.stop() == ExemptionPassStart.Stop.CORRUPT_HOME_FILTER) {
             errors.add(0, HomeFilterController.CORRUPT_CONFIGURATION);
+            if (deviceOwner && strictRemote) {
+                // The kiosk does not wait on the filter: kiosk-off releases it here too,
+                // so HOME never stays on a host that finishes itself.
+                KioskController.enterRemote(context, dpm, admin, errors);
+            }
             if (deviceOwner) {
                 // Preserve the live VPN, proxy and CA. Active windows still
                 // suspend their targets and ended windows keep their suspensions.

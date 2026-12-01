@@ -156,7 +156,7 @@ internal class RemoteEngine(
         if (state.policy != null || state.reanchored) return RemoteFailure("doc-version-rollback")
         return try {
             schema.requireValid("policy", policy)
-            unprojectable(policy)
+            unprojectable(policy) ?: kioskWithoutRecovery(policy)
                 ?: save(state.copy(policy = CommittedPolicy.fromBytes(WireJson.canonical(policy), 0)))
         } catch (error: Refused) {
             error.failure
@@ -172,6 +172,23 @@ internal class RemoteEngine(
     } catch (_: RuntimeException) {
         RemoteFailure("doc-field-invalid", "/policy")
     }
+
+    /**
+     * A kiosk's only local way out is the kiosk-off override, which needs a recovery
+     * verifier on the device. Without one (none staged yet, or the last code was
+     * used) a kiosk policy is refused before commit, so the previous generation stays
+     * the target. A verifier and a kiosk policy in one batch: the policy is refused
+     * (documents are processed policy first), the verifier is stored, and the next
+     * sync commits the policy, since a refusal does not advance the floor.
+     */
+    private fun kioskWithoutRecovery(policy: JsonObject): RemoteFailure? {
+        val mode = (policy["kiosk"] as? Map<*, *>)?.get("mode") ?: "OFF"
+        return if (mode != "OFF" && state.recovery == null) KIOSK_NEEDS_RECOVERY else null
+    }
+
+    /** Whether a person holding the device can use kiosk-off now: no failure, converged, a verifier held. */
+    val kioskRecoveryAvailable: Boolean
+        get() = failure == null && !lost && recoveryConverged && state.recovery != null
 
     fun receive(sync: RemoteSync, exchange: RemoteSync.Exchange, nonce: String, now: RemoteTime,
                 documents: List<RemoteDocument>): RemoteSync.Response {
@@ -190,6 +207,7 @@ internal class RemoteEngine(
             DocumentType.KEY_SET -> state.copy(trust = doc.rotatedTrust())
             DocumentType.POLICY -> {
                 unprojectable(doc.body.obj("policy"))?.let { return it }
+                kioskWithoutRecovery(doc.body.obj("policy"))?.let { return it }
                 state.copy(
                     policy = CommittedPolicy(RemoteCrypto.encode(doc.payload), doc.committedSha256, doc.version),
                     overrides = emptySet()
@@ -440,5 +458,7 @@ internal class RemoteEngine(
         private val POLICY_UNAVAILABLE = RemoteFailure("remote-policy-unavailable")
         private val WRITE_FAILED = RemoteFailure("journal-write-failed")
         private val RECOVERY_WRITE_FAILED = RemoteFailure("recovery-commit-failed")
+        const val KIOSK_NEEDS_RECOVERY_CODE = "remote-kiosk-needs-recovery"
+        val KIOSK_NEEDS_RECOVERY = RemoteFailure(KIOSK_NEEDS_RECOVERY_CODE, "/policy/kiosk")
     }
 }

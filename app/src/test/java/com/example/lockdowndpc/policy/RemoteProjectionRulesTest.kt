@@ -17,12 +17,15 @@ import com.example.lockdowndpc.remote.JsonObject
 import com.example.lockdowndpc.remote.Refused
 import com.example.lockdowndpc.remote.RemoteClientWire
 import com.example.lockdowndpc.remote.RemoteCrypto
+import com.example.lockdowndpc.remote.RecoveryVerifier
 import com.example.lockdowndpc.remote.RemoteDocument
+import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteFailure
 import com.example.lockdowndpc.remote.RemoteOverride
 import com.example.lockdowndpc.remote.WireJson
 import com.example.lockdowndpc.remote.asObject
 import com.example.lockdowndpc.remote.obj
+import com.example.lockdowndpc.remote.text
 import java.io.File
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -145,6 +148,68 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
         device.refuseVpn = false
         assertVerified()
+    }
+
+    /** P1-1: kiosk-off needs a verifier, so a kiosk policy is refused before commit while none is held. */
+    @Test fun kioskPolicyNeedsARecoveryVerifier() {
+        val kioskPolicy = policy(extra = mapOf("kiosk" to school))
+        val bare = f.harness(JournalState(), projection)
+        assertEquals(RemoteEngine.KIOSK_NEEDS_RECOVERY, bare.engine.commitBaseline(kioskPolicy))
+        assertNull(bare.engine.state.policy)
+        // A kiosk-free policy needs no verifier.
+        assertNull(f.harness(JournalState(), projection).engine.commitBaseline(policy()))
+        val doc = f.doc("recovery-2")
+        val salt = doc.text("salt")
+        val held = RecoveryVerifier(salt,
+            RemoteCrypto.encode(f.mac(RemoteCrypto.decode(salt) + RemoteCrypto.decode(doc.text("verifier")))))
+        val ready = f.harness(JournalState(recovery = held), projection)
+        assertNull(ready.engine.commitBaseline(kioskPolicy))
+        assertTrue(ready.engine.kioskRecoveryAvailable)
+    }
+
+    /** P1-2: where kiosk-off cannot run, a remote kiosk is neither entered nor restored at boot; it is released. */
+    @Test fun unrecoverableRemoteKioskIsReleased() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+
+        RemotePolicyRuntime.setKioskRecoveryForTests { false }
+        assertFalse(pass().verified)
+        assertTrue(errors().toString(), KioskController.REMOTE_RECOVERY_UNAVAILABLE in errors())
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        val restored = onPolicyThread { KioskController.restoreAfterBoot(context) }
+        assertFalse(restored.allowed())
+        assertEquals(KioskController.REMOTE_RECOVERY_UNAVAILABLE, restored.reason())
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+
+        RemotePolicyRuntime.setKioskRecoveryForTests { true }
+        assertVerified()
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+    }
+
+    /** P2-2: a committed single-app target that is removed later is stored and reported, not refused. */
+    @Test fun removedSingleAppTargetIsReportedNotRefused() {
+        hostResolvesHome()
+        install(READER)
+        val singleApp = policy(allowed = listOf(READER),
+            extra = mapOf("kiosk" to mapOf("mode" to "SINGLE_APP", "targetPackage" to READER)))
+        commit(singleApp)
+        pass()
+        Shadows.shadowOf(context.packageManager).deletePackage(READER)
+        // The commit-time check refuses a new policy naming it...
+        assertEquals(RemoteFailure("doc-field-invalid", "/policy/kiosk"), try {
+            projection.validate(singleApp)
+            null
+        } catch (refused: Refused) {
+            refused.failure
+        })
+        // ...but the committed one is still projected; the read-back reports the bad target.
+        val result = pass()
+        assertNull(result.failure)
+        assertFalse(result.verified)
+        assertEquals(READER, KioskConfigStore.readConfig(context).targetPackage())
+        assertTrue(errors().toString(), errors().any { it.startsWith("kiosk-readback:config-invalid") })
     }
 
     /** A remote kiosk is restored at boot like a local one, and the host takes lock task again. */
