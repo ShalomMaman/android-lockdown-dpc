@@ -2,6 +2,7 @@ package com.example.lockdowndpc.policy
 
 import android.content.Context
 import com.example.lockdowndpc.classroom.DeviceName
+import com.example.lockdowndpc.classroom.SchoolHours
 import com.example.lockdowndpc.classroom.SessionReset
 import java.time.LocalTime
 import com.example.lockdowndpc.kiosk.KioskApp
@@ -62,8 +63,10 @@ object LocalPolicyDocument {
         @JvmField val deviceName: String?,
         @JvmField val sessionResetMode: SessionReset.Mode?,
         @JvmField val sessionResetTime: LocalTime?,
+        /** The stored hours with the document's fields over them, already checked whole. */
+        @JvmField val schoolHours: SchoolHours?,
     ) {
-        constructor(deviceName: String?) : this(deviceName, null, null)
+        constructor(deviceName: String?) : this(deviceName, null, null, null)
 
         /** The stored reset with this plan's fields over it. */
         fun sessionReset(current: SessionReset): SessionReset =
@@ -107,13 +110,13 @@ object LocalPolicyDocument {
         if (errors.isEmpty() && lightAfter && !filterAfter) {
             errors += "profile:light-needs-family-filter"
         }
-        val classroom = (document["classroom"] as Map<*, *>?)?.let { classroomPlan(it.asObject(), errors) }
+        val classroom = (document["classroom"] as Map<*, *>?)?.let { classroomPlan(context, it.asObject(), errors) }
         return if (errors.isEmpty()) Checked(Plan(kiosk, apps, filter, light, classroom), errors)
         else Checked(null, errors)
     }
 
     /** The classroom switches, checked with the same rules the console and the QR extras use. */
-    private fun classroomPlan(classroom: Map<String, Any?>, errors: MutableList<String>): ClassroomPlan? {
+    private fun classroomPlan(context: Context, classroom: Map<String, Any?>, errors: MutableList<String>): ClassroomPlan? {
         val deviceName = (classroom["deviceName"] as String?)?.let { raw ->
             try {
                 DeviceName.normalize(raw)
@@ -125,7 +128,23 @@ object LocalPolicyDocument {
         // The schema already holds both to their closed shapes; these cannot fail after it.
         val resetMode = (classroom["sessionReset"] as String?)?.let { SessionReset.Mode.fromWire(it) }
         val resetTime = (classroom["sessionResetTime"] as String?)?.let { SessionReset.parseTime(it) }
-        return if (errors.isEmpty()) ClassroomPlan(deviceName, resetMode, resetTime) else null
+        val hours = (classroom["schoolHours"] as Map<*, *>?)?.asObject()?.let { section ->
+            val current = ClassroomStore.readSchoolHours(context)
+            try {
+                SchoolHours(
+                    section["enabled"] as Boolean? ?: current.enabled(),
+                    (section["days"] as List<*>?)?.let { days -> SchoolHours.parseDays(days.map { it as String }) }
+                        ?: current.days(),
+                    (section["start"] as String?)?.let { SessionReset.parseTime(it) } ?: current.start(),
+                    (section["end"] as String?)?.let { SessionReset.parseTime(it) } ?: current.end(),
+                    (section["timeZone"] as String?)?.let { SchoolHours.parseZone(it) } ?: current.zone(),
+                )
+            } catch (invalid: IllegalArgumentException) {
+                errors += "classroom:${invalid.message}"
+                null
+            }
+        }
+        return if (errors.isEmpty()) ClassroomPlan(deviceName, resetMode, resetTime, hours) else null
     }
 
     private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
@@ -278,10 +297,18 @@ object LocalPolicyDocument {
     @JvmStatic
     fun exportClassroom(context: Context): Map<String, Any?> {
         val reset = ClassroomStore.readSessionReset(context)
+        val hours = ClassroomStore.readSchoolHours(context)
         return linkedMapOf(
             "deviceName" to ClassroomStore.readDeviceName(context),
             "sessionReset" to reset.mode().wire,
             "sessionResetTime" to reset.timeText(),
+            "schoolHours" to linkedMapOf(
+                "enabled" to hours.enabled(),
+                "days" to hours.dayList(),
+                "start" to SessionReset.formatTime(hours.start()),
+                "end" to SessionReset.formatTime(hours.end()),
+                "timeZone" to hours.zone().id,
+            ),
         )
     }
 

@@ -488,4 +488,25 @@
     <string name="classroom_reset_now_done">אתרי הקיוסק נוקו.</string>
     <string name="audit_classroom_reset_saved">סיום השיעור הוגדר: %1$s</string>
     <string name="audit_kiosk_session_cleared">ההתחברויות והנתונים של אתרי הקיוסק נמחקו (%1$s)</string>
+    <string name="kiosk_rest_title">הטאבלט במנוחה</string>
+    <string name="kiosk_rest_body">האתרים ייפתחו שוב בשעות הלימודים.</string>
+    <string name="kiosk_rest_next">ייפתח שוב: %1$s</string>
+    <string name="kiosk_rest_admin">למנהל: פתיחה זמנית</string>
+    <string name="classroom_hours_section">שעות לימודים</string>
+    <string name="classroom_hours_body">מחוץ לשעות האלה הקיוסק מציג מסך מנוחה רגוע, סוגר את האתרים ואת אריחי האפליקציות, והמסך כבה מהר יותר.</string>
+    <string name="classroom_hours_enabled">מנוחה מחוץ לשעות הלימודים</string>
+    <string name="classroom_hours_days">ימים</string>
+    <string name="classroom_hours_start">פתיחה (HH:MM)</string>
+    <string name="classroom_hours_end">סגירה (HH:MM)</string>
+    <string name="classroom_hours_zone">אזור זמן</string>
+    <string name="classroom_hours_zone_invalid">יש להזין אזור זמן כמו Asia/Jerusalem.</string>
+    <string name="classroom_hours_invalid">יש לבחור לפחות יום אחד, ושעת סגירה אחרי שעת הפתיחה באותו היום.</string>
+    <string name="classroom_hours_save">שמירת שעות הלימודים</string>
+    <string name="classroom_hours_override">פתיחת האתרים עכשיו לשעה</string>
+    <string name="classroom_hours_override_end">סגירת האתרים שוב עכשיו</string>
+    <string name="classroom_hours_override_active">נפתח באישור המנהל עד %1$s</string>
+    <string name="classroom_hours_resting_now">הקיוסק במנוחה עכשיו.</string>
+    <string name="audit_classroom_hours_saved">שעות הלימודים הוגדרו: %1$s</string>
+    <string name="audit_classroom_hours_override_started">המנהל פתח את הקיוסק מחוץ לשעות הלימודים</string>
+    <string name="audit_classroom_hours_override_ended">המנהל סיים את הפתיחה מחוץ לשעות הלימודים</string>
 </resources>

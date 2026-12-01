@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.os.PersistableBundle;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SessionReset;
 import com.example.lockdowndpc.security.AdminSession;
 
@@ -201,6 +202,56 @@ public class ClassroomStoreTest {
         assertEquals(1234L, ClassroomStore.readLastSessionClear(context));
         assertEquals(before + 1, ClassroomStore.readSessionGeneration(context));
         assertTrue(AuditLog.formatted(context).contains("button"));
+    }
+
+    @Test
+    public void schoolHoursAreOffUntilTurnedOnAndTheOverrideNeedsTheConsolePin() {
+        assertEquals(SchoolHours.DEFAULT, ClassroomStore.readSchoolHours(context));
+        AdminAuthority authority = localAuthority();
+        SchoolHours on = SchoolHours.DEFAULT.withEnabled(true);
+        assertTrue(AuthorizedPolicyWriter.setSchoolHours(context, authority, on));
+        assertEquals(on, ClassroomStore.readSchoolHours(context));
+
+        assertFalse(AuthorizedPolicyWriter.openOutsideSchoolHours(context, null, 99L));
+        assertEquals(0L, ClassroomStore.readOverrideUntil(context));
+        assertTrue(AuthorizedPolicyWriter.openOutsideSchoolHours(context, authority, 99L));
+        assertEquals(99L, ClassroomStore.readOverrideUntil(context));
+        assertTrue(AuthorizedPolicyWriter.openOutsideSchoolHours(context, authority, 0L));
+        assertEquals(0L, ClassroomStore.readOverrideUntil(context));
+    }
+
+    @Test
+    public void theQrCodeTurnsSchoolHoursOnAndABadValueKeepsThemOff() {
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of(
+                ClassroomStore.EXTRA_SCHOOL_HOURS, "zzz 07:30-16:00")));
+        assertEquals(SchoolHours.DEFAULT, ClassroomStore.readSchoolHours(context));
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of(
+                ClassroomStore.EXTRA_SCHOOL_HOURS, "sun,mon 08:00-12:00",
+                ClassroomStore.EXTRA_SCHOOL_HOURS_ZONE, "Europe/London")));
+        SchoolHours stored = ClassroomStore.readSchoolHours(context);
+        assertTrue(stored.enabled());
+        assertEquals("sun,mon 08:00-12:00", stored.wireText());
+        assertEquals("Europe/London", stored.zone().getId());
+    }
+
+    @Test
+    public void theDocumentMergesSchoolHoursOverTheStoredOnesAndChecksTheResult() {
+        LocalPolicyDocument.Checked checked = check(
+                "{\"schemaVersion\":1,\"classroom\":{\"schoolHours\":{\"enabled\":true,\"end\":\"13:00\"}}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertEquals(new SchoolHours(true, SchoolHours.DEFAULT_DAYS, SchoolHours.DEFAULT_START,
+                java.time.LocalTime.of(13, 0), SchoolHours.DEFAULT_ZONE), checked.plan.classroom.schoolHours);
+        assertEquals(List.of("classroom:school-hours-end-before-start"), check(
+                "{\"schemaVersion\":1,\"classroom\":{\"schoolHours\":{\"end\":\"06:00\"}}}").errors);
+        assertFalse(check("{\"schemaVersion\":1,\"classroom\":{\"schoolHours\":{\"days\":[]}}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"classroom\":{\"schoolHours\":{\"days\":[\"sun\",\"sun\"]}}}")
+                .getValid());
+
+        AdminAuthority authority = localAuthority();
+        assertEquals(List.of("school-hours"), ClassroomSection.save(context, checked.plan.classroom, authority));
+        LocalPolicyDocument.Checked again = check(LocalPolicyDocument.export(context));
+        assertTrue(again.errors.toString(), again.getValid());
+        assertEquals(List.of(), ClassroomSection.save(context, again.plan.classroom, authority));
     }
 
     /** A device without a kiosk: the classroom section never touches one. */

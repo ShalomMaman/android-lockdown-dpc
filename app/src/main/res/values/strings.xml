@@ -472,4 +472,26 @@
     <string name="classroom_reset_now_done">The kiosk sites were cleared.</string>
     <string name="audit_classroom_reset_saved">End of lesson set to %1$s</string>
     <string name="audit_kiosk_session_cleared">Kiosk site sign-ins and data cleared (%1$s)</string>
+    <string name="kiosk_glyph_rest" translatable="false">🌙</string>
+    <string name="kiosk_rest_title">The tablet is resting</string>
+    <string name="kiosk_rest_body">The sites open again during school hours.</string>
+    <string name="kiosk_rest_next">Opens again: %1$s</string>
+    <string name="kiosk_rest_admin">Administrator: open for now</string>
+    <string name="classroom_hours_section">School hours</string>
+    <string name="classroom_hours_body">Outside these hours the kiosk shows a calm resting screen, closes the sites and app tiles, and turns the screen off sooner.</string>
+    <string name="classroom_hours_enabled">Rest outside school hours</string>
+    <string name="classroom_hours_days">Days</string>
+    <string name="classroom_hours_start">Opens (HH:MM)</string>
+    <string name="classroom_hours_end">Closes (HH:MM)</string>
+    <string name="classroom_hours_zone">Time zone</string>
+    <string name="classroom_hours_zone_invalid">Enter a time zone such as Asia/Jerusalem.</string>
+    <string name="classroom_hours_invalid">Choose at least one day, and a closing time after the opening time on the same day.</string>
+    <string name="classroom_hours_save">Save school hours</string>
+    <string name="classroom_hours_override">Open the sites now for one hour</string>
+    <string name="classroom_hours_override_end">Close the sites again now</string>
+    <string name="classroom_hours_override_active">Opened by the administrator until %1$s</string>
+    <string name="classroom_hours_resting_now">The kiosk is resting now.</string>
+    <string name="audit_classroom_hours_saved">School hours set to %1$s</string>
+    <string name="audit_classroom_hours_override_started">The administrator opened the kiosk outside school hours</string>
+    <string name="audit_classroom_hours_override_ended">The administrator ended the opening outside school hours</string>
 </resources>

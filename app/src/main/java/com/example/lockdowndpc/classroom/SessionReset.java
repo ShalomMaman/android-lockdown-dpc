@@ -68,7 +68,12 @@ public record SessionReset(Mode mode, LocalTime nightlyAt) {
 
     /** {@code HH:MM}, 24-hour. */
     public String timeText() {
-        return TEXT.format(nightlyAt);
+        return formatTime(nightlyAt);
+    }
+
+    /** {@code HH:MM}, 24-hour: the wire form of every classroom clock time. */
+    public static String formatTime(LocalTime time) {
+        return TEXT.format(time);
     }
 
     /** @throws IllegalArgumentException {@code session-reset-time-invalid} unless strictly {@code HH:MM} */

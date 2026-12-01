@@ -213,7 +213,7 @@ public class AuthorizedPolicyWriterTest {
             // The QR payload's dg.class.* extras, read once like the ones above, and
             // the record of a session clear that already happened (no setting changes).
             case "ClassroomStore" -> Set.of("recordFromProvisioning", "recordNameFromProvisioning",
-                    "recordSessionCleared").contains(method);
+                    "recordSessionCleared", "recordSavedScreenTimeout").contains(method);
             case "BuiltInBlockExemptionsStore" -> Set.of("record", "chromeFlag", "readback").contains(method);
             case "PlayStoreCompatibilityStore" -> method.equals("changedAt");
             // The tile a student last opened: runtime state the kiosk host keeps only

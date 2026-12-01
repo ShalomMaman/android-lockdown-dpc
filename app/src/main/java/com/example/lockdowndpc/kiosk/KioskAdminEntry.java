@@ -30,6 +30,9 @@ public final class KioskAdminEntry {
 
     public static final String SOURCE_KIOSK_GESTURE = "kiosk-gesture";
 
+    /** The resting screen's administrator link, outside school hours. */
+    public static final String SOURCE_KIOSK_REST = "kiosk-rest";
+
     /**
      * Referenced by name rather than by class literal so the Java kiosk package
      * never has to compile against the Kotlin console (and vice versa).

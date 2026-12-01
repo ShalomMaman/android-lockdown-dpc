@@ -237,6 +237,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         metavar="HH:MM",
         help="Local time of the nightly clear (device default 02:30)",
     )
+    parser.add_argument(
+        "--school-hours",
+        metavar="DAYS HH:MM-HH:MM|off",
+        help=(
+            "Rest the kiosk outside these hours, for example 'sun-fri 07:30-16:00' or "
+            "'sun,mon,wed 08:00-13:00' (device default: off; sun-fri 07:30-16:00 when turned on)"
+        ),
+    )
+    parser.add_argument("--school-hours-zone", metavar="ZONE",
+                        help="Time zone of the school hours (device default Asia/Jerusalem)")
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
     parser.add_argument("--remote-tls-pin", action="append", help="Optional SPKI pin (up to two)")
@@ -770,6 +780,36 @@ SESSION_RESET_TIME_EXTRA = "dg.class.reset.time"
 # Mirrors com.example.lockdowndpc.classroom.SessionReset.Mode.
 SESSION_RESET_MODES = ("off", "button", "nightly", "both")
 CLOCK_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+SCHOOL_HOURS_EXTRA = "dg.class.hours"
+SCHOOL_HOURS_ZONE_EXTRA = "dg.class.hours.zone"
+# The week in the order a school in Israel reads it; mirrors SchoolHours.WEEK.
+WEEK = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+
+
+def school_hours(value: str) -> str:
+    """'sun-fri 07:30-16:00' as the device reads it: 'sun,mon,tue,wed,thu,fri 07:30-16:00', or 'off'."""
+    text = " ".join(value.strip().lower().split())
+    if text == "off":
+        return text
+    match = re.fullmatch(r"([a-z,-]+) (\S+)-(\S+)", text)
+    if not match or not CLOCK_TIME.fullmatch(match.group(2)) or not CLOCK_TIME.fullmatch(match.group(3)):
+        raise ProvisioningError("--school-hours takes DAYS HH:MM-HH:MM, for example 'sun-fri 07:30-16:00', or off")
+    if match.group(2) >= match.group(3):
+        raise ProvisioningError("--school-hours must close after it opens, on the same day")
+    days: list[str] = []
+    for part in match.group(1).split(","):
+        first, _, last = part.partition("-")
+        if first not in WEEK or (last and last not in WEEK):
+            raise ProvisioningError("--school-hours days are sun, mon, tue, wed, thu, fri and sat")
+        span = WEEK[WEEK.index(first):WEEK.index(last) + 1] if last else (first,)
+        if not span:
+            raise ProvisioningError("--school-hours day ranges run forward within one week, such as sun-fri")
+        for day in span:
+            if day in days:
+                raise ProvisioningError(f"--school-hours names {day} twice")
+            days.append(day)
+    ordered = [day for day in WEEK if day in days]
+    return f"{','.join(ordered)} {match.group(2)}-{match.group(3)}"
 # Controls, and the text-direction marks and overrides a name could hide behind.
 _DEVICE_NAME_FORBIDDEN = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]"
@@ -820,6 +860,14 @@ def classroom_options(
         if not CLOCK_TIME.fullmatch(reset_time.strip()):
             raise ProvisioningError("--session-reset-time takes HH:MM (24-hour), for example 02:30")
         local[SESSION_RESET_TIME_EXTRA] = reset_time.strip()
+    hours = getattr(args, "school_hours", None)
+    if hours is not None:
+        local[SCHOOL_HOURS_EXTRA] = school_hours(hours)
+    zone = getattr(args, "school_hours_zone", None)
+    if zone is not None:
+        if not TIME_ZONE.fullmatch(zone.strip()) or len(zone.strip()) > 64:
+            raise ProvisioningError("--school-hours-zone must be an IANA identifier such as Asia/Jerusalem")
+        local[SCHOOL_HOURS_ZONE_EXTRA] = zone.strip()
     if local and remote_extras:
         raise ProvisioningError(
             "the classroom options other than the tablet's name apply to local provisioning only; "

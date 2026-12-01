@@ -22,7 +22,7 @@ public class KioskUiSourceGuardTest {
     private static final Pattern LITERAL = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
     /** Literals that are not user-visible: colours, date skeletons, language tags, the log tag, a joiner. */
     private static final Pattern ALLOWED = Pattern.compile(
-            "|#[0-9A-Fa-f]{6,8}|Hm|hm|EEEEdMMMM|iw|he|, |KioskHost|deprecation");
+            "|#[0-9A-Fa-f]{6,8}|Hm|hm|EEEEdMMMM|EEEEHm|EEEEhm|iw|he|, |KioskHost|deprecation");
 
     private static Path source(String name) {
         Path path = Path.of("src/main/java/com/example/lockdowndpc/kiosk", name);

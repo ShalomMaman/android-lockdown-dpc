@@ -62,6 +62,8 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.classroom.RestingScreen;
+import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SessionClear;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
@@ -157,6 +159,10 @@ public final class KioskHostActivity extends AppCompatActivity {
     TextView endLessonPill;
     /** The session reset count the WebView was created under; a newer one drops it. */
     private long webGeneration = -1L;
+    /** Outside school hours: the calm "resting" screen in place of the sites. */
+    LinearLayout restView;
+    private TextView restNext;
+    private boolean renderedResting;
 
     private KioskIconLoader icons;
     private KioskPresentation presentation = KioskPresentation.DEFAULT;
@@ -232,6 +238,10 @@ public final class KioskHostActivity extends AppCompatActivity {
         @Override
         public void run() {
             updateClock();
+            if (renderedResting != (renderedUsable && restingNow())) {
+                // School hours began or ended while this screen was showing.
+                render();
+            }
             if (clock != null) {
                 clock.postDelayed(this, 10_000L);
             }
@@ -333,6 +343,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         if (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED) {
             // Kiosk was turned off by an authenticated administrator while this
             // screen was in the background. Release and step aside.
+            RestingScreen.restoreTimeout(this);
+            renderedResting = false;
             releaseLockTask();
             finish();
             return;
@@ -368,6 +380,16 @@ public final class KioskHostActivity extends AppCompatActivity {
         renderedMode = mode;
         renderedUsable = usable;
         applySystemBars();
+        renderedResting = usable && restingNow();
+        if (renderedResting) {
+            // Outside school hours the sites and app tiles are closed and the
+            // screen turns off sooner; an administrator PIN opens an override.
+            RestingScreen.shortenTimeout(this);
+            showRest();
+            return;
+        }
+        RestingScreen.restoreTimeout(this);
+        restView.setVisibility(View.GONE);
         switch (KioskRecoveryPolicy.surfaceFor(mode, usable, targetLaunched)) {
             case SITE -> showSite(
                     validation.normalizedSiteUrl(), validation.allowedOrigins(), "", false);
@@ -493,6 +515,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         buildLauncher();
         buildErrorView();
         buildHomeView();
+        buildRestView();
 
         notice = new TextView(this);
         notice.setVisibility(View.GONE);
@@ -738,6 +761,60 @@ public final class KioskHostActivity extends AppCompatActivity {
         homeView.addView(resume);
         root.addView(homeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void buildRestView() {
+        int padding = dp(32);
+        restView = new LinearLayout(this);
+        restView.setOrientation(LinearLayout.VERTICAL);
+        restView.setGravity(Gravity.CENTER);
+        restView.setPaddingRelative(padding, padding, padding, padding);
+        restView.setBackgroundColor(night() ? Color.parseColor("#0E1420") : Color.parseColor("#E9EEF7"));
+        restView.setVisibility(View.GONE);
+        restView.setClickable(true);
+        restView.addView(text(str(R.string.kiosk_glyph_rest), 72f, onSurfaceColor(), false));
+        TextView title = text(str(R.string.kiosk_rest_title), 34f, onSurfaceColor(), true);
+        title.setPaddingRelative(0, dp(20), 0, dp(10));
+        restView.addView(title);
+        restView.addView(text(str(R.string.kiosk_rest_body), 20f, mutedColor(), false));
+        restNext = text("", 20f, mutedColor(), false);
+        restNext.setPaddingRelative(0, dp(8), 0, dp(36));
+        restView.addView(restNext);
+        TextView admin = text(str(R.string.kiosk_rest_admin), 16f, mutedColor(), false);
+        admin.setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
+        admin.setOnClickListener(view -> {
+            AuditLog.append(this, AuditEvent.KIOSK_ADMIN_ENTRY, str(R.string.audit_kiosk_admin_entry));
+            startActivity(KioskAdminEntry.consoleIntent(this, KioskAdminEntry.SOURCE_KIOSK_REST));
+        });
+        restView.addView(admin);
+        root.addView(restView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Whether a site kiosk rests right now: outside school hours, with no administrator override. */
+    private boolean restingNow() {
+        return (renderedMode == KioskMode.SINGLE_SITE || renderedMode == KioskMode.MULTI_SITE)
+                && RestingScreen.resting(this);
+    }
+
+    private void showRest() {
+        hideSite();
+        launcherView.setVisibility(View.GONE);
+        errorView.setVisibility(View.GONE);
+        homeView.setVisibility(View.GONE);
+        notice.setVisibility(View.GONE);
+        SchoolHours hours = ClassroomStore.readSchoolHours(this);
+        java.time.ZonedDateTime opening = hours.nextOpening(java.time.Instant.now());
+        if (opening == null) {
+            restNext.setVisibility(View.GONE);
+        } else {
+            java.text.SimpleDateFormat format = new java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(
+                    kioskLocale(), DateFormat.is24HourFormat(this) ? "EEEEHm" : "EEEEhm"), kioskLocale());
+            format.setTimeZone(java.util.TimeZone.getTimeZone(hours.zone()));
+            restNext.setText(str(R.string.kiosk_rest_next, format.format(java.util.Date.from(opening.toInstant()))));
+            restNext.setVisibility(View.VISIBLE);
+        }
+        fadeIn(restView);
     }
 
     private TextView text(String value, float sp, int color, boolean bold) {

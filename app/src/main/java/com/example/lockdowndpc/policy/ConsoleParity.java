@@ -101,6 +101,10 @@ public final class ConsoleParity {
         put(r, "writer:setSessionReset", Kind.LATER,
                 "classroom.sessionReset, classroom.sessionResetTime: localPolicy over ADB and the QR "
                         + "(dg.class.reset*); not in the v1 fleet body");
+        put(r, "writer:setSchoolHours", Kind.LATER,
+                "classroom.schoolHours: localPolicy over ADB and the QR (dg.class.hours*); not in the v1 fleet body");
+        put(r, "writer:openOutsideSchoolHours", Kind.LATER,
+                "temporary opening outside classroom.schoolHours: the PIN at the tablet; no remote command in v1");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,
