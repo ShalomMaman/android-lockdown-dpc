@@ -153,11 +153,13 @@ enter release notes, and run it. The workflow then:
 
 1. proves it is running the current protected `main` commit;
 2. restores the two private files in the ephemeral runner;
-3. requires a successful `Android CI` run on this exact commit, waiting for it
-   if it is still running. That run already covered the tests and lint,
-   including a leg compiled with the pilot channel, so the release does not
-   repeat them. It then runs the channel-aware release build, exact signer
-   verification, and compiled-channel verification;
+3. checks the exact commit for a green `verify` check (Android CI) or a green
+   `local-verified` status, waiting up to 15 minutes while `verify` is still
+   running. If there is one, the tests and lint already ran on this commit,
+   including legs compiled with the pilot channel, and are not repeated. In
+   every other case it runs them itself. Emulator jobs never gate a release.
+   It then runs the channel-aware release build, exact signer verification,
+   and compiled-channel verification;
 4. verifies the current signed envelope and requires a higher `versionCode`;
 5. creates and independently verifies the new signed envelope;
 6. downloads the current public APK, checks its signed hash and size, and runs

@@ -217,10 +217,17 @@ jobs:
         include:
           - name: apk
             tasks: clean verifyPilotChannelForCi verifyReleaseHardening
-          # Tests and lint compiled with the pilot channel. The release
-          # workflow relies on this leg instead of running them again.
-          - name: tests
-            tasks: test lintRelease
+          # Tests and lint compiled with the pilot channel, one leg each so they
+          # run in parallel. The release workflow relies on these legs instead
+          # of running them again.
+          - name: test-debug
+            tasks: testDebugUnitTest
+          - name: test-release
+            tasks: testReleaseUnitTest
+          - name: test-remote
+            tasks: testRemoteTestUnitTest
+          - name: lint
+            tasks: lintRelease
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
