@@ -8,7 +8,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.lockdowndpc.policy.AndroidRemoteIdentity
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
 import com.example.lockdowndpc.remote.JournalState
-import com.example.lockdowndpc.remote.RecoveryPinFile
 import com.example.lockdowndpc.remote.RemoteClientWire
 import com.example.lockdowndpc.remote.RemoteContractReplay
 import com.example.lockdowndpc.remote.RemoteCrypto
@@ -111,7 +110,7 @@ class RemoteOnArtTest {
 
     @Test fun reanchorVectors() = replay.reanchorVectors()
 
-    /** Sync batches through SharedPreferences, guard and pin files sealed with the production Keystore MACs. */
+    /** Sync batches through SharedPreferences and a guard file sealed with the production Keystore MAC. */
     @Test fun syncBatchesThroughAKeystoreGuardedJournal() = replay.syncBatchesAndNonces()
 
     // --- 2 and 3. Schema patterns and local policy documents --------------------------
@@ -187,17 +186,16 @@ class RemoteOnArtTest {
 
     private val replay = RemoteContractReplay(vectors) { DeviceJournal(it) }
 
-    /** A journal on this device's storage, sealed like RemotePolicyRuntime.openJournal seals it. */
+    /** A journal on this device's storage, guarded like RemotePolicyRuntime.openJournal guards it. */
     private inner class DeviceJournal(initial: JournalState) : ReplayDevice {
         private val name = "remote-on-art-${created.size}"
         private val marker = "$name-marker"
         private val guard = "$name-guard"
-        private val pin = "$name-pin"
         override var engine: RemoteEngine
             private set
 
         init {
-            created += listOf(name, marker, guard, pin)
+            created += listOf(name, marker, guard)
             val journal = open()
             assertTrue(journal.save(initial))
             engine = engineFor(journal)
@@ -213,7 +211,8 @@ class RemoteOnArtTest {
             RemoteJournalGuardFile(File(context.noBackupFilesDir, guard), runtimeMac("keystoreGuardMac")),
             journalFileAbsent = { absent(name) },
             markerFileAbsent = { absent(marker) },
-            recoveryPinFile = RecoveryPinFile(File(context.noBackupFilesDir, pin), runtimeMac("keystorePinMac")),
+            // No recovery pin file, as in the JVM harness: the sync vectors start
+            // unbound, and a pin needs a binding. The pin MAC has its own test above.
         )
 
         private fun engineFor(journal: RemoteJournal) =
