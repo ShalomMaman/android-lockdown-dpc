@@ -66,7 +66,19 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
             if (seed.refused()) {
                 Log.w("LockdownAdminReceiver", seed.code());
             } else if (seed.outcome() == KioskProvisioningSeed.Outcome.SEEDED) {
-                PolicyReconciliationCoordinator.reconcileAsync(context, "kiosk-provisioning", null);
+                // The ungated provisioning pass: on a fresh device protection has
+                // never been recorded, so the ordinary gated pass would skip it and
+                // leave the seeded kiosk unenforced.
+                PendingResult pending = goAsync();
+                PolicyReconciliationCoordinator.reconcileForProvisioning(context, verified -> {
+                    try {
+                        if (!Boolean.TRUE.equals(verified)) {
+                            Log.w("LockdownAdminReceiver", "kiosk-provisioning-unverified");
+                        }
+                    } finally {
+                        if (pending != null) pending.finish();
+                    }
+                });
             }
         }
     }
