@@ -23,6 +23,8 @@ import java.util.TreeSet;
  * dg.kiosk.site.N.label    tile label, N = 1..{@value KioskSites#MAX_SITES}   MULTI_SITE only
  * dg.kiosk.site.N.url      tile address                          MULTI_SITE only
  * dg.kiosk.origins         extra allowed origins, comma separated MULTI_SITE only, optional
+ * dg.kiosk.app.N.package   app tile package, N = 1..{@value KioskSites#MAX_APPS}    MULTI_SITE only, optional
+ * dg.kiosk.app.N.label     app tile label                        MULTI_SITE only, optional
  * dg.kiosk.app             package name                          SINGLE_APP only
  * dg.kiosk.enter           "true" (default) locks at once, "false" only arms
  * </pre>
@@ -42,6 +44,7 @@ public final class KioskProvisioningExtras {
     public static final String KEY_ORIGINS = PREFIX + "origins";
     public static final String KEY_ENTER = PREFIX + "enter";
     static final String SITE_PREFIX = PREFIX + "site.";
+    static final String APP_PREFIX = PREFIX + "app.";
     static final String VERSION = "1";
     /** Matches the provisioning tool's per-value ceiling. */
     static final int MAX_VALUE_LENGTH = 512;
@@ -164,7 +167,31 @@ public final class KioskProvisioningExtras {
                         origins.add(origin.trim());
                     }
                 }
-                config = KioskConfig.multiSite(sites, origins);
+                List<KioskApp> apps = new ArrayList<>();
+                for (int index = 1; ; index++) {
+                    String packageKey = APP_PREFIX + index + ".package";
+                    String labelKey = APP_PREFIX + index + ".label";
+                    boolean hasPackage = keys.contains(packageKey);
+                    boolean hasLabel = keys.contains(labelKey);
+                    if (!hasPackage && !hasLabel) {
+                        break;
+                    }
+                    if (index > KioskSites.MAX_APPS) {
+                        return Parsed.invalid("too-many-apps");
+                    }
+                    String packageName = text(source, packageKey);
+                    if (isBlank(packageName)) {
+                        return Parsed.invalid("incomplete-app");
+                    }
+                    String label = hasLabel ? text(source, labelKey) : "";
+                    if (label == null) {
+                        return Parsed.invalid("malformed-value");
+                    }
+                    allowed.add(packageKey);
+                    allowed.add(labelKey);
+                    apps.add(new KioskApp(label, packageName));
+                }
+                config = KioskConfig.multiSite(sites, origins, apps);
             }
             default -> {
                 return Parsed.invalid("unknown-mode");

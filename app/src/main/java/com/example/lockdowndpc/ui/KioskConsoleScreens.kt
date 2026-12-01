@@ -101,6 +101,8 @@ internal data class KioskSnapshot(
     val extraOrigins: List<String> = emptyList(),
     /** The containment set the device enforces, when the configuration is valid. */
     val allowedOrigins: List<String> = emptyList(),
+    /** Stored app tiles of a multi-site kiosk, in order. */
+    val apps: List<KioskAppTileDraft> = emptyList(),
 ) {
     val configValid: Boolean get() = problems.isEmpty()
 
@@ -120,10 +122,14 @@ internal data class KioskSnapshot(
             KioskMode.SINGLE_SITE -> origin.ifBlank { siteUrl }.ltrIsolated()
             // Each tile as "label (origin)": the label is administrator text in any
             // language, the origin is a Latin identifier.
-            KioskMode.MULTI_SITE -> sites.joinToString(", ") { site ->
-                val siteOrigin = kioskSitePreviewOf(site.url).origin.ifBlank { site.url }
-                "${site.label.bidiIsolated()} (${siteOrigin.ltrIsolated()})"
-            }
+            KioskMode.MULTI_SITE -> (
+                sites.map { site ->
+                    val siteOrigin = kioskSitePreviewOf(site.url).origin.ifBlank { site.url }
+                    "${site.label.bidiIsolated()} (${siteOrigin.ltrIsolated()})"
+                } + apps.map { app ->
+                    "${app.label.ifBlank { app.appName }.bidiIsolated()} (${app.packageName.ltrIsolated()})"
+                }
+                ).joinToString(", ")
             else -> ""
         }
 
@@ -177,6 +183,9 @@ internal fun readKioskSnapshot(context: Context): KioskSnapshot {
         sites = settings.config().sites().map { KioskSiteDraft(it.label(), it.url()) },
         extraOrigins = settings.config().extraOrigins().toList(),
         allowedOrigins = validation.allowedOrigins().map { it.value() },
+        apps = settings.config().apps().map {
+            KioskAppTileDraft(it.packageName(), it.label(), applicationLabel(context, it.packageName()))
+        },
     )
 }
 
@@ -619,6 +628,7 @@ private fun KioskAppEntry(
     enabled: Boolean,
     loading: Boolean,
     onClick: () -> Unit,
+    actionText: String = stringResource(R.string.action_save),
 ) {
     val description = stringResource(
         R.string.kiosk_app_row_description,
@@ -671,7 +681,7 @@ private fun KioskAppEntry(
         }
         Spacer(Modifier.size(8.dp))
         Text(
-            text = stringResource(R.string.action_save),
+            text = actionText,
             style = MaterialTheme.typography.labelLarge,
             color = if (enabled) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -797,16 +807,18 @@ internal fun KioskSitesScreen(
     initialExtraOrigins: List<String>,
     busy: Boolean,
     message: UiMessage?,
-    onSave: (List<KioskSiteDraft>, List<String>) -> Unit,
+    onSave: (List<KioskSiteDraft>, List<String>, List<KioskAppTileDraft>) -> Unit,
     onBack: () -> Unit,
+    initialApps: List<KioskAppTileDraft> = emptyList(),
 ) {
     val drafts = remember {
         mutableStateListOf<KioskSiteDraft>().apply {
             addAll(initialSites.ifEmpty { listOf(KioskSiteDraft("", "")) })
         }
     }
+    val apps = remember { mutableStateListOf<KioskAppTileDraft>().apply { addAll(initialApps) } }
     var extra by remember { mutableStateOf(initialExtraOrigins.joinToString("\n")) }
-    val preview = kioskSitesPreviewOf(drafts.toList(), extra)
+    val preview = kioskSitesPreviewOf(drafts.toList(), extra, apps.toList())
 
     LockdownScreen(
         title = stringResource(R.string.kiosk_sites_title),
@@ -870,6 +882,9 @@ internal fun KioskSitesScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+        KioskAppTilesEditor(apps = apps, siteCount = drafts.count { !it.blank }, busy = busy)
+
+        Spacer(Modifier.height(24.dp))
         OutlinedTextField(
             value = extra,
             onValueChange = { extra = it },
@@ -926,10 +941,121 @@ internal fun KioskSitesScreen(
             icon = Icons.Rounded.Language,
             enabled = preview.usable,
             loading = busy,
-            onClick = { onSave(preview.sites, preview.extraOrigins) },
+            onClick = { onSave(preview.sites, preview.extraOrigins, preview.apps) },
         )
         Spacer(Modifier.height(12.dp))
         SecondaryAction(text = stringResource(R.string.action_back), onClick = onBack, enabled = !busy)
+    }
+}
+
+/**
+ * The app tiles of a multi-site kiosk: the chosen apps, each with an optional
+ * label, and a picker that offers exactly what [KioskAppCatalog] allows, the
+ * same rule the controller applies before anything is stored.
+ */
+@Composable
+private fun KioskAppTilesEditor(
+    apps: androidx.compose.runtime.snapshots.SnapshotStateList<KioskAppTileDraft>,
+    siteCount: Int,
+    busy: Boolean,
+) {
+    val context = LocalContext.current
+    var picking by remember { mutableStateOf(false) }
+    var rows by remember { mutableStateOf<List<KioskAppRow>?>(null) }
+    LaunchedEffect(picking) {
+        if (picking && rows == null) {
+            rows = try {
+                withContext(Dispatchers.IO) { loadKioskAppRows(context) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RuntimeException) {
+                emptyList()
+            }
+        }
+    }
+    SectionCard(title = stringResource(R.string.kiosk_apps_section_title)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.kiosk_apps_section_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            apps.forEachIndexed { index, app ->
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "${app.appName.ifBlank { app.packageName }.bidiIsolated()} " +
+                        "(${app.packageName.ltrIsolated()})",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = app.label,
+                    onValueChange = { value -> apps[index] = apps[index].copy(label = value) },
+                    label = { Text(stringResource(R.string.kiosk_apps_label_field)) },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                ConsoleTextAction(
+                    text = stringResource(
+                        R.string.kiosk_apps_remove,
+                        app.label.ifBlank { app.appName.ifBlank { app.packageName } }.bidiIsolated(),
+                    ),
+                    enabled = !busy,
+                    onClick = { if (index < apps.size) apps.removeAt(index) },
+                )
+            }
+            val room = apps.size < KioskSites.MAX_APPS &&
+                siteCount + apps.size < KioskSites.MAX_TILES
+            if (room) {
+                Spacer(Modifier.height(16.dp))
+                if (!picking) {
+                    SecondaryAction(
+                        text = stringResource(R.string.kiosk_apps_add),
+                        enabled = !busy,
+                        onClick = { picking = true },
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.kiosk_apps_pick_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val chosen = apps.map { it.packageName }.toSet()
+                    val offered = rows?.filterNot { it.packageName in chosen }
+                    when {
+                        offered == null -> CircularProgressIndicator()
+                        offered.isEmpty() -> Text(
+                            text = stringResource(R.string.kiosk_apps_none_available),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        else -> offered.forEachIndexed { index, row ->
+                            KioskAppEntry(
+                                row = row,
+                                showDivider = index > 0,
+                                enabled = !busy,
+                                loading = false,
+                                actionText = stringResource(R.string.kiosk_apps_pick_action),
+                                onClick = {
+                                    apps.add(KioskAppTileDraft(row.packageName, "", row.label))
+                                    picking = false
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    ConsoleTextAction(
+                        text = stringResource(R.string.kiosk_apps_pick_close),
+                        enabled = !busy,
+                        onClick = { picking = false },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1072,6 +1198,11 @@ internal fun kioskProblemLabel(problem: KioskConfigProblem): Int = when (problem
     KioskConfigProblem.SITES_DUPLICATE -> R.string.kiosk_problem_sites_duplicate
     KioskConfigProblem.ORIGIN_INVALID -> R.string.kiosk_problem_origin_invalid
     KioskConfigProblem.ORIGINS_TOO_MANY -> R.string.kiosk_problem_origins_too_many
+    KioskConfigProblem.APPS_TOO_MANY -> R.string.kiosk_problem_apps_too_many
+    KioskConfigProblem.APPS_LABEL -> R.string.kiosk_problem_apps_label
+    KioskConfigProblem.APPS_DUPLICATE -> R.string.kiosk_problem_apps_duplicate
+    KioskConfigProblem.APP_PROTECTED -> R.string.kiosk_problem_app_protected
+    KioskConfigProblem.APP_UNAVAILABLE -> R.string.kiosk_problem_app_unavailable
     KioskConfigProblem.UNKNOWN -> R.string.kiosk_problem_unknown
 }
 

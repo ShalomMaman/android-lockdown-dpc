@@ -22,9 +22,9 @@ import java.util.Set;
  *   that is every tile and every extra origin, through the same
  *   {@link KioskConfigValidator} rule the console and the shell use.</li>
  *   <li>While kiosk contains the device: the lock-task allowlist is exactly
- *   Device Guard, plus the pinned app for an active single-app kiosk (a site
- *   or multi-site kiosk pins no other package), the kiosk host is enabled and
- *   HOME resolves to it.</li>
+ *   Device Guard, plus the pinned app of an active single-app kiosk or the
+ *   app tiles of an active multi-site kiosk (a site kiosk pins no other
+ *   package), the kiosk host is enabled and HOME resolves to it.</li>
  *   <li>Otherwise: the allowlist is empty and the host is disabled.</li>
  * </ul>
  */
@@ -76,9 +76,9 @@ public final class KioskReadback {
         if (KioskConfigStore.isContainmentState(stored)) {
             Set<String> expected = new LinkedHashSet<>();
             expected.add(ownPackage);
-            if (stored == KioskState.ACTIVE && profile.mode() == KioskMode.SINGLE_APP
-                    && !profile.targetPackage().isEmpty()) {
-                expected.add(profile.targetPackage());
+            if (stored == KioskState.ACTIVE) {
+                // The pinned app, or the app tiles of a multi-site kiosk.
+                expected.addAll(profile.pinnedPackages());
             }
             for (String packageName : expected) {
                 if (!actual.contains(packageName)) {
@@ -86,10 +86,11 @@ public final class KioskReadback {
                 }
             }
             for (String packageName : actual) {
-                // A FAULT single-app kiosk may still list a target that was refused
-                // after it was pinned; that is the platform catching up, not a widening.
+                // A FAULT kiosk may still list a pinned app or app tile that was
+                // refused after it was pinned; that is the platform catching up,
+                // not a widening.
                 boolean staleTarget = stored == KioskState.FAULT
-                        && packageName.equals(profile.targetPackage());
+                        && profile.pinnedPackages().contains(packageName);
                 if (!expected.contains(packageName) && !staleTarget) {
                     errors.add(PREFIX + "lock-task-extra:" + packageName);
                 }

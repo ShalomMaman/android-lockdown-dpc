@@ -105,6 +105,37 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
     }
 
     /**
+     * #150 app tiles in a fleet kiosk: projected next to the site tiles. A tile app
+     * removed after the commit is stored as is (the host reports it), like a
+     * single-app target, instead of the committed policy being refused every pass.
+     */
+    @Test fun fleetKioskKeepsItsAppTilesAndATileAppRemovedLater() {
+        hostResolvesHome()
+        installLaunchable(READER)
+        val tiles = school + ("apps" to listOf(mapOf("label" to "TEST ONLY app", "package" to READER)))
+        commit(policy(allowed = listOf(READER), extra = mapOf("kiosk" to tiles)))
+        assertVerified()
+        assertEquals(listOf(READER), KioskConfigStore.read(context).config().apps().map { it.packageName() })
+
+        Shadows.shadowOf(context.packageManager).removePackage(READER)
+        val pass = pass()
+        assertFalse("${pass.failure}", pass.failure.toString().contains("doc-field-invalid"))
+        assertEquals(listOf(READER), KioskConfigStore.read(context).config().apps().map { it.packageName() })
+    }
+
+    private fun installLaunchable(name: String) {
+        install(name)
+        val packages = Shadows.shadowOf(context.packageManager)
+        val info = context.packageManager.getPackageInfo(name, 0)
+        info.applicationInfo!!.flags = info.applicationInfo!!.flags or android.content.pm.ApplicationInfo.FLAG_INSTALLED
+        packages.installPackage(info)
+        val main = android.content.ComponentName(name, "$name.Main")
+        packages.addActivityIfNotPresent(main)
+        packages.addIntentFilterForActivity(main, android.content.IntentFilter(Intent.ACTION_MAIN)
+            .apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+    }
+
+    /**
      * The kiosk administrator gesture opens the recovery entry, and its kiosk-off
      * override leaves the kiosk while every other field keeps the committed value.
      * Only a newer fleet policy commit clears the override (contract vectors); here

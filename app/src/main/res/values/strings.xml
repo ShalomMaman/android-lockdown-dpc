@@ -308,6 +308,15 @@
     <string name="kiosk_sites_allowed">Allowed origins: %1$s</string>
     <string name="kiosk_sites_boundary">A link that leaves these origins is blocked and a short notice is shown. This is navigation containment, not a network firewall: a page on an allowed origin can still load scripts, images and data from other hosts.</string>
     <string name="kiosk_sites_save">Save the websites</string>
+    <string name="kiosk_apps_section_title">App tiles (optional)</string>
+    <string name="kiosk_apps_section_note">Installed apps shown as extra tiles after the websites: at most four, and six tiles in total. While the kiosk is locked only these apps may open, so a link from an app to a browser, a store or Settings does nothing. Browsers, stores, Settings and social apps cannot be chosen. Students return to the tiles with Home or by closing the app. An app\'s own built-in web view is not limited to the allowed origins, so choose apps that do not browse the web.</string>
+    <string name="kiosk_apps_add">Add an app tile</string>
+    <string name="kiosk_apps_remove">Remove %1$s</string>
+    <string name="kiosk_apps_label_field">Tile label (optional, the app name by default)</string>
+    <string name="kiosk_apps_pick_title">Choose an app for the tile</string>
+    <string name="kiosk_apps_pick_action">Add</string>
+    <string name="kiosk_apps_pick_close">Close the app list</string>
+    <string name="kiosk_apps_none_available">No other installed app can be added as a tile.</string>
 
     <!-- Kiosk profile: activation confirmation -->
     <string name="kiosk_confirm_title">Lock this device?</string>
@@ -352,6 +361,11 @@
     <string name="kiosk_problem_sites_duplicate">The same website address was entered twice.</string>
     <string name="kiosk_problem_origin_invalid">Every extra allowed origin has to be one HTTPS origin, such as https://accounts.google.com, without a path.</string>
     <string name="kiosk_problem_origins_too_many">At most eight extra allowed origins can be configured.</string>
+    <string name="kiosk_problem_apps_too_many">At most four app tiles, and six tiles in total, can be configured.</string>
+    <string name="kiosk_problem_apps_label">An app tile label can be at most 40 characters, without control characters.</string>
+    <string name="kiosk_problem_apps_duplicate">The same app was added twice.</string>
+    <string name="kiosk_problem_app_protected">An app chosen for a tile is a browser, a store, Settings, a social app or another protected app, so it may not be added.</string>
+    <string name="kiosk_problem_app_unavailable">An app chosen for a tile is no longer installed, enabled or launchable.</string>
     <string name="kiosk_problem_unknown">Unusable configuration (%1$s).</string>
 
     <!-- Kiosk profile: the locked surface -->
@@ -367,6 +381,9 @@
     <string name="kiosk_home_resume">Return to the app</string>
     <string name="kiosk_sites_launcher_title">Choose a website</string>
     <string name="kiosk_sites_home">All websites</string>
+    <string name="kiosk_tiles_launcher_title">What would you like to open?</string>
+    <string name="kiosk_app_tile_description">Open the app %1$s</string>
+    <string name="kiosk_app_tile_unavailable">This app is not available right now.</string>
     <string name="kiosk_offline_title">The page did not load</string>
     <string name="kiosk_offline_body">Check the network connection. The page loads again by itself as soon as the network is back.</string>
     <string name="kiosk_try_again">Try again</string>
@@ -396,6 +413,7 @@
     <string name="audit_kiosk_configured_app">Kiosk profile saved: single-app kiosk, locked app %1$s</string>
     <string name="audit_kiosk_configured_site">Kiosk profile saved: single-site kiosk, allowed origin %1$s</string>
     <string name="audit_kiosk_configured_sites">Kiosk profile saved: multi-site kiosk, allowed origins %1$s</string>
+    <string name="audit_kiosk_configured_sites_apps">Kiosk profile saved: multi-site kiosk, allowed origins %1$s, app tiles %2$s</string>
     <string name="audit_kiosk_presentation">Kiosk appearance saved: status bar %1$s, power menu %2$s, site header %3$s</string>
     <string name="audit_value_on">on</string>
     <string name="audit_value_off">off</string>

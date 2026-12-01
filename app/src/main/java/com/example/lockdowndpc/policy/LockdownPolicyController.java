@@ -20,7 +20,6 @@ import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.kiosk.KioskController;
-import com.example.lockdowndpc.kiosk.KioskMode;
 import com.example.lockdowndpc.maintenance.MaintenanceAppPolicy;
 import com.example.lockdowndpc.maintenance.MaintenanceGuard;
 import com.example.lockdowndpc.maintenance.MaintenancePlan;
@@ -490,6 +489,11 @@ public final class LockdownPolicyController {
         // After every step that changes visibility: no step above may have
         // re-exposed a browser or moved the links away from their target.
         verifyLinksAtPassEnd(context, dpm, admin, linkKeep, chrome.shown(), errors);
+        // The package steps may lift a suspension (a shown social app, a
+        // released link handler); a kiosk with app tiles re-asserts its own.
+        if (!strictRemote) {
+            KioskController.reconcileTileContainment(context, dpm, admin, KioskConfigStore.read(context), errors);
+        }
         if (strictRemote && !stillCurrent.getAsBoolean()) errors.add("remote-policy-target-changed");
         boolean verified = errors.isEmpty();
         if (!strictRemote) recordScheduleOutcome(context, schedule, scheduleNow, verified);
@@ -1002,12 +1006,9 @@ public final class LockdownPolicyController {
             keep.add(BuiltInBlockExemptions.CHROME);
             browserExempt.add(BuiltInBlockExemptions.CHROME);
         }
-        String kioskTarget = kioskTarget(context, KioskConfigStore.read(context), social);
-        if (!kioskTarget.isEmpty()) {
-            // The device is locked to it; an administrator chose it. Never a
-            // browser exemption: a target with browser evidence fails closed.
-            keep.add(kioskTarget);
-        }
+        // The device is locked to them; an administrator chose them. Never a
+        // browser exemption: a target with browser evidence fails closed.
+        keep.addAll(kioskTargets(context, KioskConfigStore.read(context), social));
         keep.addAll(AllowedAppsStore.getAdminSelectedSystemPackages(context));
         // A user-installed browser stays visible only when the administrator
         // selected it in allow-selected mode; any other one is contained.
@@ -1420,7 +1421,7 @@ public final class LockdownPolicyController {
         String webViewProvider = resolveWebViewProvider(pm);
         KioskConfigStore.Settings kiosk = KioskConfigStore.read(context);
         boolean kioskActive = KioskConfigStore.isContainmentState(kiosk.state());
-        String kioskTarget = kioskTarget(context, kiosk, social);
+        Set<String> kioskTargets = kioskTargets(context, kiosk, social);
         int blockedCount = 0;
         int allowedCount = 0;
         AdminAuthority.PolicyPass authority = AdminAuthority.PolicyPass.forDeviceOwner(context);
@@ -1463,9 +1464,7 @@ public final class LockdownPolicyController {
         if (reconcileEscapeSurfaces) {
             packageNames.addAll(LockdownPackages.KIOSK_ESCAPE_SURFACES);
         }
-        if (!kioskTarget.isEmpty()) {
-            packageNames.add(kioskTarget);
-        }
+        packageNames.addAll(kioskTargets);
         if (webViewProvider != null) {
             packageNames.add(webViewProvider);
         }
@@ -1574,8 +1573,8 @@ public final class LockdownPolicyController {
             if (packageClass == LockdownPackages.PackageClass.ESSENTIAL_SYSTEM_PACKAGE) {
                 shouldBlock = false;
             }
-            // The kiosk target is the whole point of the profile.
-            if (packageName.equals(kioskTarget)) {
+            // The kiosk target (or app tile) is the whole point of the profile.
+            if (kioskTargets.contains(packageName)) {
                 shouldBlock = false;
             }
             boolean homeFilterVpn = homeFilter.keepsVpnVisible(packageName);
@@ -1586,7 +1585,7 @@ public final class LockdownPolicyController {
                     || managed.contains(packageName)
                     || (remoteReleases != null && adminSelectedSystem.contains(packageName))
                     || allowed.contains(packageName)
-                    || packageName.equals(kioskTarget)
+                    || kioskTargets.contains(packageName)
                     || (reconcileEscapeSurfaces
                         && packageClass == LockdownPackages.PackageClass.KIOSK_ESCAPE_SURFACE)
                     || LockdownPackages.isManagementPackage(packageName)
@@ -1715,16 +1714,13 @@ public final class LockdownPolicyController {
     }
 
     /**
-     * The validated single-app kiosk target while kiosk contains the device, else
-     * empty. A refused target (KioskController.isRefusedTarget: a browser
-     * included) is no target, so nothing keeps it visible.
+     * The single-app kiosk target, or the app tiles of a multi-site kiosk, while
+     * kiosk contains the device; else empty. A refused package
+     * (KioskController.isRefusedTarget: a browser included) is no target, so
+     * nothing keeps it visible.
      */
-    private static String kioskTarget(Context context, KioskConfigStore.Settings kiosk, SocialPass social) {
-        boolean kioskActive = KioskConfigStore.isContainmentState(kiosk.state());
-        String requested = kioskActive && kiosk.config().mode() == KioskMode.SINGLE_APP
-                ? kiosk.config().targetPackage()
-                : "";
-        return KioskController.isRefusedTarget(context, requested, social.verified()) ? "" : requested;
+    private static Set<String> kioskTargets(Context context, KioskConfigStore.Settings kiosk, SocialPass social) {
+        return new LinkedHashSet<>(KioskController.containedApps(context, kiosk, social.verified()));
     }
 
     /**
@@ -1774,11 +1770,8 @@ public final class LockdownPolicyController {
         if (webViewProvider != null) {
             core.add(webViewProvider);
         }
-        String kioskTarget = kioskTarget(context, KioskConfigStore.read(context), social);
-        if (!kioskTarget.isEmpty()) {
-            // Suspending the pinned app would break lock task mid-session.
-            core.add(kioskTarget);
-        }
+        // Suspending the pinned app or an app tile would break lock task mid-session.
+        core.addAll(kioskTargets(context, KioskConfigStore.read(context), social));
         return ScheduleSuspension.Hold.of(schedule, now, core);
     }
 

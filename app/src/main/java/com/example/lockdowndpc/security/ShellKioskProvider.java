@@ -12,6 +12,7 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.Process;
 
+import com.example.lockdowndpc.kiosk.KioskApp;
 import com.example.lockdowndpc.kiosk.KioskConfig;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.kiosk.KioskController;
@@ -166,6 +167,8 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String STATUS_ERROR = "error";
 
     private static final Pattern SITE_KEY = Pattern.compile("^site([0-9]+)-(label|url)(-b64)?$");
+    /** App tiles: {@code appN-package}, optional {@code appN-label}, N = 1..{@link KioskSites#MAX_APPS}. */
+    private static final Pattern APP_KEY = Pattern.compile("^app([0-9]+)-(label|package)(-b64)?$");
 
     /** The device side, replaced in tests. */
     interface Backend extends LocalPolicyApplier.Device {
@@ -456,6 +459,15 @@ public final class ShellKioskProvider extends ContentProvider {
                 index++;
             }
             result.put(KEY_EXTRA_ORIGINS, String.join(",", config.extraOrigins()));
+            int appIndex = 1;
+            for (KioskApp app : config.apps()) {
+                if (!app.label().isEmpty()) {
+                    result.put("app" + appIndex + "-label", app.label());
+                    result.put("app" + appIndex + "-label-b64", b64(app.label()));
+                }
+                result.put("app" + appIndex + "-package", app.packageName());
+                appIndex++;
+            }
         }
         if (!settings.faultReason().isEmpty()) {
             result.put(KEY_FAULT, settings.faultReason());
@@ -677,7 +689,7 @@ public final class ShellKioskProvider extends ContentProvider {
         Boolean lock = lockValue == null ? null : Boolean.valueOf(lockValue);
         List<String> problems = new ArrayList<>();
         KioskConfig config = LocalPolicyApplier.normalize(
-                KioskConfig.multiSite(parsed.sites, parsed.extraOrigins), problems);
+                KioskConfig.multiSite(parsed.sites, parsed.extraOrigins, parsed.apps), problems);
         if (config == null) {
             Result invalid = Result.error("invalid-configuration");
             return invalid.put(KEY_ERRORS, String.join(",", problems));
@@ -715,9 +727,13 @@ public final class ShellKioskProvider extends ContentProvider {
                 stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(), tiles, stored.locale());
     }
 
-    /** What the extras describe: up to {@link KioskSites#MAX_SITES} tiles and the extra origins. */
+    /**
+     * What the extras describe: up to {@link KioskSites#MAX_SITES} site tiles,
+     * up to {@link KioskSites#MAX_APPS} app tiles and the extra origins.
+     */
     static final class Parsed {
         final List<KioskSite> sites = new ArrayList<>();
+        final List<KioskApp> apps = new ArrayList<>();
         final List<String> extraOrigins = new ArrayList<>();
         final Set<String> knownKeys = new HashSet<>(Set.of(EXTRA_PIN, EXTRA_LOCK,
                 EXTRA_EXTRA_ORIGINS, EXTRA_EXTRA_ORIGINS_B64));
@@ -750,6 +766,30 @@ public final class ShellKioskProvider extends ContentProvider {
             highest = Math.max(highest, index);
             parsed.knownKeys.add(key);
         }
+        int highestApp = 0;
+        for (String key : args.keySet()) {
+            Matcher matcher = APP_KEY.matcher(key == null ? "" : key);
+            if (!matcher.matches()) {
+                continue;
+            }
+            int index;
+            try {
+                index = Integer.parseInt(matcher.group(1));
+            } catch (NumberFormatException tooLong) {
+                parsed.error = Result.error("apps:too-many");
+                return parsed;
+            }
+            if (index < 1) {
+                parsed.error = Result.error("invalid-extra:" + key);
+                return parsed;
+            }
+            if (index > KioskSites.MAX_APPS) {
+                parsed.error = Result.error("apps:too-many");
+                return parsed;
+            }
+            highestApp = Math.max(highestApp, index);
+            parsed.knownKeys.add(key);
+        }
         for (String key : args.keySet()) {
             if (!parsed.knownKeys.contains(key)) {
                 // A typo such as "site1-lable" must not silently drop a tile.
@@ -772,6 +812,23 @@ public final class ShellKioskProvider extends ContentProvider {
                 return parsed;
             }
             parsed.sites.add(new KioskSite(label, url));
+        }
+        for (int index = 1; index <= highestApp; index++) {
+            String label;
+            String packageName;
+            try {
+                label = field(args, "app" + index + "-label");
+                packageName = field(args, "app" + index + "-package");
+            } catch (FieldException exception) {
+                parsed.error = Result.error(exception.getMessage());
+                return parsed;
+            }
+            if (packageName == null) {
+                // A label alone, or a gap in the numbering, is a typo, not a tile.
+                parsed.error = Result.error("app-missing:" + index);
+                return parsed;
+            }
+            parsed.apps.add(new KioskApp(label, packageName));
         }
         String origins;
         try {
