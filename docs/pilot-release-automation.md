@@ -51,7 +51,33 @@ The environment is intentionally restricted to protected branches. Adding a
 required deployment reviewer is supported, but changes the operator experience
 from one action (dispatch) to two actions (dispatch and deployment approval).
 
+### Metadata Pull Request gate (since 2026-12-01)
+
+The required check on `main` is now `local-verified` (see [ci.md](ci.md)). The
+generated metadata commit changes only `updates/pilot/latest.json`, which the
+workflow has just signed and verified against the exact APK. Instead of waiting
+about 18 minutes for a full Android CI rebuild, the workflow runs a
+metadata-only check:
+
+- the commit is a direct child of the released `main` commit and changes only
+  `updates/pilot/latest.json`;
+- the committed file is byte-identical to the verified envelope;
+- `tools/verify_pilot_apk.py` re-verifies the signature, the schema and the
+  binding to the exact APK from the committed file;
+- `tools/check_metadata_expiry.py --min-days 10` must pass (fail closed).
+
+Only then does it post `local-verified` on that exact SHA, with the run linked.
+This is the only workflow with `statuses: write`. The release is still published
+before the metadata merges. Android CI still runs on the Pull Request as a
+non-blocking backup.
+
 ### Release GitHub App for the metadata Pull Request
+
+With `local-verified` required, the App is optional. A Pull Request opened with
+`GITHUB_TOKEN` no longer stalls, because its pending `pull_request` CI run does
+not block the merge. The App remains useful so that the backup CI run on the
+Pull Request starts without manual approval. The history below explains why it
+was added.
 
 GitHub treats a Pull Request opened with the workflow's `GITHUB_TOKEN`
 differently from other Pull Requests. Its `pull_request` Android CI run stops in
@@ -102,7 +128,7 @@ the workflow falls back to `GITHUB_TOKEN` and prints a warning; the run then
 needs the manual approval described above.
 
 Repository Auto-merge must be enabled. The generated metadata Pull Request still
-obeys the protected `main` rules and the required `verify` check; Auto-merge does
+obeys the protected `main` rules and the required `local-verified` check; Auto-merge does
 not bypass either control. It only lets GitHub complete the merge after those
 controls report success.
 
@@ -134,9 +160,9 @@ enter release notes, and run it. The workflow then:
 6. downloads the current public APK, checks its signed hash and size, and runs
    the offline in-place update drill;
 7. creates a draft prerelease containing the APK, envelope, and drill record;
-8. opens a generated metadata Pull Request as the release GitHub App, so its
-   own `pull_request` CI run produces the required `verify` check, and also
-   explicitly runs Android CI on that commit as the gate for the next step;
+8. opens a generated metadata Pull Request (as the release GitHub App when
+   configured), runs the metadata-only check above on that commit, and posts
+   the required `local-verified` status on it;
 9. publishes the immutable GitHub Release;
 10. only after the APK is public, requests protected Auto-merge for the verified
     metadata Pull Request and checks its state for up to 30 minutes;
@@ -157,11 +183,10 @@ verification, drill, draft-release, or metadata-CI failure leaves the existing
 If a run stops after creating a draft release, inspect and delete that draft
 before retrying the same version. If it stops after publishing the release but
 before Auto-merge activates the metadata, the release is a safe orphan: inspect
-the generated metadata Pull Request, confirm its recorded Android CI run passed,
-and enable or complete its protected merge. Do not recreate or overwrite the
-tag. The dispatched Android CI run verifies the metadata commit before release
-publication. GitHub can still require the Pull Request's own `verify` check for
-the protected merge. If the run reports pending channel activation, inspect the
+the generated metadata Pull Request, confirm that `local-verified` on its head
+links to the release run, and enable or complete its protected merge. Do not
+recreate or overwrite the tag. The metadata-only check verifies the metadata
+commit before release publication. If the run reports pending channel activation, inspect the
 linked Pull Request for remaining requirements and check `latest.json` on
 `main` after it merges.
 

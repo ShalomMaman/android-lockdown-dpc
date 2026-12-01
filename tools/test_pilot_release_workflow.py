@@ -37,7 +37,7 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("BEGIN PRIVATE KEY", self.workflow)
 
     def test_artifact_is_published_before_metadata_is_merged(self):
-        ci = self.workflow.index('gh run watch "$run_id"')
+        ci = self.workflow.index("context=local-verified")
         publish = self.workflow.index("gh release edit")
         merge = self.workflow.index("gh pr merge")
         public_readback = self.workflow.index("Verify the active public metadata")
@@ -46,16 +46,29 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         self.assertLess(merge, public_readback)
         self.assertIn("if: steps.merge.outputs.merged == 'true'", self.workflow[public_readback:])
 
-    def test_generated_metadata_receives_an_explicit_ci_run(self):
-        ci_step = self.workflow.split("Run Android CI on the generated metadata commit", 1)[1]
-        ci_step = ci_step.split("Publish the release before activating its channel metadata", 1)[0]
-        self.assertIn('gh workflow run android-ci.yml --repo "$GITHUB_REPOSITORY" --ref "$METADATA_BRANCH"', ci_step)
-        self.assertIn("--event workflow_dispatch", ci_step)
-        self.assertIn(r'.headSha == \"$METADATA_SHA\"', ci_step)
-        self.assertRegex(ci_step, r'gh run watch "\$run_id" [^\n]+ --exit-status')
-        android_ci = ANDROID_CI.read_text(encoding="utf-8")
-        self.assertIn("workflow_dispatch:", android_ci)
-        self.assertRegex(android_ci, r"(?m)^jobs:\n  verify:\n    runs-on:")
+    def test_generated_metadata_gets_a_metadata_only_check(self):
+        step = self.workflow.split("Verify the generated metadata commit (metadata only)", 1)[1]
+        step = step.split("Publish the release before activating its channel metadata", 1)[0]
+        # The commit must be exactly the signed envelope on top of the released commit.
+        self.assertIn('git rev-parse "$METADATA_SHA^")" != "$GITHUB_SHA"', step)
+        self.assertIn('[[ "$changed" != "updates/pilot/latest.json" ]]', step)
+        self.assertIn('cmp --silent "$RUNNER_TEMP/pilot-release/latest.json" "$committed"', step)
+        # It is re-verified from the commit itself, signature and expiry included.
+        self.assertIn("tools/verify_pilot_apk.py", step)
+        self.assertIn('--manifest "$committed"', step)
+        self.assertIn('tools/check_metadata_expiry.py --manifest "$committed" --min-days 10', step)
+        self.assertNotIn("--warn-only", step)
+        # Only then is the required status posted, on that exact SHA.
+        status = step.index("context=local-verified")
+        self.assertLess(step.index("tools/check_metadata_expiry.py"), status)
+        self.assertIn('statuses/$METADATA_SHA', step)
+        self.assertNotIn("gh workflow run", self.workflow)
+        self.assertNotIn("actions: write", self.workflow)
+
+    def test_release_build_never_writes_shared_gradle_caches(self):
+        setup = self.workflow.index("Set up Gradle")
+        self.assertIn("cache-read-only: true", self.workflow[setup : setup + 400])
+        self.assertNotIn("--configuration-cache", self.workflow)
 
     def test_metadata_merge_reads_back_merged_or_armed_state(self):
         merge = self.workflow.index("Merge the verified metadata pull request")
@@ -84,7 +97,7 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('if (( SECONDS >= deadline )); then', merge_step)
         self.assertIn('sleep "$poll_interval_seconds"', merge_step)
 
-        ci = self.workflow.index("Run Android CI on the generated metadata commit")
+        ci = self.workflow.index("Verify the generated metadata commit (metadata only)")
         job_minutes, ci_minutes, merge_minutes = (
             int(re.search(r"timeout-minutes: (\d+)", step)[1])
             for step in (self.workflow[:ci], self.workflow[ci:merge], merge_step)
