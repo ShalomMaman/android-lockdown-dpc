@@ -1,0 +1,143 @@
+# Remote management v1 — activation tracker (PR 9)
+
+This page tracks what stands between the merged remote-management code and
+PR 9, the gate PR that turns `REMOTE_ENROLMENT_ENABLED` on in release builds.
+It changes no rule from the [ADR](remote-v1-adr.md) or the
+[design](remote-management.md):
+
+- fleet policies are signed **offline** by the owner's fleet policy key;
+- the server only relays signed documents and can send only `lock_now` and
+  `reapply`, signed with its own server key;
+- the update-channel key stays separate from every remote key.
+
+Status as of 2026-12-01. The gate is **off**, and it stays off until the owner
+explicitly approves activation.
+
+## 1. What PRs 1–8 already merged
+
+| Design PR | Content | Merged as |
+| --- | --- | --- |
+| 1 | Design and accepted ADR, threat model, runbooks | #82, #106 |
+| 2 | Stable audit event codes; the health export carries them | #89 |
+| 3 | Management-mode boundary, `AdminAuthority` / `AuthorizedPolicyWriter`, gate off | #95 |
+| 4 | Shared contract and vectors | #96 |
+| 5 | Verifier, journal, projection, recovery engine (no network) | #97, #99, #100, #101, #102 |
+| 6 | Provisioning activities, remote baseline, shared enrolment gate | #83 |
+| 7 | `fleet_admin.py` (keys, tickets, A7 inventory, policy, recovery, re-anchor) and remote QR options | #103, #104 |
+| 8 | Remote-test artifact and device client; transport compiled out of release | #105, #108, #109 |
+| 9c | Console parity registry, student kiosk reset floor, owner FRP accounts | #135 |
+| Server | Test server (design PR 8), scoped credentials, prepare/confirm commands, stdio MCP (9b), he/en messages | private repo, PRs 1–3 |
+
+## 2. Remaining blockers and the plan for each
+
+Numbers 1–9 are the blockers in [section 13](remote-management.md#13-blockers-and-open-questions).
+Numbers 10 and 11 were found in this audit.
+
+| # | Blocker | State | Plan | Who |
+| --- | --- | --- | --- | --- |
+| 1 | Hardware evidence for enrolment, cancel, server-down, interrupted apply, reboot before first unlock | Drill written | Run [Group R](hardware-validation.md#group-r--remote-v1-activation-drill-galaxy-tab-a11-sm-x230) R-1 to R-6 on a lab SM-X230 | Owner with a witness |
+| 2 | Enrolment identity on real hardware (attestation, locked bootloader, A7 inventory match) | Client and offline checks merged | Group R R-1 steps 4–5 | Owner |
+| 3 | Final production application ID and signer | #138 open (`il.co.shalommaman.deviceguard`) | Merge #138. The owner decides whether the pilot signer becomes the production signer (`apksigner rotate` with a lineage can change it later) | Owner, #138 session |
+| 4 | Verifiable audit export matched to signed device read-back | Hash-chained audit exists in the server | Server PR: `export-audit` / `verify-audit` with checkpoints. Copy checkpoints off the Mac (see section 4) | Server PR, then owner |
+| 5 | Hosting approval; production relay, scoped access, server-key protection, relay recovery | Server PR adds the Mac mini kit | Mac mini + Tailscale Funnel (free). Device API public; admin API and MCP tailnet-only. The server key lives in the macOS Keychain instead of a KMS/HSM. **That substitute needs the owner's explicit acceptance** (section 4) | Owner approves; Mac runs the steps |
+| 6 | Fleet policy key custody | Not decided | Recommendation in section 4 | Owner decides |
+| 7 | Signed self-update drill before anything disables ADB | 0.6.1 self-updated in the field on 2026-12-01 | The remote baseline keeps ADB on (`RemoteProvisioning.baseline()` uses the pilot defaults), so activation does not depend on it. Run Group R R-8 before any fleet policy sets `developer_options_and_adb: false` | Owner |
+| 8 | A1–A7 on the activation candidate, plus an independent review | Pending | After 1–7 and 10–11: rerun the A1–A7 regression tests on the candidate and ask for a review of this tracker and the PR 9 diff | Reviewer |
+| 9 | Consent, revocation, view-only phase, runbook rehearsal, owner-facing recovery flow | **Recovery code entry implemented** (this PR). Other items pending | Group R R-7 rehearses the one-use code. Start the pilot read-only (MCP read tools), then the app allow/block pilot, then commands after a separate approval | Owner |
+| 10 | **Remote kiosk.** A fleet policy may only carry `kiosk.mode: OFF`, and remote mode turns the kiosk off | Open; needs its own PR | See section 3. **Until then, do not enrol student kiosk tablets in remote mode** | Next PR |
+| 11 | Release transport | **Seam implemented** (this PR) | `remoteEnrolmentInRelease` in `app/build.gradle.kts` selects both the compiled gate and the transport source set, so activation cannot ship the flag without the transport, or the transport without the flag | Done |
+
+## 3. Remote kiosk (blocker 10)
+
+The school tablets exist to run the two-site kiosk. Today a fleet policy cannot
+set it. `RemotePolicyProjection` refuses any `kiosk.mode` other than `OFF`,
+because a kiosk needs a local way out. The [contract](remote-contract/README.md)
+says remote kiosk comes back once the console has a recovery entry. This PR adds
+that entry, but neither existing override leaves a kiosk. The remote-kiosk PR
+needs:
+
+1. **A third recovery override, `kiosk-off`.** It goes into the fixed override
+   enumeration, the schema, the vectors (reviewed by a second agent before any
+   code uses them, as for PR 4), the generation hash, `fleet_admin.py`, and the
+   server's report parsing. It clears when a newer fleet policy commits, like
+   the other two.
+2. **A projection** of `kiosk` through `KioskController` with the
+   `CommittedPolicy` authority. The site list is validated by the existing
+   `KioskConfigValidator`.
+3. **Read-back** in the strict remote pass (lock task packages, features, HOME
+   resolution) through `KioskReadback`. Boot restore must work in remote mode
+   too.
+4. **The kiosk admin gesture** opens the remote console's emergency recovery
+   entry in remote mode. It opens the PIN screen only in local mode.
+5. **The student kiosk floor** (`StudentKioskHardening`) applies in a remote
+   pass the same way it does locally.
+6. **Group R R-4** changes from a refusal check to the full kiosk check.
+
+This is a contract change, so it gets its own design note and review. It does
+not change who can sign: a kiosk still comes only from an offline-signed fleet
+policy.
+
+## 4. Hosting, keys and audit (free, no cloud bills)
+
+- **Relay host.** The owner's always-on Mac mini, next to the home filter.
+  Tailscale Funnel publishes only the device paths over public HTTPS. The admin
+  API and the MCP server listen on a separate loopback port that is published
+  only inside the tailnet. The exact Mac steps, launchd files, backups and
+  rollback are in the private repository's `docs/hosting-mac-mini.md`. Never
+  copy the Funnel host name or any Tailscale address into this public
+  repository.
+- **TLS.** Funnel serves Let's Encrypt certificates that rotate. Leave
+  `dg.remote.tls` empty, or pin both ISRG roots. The device authenticates every
+  policy and command by signature (`RemoteVerifier`), not by TLS.
+- **Server (command) key.** It is held in the macOS Keychain and read into
+  memory by the relay. This is weaker than a KMS/HSM: anyone with code
+  execution as the relay user on the Mac can use it. By design, that exposure
+  is limited to `lock_now` and `reapply`. The device-side `commands-off`
+  recovery override and the [server-compromise runbook](remote-v1-runbooks.md#server-compromise)
+  bound it. A later step is a Secure Enclave signing helper.
+- **Fleet root and fleet policy keys** (recommendation for blocker 6). Keep
+  them as passphrase-encrypted PEM files on the owner's Windows laptop, outside
+  every checkout, with a second encrypted copy on an offline USB stick. Keep
+  each passphrase in Windows Credential Manager, and in the owner's password
+  manager as a backup. `fleet_admin.py` reads the passphrase from an
+  environment variable (`--key-passphrase-env`) that is set from Credential
+  Manager only for that one command. Only the owner signs. These keys never go
+  to the Mac, the relay, GitHub or MCP. Run `fleet_admin.py` under WSL (or any
+  POSIX Python): it writes owner-only files with `os.fchmod`, which Windows
+  Python lacks, and its tests fail there for that reason.
+- **Update key.** It is unchanged and separate. Nothing here reads or moves it.
+- **Audit.** The relay's hash chain is exported every night. Checkpoints are
+  copied to storage the relay does not administer (the owner's laptop or a
+  personal cloud drive). `verify-audit` checks continuity offline. Device
+  read-back is checked against the signed reports, as
+  [security section "Data and audit"](remote-v1-security.md#data-and-audit)
+  requires.
+
+## 5. QR enrolment and the #138 identity reset
+
+#138 changes the application ID, so every tablet will be re-enrolled from a QR
+code anyway. Moving a device from local to remote mode also needs a factory
+reset, because bench enrolment refuses a device with local state.
+
+- **Recommended now:** re-enrol the class with #138's local whole-class QR (the
+  kiosk stays locally managed, over ADB). Enrol the lab tablet with a remote QR
+  (Group R R-0 step 6) to collect the evidence.
+- **After remote kiosk and activation:** move the class to remote mode in one
+  more QR reset. A remote QR is built with the same `provisioning_payload.py`
+  and cannot carry `--kiosk-policy`.
+- A single reset straight to remote mode is possible only if the class waits
+  for blockers 1–11. Until then, a remote-mode tablet has no kiosk.
+
+## 6. The activation diff (do not merge without the owner's explicit OK)
+
+PR 9 changes exactly these, and nothing else in the gate path:
+
+1. `app/build.gradle.kts`: `val remoteEnrolmentInRelease = true`.
+2. `app/build.gradle.kts`: `verify<Variant>RemoteEnrolmentGate` expects
+   `true` for the release variant.
+3. `tools/verify_release_apk.py`: the compiled gate check expects `"true"`
+   (and its tests).
+4. `RemoteDeviceClientTest`, `ModeBoundaryTest`, `RemotePolicyGatewayFaultTest`
+   and `LocalRemoteTransportStubTest`: switch the release expectations. The
+   last one runs only for debug after the flip.
+5. Release notes, plus the device matrix rows for Group R on the candidate.

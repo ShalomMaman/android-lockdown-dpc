@@ -1405,3 +1405,191 @@ Use the same test signer throughout the drill.
 
 Record results and stable failure codes in [the device matrix](device-matrix.md).
 Keep tickets, QR images, attestation records and device identifiers private.
+
+## Group R — Remote v1 activation drill (Galaxy Tab A11, SM-X230)
+
+**Status:** written 2026-12-01, not yet run. This group is the hardware evidence
+for blockers 1, 2, 7 and 9 in
+[remote-management.md section 13](remote-management.md#13-blockers-and-open-questions).
+The [activation tracker](remote-v1-activation.md) lists everything else that
+gates PR 9.
+
+**Device.** Use one **lab** SM-X230 that no student uses, factory reset before
+R-1. Record the firmware build number (Settings → About tablet → Software
+information) and the device codename as `firmwareFamily`. An SM-X230 on a
+different build counts as a different firmware family until it passes this
+group.
+
+**Build.** Until activation, use the `remoteTest` artifact
+(`<applicationId>.remotetest` with a separate test signer; see
+[Remote-test artifact](#remote-test-artifact)). After #138 merges, the
+application ID is `il.co.shalommaman.deviceguard`, so the component is
+`il.co.shalommaman.deviceguard.remotetest/com.example.lockdowndpc.admin.LockdownAdminReceiver`.
+Before PR 9 merges, repeat R-1 to R-7 on the activation candidate (release
+signer, gate on).
+
+**Server.** Use the relay from the private `device-guard-test-server`
+repository. It runs on the owner's Mac mini and is reachable through Tailscale
+Funnel (see that repository's `docs/hosting-mac-mini.md`). The tablet reaches
+the public Funnel HTTPS name and does **not** run Tailscale. The admin API and
+MCP stay tailnet-only. Never put the Funnel host name, a Tailscale address,
+tickets, QR images, recovery codes or device identifiers in this public
+repository. Keep them in the private evidence folder and refer to them by run
+ID.
+
+**People.** An operator and a witness (the two-person rule above). The witness
+holds the printed recovery code from R-0 and the abort ladder.
+
+### R-0 Offline preparation (Windows laptop, no device yet)
+
+1. Make sure the fleet keys exist and are kept as the activation tracker
+   describes. The root and fleet policy keys are encrypted PEM files outside
+   any checkout. Their passphrases are in Windows Credential Manager, never in
+   a file. The server (command) key is a separate key that only the Mac relay
+   holds. The update signing key is not used anywhere in this group.
+2. Run `fleet_admin.py keyset` to make a root-signed key set whose `serverUrl`
+   is the Funnel HTTPS base URL. Run `fleet_admin.py tickets` to make one
+   ticket for this run; it writes the inventory entry at the same time (A7).
+3. Run `fleet_admin.py policy` to sign **policy v1**:
+   - `ALLOW_SELECTED` with the allow-list the class needs;
+   - `systemControls` with `developer_options_and_adb: true`, so ADB stays on
+     (blocker 7);
+   - `kiosk` `OFF` (see R-4);
+   - `locale` `he`.
+
+   Review the printed diff before signing.
+4. Run `fleet_admin.py recovery` to make a one-use recovery code and its
+   signed verifier. Print the code for the witness and delete any clear-text
+   copy from disk.
+5. Upload the fleet, ticket, key set, policy and recovery verifier to the relay
+   through the tailnet-only admin API.
+6. Build the QR with `tools/provisioning_payload.py` and
+   `--remote-server <Funnel URL>`, `--remote-root <root SPKI SHA-256>`,
+   `--remote-fleet <label>` and the ticket. Either leave `--remote-tls-pin`
+   out, or pin both ISRG Root X1 and X2. Funnel certificates come from Let's
+   Encrypt and rotate every few months. Command and policy authenticity come
+   from signatures, not from TLS. Do not add `--kiosk-policy`; the tool
+   refuses that combination.
+
+**Expected:** every artifact verifies offline, and nothing secret is in the
+repository.
+
+### R-1 QR enrolment to a verified remote baseline
+
+1. On the reset SM-X230, tap the welcome screen six times, join Wi-Fi and scan
+   the QR from R-0.
+2. Confirm the compliance progress screen appears, that Back does not dismiss
+   it, and that setup finishes on its own.
+3. Open the console. It shows the **remote status** screen, with no PIN
+   screen, and an **Emergency recovery code** button.
+4. On the relay (admin API or MCP `device_status`), the enrolment record shows
+   a hardware attestation with `verifiedBootState: VERIFIED` and a locked
+   bootloader. Download it and run `fleet_admin.py verify-enrolment` with the
+   original inventory. The device ID derived from the attested key must match
+   the ticket's inventory entry (A7).
+5. The first signed report names the baseline generation, and
+   `developer_options_and_adb` is still allowed. With USB debugging turned on,
+   `adb devices` on the laptop still lists the tablet.
+
+**Expected:** the app is Device Owner in remote mode, the baseline is verified,
+and A7 matches.
+
+**Fail action:** record the stage and the stable failure code (from the report
+or the server's `{"code":…}`), then stop. Reset from recovery mode before a
+retry.
+
+### R-2 Enrolment completes with the relay down
+
+1. Reset the tablet. Stop the relay with `launchctl` on the Mac, as the hosting
+   doc describes.
+2. Scan a QR built with a fresh ticket.
+3. Setup must still complete with the verified baseline.
+4. Start the relay. Enrolment and the first sync complete within one scheduled
+   retry (15 minutes).
+
+### R-3 Policy apply and read-back
+
+1. Wait for the next sync, or queue `reapply`. The report's committed and
+   verified generation hashes match policy v1 as recomputed by
+   `fleet_admin.py`.
+2. On the tablet, only the allow-listed apps are visible. Settings → Apps
+   confirms the others are hidden.
+3. Sign **policy v2**, which moves one app from allowed to hidden, and upload
+   it. When the report shows v2 committed but not yet verified, turn off Wi-Fi
+   (or kill the app with `adb shell am force-stop` during the pass). Restore
+   the network. The next pass applies v2 again and verifies it.
+
+### R-4 Kiosk sites through a fleet policy
+
+Today a fleet policy whose `kiosk.mode` is not `OFF` is refused before commit
+(`doc-field-invalid` at `/policy/kiosk/mode`), because a remote kiosk has no
+local way out yet. Until the remote-kiosk work in the activation tracker
+merges, run this case as a **refusal** check:
+
+1. Sign a policy with
+   `kiosk: {"mode": "MULTI_SITE", "sites": [maakav-lemida.com, kidumlemida.com]}`
+   and upload it.
+2. The report refuses it with `doc-field-invalid` at `/policy/kiosk/mode`. The
+   previous generation stays verified, and nothing on screen changes.
+
+After the remote-kiosk PR lands, replace this case with these checks:
+
+- the policy puts the tablet into the two-site kiosk;
+- only those two sites load;
+- Home, Recents and the status bar behave as in K-8;
+- the kiosk exit path to the emergency recovery entry works.
+
+**Do not enrol school tablets in remote mode before then.** Remote mode turns
+the kiosk off.
+
+### R-5 `lock_now` with and without a secure lock
+
+1. Set a screen PIN on the tablet. From the Mac, run MCP `lock_now_prepare`,
+   then `confirm`. Within one sync the tablet shows the lock screen, and the
+   report has `secureLock: true`.
+2. Remove the screen PIN and repeat. The screen turns off, and the outcome is
+   `secureLock: false` with `lock-screen-off-only`.
+3. Queue `reapply`. The next report shows the same verified generation.
+4. Confirm that no MCP tool, scope or admin route can upload, change or sign a
+   policy. Only a policy signed offline with `fleet_admin.py policy` is
+   accepted.
+
+### R-6 Reboot before first unlock
+
+With a screen PIN set, reboot and leave the tablet at the lock screen for 20
+minutes. The relay sees no request from it. After unlock, sync resumes, and any
+queued command runs once.
+
+### R-7 Offline recovery with the one-use code
+
+1. Turn off Wi-Fi. Restrictions stay in force, including across a reboot, while
+   the tablet is offline.
+2. Queue `lock_now` on the relay. It cannot arrive yet.
+3. On the tablet, open the console and tap **Emergency recovery code**. Choose
+   **Refuse remote commands**, and also **Turn off the network filter** if a
+   filter is set. Type a wrong code: the tablet shows *The code is not
+   correct*. Then type the witness's code.
+4. The tablet shows the *Done…* banner, and app restrictions are unchanged.
+   Turn on Wi-Fi. The queued `lock_now` is refused with
+   `commands-suspended-by-recovery`, and the report lists the override.
+5. Try the same code again. The tablet shows *No unused recovery code is on
+   this device*.
+6. Deliver a newer signed fleet policy. The override clears. Then issue and
+   deliver a new recovery verifier (R-0 step 4).
+
+### R-8 Self-update on this firmware family (blocker 7)
+
+Run U-1 to U-3 on the lab tablet in remote mode with the signed update
+channel. On 2026-12-01, 0.6.1 updated itself on a classroom SM-X230 and stayed
+locked. Record that as field evidence for U-1 on that build, not as a drill
+pass. Until U-1 to U-3 pass here, no fleet policy for this firmware family may
+set `developer_options_and_adb` to `false`.
+
+### R-9 Exit
+
+Retire the device on the relay and confirm its old identity is denied. Then
+factory reset it from recovery mode and confirm it starts fresh.
+
+**Evidence:** add one row per case to [`device-matrix.md`](device-matrix.md)
+with the firmware build, run ID and verdict. Private material stays in the
+private evidence folder.

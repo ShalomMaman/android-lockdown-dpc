@@ -175,9 +175,10 @@ never verify or safely leave:
   the routing settings;
 - a `homeFilter.vpnPackage` or `apps.systemSelection` entry that names a
   built-in blocked or protected package;
-- any `kiosk.mode` other than `OFF`. A kiosk needs a local way out, and the
-  remote console has no recovery entry yet. Remote kiosk comes back with that
-  console;
+- any `kiosk.mode` other than `OFF`. A kiosk needs a local way out. The
+  remote console now has a recovery code entry, but no override leaves a
+  kiosk. Remote kiosk comes back with a `kiosk-off` override
+  ([activation tracker, blocker 10](../remote-v1-activation.md#3-remote-kiosk-blocker-10));
 - a `locale` or kiosk mode this build does not know. Nothing unknown is read as
   the default.
 

@@ -297,7 +297,7 @@ internal fun ConsoleBackHandler(
  * format string cannot express. `getQuantityString` takes an `Int`, so the rounded
  * delay is clamped rather than truncated.
  */
-private fun lockoutText(context: Context, remainingMillis: Long): String {
+internal fun lockoutText(context: Context, remainingMillis: Long): String {
     val delay = lockoutDelayOf(remainingMillis)
     val template = when (delay.unit) {
         LockoutUnit.SECONDS -> R.plurals.lockout_seconds

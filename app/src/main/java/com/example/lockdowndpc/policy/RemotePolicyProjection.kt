@@ -71,8 +71,9 @@ internal class RemotePolicyProjection(
         if (!HomeFilterStore.canProjectRemote(context, filter)) {
             refuse(FILTER_CLEANUP_LIMIT, "/policy/homeFilter")
         }
-        // A kiosk needs a local way out, and the remote console has none yet.
-        // Until it does, a fleet policy cannot contain a device in one.
+        // A kiosk needs a local way out. The remote console's recovery entry has no
+        // override that leaves a kiosk yet (kiosk-off, activation blocker 10), so a
+        // fleet policy cannot contain a device in one.
         if ((policy["kiosk"]?.asObject()?.get("mode") ?: "OFF") != "OFF") {
             refuse("doc-field-invalid", "/policy/kiosk/mode")
         }
