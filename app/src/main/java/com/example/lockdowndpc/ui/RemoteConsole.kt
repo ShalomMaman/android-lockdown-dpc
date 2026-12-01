@@ -45,6 +45,7 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
     val haptics = rememberHaptics()
     var status by remember { mutableStateOf(RemoteReanchor.Status()) }
     var showingRecovery by remember { mutableStateOf(false) }
+    var showingCodeEntry by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var refreshFailed by remember { mutableStateOf(false) }
@@ -74,7 +75,15 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshStatus() }
-    SideEffect { onSecureScreen(showingRecovery) }
+    SideEffect { onSecureScreen(showingRecovery || showingCodeEntry) }
+
+    if (showingCodeEntry && !showingRecovery) {
+        RemoteRecoveryEntry(onClose = {
+            showingCodeEntry = false
+            refreshStatus()
+        })
+        return
+    }
 
     if (!showingRecovery) {
         LockdownScreen(
@@ -110,7 +119,13 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
                         if (!busy && showingRecovery) status = latest
                     }
                 })
+                Spacer(Modifier.height(12.dp))
             }
+            // 8.3: recovery without network, by the person holding the device with the owner's one-use code.
+            SecondaryAction(stringResource(R.string.remote_recovery_entry), onClick = {
+                haptics.tick()
+                showingCodeEntry = true
+            })
         }
         return
     }

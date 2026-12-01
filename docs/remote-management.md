@@ -1063,6 +1063,16 @@ the baseline is applied through its journal.
    runbooks](remote-v1-runbooks.md) on supported hardware, including the
    owner-facing one-use recovery flow.
 
+10. Remote kiosk. A fleet policy may carry only `kiosk.mode: OFF`, so a
+    remote-mode tablet has no kiosk. Remote kiosk needs a `kiosk-off` recovery
+    override, kiosk projection and read-back in the remote pass, and the kiosk
+    admin gesture leading to the recovery entry.
+11. The release build compiles the remote transport only when the gate is on
+    (`remoteEnrolmentInRelease` in `app/build.gradle.kts`).
+
+The [activation tracker](remote-v1-activation.md) records the state and plan
+for each blocker.
+
 ### Open questions
 
 1. Does each target setup wizard invoke `PolicyComplianceActivity` for QR, and
