@@ -1,6 +1,10 @@
 package com.example.lockdowndpc.policy
 
 import android.content.Context
+import com.example.lockdowndpc.classroom.DeviceName
+import com.example.lockdowndpc.classroom.SchoolHours
+import com.example.lockdowndpc.classroom.SessionReset
+import java.time.LocalTime
 import com.example.lockdowndpc.kiosk.KioskApp
 import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskConfigStore
@@ -60,6 +64,22 @@ object LocalPolicyDocument {
         @JvmField val tailscale: HomeFilterPolicy.Config? = null,
     )
 
+    /** A validated classroom section; a null field is left as it is. */
+    class ClassroomPlan(
+        /** The normalized name; `""` clears it. */
+        @JvmField val deviceName: String?,
+        @JvmField val sessionResetMode: SessionReset.Mode?,
+        @JvmField val sessionResetTime: LocalTime?,
+        /** The stored hours with the document's fields over them, already checked whole. */
+        @JvmField val schoolHours: SchoolHours?,
+    ) {
+        constructor(deviceName: String?) : this(deviceName, null, null, null)
+
+        /** The stored reset with this plan's fields over it. */
+        fun sessionReset(current: SessionReset): SessionReset =
+            SessionReset(sessionResetMode ?: current.mode(), sessionResetTime ?: current.nightlyAt())
+    }
+
     /** What a document asks for; a missing section is left exactly as it is. */
     class Plan @JvmOverloads constructor(
         @JvmField val kiosk: KioskPlan?,
@@ -69,7 +89,13 @@ object LocalPolicyDocument {
         @JvmField val light: Boolean? = null,
         /** The other console settings; see [LocalPolicySettings]. */
         @JvmField val settings: LocalPolicySettings.Plan = LocalPolicySettings.Plan(),
-    )
+        /** The classroom switches; null: leave them as they are. */
+        @JvmField val classroom: ClassroomPlan? = null,
+    ) {
+        /** A classroom-only plan, with no other console setting. */
+        constructor(kiosk: KioskPlan?, apps: AppsPlan?, filter: FilterPlan?, light: Boolean?, classroom: ClassroomPlan?) :
+            this(kiosk, apps, filter, light, LocalPolicySettings.Plan(), classroom)
+    }
 
     /** Either a plan or the reasons there is none. Error codes never echo document values. */
     class Checked(@JvmField val plan: Plan?, @JvmField val errors: List<String>) {
@@ -98,12 +124,46 @@ object LocalPolicyDocument {
         if (errors.isEmpty() && lightAfter && !filterAfter) {
             errors += "profile:light-needs-family-filter"
         }
+        val classroom = (document["classroom"] as Map<*, *>?)?.let { classroomPlan(context, it.asObject(), errors) }
+        // Settings last: the Wi-Fi section copies passphrases only into a document with no errors.
         val settings = LocalPolicySettings.plan(context, document, errors)
         return if (errors.isEmpty() && settings != null) {
-            Checked(Plan(kiosk, apps, filter, light, settings), errors)
+            Checked(Plan(kiosk, apps, filter, light, settings, classroom), errors)
         } else {
             Checked(null, errors)
         }
+    }
+
+    /** The classroom switches, checked with the same rules the console and the QR extras use. */
+    private fun classroomPlan(context: Context, classroom: Map<String, Any?>, errors: MutableList<String>): ClassroomPlan? {
+        val deviceName = (classroom["deviceName"] as String?)?.let { raw ->
+            try {
+                DeviceName.normalize(raw)
+            } catch (invalid: IllegalArgumentException) {
+                errors += "classroom:${invalid.message}"
+                null
+            }
+        }
+        // The schema already holds both to their closed shapes; these cannot fail after it.
+        val resetMode = (classroom["sessionReset"] as String?)?.let { SessionReset.Mode.fromWire(it) }
+        val resetTime = (classroom["sessionResetTime"] as String?)?.let { SessionReset.parseTime(it) }
+        val hours = (classroom["schoolHours"] as Map<*, *>?)?.asObject()?.let { section ->
+            val current = ClassroomStore.readSchoolHours(context)
+            try {
+                SchoolHours(
+                    section["enabled"] as Boolean? ?: current.enabled(),
+                    (section["days"] as List<*>?)?.let { days -> SchoolHours.parseDays(days.map { it as String }) }
+                        ?: current.days(),
+                    (section["start"] as String?)?.let { SessionReset.parseTime(it) } ?: current.start(),
+                    (section["end"] as String?)?.let { SessionReset.parseTime(it) } ?: current.end(),
+                    (section["timeZone"] as String?)?.let { SchoolHours.parseZone(it) } ?: current.zone(),
+                )
+            } catch (invalid: IllegalArgumentException) {
+                errors += "classroom:${invalid.message}"
+                null
+            }
+        }
+        return if (errors.isEmpty()) ClassroomPlan(deviceName, resetMode, resetTime, hours) else null
     }
 
     /**
@@ -289,8 +349,28 @@ object LocalPolicyDocument {
         }
         document["filter"] = linkedMapOf("familyDns" to familyDns)
         document["profile"] = if (LightProfileStore.isEnabled(context)) LightProfileStore.LIGHT else LightProfileStore.STANDARD
+        document["classroom"] = exportClassroom(context)
         LocalPolicySettings.export(context, document)
         return String(WireJson.canonical(document), Charsets.UTF_8)
+    }
+
+    /** Every classroom switch, its default included, so the export re-applies as `unchanged`. */
+    @JvmStatic
+    fun exportClassroom(context: Context): Map<String, Any?> {
+        val reset = ClassroomStore.readSessionReset(context)
+        val hours = ClassroomStore.readSchoolHours(context)
+        return linkedMapOf(
+            "deviceName" to ClassroomStore.readDeviceName(context),
+            "sessionReset" to reset.mode().wire,
+            "sessionResetTime" to reset.timeText(),
+            "schoolHours" to linkedMapOf(
+                "enabled" to hours.enabled(),
+                "days" to hours.dayList(),
+                "start" to SessionReset.formatTime(hours.start()),
+                "end" to SessionReset.formatTime(hours.end()),
+                "timeZone" to hours.zone().id,
+            ),
+        )
     }
 
     @JvmStatic

@@ -42,6 +42,7 @@ import com.example.lockdowndpc.health.DeviceHealthReport
 import com.example.lockdowndpc.health.DeviceHealthSnapshot
 import com.example.lockdowndpc.policy.AuditEvent
 import com.example.lockdowndpc.policy.AuditLog
+import com.example.lockdowndpc.policy.ClassroomStore
 import com.example.lockdowndpc.security.AdminSession
 import com.example.lockdowndpc.ui.theme.LockdownTheme
 import kotlinx.coroutines.CancellationException
@@ -120,13 +121,16 @@ private fun DeviceHealthScreen(onBack: () -> Unit) {
     // The stores are read off the main thread. Report formatting uses the current resources.
     LaunchedEffect(refreshVersion) {
         try {
-            val read = withContext(Dispatchers.IO) { DeviceHealthCollector.read(context) }
+            val (read, deviceName) = withContext(Dispatchers.IO) {
+                DeviceHealthCollector.read(context) to ClassroomStore.readDeviceName(context)
+            }
             report = DeviceHealthReport.local(
                 read,
                 null,
                 System.currentTimeMillis(),
                 { id, args -> resources.getString(id, *args) },
                 { millis -> formatTimestamp(context, millis) },
+                deviceName.takeIf { it.isNotEmpty() }?.bidiIsolated().orEmpty(),
             )
             snapshot = read
         } catch (cancelled: CancellationException) {

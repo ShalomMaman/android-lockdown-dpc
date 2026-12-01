@@ -9,6 +9,7 @@ import com.example.lockdowndpc.remote.asObject
 import com.example.lockdowndpc.security.ShellKioskProvider
 import java.io.File
 import java.lang.reflect.Modifier
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,12 +21,18 @@ import org.junit.Test
  */
 class ConsoleParityTest {
 
+    private companion object {
+        /** One writer per classroom switch. */
+        val CLASSROOM_WRITERS = setOf("writer:setDeviceName", "writer:setSessionReset",
+            "writer:setSchoolHours", "writer:openOutsideSchoolHours")
+    }
+
     private val handListed = setOf(
         ConsoleParity.PROTECTION_APPLY, ConsoleParity.PROTECTION_PAUSE, ConsoleParity.PIN_SET,
         ConsoleParity.RECOVERY_CODE_ROTATE, ConsoleParity.RECOVERY_CODE_USE, ConsoleParity.LOCK_SCREEN,
         ConsoleParity.HEALTH_EXPORT, ConsoleParity.AUDIT_VIEW, ConsoleParity.UPDATE_CHECK,
         ConsoleParity.LOCALE_SET, ConsoleParity.KIOSK_ADMIN_CONTROLS, ConsoleParity.KIOSK_WIFI,
-        ConsoleParity.KIOSK_BRIGHTNESS, ConsoleParity.KIOSK_VOLUME,
+        ConsoleParity.KIOSK_BRIGHTNESS, ConsoleParity.KIOSK_VOLUME, ConsoleParity.SESSION_CLEAR,
     )
 
     private fun discovered(): Set<String> {
@@ -68,6 +75,24 @@ class ConsoleParityTest {
             .filter { (key, entry) -> key.startsWith("control:") && entry.kind() == ConsoleParity.Kind.FLEET_POLICY }
             .keys.map { it.removePrefix("control:") }
             .forEach { key -> assertTrue("$key is not in v1.schema.json", schema.contains("\"$key\": {")) }
+    }
+
+    /**
+     * The classroom switches are local settings: the console, `apply-policy` and
+     * the QR. Each writer names the `classroom` fields it writes, and every one of
+     * them is in the packaged schema's `$defs/classroom`.
+     */
+    @Test fun classroomSwitchesAreLocalDocumentFields() {
+        val fields = JSONObject(File("src/main/assets/v1.schema.json").readText())
+            .getJSONObject("\$defs").getJSONObject("classroom").getJSONObject("properties")
+        for (writer in CLASSROOM_WRITERS) {
+            val entry = ConsoleParity.lookup(writer)
+            assertTrue("$writer is not registered", entry != null)
+            assertEquals(writer, ConsoleParity.Kind.LATER, entry!!.kind())
+            val named = Regex("""classroom\.(\w+)""").findAll(entry.note()).map { it.groupValues[1] }.toList()
+            assertTrue("$writer names no classroom field", named.isNotEmpty())
+            named.forEach { assertTrue("$it is not in \$defs/classroom", fields.has(it)) }
+        }
     }
 
     /** Debugging can never be a remote write path in v1, only a signed fleet policy value. */

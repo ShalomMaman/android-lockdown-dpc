@@ -66,6 +66,8 @@ public final class ConsoleParity {
     public static final String KIOSK_BRIGHTNESS = "action:kiosk.brightness";
     public static final String KIOSK_VOLUME = "action:kiosk.volume";
 
+    public static final String SESSION_CLEAR = "action:session.clear";
+
     /** The only console actions that stay without a headless path, by design: the PIN and recovery. */
     public static final java.util.Set<String> LOCAL_ONLY = java.util.Set.of(
             PIN_SET, RECOVERY_CODE_ROTATE, RECOVERY_CODE_USE, "screen:PIN_SETUP", "screen:RECOVERY");
@@ -107,6 +109,10 @@ public final class ConsoleParity {
                 + "which stays local (no Wi-Fi password in a fleet policy)", "doc:wifi.networks");
         put(r, KIOSK_BRIGHTNESS, Kind.FLEET_POLICY, "kiosk.brightness", "doc:kiosk.brightness");
         put(r, KIOSK_VOLUME, Kind.FLEET_POLICY, "kiosk.volume", "doc:kiosk.volume");
+        // "End lesson" at the tablet; headless, the PIN-guarded shell method clears the same data.
+        put(r, SESSION_CLEAR, Kind.LATER,
+                "end the lesson now (clears kiosk site data); no remote command in v1, the nightly clear covers it",
+                "shell:session-clear");
 
         // AuthorizedPolicyWriter: every entry point, by method name.
         put(r, "writer:setProtectionMode", Kind.FLEET_POLICY, "apps.mode", "doc:apps.mode");
@@ -130,6 +136,20 @@ public final class ConsoleParity {
                 "doc:filter.familyDns.tailscale");
         put(r, "writer:setLightProfile", Kind.FLEET_POLICY,
                 "profile: standard; a remote pass refuses light (remote-light-unsupported)", "doc:profile");
+        put(r, "writer:setDeviceName", Kind.LATER,
+                "classroom.deviceName: localPolicy over ADB and the QR (dg.class.name); not in the v1 fleet body",
+                "doc:classroom.deviceName");
+        put(r, "writer:setSessionReset", Kind.LATER,
+                "classroom.sessionReset, classroom.sessionResetTime: localPolicy over ADB and the QR "
+                        + "(dg.class.reset*); not in the v1 fleet body", "doc:classroom.sessionReset");
+        put(r, "writer:setSchoolHours", Kind.LATER,
+                "classroom.schoolHours: localPolicy over ADB and the QR (dg.class.hours*); not in the v1 fleet body",
+                "doc:classroom.schoolHours");
+        // The opening itself stays with the PIN at the tablet (AuthorizedPolicyWriter); headless,
+        // the owner changes or turns off classroom.schoolHours in the document instead.
+        put(r, "writer:openOutsideSchoolHours", Kind.LATER,
+                "temporary opening outside classroom.schoolHours: the PIN at the tablet; no remote command in v1",
+                "doc:classroom.schoolHours");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass",
                 "doc:schedule.enabled");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body",

@@ -102,6 +102,8 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String METHOD_FRP_CONFIRM = "frp-confirm";
     static final String METHOD_REAPPLY = "reapply";
     static final String METHOD_LOCK_SCREEN = "lock-screen";
+    /** The console's "End the lesson now": clears the kiosk sites' sign-ins and data (SessionClear). */
+    static final String METHOD_SESSION_CLEAR = "session-clear";
     static final String METHOD_HEALTH = "health";
     static final String METHOD_AUDIT = "audit";
     static final String METHOD_UPDATE_CHECK = "update-check";
@@ -114,7 +116,7 @@ public final class ShellKioskProvider extends ContentProvider {
     public static final Set<String> METHODS = Set.of(METHOD_STATUS, METHOD_SET_MULTI_SITE, METHOD_LOCK,
             METHOD_UNLOCK, METHOD_GET_POLICY, METHOD_VALIDATE_POLICY, METHOD_APPLY_POLICY, METHOD_FRP_STATUS,
             METHOD_FRP_SET, METHOD_FRP_CONFIRM, METHOD_REAPPLY, METHOD_LOCK_SCREEN, METHOD_HEALTH, METHOD_AUDIT,
-            METHOD_UPDATE_CHECK, METHOD_MAINTENANCE);
+            METHOD_UPDATE_CHECK, METHOD_MAINTENANCE, METHOD_SESSION_CLEAR);
 
     static final String EXTRA_OPEN = "open";
     static final String EXTRA_MINUTES = "minutes";
@@ -171,6 +173,7 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String KEY_WIFI_NOTE = "wifi-note";
     static final String WIFI_NOTE = "wifi.networks lists only the document's own networks; networks from the "
             + "QR code or added on the device are kept and never removed by apply-policy";
+    static final String KEY_DEVICE_NAME = "device-name";
 
     static final String STATUS_OK = "ok";
     static final String STATUS_ERROR = "error";
@@ -224,6 +227,11 @@ public final class ShellKioskProvider extends ContentProvider {
             return 0;
         }
 
+        /** The tablet's name, or "" when none is set. */
+        default String deviceName() {
+            return "";
+        }
+
         default LocalPolicyDocument.Checked checkPolicy(byte[] json) {
             throw new UnsupportedOperationException();
         }
@@ -249,6 +257,11 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         /** Locks the screen now (the console's lock action). */
+        /** Clears the kiosk sites' data as the console's "End the lesson now" does; false on timeout. */
+        default boolean clearSession() {
+            return false;
+        }
+
         default boolean lockScreen() {
             throw new UnsupportedOperationException();
         }
@@ -405,6 +418,9 @@ public final class ShellKioskProvider extends ContentProvider {
                 });
                 case METHOD_LOCK_SCREEN -> withPin(METHOD_LOCK_SCREEN, args, Set.of(EXTRA_PIN), backend,
                         authority -> backend.lockScreen() ? Result.ok("screen-locked") : Result.error("lock-failed"));
+                case METHOD_SESSION_CLEAR -> withPin(METHOD_SESSION_CLEAR, args, Set.of(EXTRA_PIN), backend,
+                        authority -> backend.clearSession() ? Result.ok("session-cleared")
+                                : Result.error("session-clear-timeout"));
                 case METHOD_HEALTH -> withPin(METHOD_HEALTH, args, Set.of(EXTRA_PIN), backend, authority -> {
                     String report = backend.healthReport();
                     return Result.ok("health").put(KEY_HEALTH, report).put(KEY_HEALTH_B64, b64(report));
@@ -431,6 +447,12 @@ public final class ShellKioskProvider extends ContentProvider {
 
     static Result status(Backend backend) {
         Result result = Result.ok("status");
+        String deviceName = backend.deviceName();
+        if (deviceName != null && !deviceName.isEmpty()) {
+            result.put(KEY_DEVICE_NAME, deviceName);
+            // Windows consoles mangle Hebrew; the base64 form survives any shell.
+            result.put(KEY_DEVICE_NAME + "-b64", b64(deviceName));
+        }
         describe(result, backend.readKiosk());
         result.put(KEY_PROTECTION, backend.protectionEnabled() ? "enabled" : "paused");
         String policyError = backend.policyError();
@@ -1413,6 +1435,26 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
+        public boolean clearSession() {
+            // SessionClear needs the main thread (WebView storage); the shell call waits for it.
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                try {
+                    com.example.lockdowndpc.classroom.SessionClear.clear(context,
+                            com.example.lockdowndpc.classroom.SessionClear.TRIGGER_SHELL, done::countDown);
+                } catch (RuntimeException failed) {
+                    done.countDown();
+                }
+            });
+            try {
+                return done.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+
+        @Override
         public boolean lockScreen() {
             android.app.admin.DevicePolicyManager dpm =
                     context.getSystemService(android.app.admin.DevicePolicyManager.class);
@@ -1442,6 +1484,16 @@ public final class ShellKioskProvider extends ContentProvider {
         @Override
         public String[] maintenance(Set<String> capabilities, long minutes, boolean cancel) {
             return com.example.lockdowndpc.maintenance.ShellMaintenance.run(context, capabilities, minutes, cancel);
+        }
+
+        @Override
+        public List<String> saveClassroom(LocalPolicyDocument.ClassroomPlan classroom, AdminAuthority authority) {
+            return com.example.lockdowndpc.policy.ClassroomSection.save(context, classroom, authority);
+        }
+
+        @Override
+        public String deviceName() {
+            return com.example.lockdowndpc.policy.ClassroomStore.readDeviceName(context);
         }
 
         @Override

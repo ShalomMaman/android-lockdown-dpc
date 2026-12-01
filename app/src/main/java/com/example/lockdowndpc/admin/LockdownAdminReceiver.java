@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.util.Log;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.kiosk.KioskProvisioningSeed;
+import com.example.lockdowndpc.policy.ClassroomStore;
 import com.example.lockdowndpc.policy.FactoryResetProtectionStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.SystemUpdateWindowStore;
@@ -41,6 +43,9 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
                 Log.w("LockdownAdminReceiver", "remote-enrolment-disabled");
                 return;
             }
+            // The tablet's name is a label for the people looking after it, so a
+            // remotely enrolled tablet keeps the one its QR code gave it too.
+            ClassroomStore.recordNameFromProvisioning(context, intent);
             if (RemoteTransport.store(context, intent)) {
                 if (PolicyComplianceActivity.isComplianceDone(context)) {
                     RemoteTransport.schedule(context);
@@ -68,6 +73,10 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
             SystemUpdateWindowStore.recordFromProvisioning(context, intent);
             com.example.lockdowndpc.policy.FamilyFilterStore.recordFromProvisioning(context, intent);
             com.example.lockdowndpc.policy.LightProfileStore.recordFromProvisioning(context, intent);
+            // The classroom switches (dg.class.*): the tablet's name and, where
+            // given, the values that replace their defaults.
+            ClassroomStore.recordFromProvisioning(context, intent);
+            SessionResetScheduler.schedule(context);
             // Normally PolicyComplianceActivity has already seeded the QR code's
             // kiosk profile and this is SKIPPED. Where the platform never ran the
             // compliance step, seed here and let a policy pass enforce it.

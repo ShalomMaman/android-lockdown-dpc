@@ -239,6 +239,46 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--tailscale-org", metavar="NAME", help="Organization name shown by Tailscale")
     parser.add_argument("--tailscale-signer", metavar="SHA256",
                         help="Optional Tailscale APK signing-certificate SHA-256 to pin")
+    names = parser.add_mutually_exclusive_group()
+    names.add_argument(
+        "--device-name",
+        metavar="NAME",
+        help=f"The tablet's name, for example a class and a number (at most {DEVICE_NAME_MAX_LENGTH} characters)",
+    )
+    names.add_argument(
+        "--name-prefix",
+        metavar="PREFIX",
+        help=(
+            "Batch: name each tablet PREFIX plus its number (1, 2, ...); with --count N "
+            "for a local class, or one per line of the enrolment ticket file"
+        ),
+    )
+    parser.add_argument(
+        "--count",
+        type=int,
+        metavar="N",
+        help=f"Local batch: write N numbered payloads (2-{MAX_LOCAL_BATCH}) into a new --output directory; needs --name-prefix",
+    )
+    parser.add_argument(
+        "--session-reset",
+        choices=SESSION_RESET_MODES,
+        help="When the kiosk clears site sign-ins and data between students (device default: both)",
+    )
+    parser.add_argument(
+        "--session-reset-time",
+        metavar="HH:MM",
+        help="Local time of the nightly clear (device default 02:30)",
+    )
+    parser.add_argument(
+        "--school-hours",
+        metavar="DAYS HH:MM-HH:MM|off",
+        help=(
+            "Rest the kiosk outside these hours, for example 'sun-fri 07:30-16:00' or "
+            "'sun,mon,wed 08:00-13:00' (device default: off; sun-fri 07:30-16:00 when turned on)"
+        ),
+    )
+    parser.add_argument("--school-hours-zone", metavar="ZONE",
+                        help="Time zone of the school hours (device default Asia/Jerusalem)")
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
     parser.add_argument("--remote-tls-pin", action="append", help="Optional SPKI pin (up to two)")
@@ -449,6 +489,8 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
             raise ProvisioningError("--admin-extra reserves dg.policy for --policy")
         if lowered.startswith(WIFI_EXTRA_PREFIX):
             raise ProvisioningError("--admin-extra reserves dg.wifi.* for the --wifi-* options")
+        if lowered.startswith(CLASSROOM_EXTRA_PREFIX):
+            raise ProvisioningError("--admin-extra reserves dg.class.* for the classroom options")
         if key in extras:
             raise ProvisioningError(f"--admin-extra key is repeated: {key}")
         if any(fragment in lowered for fragment in FORBIDDEN_ADMIN_EXTRA_FRAGMENTS):
@@ -888,6 +930,139 @@ def light_filter(args: argparse.Namespace) -> dict[str, str]:
     return extras
 
 
+CLASSROOM_EXTRA_PREFIX = "dg.class."
+DEVICE_NAME_EXTRA = "dg.class.name"
+# Mirrors com.example.lockdowndpc.classroom.DeviceName on the device.
+DEVICE_NAME_MAX_LENGTH = 40
+MAX_LOCAL_BATCH = 200
+SESSION_RESET_EXTRA = "dg.class.reset"
+SESSION_RESET_TIME_EXTRA = "dg.class.reset.time"
+# Mirrors com.example.lockdowndpc.classroom.SessionReset.Mode.
+SESSION_RESET_MODES = ("off", "button", "nightly", "both")
+CLOCK_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+SCHOOL_HOURS_EXTRA = "dg.class.hours"
+SCHOOL_HOURS_ZONE_EXTRA = "dg.class.hours.zone"
+# The week in the order a school in Israel reads it; mirrors SchoolHours.WEEK.
+WEEK = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+
+
+def school_hours(value: str) -> str:
+    """'sun-fri 07:30-16:00' as the device reads it: 'sun,mon,tue,wed,thu,fri 07:30-16:00', or 'off'."""
+    text = " ".join(value.strip().lower().split())
+    if text == "off":
+        return text
+    match = re.fullmatch(r"([a-z,-]+) (\S+)-(\S+)", text)
+    if not match or not CLOCK_TIME.fullmatch(match.group(2)) or not CLOCK_TIME.fullmatch(match.group(3)):
+        raise ProvisioningError("--school-hours takes DAYS HH:MM-HH:MM, for example 'sun-fri 07:30-16:00', or off")
+    if match.group(2) >= match.group(3):
+        raise ProvisioningError("--school-hours must close after it opens, on the same day")
+    days: list[str] = []
+    for part in match.group(1).split(","):
+        first, _, last = part.partition("-")
+        if first not in WEEK or (last and last not in WEEK):
+            raise ProvisioningError("--school-hours days are sun, mon, tue, wed, thu, fri and sat")
+        span = WEEK[WEEK.index(first):WEEK.index(last) + 1] if last else (first,)
+        if not span:
+            raise ProvisioningError("--school-hours day ranges run forward within one week, such as sun-fri")
+        for day in span:
+            if day in days:
+                raise ProvisioningError(f"--school-hours names {day} twice")
+            days.append(day)
+    ordered = [day for day in WEEK if day in days]
+    return f"{','.join(ordered)} {match.group(2)}-{match.group(3)}"
+# Controls, and the text-direction marks and overrides a name could hide behind.
+_DEVICE_NAME_FORBIDDEN = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]"
+)
+
+
+def device_name(value: str, option: str = "--device-name") -> str:
+    """The tablet's name as DeviceName.normalize stores it: stripped, at most 40 code points."""
+    name = value.strip()
+    if not name:
+        raise ProvisioningError(f"{option} must not be empty")
+    if len(name) > DEVICE_NAME_MAX_LENGTH:
+        raise ProvisioningError(f"{option} must be at most {DEVICE_NAME_MAX_LENGTH} characters")
+    if _DEVICE_NAME_FORBIDDEN.search(name):
+        raise ProvisioningError(f"{option} must not contain control or text-direction characters")
+    return name
+
+
+def batch_names(prefix: str, count: int) -> list[str]:
+    """PREFIX1 ... PREFIXn, each checked like --device-name. The prefix keeps its trailing space."""
+    if not prefix.strip():
+        raise ProvisioningError("--name-prefix must not be empty")
+    return [device_name(f"{prefix}{index}", "--name-prefix plus its number") for index in range(1, count + 1)]
+
+
+def classroom_options(
+    args: argparse.Namespace, remote_extras: dict[str, str], tickets: list[str], batch: bool,
+) -> tuple[dict[str, str], list[str]]:
+    """The dg.class.* admin extras shared by every payload, and the per-payload names of a batch.
+
+    The device parses the same keys (ClassroomStore.recordFromProvisioning). A
+    tablet's name is a label, so a remotely enrolled tablet may carry one too.
+    """
+    extras: dict[str, str] = {}
+    name = getattr(args, "device_name", None)
+    prefix = getattr(args, "name_prefix", None)
+    count = getattr(args, "count", None)
+    if name is not None:
+        extras[DEVICE_NAME_EXTRA] = device_name(name)
+    local: dict[str, str] = {}
+    reset = getattr(args, "session_reset", None)
+    if reset is not None:
+        if reset not in SESSION_RESET_MODES:
+            raise ProvisioningError(f"--session-reset must be one of {', '.join(SESSION_RESET_MODES)}")
+        local[SESSION_RESET_EXTRA] = reset
+    reset_time = getattr(args, "session_reset_time", None)
+    if reset_time is not None:
+        if not CLOCK_TIME.fullmatch(reset_time.strip()):
+            raise ProvisioningError("--session-reset-time takes HH:MM (24-hour), for example 02:30")
+        local[SESSION_RESET_TIME_EXTRA] = reset_time.strip()
+    hours = getattr(args, "school_hours", None)
+    if hours is not None:
+        local[SCHOOL_HOURS_EXTRA] = school_hours(hours)
+    zone = getattr(args, "school_hours_zone", None)
+    if zone is not None:
+        if not TIME_ZONE.fullmatch(zone.strip()) or len(zone.strip()) > 64:
+            raise ProvisioningError("--school-hours-zone must be an IANA identifier such as Asia/Jerusalem")
+        local[SCHOOL_HOURS_ZONE_EXTRA] = zone.strip()
+    if local and remote_extras:
+        raise ProvisioningError(
+            "the classroom options other than the tablet's name apply to local provisioning only; "
+            "v1 fleet policies do not carry them"
+        )
+    extras |= local
+    if count is not None:
+        if prefix is None:
+            raise ProvisioningError("--count needs --name-prefix, so every tablet in the batch gets its own name")
+        if remote_extras:
+            raise ProvisioningError("--count is for a local class; a remote batch has one payload per ticket line")
+        if not 2 <= count <= MAX_LOCAL_BATCH:
+            raise ProvisioningError(f"--count must be between 2 and {MAX_LOCAL_BATCH}")
+        return extras, batch_names(prefix, count)
+    if prefix is not None:
+        if not batch:
+            raise ProvisioningError("--name-prefix needs --count N, or an enrolment ticket file with one ticket per tablet")
+        return extras, batch_names(prefix, len(tickets))
+    return extras, []
+
+
+def write_batch_directory(output: Path, files: dict[str, bytes], mode: int) -> None:
+    """Write numbered payloads into a new directory; nothing is left behind on failure."""
+    output = output.expanduser().resolve()
+    if output.exists():
+        raise ProvisioningError("batch output directory already exists")
+    output.mkdir(parents=True)
+    try:
+        for name, content in files.items():
+            write_atomic(output / name, content, False, mode)
+    except BaseException:
+        shutil.rmtree(output, ignore_errors=True)
+        raise
+
+
 def remote_enrolment(args: argparse.Namespace) -> tuple[dict[str, str], list[str], bool]:
     server = getattr(args, "remote_server", None)
     root = getattr(args, "remote_root", None)
@@ -1088,9 +1263,16 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             "--policy applies to locally managed devices; a remotely enrolled device takes its "
             "policy from the fleet instead"
         )
-    if batch and args.force:
+    classroom_extras, names = classroom_options(args, remote_extras, tickets, batch)
+    if classroom_extras and policy_document is not None and "classroom" in policy_document:
+        raise ProvisioningError(
+            "the policy file has a classroom section; set the classroom switches there or with the "
+            "classroom options, not both"
+        )
+    local_batch = getattr(args, "count", None) is not None
+    if (batch or local_batch) and args.force:
         raise ProvisioningError("batch enrolment requires a new --output directory")
-    if batch and qr_png is not None:
+    if (batch or local_batch) and qr_png is not None:
         raise ProvisioningError("--qr-png renders one payload; use the batch QR commands instead")
     wifi_settings = build_wifi_settings(
         args.wifi_ssid,
@@ -1139,15 +1321,18 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         wifi_settings,
         args.locale,
         args.time_zone,
-        admin_extras | kiosk_extras | remote_extras | frp_extras | policy_extra | wifi_extras,
+        admin_extras | kiosk_extras | remote_extras | frp_extras | policy_extra | wifi_extras | classroom_extras,
     )
     # The provisioning network's passphrase, or a wifi.networks password inside dg.policy.
     embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload or bool(wifi_carried)
-    if tickets:
-        bundle = payload[EXTRA_ADMIN_EXTRAS_BUNDLE]
+    if tickets or names:
+        bundle = payload.setdefault(EXTRA_ADMIN_EXTRAS_BUNDLE, {})
         files = {}
-        for number, ticket in enumerate(tickets, 1):
-            bundle["dg.remote.ticket"] = ticket
+        for number in range(1, max(len(tickets), len(names)) + 1):
+            if tickets:
+                bundle["dg.remote.ticket"] = tickets[number - 1]
+            if names:
+                bundle[DEVICE_NAME_EXTRA] = names[number - 1]
             files[f"payload-{number}.json"] = render_payload(payload)
     else:
         files = {"payload-1.json": render_payload(payload)}
@@ -1157,6 +1342,8 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             write_private_bundle(output, files)
         except FileExistsError:
             raise ProvisioningError("batch output directory already exists") from None
+    elif local_batch:
+        write_batch_directory(output, files, 0o600 if embeds_wifi_password else 0o644)
     else:
         write_atomic(
             output, rendered, args.force,
@@ -1203,6 +1390,14 @@ def create(args: argparse.Namespace) -> dict[str, object]:
                            if key.startswith("dg.kiosk.app.") and key.endswith(".package"))
         if app_tiles:
             summary["kioskAppTiles"] = app_tiles
+    if DEVICE_NAME_EXTRA in classroom_extras:
+        summary["deviceName"] = classroom_extras[DEVICE_NAME_EXTRA]
+    if local_batch:
+        summary.pop("payloadBytes")
+        summary["qrEncodeCommand"] = f"qrencode -8 -l M -s 8 -m 4 -o {output}/payload-N.json.png -r {output}/payload-N.json"
+        summary["qrVerifyCommand"] = f"zbarimg --raw --quiet {output}/payload-N.json.png"
+        summary["payloads"] = [{"number": number, "file": name, "bytes": len(content), "deviceName": names[number - 1]}
+                               for number, (name, content) in enumerate(files.items(), 1)]
     if qr_png is not None:
         summary["qrPng"] = str(qr_png)
         summary["qrReadback"] = qr_readback
@@ -1222,6 +1417,8 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             summary.pop("payloadBytes")
             summary["payloads"] = [{"ticketLine": number, "file": name, "bytes": len(content)}
                                    for number, (name, content) in enumerate(files.items(), 1)]
+            for entry, name in zip(summary["payloads"], names):
+                entry["deviceName"] = name
     return summary
 
 
@@ -1261,6 +1458,9 @@ def main(argv: list[str]) -> int:
             "with the admin entry gesture and set the PIN before handing it to a student",
             file=sys.stderr,
         )
+    if hasattr(sys.stdout, "reconfigure"):
+        # A Hebrew tablet name must not fail on a Windows console's code page.
+        sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 

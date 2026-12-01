@@ -72,7 +72,13 @@ public enum AuditEvent {
     KIOSK_BRIGHTNESS_CHANGED("kiosk.brightness.changed"),
     KIOSK_VOLUME_CHANGED("kiosk.volume.changed"),
     KIOSK_WIFI_ADDED("kiosk.wifi.added"),
-    KIOSK_WIFI_FAILED("kiosk.wifi.failed");
+    KIOSK_WIFI_FAILED("kiosk.wifi.failed"),
+    CLASSROOM_NAME_CHANGED("policy.classroom.name.changed"),
+    CLASSROOM_PROVISIONING_INVALID("policy.classroom.provisioning.invalid"),
+    CLASSROOM_SESSION_RESET_CHANGED("policy.classroom.reset.changed"),
+    KIOSK_SESSION_CLEARED("kiosk.session.cleared"),
+    CLASSROOM_SCHOOL_HOURS_CHANGED("policy.classroom.hours.changed"),
+    CLASSROOM_SCHOOL_HOURS_OVERRIDE("policy.classroom.hours.override");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

@@ -32,6 +32,8 @@ public final class KioskAdminEntry {
 
     /** A recovery code entered at the kiosk settings icon, handed to the console's PIN reset. */
     public static final String SOURCE_KIOSK_SETTINGS = "kiosk-settings";
+    /** The resting screen's administrator link, outside school hours. */
+    public static final String SOURCE_KIOSK_REST = "kiosk-rest";
 
     /**
      * Referenced by name rather than by class literal so the Java kiosk package

@@ -63,9 +63,13 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.classroom.RestingScreen;
+import com.example.lockdowndpc.classroom.SchoolHours;
+import com.example.lockdowndpc.classroom.SessionClear;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.policy.ClassroomStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AppLabelSanitizer;
 
@@ -158,6 +162,15 @@ public final class KioskHostActivity extends AppCompatActivity {
     private LinearLayout homeView;
     private TextView homeMessage;
     private TextView notice;
+    /** "End lesson" on the tiles screen, and as a small pill over a kiosk with no tiles screen. */
+    private Button endLesson;
+    TextView endLessonPill;
+    /** The session reset count the WebView was created under; a newer one drops it. */
+    private long webGeneration = -1L;
+    /** Outside school hours: the calm "resting" screen in place of the sites. */
+    LinearLayout restView;
+    private TextView restNext;
+    private boolean renderedResting;
 
     private KioskIconLoader icons;
     private KioskPresentation presentation = KioskPresentation.DEFAULT;
@@ -238,6 +251,10 @@ public final class KioskHostActivity extends AppCompatActivity {
         @Override
         public void run() {
             updateClock();
+            if (renderedResting != (renderedUsable && restingNow())) {
+                // School hours began or ended while this screen was showing.
+                render();
+            }
             if (clock != null) {
                 clock.postDelayed(this, 10_000L);
             }
@@ -348,6 +365,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         if (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED) {
             // Kiosk was turned off by an authenticated administrator while this
             // screen was in the background. Release and step aside.
+            RestingScreen.restoreTimeout(this);
+            renderedResting = false;
             releaseLockTask();
             finish();
             return;
@@ -369,6 +388,12 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         enterLockTask();
 
+        if (webView != null && webGeneration != ClassroomStore.readSessionGeneration(this)) {
+            // The site data was cleared (the nightly reset) while this screen
+            // existed: no page from before it may survive in memory.
+            dropWebView();
+        }
+
         // App tiles are re-checked here too: an app that became a browser, or
         // was uninstalled, faults the kiosk instead of opening.
         KioskConfigValidator.Validation validation = KioskController.validate(this, settings.config());
@@ -385,6 +410,16 @@ public final class KioskHostActivity extends AppCompatActivity {
         renderedUsable = usable;
         applySystemBars();
         applyWindowBrightness();
+        renderedResting = usable && restingNow();
+        if (renderedResting) {
+            // Outside school hours the sites and app tiles are closed and the
+            // screen turns off sooner; an administrator PIN opens an override.
+            RestingScreen.shortenTimeout(this);
+            showRest();
+            return;
+        }
+        RestingScreen.restoreTimeout(this);
+        restView.setVisibility(View.GONE);
         switch (KioskRecoveryPolicy.surfaceFor(mode, usable, targetLaunched)) {
             case SITE -> showSite(
                     validation.normalizedSiteUrl(), validation.allowedOrigins(), "", false);
@@ -534,6 +569,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         buildLauncher();
         buildErrorView();
         buildHomeView();
+        buildRestView();
 
         notice = new TextView(this);
         notice.setVisibility(View.GONE);
@@ -675,6 +711,22 @@ public final class KioskHostActivity extends AppCompatActivity {
         floatingHome.setOnClickListener(view -> returnToLauncher());
         siteView.addView(floatingHome, new FrameLayout.LayoutParams(dp(64), dp(64)));
 
+        // A kiosk with no tiles screen (one site) has nowhere else for "End lesson".
+        endLessonPill = text(str(R.string.kiosk_end_lesson), 14f, Color.WHITE, true);
+        endLessonPill.setAlpha(0.8f);
+        endLessonPill.setPaddingRelative(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable pillShape = new GradientDrawable();
+        pillShape.setColor(Color.parseColor("#CC5A6070"));
+        pillShape.setCornerRadius(dp(18));
+        endLessonPill.setBackground(pillShape);
+        endLessonPill.setVisibility(View.GONE);
+        armEndLesson(endLessonPill);
+        FrameLayout.LayoutParams endPillParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.START);
+        endPillParams.setMargins(dp(16), dp(16), dp(16), dp(16));
+        siteView.addView(endLessonPill, endPillParams);
+
         root.addView(siteView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -731,6 +783,16 @@ public final class KioskHostActivity extends AppCompatActivity {
         tileGrid.setOrientation(LinearLayout.VERTICAL);
         content.addView(tileGrid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Below the tiles, out of the way: a long press, then a confirmation.
+        endLesson = bigButton(str(R.string.kiosk_end_lesson), Color.parseColor("#5A6070"));
+        endLesson.setVisibility(View.GONE);
+        armEndLesson(endLesson);
+        LinearLayout.LayoutParams endParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        endParams.gravity = Gravity.CENTER_HORIZONTAL;
+        endParams.topMargin = dp(28);
+        content.addView(endLesson, endParams);
         launcherView.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(launcherView, new FrameLayout.LayoutParams(
@@ -788,6 +850,60 @@ public final class KioskHostActivity extends AppCompatActivity {
         homeView.addView(adminIcon(28f, mutedColor()), adminIconParams());
         root.addView(homeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void buildRestView() {
+        int padding = dp(32);
+        restView = new LinearLayout(this);
+        restView.setOrientation(LinearLayout.VERTICAL);
+        restView.setGravity(Gravity.CENTER);
+        restView.setPaddingRelative(padding, padding, padding, padding);
+        restView.setBackgroundColor(night() ? Color.parseColor("#0E1420") : Color.parseColor("#E9EEF7"));
+        restView.setVisibility(View.GONE);
+        restView.setClickable(true);
+        restView.addView(text(str(R.string.kiosk_glyph_rest), 72f, onSurfaceColor(), false));
+        TextView title = text(str(R.string.kiosk_rest_title), 34f, onSurfaceColor(), true);
+        title.setPaddingRelative(0, dp(20), 0, dp(10));
+        restView.addView(title);
+        restView.addView(text(str(R.string.kiosk_rest_body), 20f, mutedColor(), false));
+        restNext = text("", 20f, mutedColor(), false);
+        restNext.setPaddingRelative(0, dp(8), 0, dp(36));
+        restView.addView(restNext);
+        TextView admin = text(str(R.string.kiosk_rest_admin), 16f, mutedColor(), false);
+        admin.setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
+        admin.setOnClickListener(view -> {
+            AuditLog.append(this, AuditEvent.KIOSK_ADMIN_ENTRY, str(R.string.audit_kiosk_admin_entry));
+            startActivity(KioskAdminEntry.consoleIntent(this, KioskAdminEntry.SOURCE_KIOSK_REST));
+        });
+        restView.addView(admin);
+        root.addView(restView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Whether a site kiosk rests right now: outside school hours, with no administrator override. */
+    private boolean restingNow() {
+        return (renderedMode == KioskMode.SINGLE_SITE || renderedMode == KioskMode.MULTI_SITE)
+                && RestingScreen.resting(this);
+    }
+
+    private void showRest() {
+        hideSite();
+        launcherView.setVisibility(View.GONE);
+        errorView.setVisibility(View.GONE);
+        homeView.setVisibility(View.GONE);
+        notice.setVisibility(View.GONE);
+        SchoolHours hours = ClassroomStore.readSchoolHours(this);
+        java.time.ZonedDateTime opening = hours.nextOpening(java.time.Instant.now());
+        if (opening == null) {
+            restNext.setVisibility(View.GONE);
+        } else {
+            java.text.SimpleDateFormat format = new java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(
+                    kioskLocale(), DateFormat.is24HourFormat(this) ? "EEEEHm" : "EEEEhm"), kioskLocale());
+            format.setTimeZone(java.util.TimeZone.getTimeZone(hours.zone()));
+            restNext.setText(str(R.string.kiosk_rest_next, format.format(java.util.Date.from(opening.toInstant()))));
+            restNext.setVisibility(View.VISIBLE);
+        }
+        fadeIn(restView);
     }
 
     private TextView text(String value, float sp, int color, boolean bold) {
@@ -1124,6 +1240,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 row.addView(spacer, params);
             }
         }
+        endLesson.setVisibility(ClassroomStore.readSessionReset(this).button() ? View.VISIBLE : View.GONE);
         fadeIn(launcherView);
     }
 
@@ -1303,6 +1420,63 @@ public final class KioskHostActivity extends AppCompatActivity {
         render();
     }
 
+    // ------------------------------------------------------------- end lesson
+
+    /**
+     * "End lesson" clears the site sign-ins and data for the next student. A tap
+     * only explains itself; a long press asks for a confirmation. No PIN: the
+     * clear removes data and opens nothing, so the worst a student can do with it
+     * is sign everyone out, which the confirmation makes deliberate.
+     */
+    private void armEndLesson(View view) {
+        view.setContentDescription(str(R.string.kiosk_end_lesson_hold));
+        view.setOnClickListener(ignored -> showNotice(str(R.string.kiosk_end_lesson_hold)));
+        view.setOnLongClickListener(ignored -> {
+            confirmEndLesson();
+            return true;
+        });
+    }
+
+    private void confirmEndLesson() {
+        if (!ClassroomStore.readSessionReset(this).button()) {
+            render();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(str(R.string.kiosk_end_lesson_confirm_title))
+                .setMessage(str(R.string.kiosk_end_lesson_confirm_body))
+                .setPositiveButton(str(R.string.kiosk_end_lesson_confirm), (dialog, which) -> endLesson())
+                .setNegativeButton(str(R.string.kiosk_end_lesson_cancel), null)
+                .show();
+    }
+
+    private void endLesson() {
+        dropWebView();
+        SessionClear.clear(this, SessionClear.TRIGGER_BUTTON, () -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            render();
+            showNotice(str(R.string.kiosk_end_lesson_done));
+        });
+    }
+
+    /** Destroys the WebView and forgets the open site; the next render starts clean. */
+    private void dropWebView() {
+        if (webView != null) {
+            webView.stopLoading();
+            webContainer.removeView(webView);
+            webView.destroy();
+            webView = null;
+        }
+        siteUrl = "";
+        openSite = NO_SITE;
+        siteChoiceInitialised = false;
+        // The offline message belongs to the page that is gone.
+        stopOfflineTimers();
+        hideOfflineView();
+    }
+
     // ------------------------------------------------------------ site header
 
     private boolean autoHideActive() {
@@ -1407,11 +1581,14 @@ public final class KioskHostActivity extends AppCompatActivity {
         homeView.setVisibility(View.GONE);
         launcherView.setVisibility(View.GONE);
         if (webView == null) {
+            webGeneration = ClassroomStore.readSessionGeneration(this);
             webView = createHardenedWebView();
             webContainer.addView(webView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         offlineHome.setVisibility(hasHome ? View.VISIBLE : View.GONE);
+        endLessonPill.setVisibility(!hasHome && ClassroomStore.readSessionReset(this).button()
+                ? View.VISIBLE : View.GONE);
         fadeIn(siteView);
         applySiteHeader(title);
         webView.setVisibility(View.VISIBLE);
@@ -1595,7 +1772,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         WebView.setWebContentsDebuggingEnabled(debuggable);
 
         // Cookies and storage are never cleared here: a student stays signed in
-        // across tiles, app restarts and reboots.
+        // across tiles, app restarts and reboots until the lesson ends (the
+        // "End lesson" button or the nightly reset, SessionClear).
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(view, false);

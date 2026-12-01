@@ -286,6 +286,68 @@ The health report has a **System updates** section:
 The export carries the same facts under the `system-update.*` keys. Like
 `--frp-account`, this option is refused together with the remote options.
 
+### Classroom switches
+
+Each switch has a default, can be changed in the console (**Classroom
+settings**, behind the administrator PIN), in the local policy document
+(`classroom`, see [below](#the-local-policy-document)) and in the QR code as a
+`dg.class.*` admin extra. A malformed extra is ignored and audited as
+`policy.classroom.provisioning.invalid`; provisioning still completes with the
+default.
+
+| Option | Admin extra | Default | Meaning |
+| --- | --- | --- | --- |
+| `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 characters, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). Control and text-direction characters are refused. |
+| `--session-reset off\|button\|nightly\|both` | `dg.class.reset` | `both` | When the kiosk forgets the last student: the cookies (every site sign-in), web storage, HTTP cache and saved HTTP authentication of the kiosk WebView, and the remembered tile. |
+| `--session-reset-time HH:MM` | `dg.class.reset.time` | `02:30` | Local time of the nightly clear. |
+| `--school-hours "DAYS HH:MM-HH:MM"` or `off` | `dg.class.hours` | off (`sun-fri 07:30-16:00` when turned on) | Outside these hours a site kiosk rests. Days are `sun` … `sat`, as a list or a forward range (`sun-fri`, `sun,tue-thu`); the tool sends the device a plain list. Closing must be after opening on the same day. |
+| `--school-hours-zone ZONE` | `dg.class.hours.zone` | `Asia/Jerusalem` | Time zone of the school hours. |
+
+**School hours.** While they are on and the time is outside them, a site
+kiosk (single or multi-site) shows a calm "הטאבלט במנוחה" (the tablet is
+resting) screen with the next opening time instead of its sites and app
+tiles, and on Android 9 and later the screen turns off after 30 seconds (the
+previous timeout is remembered and put back when the kiosk opens). The kiosk
+checks every 10 seconds while it is on screen and again whenever it comes
+forward. An administrator opens it early from **Classroom settings** ("Open
+the sites now for one hour", behind the PIN); the resting screen's
+"Administrator: open for now" link opens the console for that. The opening
+ends by itself after an hour, or with "Close the sites again now". A
+single-app kiosk is not affected: its pinned app runs on its own.
+
+**End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
+an "End lesson" button below the tiles; a kiosk without a tiles screen (one
+site) shows a small "End lesson" pill in the bottom corner instead. A tap only
+says "press and hold"; a long press asks for a confirmation; confirming clears
+the data and returns to the tiles (or reloads the one site). It needs no PIN,
+on purpose: the clear only removes data, opens nothing and changes no policy,
+so the worst a student can do with it is sign the class out, and the long
+press plus the confirmation make that deliberate rather than accidental. A
+PIN would put the administrator code in front of every teacher at the end of
+every lesson. The console's **Classroom settings** also has "End the lesson
+now", behind the PIN.
+
+**Nightly.** With `nightly` or `both`, an inexact `AlarmManager` alarm runs the
+same clear at the configured time (no exact-alarm permission needed). The
+default 02:30 sits inside the default OS update window (02:00–04:00); the
+clear respects it: it only deletes WebView data, starts no activity, holds no
+wake lock, never reboots and does not touch the system update policy, so an
+OTA in the window is neither delayed nor interrupted. If the tablet was off
+or rebooted (an OTA) before the clear ran, it runs at the next boot, before a
+student can sign in. A kiosk screen that was showing a site drops its WebView
+when it next comes forward, so no page from before the clear survives in
+memory. Every clear is audited as `kiosk.session.cleared` with its trigger.
+
+For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
+writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
+each named `PREFIX1` … `PREFIXN`; with an enrolment ticket file each ticket
+line gets the next number. Keep a trailing space in the prefix if you want one
+(`--name-prefix "כיתה ג' – טאבלט "`). A tablet's name is a label, so unlike the
+other classroom switches it is accepted with the remote options too.
+
+The name is free text, so the health **export** never carries it; the local
+report shows it as its first line.
+
 ### Defaults this tool chooses, and why
 
 - `PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED` defaults to **true**. Letting
@@ -1256,6 +1318,9 @@ design. Its `kiosk`, `apps`, `homeFilter`, `systemControls`, `managementPins`,
 the same document through the same pipeline (`LocalPolicyApplier`).
 `ConsoleParityTest` fails the build when a console action has neither a document
 field nor a shell method.
+The `classroom` section is local only: v1 fleet policies do not carry it. It is
+applied first; every field in it is optional, and a field that is absent keeps
+its stored value.
 
 ```json
 {
@@ -1315,6 +1380,11 @@ field nor a shell method.
 | `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). Only while protection is on, in a document that does not also change `protection`. |
 | `locale` | `system`, `he`, `en` | keep | The console language. |
 | `wifi.networks` | up to 3 of `ssid`, `security` (`NONE`, `WPA`, `SAE`), optional `hidden`, write-only `password` | keep | The Device Owner's Wi-Fi networks, the whole set; see [Pre-configured Wi-Fi networks](#pre-configured-wi-fi-networks). Local only: a fleet policy never carries it. |
+
+| `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |
+| `classroom.sessionReset` | `off`, `button`, `nightly`, `both` | `both` | When the kiosk clears site sign-ins and data between students. |
+| `classroom.sessionResetTime` | `HH:MM` | `02:30` | Local time of the nightly clear. |
+| `classroom.schoolHours` | `enabled` (boolean), `days` (`sun` … `sat`), `start`, `end` (`HH:MM`), `timeZone` (IANA) | off, `sun`–`fri`, `07:30`–`16:00`, `Asia/Jerusalem` | When a site kiosk is open. Absent fields keep their stored values; the result must close after it opens. |
 
 #### Pre-configured Wi-Fi networks
 
@@ -1469,8 +1539,9 @@ decode it, edit it, and apply it.
   already on screen stays when the network drops, under a small "no internet"
   banner. See [No internet](kiosk-mode.md#no-internet).
 - A short friendly notice when a link leads outside the allowed sites.
-- Sign-ins survive app restarts and reboots: cookies are flushed to disk and
-  WebView storage is never cleared.
+- Sign-ins survive app restarts and reboots: cookies are flushed to disk. They
+  end with the lesson: the "End lesson" button and the nightly clear (see
+  [Classroom switches](#classroom-switches)), unless `sessionReset` is `off`.
 - Page alerts appear as an in-app notice; confirmations as an in-app dialog;
   camera, microphone and location requests are refused; no system dialog
   reaches the student screen.

@@ -30,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lockdowndpc.R
+import com.example.lockdowndpc.policy.ClassroomStore
 import com.example.lockdowndpc.policy.RemotePolicyProjection
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
 import com.example.lockdowndpc.remote.RemoteEngine
@@ -87,9 +88,10 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
         return
     }
 
+    val deviceName = remember { ClassroomStore.readDeviceName(context) }
     if (!showingRecovery) {
         LockdownScreen(
-            title = stringResource(R.string.app_name),
+            title = consoleTitle(deviceName),
             subtitle = stringResource(when {
                 status.awaitingPolicy -> R.string.remote_reanchor_waiting_policy
                 status.reason != null -> reanchorReason(status.reason?.code)
