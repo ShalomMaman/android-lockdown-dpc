@@ -78,8 +78,14 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         # No signal, a failure or a timeout falls back to the full old path.
         self.assertIn('echo "build_tasks=verifyPilotRelease"', step)
         self.assertIn('echo "build_tasks=pilotChannelRelease"', step)
-        self.assertLess(step.index("reuse=false"), step.index("for _ in"))
+        self.assertLess(step.index("reuse=false"), step.index("for attempt in"))
+        self.assertIn('if [[ -z "$ci_run" && "$attempt" -le 2 ]]; then', step)
         self.assertIn("checks: read", self.workflow)
+        # verify appears only at the end of a CI run, so a running Android CI
+        # push run on the same SHA also means "wait".
+        self.assertIn("actions/workflows/android-ci.yml/runs?head_sha=$GITHUB_SHA&event=push", step)
+        self.assertIn("queued*|in_progress*", step)
+        self.assertIn("actions: read", self.workflow)
         build_step = self.workflow[build:]
         self.assertIn("BUILD_TASKS: ${{ steps.reuse.outputs.build_tasks }}", build_step)
         self.assertIn("verifyPilotRelease|pilotChannelRelease", build_step)
