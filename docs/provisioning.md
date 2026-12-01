@@ -246,6 +246,31 @@ default.
 | Option | Admin extra | Default | Meaning |
 | --- | --- | --- | --- |
 | `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 characters, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). Control and text-direction characters are refused. |
+| `--session-reset off\|button\|nightly\|both` | `dg.class.reset` | `both` | When the kiosk forgets the last student: the cookies (every site sign-in), web storage, HTTP cache and saved HTTP authentication of the kiosk WebView, and the remembered tile. |
+| `--session-reset-time HH:MM` | `dg.class.reset.time` | `02:30` | Local time of the nightly clear. |
+
+**End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
+an "End lesson" button below the tiles; a kiosk without a tiles screen (one
+site) shows a small "End lesson" pill in the bottom corner instead. A tap only
+says "press and hold"; a long press asks for a confirmation; confirming clears
+the data and returns to the tiles (or reloads the one site). It needs no PIN,
+on purpose: the clear only removes data, opens nothing and changes no policy,
+so the worst a student can do with it is sign the class out, and the long
+press plus the confirmation make that deliberate rather than accidental. A
+PIN would put the administrator code in front of every teacher at the end of
+every lesson. The console's **Classroom settings** also has "End the lesson
+now", behind the PIN.
+
+**Nightly.** With `nightly` or `both`, an inexact `AlarmManager` alarm runs the
+same clear at the configured time (no exact-alarm permission needed). The
+default 02:30 sits inside the default OS update window (02:00–04:00); the
+clear respects it: it only deletes WebView data, starts no activity, holds no
+wake lock, never reboots and does not touch the system update policy, so an
+OTA in the window is neither delayed nor interrupted. If the tablet was off
+or rebooted (an OTA) before the clear ran, it runs at the next boot, before a
+student can sign in. A kiosk screen that was showing a site drops its WebView
+when it next comes forward, so no page from before the clear survives in
+memory. Every clear is audited as `kiosk.session.cleared` with its trigger.
 
 For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
 writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
@@ -1194,6 +1219,8 @@ and a field that is absent keeps its stored value.
 | `apps.allowed` | package names | — | The selection for that mode. |
 | `apps.playCompatibility` | boolean | keep | Play Store compatibility. |
 | `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |
+| `classroom.sessionReset` | `off`, `button`, `nightly`, `both` | `both` | When the kiosk clears site sign-ins and data between students. |
+| `classroom.sessionResetTime` | `HH:MM` | `02:30` | Local time of the nightly clear. |
 
 Notifications, Overview and the keyguard always stay off in lock task. A
 section that is absent is left exactly as it is; a value equal to the stored
@@ -1240,8 +1267,9 @@ decode it, edit it, and apply it.
   page with a large "לנסות שוב" (try again) button, which also retries by itself
   when the network comes back; a short friendly notice when a link leads
   outside the allowed sites.
-- Sign-ins survive app restarts and reboots: cookies are flushed to disk and
-  WebView storage is never cleared.
+- Sign-ins survive app restarts and reboots: cookies are flushed to disk. They
+  end with the lesson: the "End lesson" button and the nightly clear (see
+  [Classroom switches](#classroom-switches)), unless `sessionReset` is `off`.
 - Page alerts appear as an in-app notice; confirmations as an in-app dialog;
   camera, microphone and location requests are refused; no system dialog
   reaches the student screen.

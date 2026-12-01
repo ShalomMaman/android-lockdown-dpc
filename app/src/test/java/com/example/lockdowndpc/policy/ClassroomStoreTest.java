@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.os.PersistableBundle;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.classroom.SessionReset;
 import com.example.lockdowndpc.security.AdminSession;
 
 import org.junit.After;
@@ -146,6 +147,60 @@ public class ClassroomStoreTest {
         });
         assertTrue(applied.ok());
         assertEquals(List.of("classroom:device-name"), applied.steps());
+    }
+
+    @Test
+    public void sessionResetDefaultsToBothAndArmsTheNightlyAlarmWhenChanged() {
+        assertEquals(SessionReset.DEFAULT, ClassroomStore.readSessionReset(context));
+        AdminAuthority authority = localAuthority();
+        SessionReset nightly = new SessionReset(SessionReset.Mode.NIGHTLY, SessionReset.parseTime("03:15"));
+        assertTrue(AuthorizedPolicyWriter.setSessionReset(context, authority, nightly));
+        assertEquals(nightly, ClassroomStore.readSessionReset(context));
+        android.app.AlarmManager alarms = context.getSystemService(android.app.AlarmManager.class);
+        assertNotNull(org.robolectric.Shadows.shadowOf(alarms).peekNextScheduledAlarm());
+
+        assertTrue(AuthorizedPolicyWriter.setSessionReset(context, authority,
+                new SessionReset(SessionReset.Mode.BUTTON, SessionReset.DEFAULT_TIME)));
+        assertNull(org.robolectric.Shadows.shadowOf(alarms).peekNextScheduledAlarm());
+        assertFalse(AuthorizedPolicyWriter.setSessionReset(context, null, SessionReset.DEFAULT));
+    }
+
+    @Test
+    public void theQrCodeSetsTheResetAndABadValueKeepsTheDefault() {
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of(
+                ClassroomStore.EXTRA_SESSION_RESET, "nightly", ClassroomStore.EXTRA_SESSION_RESET_TIME, "01:45")));
+        assertEquals(new SessionReset(SessionReset.Mode.NIGHTLY, SessionReset.parseTime("01:45")),
+                ClassroomStore.readSessionReset(context));
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of(
+                ClassroomStore.EXTRA_SESSION_RESET_TIME, "25:00")));
+        assertEquals("01:45", ClassroomStore.readSessionReset(context).timeText());
+        assertTrue(AuditLog.formatted(context).contains(context.getString(
+                R.string.audit_classroom_provisioning_invalid, ClassroomStore.EXTRA_SESSION_RESET)));
+    }
+
+    @Test
+    public void theDocumentChangesOnlyTheResetFieldsItCarries() {
+        LocalPolicyDocument.Checked checked = check(
+                "{\"schemaVersion\":1,\"classroom\":{\"sessionResetTime\":\"04:10\"}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        AdminAuthority authority = localAuthority();
+        assertEquals(List.of("session-reset"), ClassroomSection.save(context, checked.plan.classroom, authority));
+        assertEquals(new SessionReset(SessionReset.Mode.BOTH, SessionReset.parseTime("04:10")),
+                ClassroomStore.readSessionReset(context));
+        assertFalse(check("{\"schemaVersion\":1,\"classroom\":{\"sessionReset\":\"weekly\"}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"classroom\":{\"sessionResetTime\":\"4:10\"}}").getValid());
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"sessionReset\":\"both\",\"sessionResetTime\":\"04:10\""));
+    }
+
+    @Test
+    public void aRecordedClearMovesTheGenerationAndIsAudited() {
+        assertEquals(0L, ClassroomStore.readLastSessionClear(context));
+        long before = ClassroomStore.readSessionGeneration(context);
+        ClassroomStore.recordSessionCleared(context, 1234L, "button");
+        assertEquals(1234L, ClassroomStore.readLastSessionClear(context));
+        assertEquals(before + 1, ClassroomStore.readSessionGeneration(context));
+        assertTrue(AuditLog.formatted(context).contains("button"));
     }
 
     /** A device without a kiosk: the classroom section never touches one. */

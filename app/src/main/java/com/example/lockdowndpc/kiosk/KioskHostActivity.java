@@ -62,9 +62,11 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.classroom.SessionClear;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.policy.ClassroomStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AppLabelSanitizer;
 
@@ -150,6 +152,11 @@ public final class KioskHostActivity extends AppCompatActivity {
     private LinearLayout homeView;
     private TextView homeMessage;
     private TextView notice;
+    /** "End lesson" on the tiles screen, and as a small pill over a kiosk with no tiles screen. */
+    private Button endLesson;
+    TextView endLessonPill;
+    /** The session reset count the WebView was created under; a newer one drops it. */
+    private long webGeneration = -1L;
 
     private KioskIconLoader icons;
     private KioskPresentation presentation = KioskPresentation.DEFAULT;
@@ -339,6 +346,12 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
 
         enterLockTask();
+
+        if (webView != null && webGeneration != ClassroomStore.readSessionGeneration(this)) {
+            // The site data was cleared (the nightly reset) while this screen
+            // existed: no page from before it may survive in memory.
+            dropWebView();
+        }
 
         // App tiles are re-checked here too: an app that became a browser, or
         // was uninstalled, faults the kiosk instead of opening.
@@ -599,6 +612,22 @@ public final class KioskHostActivity extends AppCompatActivity {
         floatingHome.setOnClickListener(view -> returnToLauncher());
         siteView.addView(floatingHome, new FrameLayout.LayoutParams(dp(64), dp(64)));
 
+        // A kiosk with no tiles screen (one site) has nowhere else for "End lesson".
+        endLessonPill = text(str(R.string.kiosk_end_lesson), 14f, Color.WHITE, true);
+        endLessonPill.setAlpha(0.8f);
+        endLessonPill.setPaddingRelative(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable pillShape = new GradientDrawable();
+        pillShape.setColor(Color.parseColor("#CC5A6070"));
+        pillShape.setCornerRadius(dp(18));
+        endLessonPill.setBackground(pillShape);
+        endLessonPill.setVisibility(View.GONE);
+        armEndLesson(endLessonPill);
+        FrameLayout.LayoutParams endPillParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.START);
+        endPillParams.setMargins(dp(16), dp(16), dp(16), dp(16));
+        siteView.addView(endLessonPill, endPillParams);
+
         root.addView(siteView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -644,6 +673,16 @@ public final class KioskHostActivity extends AppCompatActivity {
         tileGrid.setOrientation(LinearLayout.VERTICAL);
         content.addView(tileGrid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Below the tiles, out of the way: a long press, then a confirmation.
+        endLesson = bigButton(str(R.string.kiosk_end_lesson), Color.parseColor("#5A6070"));
+        endLesson.setVisibility(View.GONE);
+        armEndLesson(endLesson);
+        LinearLayout.LayoutParams endParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        endParams.gravity = Gravity.CENTER_HORIZONTAL;
+        endParams.topMargin = dp(28);
+        content.addView(endLesson, endParams);
         launcherView.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(launcherView, new FrameLayout.LayoutParams(
@@ -882,6 +921,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 row.addView(spacer, params);
             }
         }
+        endLesson.setVisibility(ClassroomStore.readSessionReset(this).button() ? View.VISIBLE : View.GONE);
         fadeIn(launcherView);
     }
 
@@ -1061,6 +1101,61 @@ public final class KioskHostActivity extends AppCompatActivity {
         render();
     }
 
+    // ------------------------------------------------------------- end lesson
+
+    /**
+     * "End lesson" clears the site sign-ins and data for the next student. A tap
+     * only explains itself; a long press asks for a confirmation. No PIN: the
+     * clear removes data and opens nothing, so the worst a student can do with it
+     * is sign everyone out, which the confirmation makes deliberate.
+     */
+    private void armEndLesson(View view) {
+        view.setContentDescription(str(R.string.kiosk_end_lesson_hold));
+        view.setOnClickListener(ignored -> showNotice(str(R.string.kiosk_end_lesson_hold)));
+        view.setOnLongClickListener(ignored -> {
+            confirmEndLesson();
+            return true;
+        });
+    }
+
+    private void confirmEndLesson() {
+        if (!ClassroomStore.readSessionReset(this).button()) {
+            render();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(str(R.string.kiosk_end_lesson_confirm_title))
+                .setMessage(str(R.string.kiosk_end_lesson_confirm_body))
+                .setPositiveButton(str(R.string.kiosk_end_lesson_confirm), (dialog, which) -> endLesson())
+                .setNegativeButton(str(R.string.kiosk_end_lesson_cancel), null)
+                .show();
+    }
+
+    private void endLesson() {
+        dropWebView();
+        SessionClear.clear(this, SessionClear.TRIGGER_BUTTON, () -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            render();
+            showNotice(str(R.string.kiosk_end_lesson_done));
+        });
+    }
+
+    /** Destroys the WebView and forgets the open site; the next render starts clean. */
+    private void dropWebView() {
+        if (webView != null) {
+            webView.stopLoading();
+            webContainer.removeView(webView);
+            webView.destroy();
+            webView = null;
+        }
+        siteUrl = "";
+        openSite = NO_SITE;
+        siteChoiceInitialised = false;
+        hideOffline();
+    }
+
     // ------------------------------------------------------------ site header
 
     private boolean autoHideActive() {
@@ -1165,11 +1260,14 @@ public final class KioskHostActivity extends AppCompatActivity {
         homeView.setVisibility(View.GONE);
         launcherView.setVisibility(View.GONE);
         if (webView == null) {
+            webGeneration = ClassroomStore.readSessionGeneration(this);
             webView = createHardenedWebView();
             webContainer.addView(webView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         offlineHome.setVisibility(hasHome ? View.VISIBLE : View.GONE);
+        endLessonPill.setVisibility(!hasHome && ClassroomStore.readSessionReset(this).button()
+                ? View.VISIBLE : View.GONE);
         fadeIn(siteView);
         applySiteHeader(title);
         webView.setVisibility(View.VISIBLE);
@@ -1312,7 +1410,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         WebView.setWebContentsDebuggingEnabled(debuggable);
 
         // Cookies and storage are never cleared here: a student stays signed in
-        // across tiles, app restarts and reboots.
+        // across tiles, app restarts and reboots until the lesson ends (the
+        // "End lesson" button or the nightly reset, SessionClear).
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(view, false);

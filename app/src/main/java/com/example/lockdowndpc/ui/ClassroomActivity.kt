@@ -10,14 +10,27 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +44,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.lockdowndpc.R
 import com.example.lockdowndpc.classroom.DeviceName
+import com.example.lockdowndpc.classroom.SessionClear
+import com.example.lockdowndpc.classroom.SessionReset
 import com.example.lockdowndpc.policy.AdminAuthority
 import com.example.lockdowndpc.policy.AuthorizedPolicyWriter
 import com.example.lockdowndpc.policy.ClassroomStore
@@ -175,7 +190,134 @@ private fun ClassroomScreen(onBack: () -> Unit) {
             }
         }
 
+        Spacer(Modifier.height(20.dp))
+        SessionResetSection(busy = busy, onSave = { reset ->
+            save({ authority -> AuthorizedPolicyWriter.setSessionReset(context, authority, reset) })
+        }, onClearNow = {
+            if (!busy && AdminSession.isUnlocked()) {
+                AdminSession.extend()
+                busy = true
+                SessionClear.clear(context, SessionClear.TRIGGER_CONSOLE) {
+                    busy = false
+                    haptics.confirm()
+                    message = UiMessage(resources.getString(R.string.classroom_reset_now_done), isError = false)
+                }
+            } else if (!AdminSession.isUnlocked()) {
+                onBack()
+            }
+        })
+
         Spacer(Modifier.height(24.dp))
         SecondaryAction(text = stringResource(R.string.classroom_close), enabled = !busy, onClick = onBack)
     }
+}
+
+@Composable
+private fun SessionResetSection(
+    busy: Boolean,
+    onSave: (SessionReset) -> Unit,
+    onClearNow: () -> Unit,
+) {
+    val context = LocalContext.current
+    val stored = ClassroomStore.readSessionReset(context)
+    var mode by remember { mutableStateOf(stored.mode()) }
+    var time by remember { mutableStateOf(stored.timeText()) }
+    val timeValid = runCatching { SessionReset.parseTime(time) }.isSuccess
+    SectionCard(title = stringResource(R.string.classroom_reset_section)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.classroom_reset_body), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            for (option in listOf(SessionReset.Mode.BOTH, SessionReset.Mode.BUTTON,
+                    SessionReset.Mode.NIGHTLY, SessionReset.Mode.OFF)) {
+                ChoiceRow(
+                    text = stringResource(when (option) {
+                        SessionReset.Mode.BOTH -> R.string.classroom_reset_mode_both
+                        SessionReset.Mode.BUTTON -> R.string.classroom_reset_mode_button
+                        SessionReset.Mode.NIGHTLY -> R.string.classroom_reset_mode_nightly
+                        SessionReset.Mode.OFF -> R.string.classroom_reset_mode_off
+                    }),
+                    selected = mode == option,
+                    enabled = !busy,
+                    onSelect = { mode = option },
+                )
+            }
+            if (mode == SessionReset.Mode.BOTH || mode == SessionReset.Mode.NIGHTLY) {
+                Spacer(Modifier.height(8.dp))
+                ClockField(
+                    value = time,
+                    onValueChange = { time = it },
+                    label = stringResource(R.string.classroom_reset_time_label),
+                    error = stringResource(R.string.classroom_reset_time_invalid),
+                    enabled = !busy,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            val last = ClassroomStore.readLastSessionClear(context)
+            Text(
+                text = if (last <= 0L) stringResource(R.string.classroom_reset_never)
+                else stringResource(R.string.classroom_reset_last, formatDateTime(context, last)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ConsoleTextAction(
+                text = stringResource(R.string.classroom_reset_save),
+                enabled = timeValid && (mode != stored.mode() || time != stored.timeText()),
+                loading = busy,
+                onClick = { onSave(SessionReset(mode, SessionReset.parseTime(time))) },
+            )
+            ConsoleTextAction(
+                text = stringResource(R.string.classroom_reset_now),
+                enabled = !busy,
+                onClick = onClearNow,
+            )
+        }
+    }
+}
+
+/** One option of a single-choice list, as a whole-row radio button. */
+@Composable
+internal fun ChoiceRow(text: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** A 24-hour `HH:MM` field; always left to right, like a clock. */
+@Composable
+internal fun ClockField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    error: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val valid = Regex("([01][0-9]|2[0-3]):[0-5][0-9]").matches(value)
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(it.take(5)) },
+        modifier = modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        isError = !valid,
+        supportingText = if (valid) null else {
+            { Text(error) }
+        },
+        textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        enabled = enabled,
+    )
+}
+
+internal fun formatDateTime(context: Context, millis: Long): String {
+    val date = java.util.Date(millis)
+    return "${DateFormat.getDateFormat(context).format(date)} ${DateFormat.getTimeFormat(context).format(date)}"
 }

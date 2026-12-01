@@ -47,6 +47,7 @@ public final class ConsoleParity {
     public static final String AUDIT_VIEW = "action:audit.view";
     public static final String UPDATE_CHECK = "action:update.check";
     public static final String LOCALE_SET = "action:locale.set";
+    public static final String SESSION_CLEAR = "action:session.clear";
 
     private static final Map<String, Entry> REGISTRY = build();
 
@@ -74,6 +75,8 @@ public final class ConsoleParity {
         put(r, AUDIT_VIEW, Kind.READ, "audit tail as event codes (7.2)");
         put(r, UPDATE_CHECK, Kind.LATER, "update and self-update windows, 14.5");
         put(r, LOCALE_SET, Kind.FLEET_POLICY, "locale");
+        put(r, SESSION_CLEAR, Kind.LATER,
+                "end the lesson now (clears kiosk site data); no remote command in v1, the nightly clear covers it");
 
         // AuthorizedPolicyWriter: every entry point, by method name.
         put(r, "writer:setProtectionMode", Kind.FLEET_POLICY, "apps.mode");
@@ -95,6 +98,9 @@ public final class ConsoleParity {
         put(r, "writer:setLightProfile", Kind.LATER, "LIGHT protection profile; not in the v1 fleet body");
         put(r, "writer:setDeviceName", Kind.LATER,
                 "classroom.deviceName: localPolicy over ADB and the QR (dg.class.name); not in the v1 fleet body");
+        put(r, "writer:setSessionReset", Kind.LATER,
+                "classroom.sessionReset, classroom.sessionResetTime: localPolicy over ADB and the QR "
+                        + "(dg.class.reset*); not in the v1 fleet body");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body");
         put(r, "writer:setFactoryResetProtectionAccounts", Kind.LATER,

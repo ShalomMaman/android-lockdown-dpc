@@ -161,6 +161,16 @@ public final class AuthorizedPolicyWriter {
                 && ClassroomStore.setDeviceName(context, name);
     }
 
+    /**
+     * When the kiosk forgets the last student: the "End lesson" button, the
+     * nightly clear, both or neither. Re-arms the nightly alarm.
+     */
+    public static boolean setSessionReset(Context context, AdminAuthority authority,
+                                          com.example.lockdowndpc.classroom.SessionReset reset) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setSessionReset(context, reset);
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

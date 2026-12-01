@@ -658,8 +658,23 @@
         "deviceName": {
           "type": "string",
           "maxLength": 40
+        },
+        "sessionReset": {
+          "enum": [
+            "off",
+            "button",
+            "nightly",
+            "both"
+          ]
+        },
+        "sessionResetTime": {
+          "$ref": "#/$defs/clockTime"
         }
       }
+    },
+    "clockTime": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
     },
     "localPolicy": {
       "type": "object",

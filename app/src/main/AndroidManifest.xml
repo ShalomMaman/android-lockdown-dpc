@@ -233,6 +233,14 @@
             android:name=".updates.UpdateInstallReceiver"
             android:exported="false" />
 
+        <!--
+            The nightly session reset and its boot catch-up. Not exported: only
+            this app's own alarm and explicit broadcast reach it.
+        -->
+        <receiver
+            android:name=".classroom.SessionResetScheduler$SessionResetReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".receivers.PolicyRefreshReceiver"
             android:directBootAware="false"

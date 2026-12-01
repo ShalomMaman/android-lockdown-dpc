@@ -80,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import com.example.lockdowndpc.R
+import com.example.lockdowndpc.classroom.SessionResetScheduler
 import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskLabels
@@ -127,6 +128,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UpdateScheduler.schedule(applicationContext)
+        SessionResetScheduler.schedule(applicationContext)
         // Start fail-closed: on release builds the window is protected before
         // Compose can draw its first frame. Public/admin screens explicitly
         // clear the flag after their state has been resolved.

@@ -466,4 +466,26 @@
     <string name="audit_classroom_name_saved">שם הטאבלט נשמר: %1$s</string>
     <string name="audit_classroom_name_cleared">שם הטאבלט נמחק</string>
     <string name="audit_classroom_provisioning_invalid">הגדרת הכיתה %1$s בקוד ההקצאה לא הייתה תקינה, והמערכת התעלמה ממנה</string>
+    <string name="kiosk_end_lesson">סיום שיעור</string>
+    <string name="kiosk_end_lesson_hold">לסיום השיעור לוחצים לחיצה ארוכה</string>
+    <string name="kiosk_end_lesson_confirm_title">לסיים את השיעור?</string>
+    <string name="kiosk_end_lesson_confirm_body">כל החשבונות באתרים בטאבלט הזה יתנתקו והנתונים שלהם יימחקו, כדי שהטאבלט יהיה מוכן לתלמיד הבא.</string>
+    <string name="kiosk_end_lesson_confirm">סיום השיעור</string>
+    <string name="kiosk_end_lesson_cancel">ביטול</string>
+    <string name="kiosk_end_lesson_done">השיעור הסתיים. הטאבלט מוכן לתלמיד הבא.</string>
+    <string name="classroom_reset_section">סיום שיעור</string>
+    <string name="classroom_reset_body">מוחק את ההתחברויות, העוגיות, האחסון והמטמון של אתרי הקיוסק, כדי שהתלמיד הבא יתחיל מחדש.</string>
+    <string name="classroom_reset_mode_both">כפתור וגם בכל לילה</string>
+    <string name="classroom_reset_mode_button">רק כפתור \"סיום שיעור\"</string>
+    <string name="classroom_reset_mode_nightly">רק בכל לילה</string>
+    <string name="classroom_reset_mode_off">אף פעם (התלמידים נשארים מחוברים)</string>
+    <string name="classroom_reset_time_label">שעת הניקוי הלילי (HH:MM)</string>
+    <string name="classroom_reset_time_invalid">יש להזין שעה בתבנית HH:MM, לדוגמה 02:30.</string>
+    <string name="classroom_reset_save">שמירת סיום השיעור</string>
+    <string name="classroom_reset_last">ניקוי אחרון: %1$s</string>
+    <string name="classroom_reset_never">ניקוי אחרון: עדיין לא</string>
+    <string name="classroom_reset_now">לסיים את השיעור עכשיו</string>
+    <string name="classroom_reset_now_done">אתרי הקיוסק נוקו.</string>
+    <string name="audit_classroom_reset_saved">סיום השיעור הוגדר: %1$s</string>
+    <string name="audit_kiosk_session_cleared">ההתחברויות והנתונים של אתרי הקיוסק נמחקו (%1$s)</string>
 </resources>
