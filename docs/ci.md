@@ -52,6 +52,15 @@ Windows notes:
   source files, which happens with a clone made before `.gitattributes`
   existed. On a clean tree, fix it once with
   `git rm -r --cached -q . ; git reset -q --hard`.
+- **What Windows cannot run.** The `tools/` Python unit tests use POSIX file
+  APIs (`os.fchmod`, `O_NOFOLLOW`) on purpose, so `check.ps1` skips them with a
+  warning, and its `local-verified` description says so. CI, and
+  `tools/check.sh` on macOS or Linux, run them.
+- **Encoding and dexdump.** The script sets `PYTHONUTF8=1`, because Python
+  otherwise decodes `aapt2` output with the ANSI code page, for example cp1255.
+  The Windows `dexdump.exe` in build-tools 36 and 37 cannot read a DEX inside an
+  APK. A shim in the private venv therefore extracts `classes*.dex` first. The
+  verifiers themselves are unchanged.
 - **Shared machine.** The script never runs `gradlew --stop`, because other
   sessions on the same machine use the same Gradle daemons. Do not add it.
 

@@ -14,6 +14,8 @@
 
   Windows specifics handled here:
   - finds a JDK 17 and the Android SDK when JAVA_HOME and ANDROID_HOME are unset;
+  - the tools/ Python unit tests need POSIX file APIs and are skipped with a
+    warning; CI and tools/check.sh run them;
   - Gradle's verification tasks call `python3`, which a normal Windows Python
     install does not provide. The script makes a private venv under .gradle\
     with a python3.exe and puts it first on PATH for this run only.
@@ -96,6 +98,34 @@ if (-not (Test-Path "$venv\Scripts\python3.exe")) {
     Copy-Item "$venv\Scripts\python.exe" "$venv\Scripts\python3.exe"
 }
 $env:PATH = "$venv\Scripts;$env:JAVA_HOME\bin;$($buildTools.FullName);$env:PATH"
+# Windows dexdump.exe (build-tools 36 and 37) cannot open a DEX inside an APK:
+# "Failed anonymous mmap ... Invalid argument". It reads an extracted .dex fine.
+# A local shim in the venv (first on PATH, so the verifiers' shutil.which finds
+# it) extracts classes*.dex to a temp folder and passes those to the real
+# dexdump. The verifiers themselves are unchanged; CI uses dexdump directly.
+$realDexdump = Join-Path $buildTools.FullName 'dexdump.exe'
+Set-Content -Encoding ascii -Path "$venv\Scripts\dexdump_shim.py" -Value @"
+import re, shutil, subprocess, sys, tempfile, zipfile
+REAL = r'$realDexdump'
+args, tmp = [], tempfile.mkdtemp(prefix='dexdump-')
+try:
+    for arg in sys.argv[1:]:
+        if arg.lower().endswith('.apk'):
+            with zipfile.ZipFile(arg) as apk:
+                dexes = sorted((n for n in apk.namelist() if re.fullmatch(r'classes\d*\.dex', n)),
+                               key=lambda n: int(re.sub(r'\D', '', n) or 1))
+                apk.extractall(tmp, dexes)
+            args += [f'{tmp}\\{n}' for n in dexes]
+        else:
+            args.append(arg)
+    sys.exit(subprocess.call([REAL] + args))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+"@
+Set-Content -Encoding ascii -Path "$venv\Scripts\dexdump.cmd" -Value '@"%~dp0python.exe" "%~dp0dexdump_shim.py" %*'
+# The verifiers read aapt2 output as text. Without this, Python decodes it with
+# the ANSI code page (for example cp1255 on a Hebrew Windows) and fails.
+$env:PYTHONUTF8 = '1'
 
 if ($PublishStatus) {
     if (git status --porcelain --untracked-files=normal) { Write-Error '-PublishStatus needs a clean working tree.'; exit 2 }
@@ -124,8 +154,11 @@ $env:DEVICE_GUARD_UPDATE_PUBLIC_KEY = 'attacker-controlled'
     lintRelease verifyRemoteTestIsolation verifyReleaseHardening verifyChannelDisabledRelease
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-& python3 -m unittest discover -s tools -p 'test_*.py'
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# The publisher tests in tools/ need POSIX file APIs (os.fchmod, O_NOFOLLOW)
+# by design, so they cannot run on native Windows. CI runs them on Linux;
+# tools/check.sh runs them on macOS/Linux. This script says so instead of
+# pretending they passed.
+Write-Warning 'Skipping the tools/ Python tests: they need POSIX (CI and tools/check.sh run them).'
 
 $env:DEVICE_GUARD_UPDATE_MANIFEST_URL = 'http://attacker.invalid/latest.json'
 & "$root\gradlew.bat" -I gradle/pilot-update.init.gradle.kts @flags verifyPilotChannelForCi verifyReleaseHardening
@@ -137,7 +170,7 @@ if ($PublishStatus) {
     if ((git status --porcelain --untracked-files=normal) -or ((git rev-parse HEAD).Trim() -ne $testedSha)) {
         Write-Error 'Tree or HEAD changed during the check; not publishing a status.'; exit 2
     }
-    $description = "tools/check.ps1 passed on $env:COMPUTERNAME (Windows) in {0:N0}s for {1}" -f $timer.Elapsed.TotalSeconds, $testedSha.Substring(0, 12)
+    $description = "tools/check.ps1 passed on $env:COMPUTERNAME (Windows; tools/ py tests not run) in {0:N0}s for {1}" -f $timer.Elapsed.TotalSeconds, $testedSha.Substring(0, 12)
     if ($description.Length -gt 140) { $description = $description.Substring(0, 140) }
     gh api -X POST "repos/$repo/statuses/$testedSha" -f state=success -f context=local-verified -f "description=$description" --silent
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
