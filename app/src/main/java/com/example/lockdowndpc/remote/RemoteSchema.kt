@@ -130,7 +130,7 @@ internal class RemoteSchema(bytes: ByteArray) {
             patterns.getOrPut(pattern) {
                 val bounded = pattern.replace("*)*", "*)*+").replace("*)+", "*)++")
                     .replace("])?)*", "])?)*+")
-                Pattern.compile(bounded, Pattern.UNICODE_CHARACTER_CLASS)
+                compilePattern(bounded)
             }
         }
         return try {
@@ -172,4 +172,23 @@ internal class RemoteSchema(bytes: ByteArray) {
             "properties", "required", "additionalProperties", "maxProperties", "items",
             "minItems", "maxItems", "uniqueItems", "pattern", "minLength", "maxLength", "default")
     }
+}
+
+/**
+ * Compiles a schema pattern with Unicode character classes, as the Python
+ * validator and the JVM tests read them. Android's ICU-backed [Pattern] refuses
+ * [Pattern.UNICODE_CHARACTER_CLASS] with an IllegalArgumentException, which made
+ * every pattern-checked string (a DNS host, a URL, a package name) fail on a
+ * device with an empty-path `doc-field-invalid` (#161). ICU's classes are Unicode
+ * already, so on Android the pattern is compiled without the flag.
+ */
+internal fun compilePattern(
+    pattern: String,
+    withUnicodeClasses: (String) -> Pattern = { Pattern.compile(it, Pattern.UNICODE_CHARACTER_CLASS) },
+): Pattern = try {
+    withUnicodeClasses(pattern)
+} catch (_: IllegalArgumentException) {
+    Pattern.compile(pattern)
+} catch (_: UnsupportedOperationException) {
+    Pattern.compile(pattern)
 }
