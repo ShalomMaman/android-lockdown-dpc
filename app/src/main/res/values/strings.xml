@@ -434,4 +434,14 @@
     <string name="home_filter_apply_success">Home filter changes verified on this device.</string>
     <string name="home_filter_apply_unverified">The device has not confirmed the home filter changes. Review the status and reapply if needed.</string>
     <string name="status_refresh_failed">Could not refresh the device status.</string>
+    <!-- Wi-Fi networks the device owner saved. %1$s is a network name (SSID), never a password. -->
+    <string name="audit_wifi_saved">Wi-Fi network saved by the device owner: %1$s (%2$s)</string>
+    <string name="audit_wifi_failed">Wi-Fi network could not be saved: %1$s (%2$s)</string>
+    <string name="audit_wifi_missing">A saved Wi-Fi network is no longer on the device: %1$s</string>
+    <string name="audit_wifi_restored">A saved Wi-Fi network is back on the device: %1$s</string>
+    <string name="health_section_wifi">Wi-Fi networks</string>
+    <string name="health_wifi_configured">%1$s: saved, joins automatically</string>
+    <string name="health_wifi_unverified">%1$s: saved, but this Android version cannot read it back</string>
+    <string name="health_wifi_missing">%1$s: no longer saved on the device. Send its password again (a policy document or a Wi-Fi maintenance window).</string>
+    <string name="health_wifi_failed">%1$s: could not be saved (%2$s)</string>
 </resources>

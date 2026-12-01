@@ -1,0 +1,192 @@
+package com.example.lockdowndpc.wifi;
+
+import java.util.Map;
+
+/**
+ * Saves a Wi-Fi network as this Device Owner's own, enables it for auto-join, and
+ * reads it back by SSID.
+ *
+ * <h2>Why ownership matters</h2>
+ *
+ * <p>Android keeps one saved configuration per network (SSID and security), and
+ * remembers which app created it. When that app is uninstalled, disabled or
+ * hidden, the Wi-Fi service deletes every network it created
+ * ({@code WifiServiceImpl}'s package receiver, then
+ * {@code WifiConfigManager.removeNetworksForApp}). A network the setup wizard
+ * saved therefore disappears as soon as the wizard is hidden. Updating that
+ * configuration does not change its creator, so when this app's add lands on a
+ * configuration some other app created, the installer removes it and adds it
+ * again: the new configuration belongs to the Device Owner, which is never hidden.
+ *
+ * <h2>The restrictions</h2>
+ *
+ * <p>{@code DISALLOW_CONFIG_WIFI} (the kiosk's Wi-Fi lock) does not stop a Device
+ * Owner: {@code WifiServiceImpl.addOrUpdateNetwork} refuses it only to camera apps
+ * that are not an admin, and {@code WifiConfigManager.canModifyNetwork} lets an
+ * organization-owned admin add, update and remove any network.
+ *
+ * <p>The passphrase is only passed through to the gateway; nothing here keeps,
+ * logs or returns it.
+ */
+public final class WifiNetworkInstaller {
+
+    /** What the platform offers; the Android implementation is {@link AndroidWifiGateway}. */
+    public interface Gateway {
+        /** Adds or updates the network; its id, or -1 when the platform refused. */
+        int add(WifiNetworkSpec spec, char[] secret);
+
+        boolean remove(int networkId);
+
+        /** Enables the network for auto-join without disconnecting others. */
+        boolean enable(int networkId);
+
+        /**
+         * The networks this app created, id to unquoted SSID; null when this
+         * platform release cannot tell which app created a network (before Android 12).
+         */
+        Map<Integer, String> ownNetworks();
+
+        /**
+         * Every saved network this app may see, id to unquoted SSID; null when the
+         * list is unreadable (Android 10 and 11 return nothing without location access).
+         * Used for read-back only where {@link #ownNetworks} is null.
+         */
+        default Map<Integer, String> savedNetworks() {
+            return ownNetworks();
+        }
+    }
+
+    /** How a saved network reads back. */
+    public enum State {
+        /** Saved by this app, enabled, and read back by SSID. */
+        CONFIGURED,
+        /** Saved, but this Android release cannot read it back. */
+        UNVERIFIED,
+        /** Was saved, and is no longer there. */
+        MISSING,
+        /** Could not be saved. */
+        FAILED
+    }
+
+    /** The outcome: a state, the network id (or -1) and a code that never holds the passphrase. */
+    public record Result(State state, int networkId, String code) {
+        public static Result failed(String code) {
+            return new Result(State.FAILED, -1, code);
+        }
+    }
+
+    private WifiNetworkInstaller() {}
+
+    public static Result install(Gateway gateway, WifiNetworkSpec spec, char[] secret) {
+        String problem = WifiNetworkSpec.passphraseProblem(spec.security(), secret);
+        if (problem != null) {
+            return Result.failed("wifi:" + problem);
+        }
+        int id;
+        try {
+            id = gateway.add(spec, secret);
+        } catch (RuntimeException refused) {
+            return Result.failed("wifi:add-failed:" + refused.getClass().getSimpleName());
+        }
+        if (id < 0) {
+            return Result.failed("wifi:add-failed");
+        }
+        Map<Integer, String> own = ownNetworks(gateway);
+        if (own == null || !own.containsKey(id)) {
+            // Another app created this configuration, or this release cannot say who
+            // did: take it over, so hiding that app can never delete it.
+            boolean removed;
+            try {
+                removed = gateway.remove(id);
+            } catch (RuntimeException refused) {
+                removed = false;
+            }
+            if (removed) {
+                try {
+                    id = gateway.add(spec, secret);
+                } catch (RuntimeException refused) {
+                    return Result.failed("wifi:add-failed:" + refused.getClass().getSimpleName());
+                }
+                if (id < 0) {
+                    return Result.failed("wifi:add-failed");
+                }
+            } else if (own != null) {
+                // Saved with our values but still owned by another app.
+                enable(gateway, id);
+                return new Result(State.UNVERIFIED, id, "wifi:not-owned");
+            }
+        }
+        String code = enable(gateway, id) ? "wifi:saved" : "wifi:enable-failed";
+        return new Result(readBack(gateway, spec.ssid(), id), id, code);
+    }
+
+    /** Removes a network this app saved; true when it is gone. */
+    public static boolean uninstall(Gateway gateway, int networkId) {
+        if (networkId < 0) {
+            return true;
+        }
+        try {
+            if (gateway.remove(networkId)) {
+                return true;
+            }
+        } catch (RuntimeException refused) {
+            // Reported below from the read-back.
+        }
+        Map<Integer, String> visible = visibleNetworks(gateway);
+        return visible != null && !visible.containsKey(networkId);
+    }
+
+    /** Where the network with {@code ssid} stands now; {@code networkId} is the last known id. */
+    public static State readBack(Gateway gateway, String ssid, int networkId) {
+        Map<Integer, String> visible = visibleNetworks(gateway);
+        if (visible == null) {
+            return State.UNVERIFIED;
+        }
+        return find(visible, ssid, networkId) >= 0 ? State.CONFIGURED : State.MISSING;
+    }
+
+    /** This app's networks, or every readable saved network where the creator is unknowable. */
+    public static Map<Integer, String> visibleNetworks(Gateway gateway) {
+        Map<Integer, String> own = ownNetworks(gateway);
+        if (own != null) {
+            return own;
+        }
+        try {
+            return gateway.savedNetworks();
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    /** The id of this app's network {@code ssid}, preferring {@code networkId}; -1 when absent. */
+    public static int find(Map<Integer, String> own, String ssid, int networkId) {
+        if (own == null) {
+            return -1;
+        }
+        if (ssid.equals(own.get(networkId))) {
+            return networkId;
+        }
+        for (Map.Entry<Integer, String> entry : own.entrySet()) {
+            if (ssid.equals(entry.getValue())) {
+                return entry.getKey();
+            }
+        }
+        return -1;
+    }
+
+    private static Map<Integer, String> ownNetworks(Gateway gateway) {
+        try {
+            return gateway.ownNetworks();
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    private static boolean enable(Gateway gateway, int id) {
+        try {
+            return gateway.enable(id);
+        } catch (RuntimeException refused) {
+            return false;
+        }
+    }
+}

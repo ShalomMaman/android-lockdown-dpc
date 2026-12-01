@@ -45,8 +45,42 @@ public record DeviceHealthSnapshot(
         List<AuditEvent> audit,
         Maintenance maintenance,
         SystemUpdates systemUpdates,
-        FamilyFilter familyFilter
+        FamilyFilter familyFilter,
+        List<WifiNetwork> wifiNetworks
 ) {
+
+    /** The snapshot before Wi-Fi networks were reported. It reads as none saved. */
+    public DeviceHealthSnapshot(
+            Policy policy,
+            Kiosk kiosk,
+            Updates updates,
+            List<ManagementIdentity> managementIdentities,
+            Reconciliation reconciliation,
+            Platform platform,
+            List<AuditEvent> audit,
+            Maintenance maintenance,
+            SystemUpdates systemUpdates,
+            FamilyFilter familyFilter
+    ) {
+        this(policy, kiosk, updates, managementIdentities, reconciliation, platform, audit, maintenance,
+                systemUpdates, familyFilter, List.of());
+    }
+
+    /**
+     * A Wi-Fi network the device owner saved, as the last policy pass read it back.
+     * Never its password: the device does not keep one.
+     *
+     * @param ssid  the network name
+     * @param state {@code WifiNetworkInstaller.State}: CONFIGURED, UNVERIFIED, MISSING or FAILED
+     * @param code  a machine code such as {@code wifi:saved}
+     */
+    public record WifiNetwork(String ssid, String state, String code) {
+        public WifiNetwork {
+            ssid = ssid == null ? "" : ssid;
+            state = state == null ? "UNVERIFIED" : state;
+            code = code == null ? "" : code;
+        }
+    }
 
     /** The snapshot before the family filter was reported. It reads as unknown. */
     public DeviceHealthSnapshot(
@@ -61,7 +95,7 @@ public record DeviceHealthSnapshot(
             SystemUpdates systemUpdates
     ) {
         this(policy, kiosk, updates, managementIdentities, reconciliation, platform, audit, maintenance,
-                systemUpdates, FamilyFilter.unknown());
+                systemUpdates, FamilyFilter.unknown(), List.of());
     }
 
     /**
@@ -115,7 +149,7 @@ public record DeviceHealthSnapshot(
             Maintenance maintenance
     ) {
         this(policy, kiosk, updates, managementIdentities, reconciliation, platform, audit, maintenance,
-                SystemUpdates.unknown(), FamilyFilter.unknown());
+                SystemUpdates.unknown(), FamilyFilter.unknown(), List.of());
     }
 
     /** Whether an operating-system update is waiting on the device. */
@@ -155,6 +189,7 @@ public record DeviceHealthSnapshot(
     public DeviceHealthSnapshot {
         systemUpdates = systemUpdates == null ? SystemUpdates.unknown() : systemUpdates;
         familyFilter = familyFilter == null ? FamilyFilter.unknown() : familyFilter;
+        wifiNetworks = wifiNetworks == null ? List.of() : List.copyOf(wifiNetworks);
         policy = policy == null ? Policy.unknown() : policy;
         kiosk = kiosk == null ? Kiosk.unknown() : kiosk;
         updates = updates == null ? Updates.unknown() : updates;

@@ -152,6 +152,53 @@ broken, and EAP needs identity and certificate extras this tool does not model.
 The tool also refuses to write inside this repository. A provisioning payload is
 never committed.
 
+#### The network stays saved after setup
+
+Android joins the network from the `PROVISIONING_WIFI_*` extras during setup and
+does not pass them on to the DPC. The network it saved belongs to the setup
+component that saved it, and Android deletes an app's saved networks when the app
+is hidden, disabled or removed (`WifiServiceImpl` drops them with the package). A
+tablet could therefore finish setup and have no Wi-Fi, even after a reboot.
+
+So the tool repeats the network in the admin extras as `dg.wifi.ssid`,
+`dg.wifi.type` (`NONE` or `WPA`), `dg.wifi.hidden` and `dg.wifi.key` (the
+passphrase), and the DPC saves it as **its own** network in
+`PolicyComplianceActivity`, before the first policy pass:
+
+- `WifiManager.addNetwork` as Device Owner, then `enableNetwork` for auto-join.
+  If the add lands on a configuration another app created (the setup wizard's),
+  the DPC removes it and adds it again, so the Device Owner owns it and hiding an
+  app can never delete it. It persists across reboots like any saved network.
+- It works while the kiosk holds `DISALLOW_CONFIG_WIFI`: the platform refuses that
+  restriction only to non-admin apps.
+- The DPC reads the network back by SSID (Android 12 and later:
+  `getCallerConfiguredNetworks`, which needs no location access; Android 8–11 can
+  report it as unverified). Every policy pass reads it back again, and the health
+  report lists each saved network as saved, unverified, missing or failed.
+- The passphrase is never stored by the DPC, logged, audited, reported or returned
+  by a shell method. It lives in a `char[]` that is wiped once the network is
+  saved; the one copy that must exist is Android's own Wi-Fi store. A network that
+  later disappears is therefore reported `missing` until you send the passphrase
+  again (a new enrolment, or a `wifi_settings` maintenance
+  window).
+- Malformed `dg.wifi.*` extras stop setup with
+  `wifi-provisioning-extras-invalid:<reason>` (for example `security-unsupported`
+  for WEP or EAP). A platform that refuses to save a valid network does not stop
+  setup: the tablet keeps the network it joined, and health reports the failure.
+
+Carrying the passphrase a second time adds no new place it is written: it is the
+same owner-only payload file and the same QR code, which are credentials either
+way, and `--admin-extra` cannot set `dg.wifi.*`. `--wifi-setup-only` leaves the
+network out of the admin extras when it is meant only for enrolment. The summary
+reports `"wifiPersisted": true|false`. The passphrase must be printable ASCII
+(8–63 characters) or a 64-digit hexadecimal PSK, which is what Android accepts.
+
+The setup wizard (`com.google.android.setupwizard`, "Android Setup") is a kiosk
+escape surface, but a policy pass leaves it exactly as it is until Android reports
+setup complete (`user_setup_complete`). Hiding it while setup still waits on the
+compliance step killed the wizard ("Android Setup keeps stopping" when it was later
+shown again) and deleted the network it had saved.
+
 ### Factory reset protection accounts
 
 `--frp-account <id>` (repeatable, up to 10) names the Google accounts that may

@@ -29,6 +29,13 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
     @Override
     public void onProfileProvisioningComplete(Context context, Intent intent) {
         super.onProfileProvisioningComplete(context, intent);
+        // Normally PolicyComplianceActivity already saved the QR code's network and
+        // this is skipped; it covers platforms that never run the compliance step.
+        KioskProvisioningSeed.Result wifi =
+                com.example.lockdowndpc.wifi.WifiNetworks.seedFromProvisioning(context, intent);
+        if (wifi.refused()) {
+            Log.w("LockdownAdminReceiver", wifi.code());
+        }
         if (!RemoteEnrolmentGate.permitsLocalProvisioning(intent)) {
             if (!RemoteEnrolmentGate.permits()) {
                 Log.w("LockdownAdminReceiver", "remote-enrolment-disabled");

@@ -1,0 +1,211 @@
+package com.example.lockdowndpc.wifi;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import com.example.lockdowndpc.policy.LockdownPackages;
+import com.example.lockdowndpc.wifi.WifiNetworkInstaller.State;
+import com.example.lockdowndpc.wifi.WifiNetworkSpec.Security;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class WifiNetworkInstallerTest {
+
+    /**
+     * The platform's saved networks: one configuration per SSID, each with the app
+     * that created it. An update keeps the creator, as WifiConfigManager does.
+     */
+    static final class FakeWifi implements WifiNetworkInstaller.Gateway {
+        static final String US = "dpc";
+        final Map<Integer, String> ssids = new LinkedHashMap<>();
+        final Map<Integer, String> creators = new HashMap<>();
+        final List<String> calls = new ArrayList<>();
+        final List<String> secretsSeen = new ArrayList<>();
+        boolean creatorKnown = true;
+        boolean refuseAdd;
+        boolean refuseRemove;
+        int nextId = 10;
+
+        @Override
+        public int add(WifiNetworkSpec spec, char[] secret) {
+            calls.add("add");
+            secretsSeen.add(secret == null ? "" : new String(secret));
+            if (refuseAdd) {
+                return -1;
+            }
+            for (Map.Entry<Integer, String> entry : ssids.entrySet()) {
+                if (entry.getValue().equals(spec.ssid())) {
+                    return entry.getKey();
+                }
+            }
+            int id = nextId++;
+            ssids.put(id, spec.ssid());
+            creators.put(id, US);
+            return id;
+        }
+
+        @Override
+        public boolean remove(int networkId) {
+            calls.add("remove");
+            if (refuseRemove) {
+                return false;
+            }
+            creators.remove(networkId);
+            return ssids.remove(networkId) != null;
+        }
+
+        @Override
+        public boolean enable(int networkId) {
+            calls.add("enable");
+            return ssids.containsKey(networkId);
+        }
+
+        @Override
+        public Map<Integer, String> ownNetworks() {
+            if (!creatorKnown) {
+                return null;
+            }
+            Map<Integer, String> own = new HashMap<>();
+            ssids.forEach((id, ssid) -> {
+                if (US.equals(creators.get(id))) {
+                    own.put(id, ssid);
+                }
+            });
+            return own;
+        }
+
+        @Override
+        public Map<Integer, String> savedNetworks() {
+            return new HashMap<>(ssids);
+        }
+    }
+
+    private static final WifiNetworkSpec SCHOOL = new WifiNetworkSpec("School", Security.WPA, false);
+
+    @Test
+    public void savesANewNetworkAsItsOwnAndReadsItBack() {
+        FakeWifi wifi = new FakeWifi();
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
+        assertEquals(State.CONFIGURED, result.state());
+        assertEquals("wifi:saved", result.code());
+        assertEquals(List.of("add", "enable"), wifi.calls);
+        assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
+    }
+
+    /** The setup wizard saved the network; hiding the wizard would delete it. */
+    @Test
+    public void takesOverANetworkAnotherAppCreated() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ssids.put(3, "School");
+        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
+        assertEquals(State.CONFIGURED, result.state());
+        assertEquals(List.of("add", "remove", "add", "enable"), wifi.calls);
+        assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
+        assertFalse(wifi.ssids.containsKey(3));
+    }
+
+    /** Before Android 12 the creator is unknowable, so the network is always re-created as ours. */
+    @Test
+    public void recreatesWhenTheCreatorIsUnknowable() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.ssids.put(3, "School");
+        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
+        assertEquals(List.of("add", "remove", "add", "enable"), wifi.calls);
+        assertEquals(State.CONFIGURED, result.state());
+        assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
+    }
+
+    @Test
+    public void aNetworkThatCannotBeTakenOverIsReportedNotOwned() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.refuseRemove = true;
+        wifi.ssids.put(3, "School");
+        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
+        assertEquals(State.UNVERIFIED, result.state());
+        assertEquals("wifi:not-owned", result.code());
+    }
+
+    @Test
+    public void aRefusedAddFailsWithACodeAndNoValue() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.refuseAdd = true;
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
+        assertEquals(State.FAILED, result.state());
+        assertEquals("wifi:add-failed", result.code());
+        assertFalse(result.toString().contains("correct horse"));
+    }
+
+    @Test
+    public void anInvalidPassphraseNeverReachesThePlatform() {
+        FakeWifi wifi = new FakeWifi();
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "short".toCharArray());
+        assertEquals(State.FAILED, result.state());
+        assertEquals("wifi:password-length", result.code());
+        assertTrue(wifi.calls.isEmpty());
+    }
+
+    @Test
+    public void readBackFindsTheNetworkByNameEvenUnderANewId() {
+        Map<Integer, String> own = Map.of(42, "School");
+        assertEquals(42, WifiNetworkInstaller.find(own, "School", 7));
+        assertEquals(-1, WifiNetworkInstaller.find(own, "Other", 42));
+        assertEquals(-1, WifiNetworkInstaller.find(null, "School", 42));
+    }
+
+    @Test
+    public void openNetworksTakeNoPassphraseAndWpaNeedsOne() {
+        assertNull(WifiNetworkSpec.passphraseProblem(Security.NONE, null));
+        assertEquals("password-not-allowed", WifiNetworkSpec.passphraseProblem(Security.NONE, "x".toCharArray()));
+        assertEquals("password-required", WifiNetworkSpec.passphraseProblem(Security.WPA, null));
+        assertEquals("password-required", WifiNetworkSpec.passphraseProblem(Security.SAE, new char[0]));
+        assertNull(WifiNetworkSpec.passphraseProblem(Security.WPA, "a".repeat(64).toCharArray()));
+        assertEquals("password-length", WifiNetworkSpec.passphraseProblem(Security.SAE, "a".repeat(64).toCharArray()));
+        assertEquals("password-not-ascii", WifiNetworkSpec.passphraseProblem(Security.WPA, "סיסמהארוכה1".toCharArray()));
+    }
+
+    @Test
+    public void onlyOpenWpaAndWpa3AreSupported() {
+        assertEquals(Security.WPA, Security.fromWire("WPA"));
+        assertEquals(Security.SAE, Security.fromWire("SAE"));
+        assertNull(Security.fromWire("WEP"));
+        assertNull(Security.fromWire("EAP"));
+        assertNull(Security.fromWire("wpa"));
+    }
+
+    @Test
+    public void ssidRules() {
+        assertNull(WifiNetworkSpec.ssidProblem("בית ספר"));
+        assertEquals("ssid-missing", WifiNetworkSpec.ssidProblem(""));
+        assertEquals("ssid-too-long", WifiNetworkSpec.ssidProblem("א".repeat(17)));
+        assertEquals("ssid-invalid", WifiNetworkSpec.ssidProblem("a\nb"));
+    }
+
+    @Test
+    public void wipeOverwritesThePassphrase() {
+        char[] secret = "correct horse".toCharArray();
+        WifiNetworkSpec.wipe(secret);
+        assertArrayEquals(new char[13], secret);
+        WifiNetworkSpec.wipe(null);
+    }
+
+    @Test
+    public void theSetupWizardIsLeftAloneUntilSetupCompletes() {
+        assertTrue(LockdownPackages.leftAloneDuringSetup(LockdownPackages.SETUP_WIZARD, false));
+        assertFalse(LockdownPackages.leftAloneDuringSetup(LockdownPackages.SETUP_WIZARD, true));
+        assertFalse(LockdownPackages.leftAloneDuringSetup("com.android.documentsui", false));
+        assertTrue(LockdownPackages.KIOSK_ESCAPE_SURFACES.contains(LockdownPackages.SETUP_WIZARD));
+    }
+}

@@ -71,7 +71,9 @@ public final class AuditEventTest {
             entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"),
             entry(AuditEvent.FAMILY_FILTER_CHANGED, "policy.family.filter.changed"),
             entry(AuditEvent.FAMILY_FILTER_UNVERIFIED, "policy.family.filter.unverified"),
-            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"));
+            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"),
+            entry(AuditEvent.WIFI_NETWORK_CHANGED, "policy.wifi.changed"),
+            entry(AuditEvent.WIFI_NETWORK_UNVERIFIED, "policy.wifi.unverified"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

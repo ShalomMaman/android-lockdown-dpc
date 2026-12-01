@@ -1,0 +1,141 @@
+package com.example.lockdowndpc.wifi;
+
+import android.content.Context;
+import android.net.wifi.WifiConfiguration;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * {@link WifiNetworkInstaller.Gateway} over {@link WifiManager}, for the Device Owner.
+ *
+ * <p>{@code addNetwork}, {@code enableNetwork} and {@code removeNetwork} are
+ * deprecated for ordinary apps since Android 10 but remain the Device Owner's API:
+ * {@code WifiServiceImpl.isTargetSdkLessThanQOrPrivileged} admits an admin on every
+ * release up to 16. A {@code WifiNetworkSuggestion} would not do: suggestions are
+ * removed with the app's suggestions, are not shown as saved networks, and are not
+ * used by the setup wizard or after the suggesting app is stopped. A saved
+ * configuration persists across reboots and auto-joins.
+ *
+ * <p>The passphrase reaches {@link WifiConfiguration#preSharedKey}, a {@code String}
+ * the platform requires; that copy cannot be overwritten and is left to the garbage
+ * collector as soon as the call returns. Nothing here logs it.
+ */
+@SuppressWarnings("deprecation")
+public final class AndroidWifiGateway implements WifiNetworkInstaller.Gateway {
+    private final WifiManager wifi;
+
+    public AndroidWifiGateway(Context context) {
+        this.wifi = context.getApplicationContext().getSystemService(WifiManager.class);
+    }
+
+    /** Whether this device can save a network of {@code security} at all. */
+    public boolean supports(WifiNetworkSpec.Security security) {
+        if (wifi == null) {
+            return false;
+        }
+        if (security == WifiNetworkSpec.Security.SAE) {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && wifi.isWpa3SaeSupported();
+        }
+        return true;
+    }
+
+    @Override
+    public int add(WifiNetworkSpec spec, char[] secret) {
+        if (wifi == null || !supports(spec.security())) {
+            return -1;
+        }
+        WifiConfiguration config = new WifiConfiguration();
+        config.SSID = quote(spec.ssid());
+        config.hiddenSSID = spec.hidden();
+        switch (spec.security()) {
+            case NONE -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    config.setSecurityParams(WifiConfiguration.SECURITY_TYPE_OPEN);
+                } else {
+                    config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE);
+                }
+            }
+            case WPA -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    config.setSecurityParams(WifiConfiguration.SECURITY_TYPE_PSK);
+                } else {
+                    config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_PSK);
+                }
+                config.preSharedKey = WifiNetworkSpec.isRawPsk(spec.security(), secret)
+                        ? new String(secret) : quote(new String(secret));
+            }
+            case SAE -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    config.setSecurityParams(WifiConfiguration.SECURITY_TYPE_SAE);
+                } else {
+                    config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.SAE);
+                }
+                config.preSharedKey = quote(new String(secret));
+            }
+        }
+        try {
+            return wifi.addNetwork(config);
+        } finally {
+            config.preSharedKey = null;
+        }
+    }
+
+    @Override
+    public boolean remove(int networkId) {
+        return wifi != null && wifi.removeNetwork(networkId);
+    }
+
+    @Override
+    public boolean enable(int networkId) {
+        return wifi != null && wifi.enableNetwork(networkId, false);
+    }
+
+    @Override
+    public Map<Integer, String> ownNetworks() {
+        if (wifi == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            // Before Android 12 no public API says which app created a network.
+            return null;
+        }
+        // Only the networks this app created; a Device Owner needs no location access.
+        return byId(wifi.getCallerConfiguredNetworks());
+    }
+
+    @Override
+    public Map<Integer, String> savedNetworks() {
+        if (wifi == null) {
+            return null;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return ownNetworks();
+        }
+        // Android 10 and 11 return an empty list without location access, so an
+        // empty list is not evidence that a network is gone.
+        List<WifiConfiguration> configs = wifi.getConfiguredNetworks();
+        return configs == null || configs.isEmpty() ? null : byId(configs);
+    }
+
+    private static Map<Integer, String> byId(List<WifiConfiguration> configs) {
+        Map<Integer, String> networks = new HashMap<>();
+        if (configs != null) {
+            for (WifiConfiguration config : configs) {
+                networks.put(config.networkId, unquote(config.SSID));
+            }
+        }
+        return networks;
+    }
+
+    static String quote(String value) {
+        return "\"" + value + "\"";
+    }
+
+    static String unquote(String ssid) {
+        if (ssid != null && ssid.length() >= 2 && ssid.startsWith("\"") && ssid.endsWith("\"")) {
+            return ssid.substring(1, ssid.length() - 1);
+        }
+        return ssid == null ? "" : ssid;
+    }
+}

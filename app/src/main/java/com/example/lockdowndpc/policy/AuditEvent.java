@@ -64,7 +64,9 @@ public enum AuditEvent {
     UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified"),
     FAMILY_FILTER_CHANGED("policy.family.filter.changed"),
     FAMILY_FILTER_UNVERIFIED("policy.family.filter.unverified"),
-    LIGHT_PROFILE_CHANGED("policy.light.profile.changed");
+    LIGHT_PROFILE_CHANGED("policy.light.profile.changed"),
+    WIFI_NETWORK_CHANGED("policy.wifi.changed"),
+    WIFI_NETWORK_UNVERIFIED("policy.wifi.unverified");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

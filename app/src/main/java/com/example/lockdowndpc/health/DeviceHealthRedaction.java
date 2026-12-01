@@ -131,7 +131,10 @@ public final class DeviceHealthRedaction {
                 // Carried: a window this app formats, enum states and a clock reading.
                 raw.systemUpdates(),
                 // Carried: an owner-chosen resolver hostname and platform enums.
-                raw.familyFilter()
+                raw.familyFilter(),
+                // Carried: owner-chosen network names, a state enum and a machine code.
+                // The device keeps no Wi-Fi password, so there is none to drop.
+                raw.wifiNetworks()
         );
     }
 

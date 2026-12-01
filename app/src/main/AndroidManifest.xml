@@ -17,6 +17,14 @@
         See policy/ScheduleAlarm.java.
     -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!--
+        The Device Owner saves the provisioning QR code's Wi-Fi network (and the
+        policy document's networks) as its own, so they survive the end of setup and
+        reboots, and reads them back by SSID. Both are normal-protection permissions.
+        See wifi/AndroidWifiGateway.java.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <application
         android:allowBackup="false"
