@@ -279,7 +279,7 @@ internal object RemotePolicyRuntime {
 
     /** The last answer of [kioskRecoveryAvailable], or null before one; safe on the main thread. */
     @JvmStatic
-    fun cachedKioskRecovery(): Boolean? = kioskRecoveryForTests?.let { true } ?: kioskRecovery
+    fun cachedKioskRecovery(): Boolean? = kioskRecovery
 
     internal fun setKioskRecoveryForTests(available: ((Context) -> Boolean)?) {
         kioskRecoveryForTests = available

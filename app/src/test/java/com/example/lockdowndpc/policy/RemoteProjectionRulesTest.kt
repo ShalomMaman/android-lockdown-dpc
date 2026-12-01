@@ -188,6 +188,37 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         assertTrue(dpm.isLockTaskPermitted(context.packageName))
     }
 
+    /**
+     * A restore off the policy thread (the kiosk host's onCreate on the main thread)
+     * never waits for the policy thread while holding the KioskController monitor,
+     * which a queued policy-thread restore also takes. It uses only a cached answer.
+     */
+    @Test fun restoreOffThePolicyThreadNeverWaitsForIt() {
+        hostResolvesHome()
+        val askedOnPolicyThread = mutableListOf<Boolean>()
+        RemotePolicyRuntime.setKioskRecoveryForTests {
+            askedOnPolicyThread += PolicyReconciliationCoordinator.isPolicyThread()
+            true
+        }
+        assertTrue(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
+            .putString("kiosk_state", "ACTIVE").putString("kiosk_mode", "SINGLE_SITE")
+            .putString("kiosk_site_url", "https://example.com/").commit())
+
+        KioskController::class.java.getDeclaredField("bootRestoreAttempted").apply { isAccessible = true }.set(null, false)
+        // Nothing cached yet: denied, and the runtime was not asked from this thread.
+        val offThread = KioskController.restoreAfterBootOnce(context)
+        assertFalse(offThread.allowed())
+        assertEquals(KioskController.REMOTE_RECOVERY_UNAVAILABLE, offThread.reason())
+        assertEquals(emptyList<Boolean>(), askedOnPolicyThread)
+
+        // The queued policy-thread restore asks, and is not blocked by the earlier attempt.
+        assertTrue(onPolicyThread { KioskController.restoreAfterBootOnce(context) }.allowed())
+        assertEquals(listOf(true), askedOnPolicyThread)
+        // With a cached yes, an off-thread restore proceeds without asking again.
+        assertTrue(KioskController.restoreAfterBoot(context).allowed())
+        assertEquals(listOf(true), askedOnPolicyThread)
+    }
+
     /** P2-2: a committed single-app target that is removed later is stored and reported, not refused. */
     @Test fun removedSingleAppTargetIsReportedNotRefused() {
         hostResolvesHome()

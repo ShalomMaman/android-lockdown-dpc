@@ -68,6 +68,8 @@ abstract class RemotePassFixture {
     }
 
     @After fun leaveRemoteMode() {
+        // A kiosk restore queues a pass on the policy thread; let it finish before the runtime is reset.
+        onPolicyThread { }
         RemoteTestGate.open(false)
         AdminAuthority.CommittedPolicy.bindJournal(null)
         RemotePolicyRuntime.setKioskRecoveryForTests(null)
