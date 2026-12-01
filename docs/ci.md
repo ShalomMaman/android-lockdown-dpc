@@ -136,5 +136,5 @@ because the repository is public:
 
 ## Related
 
-- [ADR 44 (Proposed): local release fallback](adr/0044-local-release-fallback.md)
+- [Local release fallback](release-local.md) ([ADR 44](adr/0044-local-release-fallback.md), accepted)
 - [ADR index](adr/README.md)

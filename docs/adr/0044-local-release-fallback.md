@@ -1,7 +1,15 @@
 # ADR 44 — Local release fallback
 
-**Status: Proposed.** This is a draft for the owner's decision. Nothing here is
-implemented.
+**Status: Accepted (2026-12-01), implemented** as `tools/release_local.py`,
+`tools/release-local.ps1` and `tools/release-local.sh`. See
+[release-local.md](../release-local.md).
+
+**Implementation note.** Both keys use the generic-credential store: Windows
+Credential Manager (DPAPI) or the macOS Keychain. The APK key does not use the
+Windows certificate store, because Gradle's signing config reads a keystore
+file. For one run only, the tool writes the keys to a private temp folder and
+destroys it in a `finally` block, as the workflow does on its ephemeral runner.
+`publish_update.py` is unchanged.
 
 ## Context
 
