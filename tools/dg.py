@@ -534,10 +534,21 @@ FLEET_OPTIONS = (
     ("expectedPackage", "--expected-package", "str"),
     ("expectedSignerSha256", "--expected-signer-sha256", "str"),
     ("drillEvidence", "--drill-evidence", "path"),
-    ("allowUntrusted", "--allow-untrusted", "bool"),
 )
 FLEET_CONFIG_KEYS = {key for key, _, _ in FLEET_OPTIONS} | {"serverUrl", "tokenName"}
 FLEET_REQUIRED = ("fleetId", "privateKey", "keyset", "rootPublicKey", "keySetVersion", "deviceIds")
+ISSUE_FLEET_TOKEN = (
+    "Issue a fleet-scoped token on the server machine, then save it here:\n"
+    "  python -m device_guard_server issue-credential --db <state.sqlite> --fleet-id <fleet> "
+    "--scope fleet-upload --label owner-pc-fleet-upload\n"
+    "  py tools\\dg.py fleet set-token\n"
+    "הנפיקו במחשב השרת אסימון לצי אחד בפקודה שלמעלה (--scope fleet-upload), "
+    "ושמרו אותו כאן עם py tools\\dg.py fleet set-token."
+)
+ENROL_FIRST = (
+    "The tablet must be enrolled first; `py tools\\dg.py fleet status` lists the tablets the server knows.\n"
+    "הטאבלט צריך להירשם לשרת קודם; `py tools\\dg.py fleet status` מראה אילו טאבלטים רשומים."
+)
 
 
 def config_dir(platform: str = sys.platform, environ: dict | None = None) -> Path:
@@ -568,6 +579,16 @@ def confirm(question: str) -> bool:
     return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 
 
+def confirm_count(count: int) -> bool:
+    """The owner types the number of untrusted targets. --yes never answers this."""
+    if not sys.stdin.isatty():
+        raise DgError("--allow-untrusted needs a terminal: the owner types the number of untrusted devices "
+                      "(--yes does not skip it)")
+    answer = input(f"Type the number of untrusted devices ({count}) to sign anyway / "
+                   "הקלידו את מספר הטאבלטים הלא מאומתים: ")
+    return answer.strip() == str(count)
+
+
 def plain(value: object) -> str:
     """Device-reported text for the terminal, with control characters (escapes) replaced."""
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(value))
@@ -580,6 +601,9 @@ def load_fleet_config(path: Path, explicit: bool) -> dict:
         return {}
     config = read_document(path)
     config.pop("schemaVersion", None)
+    if "allowUntrusted" in config:
+        raise DgError(f"{path}: allowUntrusted is not a fleet.json setting; untrusted targets need "
+                      "--allow-untrusted on the command line, typed confirmation and an audit entry each time")
     unknown = sorted(set(config) - FLEET_CONFIG_KEYS)
     if unknown:
         raise DgError(f"{path}: unknown key {', '.join(unknown)} (fleet.json holds file names and options, "
@@ -646,6 +670,15 @@ def server_base(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+class ServerRefusal(DgError):
+    """The server answered with an error status. Carries the status and the server's code, never the token."""
+
+    def __init__(self, message: str, status: int, code: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
 class FleetServer:
     """The server's admin API. The token goes only into the Authorization header."""
 
@@ -685,18 +718,28 @@ class FleetServer:
             code = answer.get("code") if isinstance(answer, dict) and isinstance(answer.get("code"), str) else ""
             hint = {
                 401: f"; check the token stored as {self.token_name}",
-                403: "; uploading a fleet policy needs the server's bootstrap admin token (scope admin)",
+                403: "; this token's scope does not allow it (uploading needs scope fleet-upload)",
             }.get(status, "")
-            raise DgError(f"the server refused {method} {path.split('?')[0]}: HTTP {status} {plain(code)}{hint}")
+            raise ServerRefusal(f"the server refused {method} {path.split('?')[0]}: HTTP {status} {plain(code)}{hint}",
+                                status, code)
         if not isinstance(answer, dict):
             raise DgError(f"the server's answer to {path} is not a JSON object")
         return answer
 
     def device_status(self, device_id: str) -> dict:
-        return self.request("GET", f"/v1/admin/devices/{device_id}")
+        return self.known_device("GET", f"/v1/admin/devices/{device_id}", device_id)
 
     def device_policy(self, device_id: str) -> dict:
-        return self.request("GET", f"/v1/admin/devices/{device_id}/policy")
+        return self.known_device("GET", f"/v1/admin/devices/{device_id}/policy", device_id)
+
+    def known_device(self, method: str, path: str, device_id: str) -> dict:
+        try:
+            return self.request(method, path)
+        except ServerRefusal as refusal:
+            if refusal.status == 404:
+                raise DgError(f"the server does not know tablet {device_id} in this token's fleet "
+                              f"(HTTP 404 {plain(refusal.code)}).\n{ENROL_FIRST}") from None
+            raise
 
     def devices(self, fleet: str | None = None) -> list[str]:
         listed = self.request("GET", "/v1/admin/devices").get("devices") or []
@@ -704,12 +747,30 @@ class FleetServer:
                 if isinstance(item, dict) and DEVICE_ID.fullmatch(str(item.get("deviceId")))
                 and (fleet is None or item.get("fleetId") == fleet)]
 
-    def require_admin(self) -> None:
-        """Only the bootstrap admin token may upload; found out before anything is signed."""
-        scope = self.request("GET", "/v1/admin/credentials/self").get("scope")
-        if scope != "admin":
+    def check_scope(self, fleet: str | None, upload: bool, bootstrap: bool) -> None:
+        """Routine work uses a fleet-scoped token; the all-fleet bootstrap token only with --bootstrap.
+
+        Asked before anything is signed, so a wrong token costs no version.
+        """
+        me = self.request("GET", "/v1/admin/credentials/self")
+        scope, own_fleet = me.get("scope"), me.get("fleetId")
+        if scope == "admin":
+            if not bootstrap:
+                raise DgError(
+                    f"the token stored as {self.token_name} is the server's all-fleet bootstrap token; routine "
+                    "work uses a token for one fleet (pass --bootstrap to use this one anyway).\n"
+                    "האסימון השמור הוא אסימון־העל של השרת לכל הציים; לעבודה שוטפת משתמשים באסימון לצי אחד "
+                    f"(או --bootstrap במפורש).\n{ISSUE_FLEET_TOKEN}")
+            print("Using the server's all-fleet bootstrap token (--bootstrap).", file=sys.stderr)
+            return
+        allowed = ("fleet-upload",) if upload else ("fleet-upload", "read", "command")
+        if scope not in allowed:
             raise DgError(f"the token stored as {self.token_name} has scope {plain(scope)}; uploading a fleet "
-                          "policy needs the server's bootstrap admin token (scope admin)")
+                          f"policy needs scope fleet-upload.\nלהעלאת מדיניות צריך אסימון fleet-upload.\n"
+                          f"{ISSUE_FLEET_TOKEN}")
+        if fleet is not None and own_fleet != fleet:
+            raise DgError(f"the token stored as {self.token_name} is for fleet {plain(own_fleet)}, not {fleet}.\n"
+                          f"האסימון השמור שייך לצי אחר.\n{ISSUE_FLEET_TOKEN}")
 
     def fleet_version(self, fleet: str, targets: Sequence[str]) -> int:
         """The newest fleet policy version the server holds for the fleet (it refuses any not above it)."""
@@ -736,16 +797,56 @@ def state_path(args: argparse.Namespace) -> Path:
 
 
 def load_state(path: Path) -> dict:
-    """{"fleets": {fleetId: {"version": n, "envelope": path, "uploaded": bool}}}"""
+    """{"fleets": {fleetId: {"version": n, "envelope": path, "uploaded": bool}}, "audit": [entries]}"""
     if not path.is_file():
-        return {"schemaVersion": 1, "fleets": {}}
+        return {"schemaVersion": 1, "fleets": {}, "audit": []}
     state = read_document(path)
     fleets = state.get("fleets")
     if not isinstance(fleets, dict) or not all(
             isinstance(entry, dict) and type(entry.get("version")) is int and isinstance(entry.get("envelope"), str)
             and isinstance(entry.get("uploaded"), bool) for entry in fleets.values()):
         raise DgError(f"{path} is not a fleet state file")
+    if not isinstance(state.setdefault("audit", []), list):
+        raise DgError(f"{path} is not a fleet state file")
     return state
+
+
+def record_untrusted(state_file: Path, fleet: str, version: int, count: int) -> None:
+    """Every signature with --allow-untrusted leaves a local audit entry (time, device count, version)."""
+    state = load_state(state_file)
+    state["audit"].append({
+        "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "event": "allow-untrusted", "fleetId": fleet, "fleetPolicyVersion": version, "untrustedDevices": count,
+    })
+    save_state(state_file, state)
+
+
+def untrusted_targets(fleet_admin, settings: dict) -> list[str]:
+    """The targets without an enrolment record that fleet_admin's own verifier accepts, before review."""
+    fleet, devices = settings["fleetId"], settings["deviceIds"]
+    verified: set[str] = set()
+    records = settings.get("enrolmentRecords", [])
+    if records:
+        options = argparse.Namespace(
+            inventory=settings.get("inventory", []), attestation_roots=settings.get("attestationRoots"),
+            revocation_list=settings.get("revocationList"),
+            revocation_max_age_days=fleet_admin.DEFAULT_REVOCATION_MAX_AGE_DAYS,
+            expected_package=settings.get("expectedPackage"),
+            expected_signer_sha256=settings.get("expectedSignerSha256"))
+        try:
+            verifier = fleet_admin.EnrolmentVerifier.open(options)
+        except (fleet_admin.FleetError, fleet_admin.attestation.AttestationError, OSError, ValueError) as exc:
+            raise DgError(f"enrolment records cannot be checked: {exc}") from None
+        for path in records:
+            try:
+                record = fleet_admin.read_json(path)
+                verifier.verify(record, fleet)
+            except (fleet_admin.FleetError, fleet_admin.attestation.AttestationError, OSError, ValueError,
+                    UnicodeError) as exc:
+                print(f"Enrolment record {path} is not trusted: {exc}", file=sys.stderr)
+                continue
+            verified.add(record["deviceId"])
+    return [device_id for device_id in devices if device_id not in verified]
 
 
 def save_state(path: Path, state: dict) -> None:
@@ -773,16 +874,14 @@ def signed_policy(path: Path) -> dict:
 
 
 def fleet_admin_argv(settings: dict, body: Path, output: Path, version: int, previous: Path | None,
-                     audit_note: str | None) -> list[str]:
+                     audit_note: str | None, allow_untrusted: bool = False) -> list[str]:
     # --option=value: a base64url device ID may start with "-".
     argv = ["policy", f"--body={body}", f"--output={output}", f"--version={version}"]
     for key, option, kind in FLEET_OPTIONS:
         if key not in settings:
             continue
         value = settings[key]
-        if kind == "bool":
-            argv += [option] if value else []
-        elif kind in ("strs", "paths"):
+        if kind in ("strs", "paths"):
             argv += [f"{option}={item}" for item in value]
         else:
             argv.append(f"{option}={value}")
@@ -790,6 +889,8 @@ def fleet_admin_argv(settings: dict, body: Path, output: Path, version: int, pre
         argv.append(f"--previous={previous}")
     if audit_note is not None:
         argv.append(f"--audit-note={audit_note}")
+    if allow_untrusted:
+        argv.append("--allow-untrusted")
     return argv
 
 
@@ -820,7 +921,16 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
         raise DgError("contract fixture keys are refused as device IDs")
     # The token is read before anything is signed, so a missing one costs no version.
     server = fleet_server(settings)
-    server.require_admin()
+    server.check_scope(fleet, upload=True, bootstrap=args.bootstrap)
+    untrusted = untrusted_targets(fleet_admin, settings)
+    if untrusted and not args.allow_untrusted:
+        raise DgError(f"{len(untrusted)} target(s) have no verified enrolment record: {', '.join(untrusted)}. "
+                      "Supply each record (enrolmentRecords, with the trust inputs), or sign anyway with "
+                      "--allow-untrusted.\n"
+                      f"ל־{len(untrusted)} טאבלטים אין רישום מאומת; "
+                      "צרפו את רשומות ההרשמה, או השתמשו ב־--allow-untrusted.")
+    if args.allow_untrusted and not untrusted:
+        print("Every target has a verified enrolment record; --allow-untrusted is not needed and is not used.")
     state_file = state_path(args)
     entry = load_state(state_file)["fleets"].get(fleet)
     on_server = server.fleet_version(fleet, devices)
@@ -865,18 +975,30 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
     if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
         print("KIOSK NEEDS A RECOVERY CODE: a device that holds no recovery verifier refuses this policy "
               "(remote-kiosk-needs-recovery). Deliver a `fleet_admin.py recovery` verifier to every target first.")
-    if settings.get("allowUntrusted"):
-        print("allowUntrusted: fleet_admin names every target without a verified enrolment record "
-              "in the signed audit note.")
+    if untrusted:
+        print("!" * 72)
+        print(f"WARNING: {len(untrusted)} UNTRUSTED DEVICE(S): no verified enrolment record for "
+              f"{', '.join(untrusted)}.")
+        print("This policy will be signed for tablets whose hardware attestation was not checked. fleet_admin "
+              "names them in the signed audit note, and this PC records the use in its state file.")
+        print(f"אזהרה: {len(untrusted)} טאבלטים לא מאומתים. המדיניות תיחתם עבורם בלי בדיקת אימות החומרה.")
+        print("!" * 72)
     if not args.yes and not confirm(f"Sign version {version} and upload it?"):
         print("Nothing was signed or uploaded.")
         return 1
+    if untrusted and not confirm_count(len(untrusted)):
+        print("The number did not match. Nothing was signed or uploaded.")
+        return 1
 
     output.parent.mkdir(parents=True, exist_ok=True)
+    if untrusted:
+        # Recorded before signing, so no signature for untrusted targets can lack its entry.
+        record_untrusted(state_file, fleet, version, len(untrusted))
     with tempfile.TemporaryDirectory(prefix="dg-fleet-") as folder:
         body_file = Path(folder) / "policy-body.json"
         body_file.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
-        signed = fleet_admin.main(fleet_admin_argv(settings, body_file, output, version, previous, args.audit_note))
+        signed = fleet_admin.main(fleet_admin_argv(settings, body_file, output, version, previous, args.audit_note,
+                                                   allow_untrusted=bool(untrusted)))
     if signed != 0:
         raise DgError("fleet_admin.py did not sign the policy (its reason is above); nothing was uploaded")
     state = load_state(state_file)
@@ -893,7 +1015,9 @@ def cmd_fleet_upload(device: Device | None, args: argparse.Namespace) -> int:
     document = signed_policy(path)
     print(f"Fleet {document['fleetId']}, policy version {document['fleetPolicyVersion']}, "
           f"{len(document['deviceIds'])} device(s).")
-    upload(fleet_server(settings), path, document, state_path(args))
+    server = fleet_server(settings)
+    server.check_scope(document["fleetId"], upload=True, bootstrap=args.bootstrap)
+    upload(server, path, document, state_path(args))
     return 0
 
 
@@ -940,6 +1064,7 @@ def cmd_fleet_status(device: Device | None, args: argparse.Namespace) -> int:
     """The device's own report, read back through the server (device-reported, so untrusted)."""
     settings = fleet_settings(args)
     server = fleet_server(settings)
+    server.check_scope(settings.get("fleetId"), upload=False, bootstrap=args.bootstrap)
     devices = args.device_ids or settings.get("deviceIds") or server.devices(settings.get("fleetId"))
     if not devices:
         print("The server lists no device for this token.")
@@ -976,6 +1101,8 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
         parser.add_argument("--state", help="state file (default: fleet-state.json in that folder)")
         parser.add_argument("--server", help=f"admin API https://host[:port] (else {FLEET_SERVER_ENV} or serverUrl)")
         parser.add_argument("--token-name", help=f"credential holding the admin token (default {FLEET_TOKEN_NAME})")
+        parser.add_argument("--bootstrap", action="store_true",
+                            help="allow the server's all-fleet bootstrap token (routine work: a fleet-upload one)")
         parser.set_defaults(offline=True)
         return parser
 
@@ -985,10 +1112,11 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
     push.add_argument("--version", type=int, help="fleet policy version (default: last signed or uploaded + 1)")
     push.add_argument("--previous", help="previous envelope for the field diff (default: the last one signed)")
     push.add_argument("--audit-note")
+    push.add_argument("--allow-untrusted", action="store_true",
+                      help="sign for targets without a verified enrolment record: loud warning, the owner types "
+                           "their number (--yes does not skip it), and an audit entry in the state file")
     for key, option, kind in FLEET_OPTIONS:
-        if kind == "bool":
-            push.add_argument(option, action="store_true")
-        elif kind in ("strs", "paths"):
+        if kind in ("strs", "paths"):
             push.add_argument(option, action="append")
         else:
             push.add_argument(option, type=int if kind == "int" else str)

@@ -199,8 +199,20 @@ of the same `fleet_admin.py` name that overrides it:
 }
 ```
 
-`allowUntrusted: true` passes `--allow-untrusted` (recorded in the signed audit
-note). `--audit-note`, `--previous` and `--version` are per push.
+`--audit-note`, `--previous` and `--version` are per push.
+
+- Every target needs an enrolment record that `fleet_admin.py`'s verifier
+  accepts (`enrolmentRecords` with the trust inputs). `push` checks them before
+  the review and refuses otherwise. To sign anyway, pass `--allow-untrusted` on
+  the command line; `fleet.json` refuses an `allowUntrusted` key. `push` then
+  prints a loud warning naming the untrusted tablets, and the owner must type
+  their number at the terminal: `--yes` never answers that, and with no terminal
+  it refuses. `fleet_admin.py` names them in the signed audit note, and the state
+  file gains an `audit` entry (`allow-untrusted`, the UTC time, the fleet, the
+  policy version and the number of untrusted devices).
+- A target the server does not know (`404 device-unknown`) is refused before
+  the review: the tablet must be enrolled first, and `py tools\dg.py fleet status`
+  lists the tablets the server knows.
 
 - The server URL comes from `--server`, `DG_FLEET_SERVER_URL` or `serverUrl`:
   `https://host[:port]`, or `http://` to a loopback address only.
@@ -210,10 +222,21 @@ note). `--audit-note`, `--previous` and `--version` are per push.
   echo. On Linux and in CI, a secret manager fills `DG_FLEET_ADMIN_TOKEN`. The
   token goes only into the `Authorization` header; it is never printed, logged
   or written to a file, and no redirect is followed.
-- Uploading needs the server's bootstrap admin token: a scoped `read` or
-  `command` credential cannot upload. `push` asks `GET /v1/admin/credentials/self`
-  first and stops before signing when the scope is not `admin`. `fleet status`
-  needs only `read`.
+- Routine `push`, `upload` and `status` use a token of the server's
+  `fleet-upload` scope for this one fleet. It can upload that fleet's signed
+  policies and read its device list, device status and latest policy, and
+  nothing else. Issue it on the server machine and save it on this PC:
+
+  ```sh
+  python -m device_guard_server issue-credential --db /path/to/private/state.sqlite \
+    --fleet-id <fleet> --scope fleet-upload --label owner-pc-fleet-upload
+  ```
+
+  then `py tools\dg.py fleet set-token` (paste it at the hidden prompt and clear
+  the terminal). Each command asks `GET /v1/admin/credentials/self` first, before
+  anything is signed: a `read` or `command` token cannot upload (`status`
+  accepts them), a token for another fleet is refused, and the server's
+  all-fleet bootstrap token is refused unless `--bootstrap` is passed.
 - The state file (`fleet-state.json` next to the default `fleet.json`, or
   `--state`) keeps, per fleet, the last signed version, its envelope path and
   whether it was uploaded. The next version is one more than the larger of that

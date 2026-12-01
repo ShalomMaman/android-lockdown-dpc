@@ -23,8 +23,12 @@ import fleet_admin
 from remote_contract import b64url, decode, parse_wire
 from test_fleet_admin import openssl
 
-TOKEN = "t0ken-" + "A" * 40
+TOKEN = "t0ken-" + "A" * 40  # scope fleet-upload, fleet test-fleet
 READ_TOKEN = "read-" + "B" * 40
+BOOTSTRAP_TOKEN = "boot-" + "C" * 40  # the server's all-fleet admin token
+OTHER_FLEET_TOKEN = "other-" + "D" * 40  # fleet-upload for another fleet
+SCOPES = {TOKEN: ("fleet-upload", "test-fleet"), READ_TOKEN: ("read", "test-fleet"),
+          BOOTSTRAP_TOKEN: ("admin", None), OTHER_FLEET_TOKEN: ("fleet-upload", "other-fleet")}
 PASSPHRASE_ENV = "TEST_DG_FLEET_PASSPHRASE"
 DOCUMENT = {
     "apps": {"mode": "BLOCK_SELECTED", "allowed": []},
@@ -70,15 +74,16 @@ class FakeHandler(BaseHTTPRequestHandler):
     def handle_api(self, body):
         server = self.server
         server.requests.append((self.command, self.path, dict(self.headers), body))
-        token = self.headers.get("Authorization", "")
-        if token not in (f"Bearer {TOKEN}", f"Bearer {READ_TOKEN}"):
+        header = self.headers.get("Authorization", "")
+        token = header[len("Bearer "):] if header.startswith("Bearer ") else ""
+        if token not in SCOPES:
             return self.answer(401, {"code": "admin-unauthorized"})
+        scope, fleet = SCOPES[token]
         device = server.device_id
         if self.command == "GET" and self.path == "/v1/admin/credentials/self":
-            return self.answer(200, {"credentialId": "x", "fleetId": None,
-                                     "scope": "admin" if token == f"Bearer {TOKEN}" else "read"})
+            return self.answer(200, {"credentialId": "x", "fleetId": fleet, "scope": scope})
         if self.command == "POST" and self.path == "/v1/admin/documents/fleet-policy":
-            if token != f"Bearer {TOKEN}":
+            if scope not in ("fleet-upload", "admin"):
                 return self.answer(403, {"code": "scope-insufficient"})
             if server.upload_down:
                 return self.answer(503, {"code": "server-unavailable"})
@@ -111,6 +116,8 @@ class FakeHandler(BaseHTTPRequestHandler):
             return self.answer(200, {"devices": [{"deviceId": device, "fleetId": "test-fleet"},
                                                  {"deviceId": other, "fleetId": "other-fleet"}],
                                      "truncated": False})
+        if self.command == "GET" and self.path.startswith("/v1/admin/devices/"):
+            return self.answer(404, {"code": "device-unknown"})
         return self.answer(404, {"code": "route-unknown"})
 
 
@@ -146,7 +153,7 @@ class FleetPushTest(unittest.TestCase):
         self.config.write_text(json.dumps({
             "serverUrl": self.server.url, "fleetId": "test-fleet", "privateKey": str(policy),
             "keyPassphraseEnv": PASSPHRASE_ENV, "keyset": str(keyset), "rootPublicKey": str(root_pub),
-            "keySetVersion": 1, "deviceIds": [self.device_id], "allowUntrusted": True}), encoding="utf-8")
+            "keySetVersion": 1, "deviceIds": [self.device_id]}), encoding="utf-8")
         self.state = self.config.parent / "fleet-state.json"
         self.document = self.directory / "class.json"
         self.write_document(DOCUMENT)
@@ -162,19 +169,28 @@ class FleetPushTest(unittest.TestCase):
     def write_document(self, document):
         self.document.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
 
-    def run_dg(self, *args, token=TOKEN, answer=True, status=0, config=None):
+    def run_dg(self, *args, token=TOKEN, answer=True, status=0, config=None, untrusted=True, typed=True):
+        """No enrolment records here, so a push signs for one untrusted device unless untrusted=False."""
         out, err = io.StringIO(), io.StringIO()
         asked = []
+        self.counted = []
 
         def confirm(question):
             asked.append(question)
             return answer
 
+        def confirm_count(count):
+            self.counted.append(count)
+            return typed
+
+        extra = ["--allow-untrusted"] if args[0] == "push" and untrusted else []
         with patch("dg.read_token", return_value=token), patch("dg.confirm", confirm), \
+                patch("dg.confirm_count", confirm_count), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = dg.main(["fleet", *args, "--config", str(config or self.config), "--state", str(self.state)])
+            code = dg.main(["fleet", *args, *extra, "--config", str(config or self.config),
+                            "--state", str(self.state)])
         text = out.getvalue() + err.getvalue()
-        for secret in (TOKEN, READ_TOKEN, self.passphrase):
+        for secret in (*SCOPES, self.passphrase):
             self.assertNotIn(secret, text)
         self.assertEqual(status, code, text)
         return text, asked
@@ -239,19 +255,20 @@ class FleetPushTest(unittest.TestCase):
     def test_without_a_terminal_push_needs_yes(self):
         with patch("sys.stdin", io.StringIO()), patch("dg.read_token", return_value=TOKEN), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
-            code = dg.main(["fleet", "push", str(self.document), "--config", str(self.config),
+            code = dg.main(["fleet", "push", str(self.document), "--allow-untrusted", "--config", str(self.config),
                             "--state", str(self.state)])
         self.assertEqual(2, code)
         self.assertIn("--yes", err.getvalue())
         self.assertEqual([], self.uploads())
         text, asked = self.run_dg("push", str(self.document), "--yes")
         self.assertEqual([], asked)
+        self.assertEqual([1], self.counted)  # --yes never answers the untrusted count
         self.assertEqual([1], sorted(self.server.policies))
 
     def test_a_read_token_is_refused_before_anything_is_signed(self):
         text, asked = self.run_dg("push", str(self.document), token=READ_TOKEN, status=2)
         self.assertIn("has scope read", text)
-        self.assertIn("bootstrap admin token", text)
+        self.assertIn("issue-credential", text)
         self.assertEqual([], asked)
         self.assertFalse(self.state.exists())
 
@@ -294,8 +311,70 @@ class FleetPushTest(unittest.TestCase):
         self.write_document({**DOCUMENT, "kiosk": {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/"}})
         text, asked = self.run_dg("push", str(self.document), answer=False, status=1)
         self.assertIn("KIOSK NEEDS A RECOVERY CODE", text)
-        self.assertIn("allowUntrusted", text)
+        self.assertIn("1 UNTRUSTED DEVICE(S)", text)
         self.assertEqual(1, len(asked))
+        self.assertEqual([], self.counted)
+
+    def test_untrusted_targets_need_the_flag_a_typed_count_and_leave_an_audit_entry(self):
+        text, asked = self.run_dg("push", str(self.document), untrusted=False, status=2)
+        self.assertIn("no verified enrolment record", text)
+        self.assertIn("--allow-untrusted", text)
+        self.assertEqual([], asked)
+        self.assertFalse(self.state.exists())
+        # A wrong number signs nothing, --yes included.
+        text, _ = self.run_dg("push", str(self.document), "--yes", typed=False, status=1)
+        self.assertIn("did not match", text)
+        self.assertEqual([1], self.counted)
+        self.assertFalse(self.state.exists())
+        self.assertEqual([], self.uploads())
+        # Without a terminal the count cannot be typed, so --yes cannot stand in for it.
+        with patch("sys.stdin", io.StringIO()), patch("dg.read_token", return_value=TOKEN), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = dg.main(["fleet", "push", str(self.document), "--yes", "--allow-untrusted",
+                            "--config", str(self.config), "--state", str(self.state)])
+        self.assertEqual(2, code)
+        self.assertIn("needs a terminal", err.getvalue())
+        text, _ = self.run_dg("push", str(self.document))
+        self.assertIn("UNTRUSTED", text)
+        audit = json.loads(self.state.read_text(encoding="utf-8"))["audit"]
+        self.assertEqual(1, len(audit))
+        self.assertEqual({k: audit[0][k] for k in ("event", "fleetId", "fleetPolicyVersion", "untrustedDevices")},
+                         {"event": "allow-untrusted", "fleetId": "test-fleet", "fleetPolicyVersion": 1,
+                          "untrustedDevices": 1})
+        self.assertRegex(audit[0]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertIn("--allow-untrusted used for", dg.signed_policy(Path(self.saved_state()["envelope"]))["auditNote"])
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        self.config.write_text(json.dumps({**config, "allowUntrusted": True}), encoding="utf-8")
+        text, _ = self.run_dg("push", str(self.document), status=2)
+        self.assertIn("allowUntrusted is not a fleet.json setting", text)
+
+    def test_the_bootstrap_token_needs_bootstrap_and_a_token_must_match_the_fleet(self):
+        for command in (("push", str(self.document)), ("status",)):
+            with self.subTest(command=command[0]):
+                text, asked = self.run_dg(*command, token=BOOTSTRAP_TOKEN, status=2)
+                self.assertIn("all-fleet bootstrap token", text)
+                self.assertIn("--bootstrap", text)
+                self.assertIn("issue-credential --db", text)
+                self.assertIn("אסימון", text)
+                self.assertEqual([], asked)
+        self.assertEqual([], self.uploads())
+        text, _ = self.run_dg("push", str(self.document), "--bootstrap", token=BOOTSTRAP_TOKEN)
+        self.assertIn("Uploaded fleet policy version 1", text)
+        text, _ = self.run_dg("push", str(self.document), token=OTHER_FLEET_TOKEN, status=2)
+        self.assertIn("is for fleet other-fleet", text)
+        text, _ = self.run_dg("upload", self.saved_state()["envelope"], token=OTHER_FLEET_TOKEN, status=2)
+        self.assertIn("is for fleet other-fleet", text)
+
+    def test_an_unknown_tablet_is_refused_with_an_enrol_first_hint(self):
+        stranger = b64url(hashlib.sha256(b"not enrolled").digest())
+        text, asked = self.run_dg("push", str(self.document), f"--device-id={stranger}", status=2)
+        self.assertIn(f"does not know tablet {stranger}", text)
+        self.assertIn("must be enrolled first", text)
+        self.assertIn("dg.py fleet status", text)
+        self.assertIn("צריך להירשם", text)
+        self.assertEqual([], asked)
+        text, _ = self.run_dg("status", stranger, status=2)
+        self.assertIn("must be enrolled first", text)
 
     def test_status_shows_the_verified_generation_and_filter_status(self):
         self.run_dg("push", str(self.document))
