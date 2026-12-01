@@ -375,7 +375,7 @@ py tools\provisioning_payload.py --pilot-channel --github-release pilot-v0.6.1 -
 
 The tool validates the file against `$defs/localPolicy` of the bundled contract
 before it writes anything, and sends it as one `dg.policy` admin extra (base64url
-of the compact JSON, at most 1800 characters). `--policy` is the only source for
+of the compact JSON, at most 1200 characters, so the whole payload stays under 1800 bytes). `--policy` is the only source for
 what it carries: it is refused together with `--kiosk-policy`, `--frp-account`,
 `--update-window`, `--family-dns` and `--profile`, and with the remote enrolment
 options.

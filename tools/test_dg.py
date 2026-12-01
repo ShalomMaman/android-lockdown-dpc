@@ -136,6 +136,20 @@ class PinTest(unittest.TestCase):
         with self.assertRaisesRegex(dg.DgError, "no administrator PIN"):
             dg.read_pin("DeviceGuard/SM-X230/admin-pin", platform="linux")
 
+    def test_a_pin_echoed_back_by_the_device_is_redacted(self):
+        echoed = "Error: unknown " + PIN
+        self.assertNotIn(PIN, dg.redact(echoed, f"content call --extra pin:s:{PIN}"))
+        fake = FakeAdb()
+        capture(lambda: dg.cmd_lock(device(fake), None))
+        self.assertIn("-T", fake.calls[-1][0])
+
+    def test_a_file_with_a_repeated_key_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "class.json"
+            path.write_text('{"locale": "he", "locale": "en"}', encoding="utf-8")
+            with self.assertRaisesRegex(dg.DgError, "repeats"):
+                dg.read_document(path)
+
     @unittest.skipUnless(os.name == "nt", "Windows Credential Manager")
     def test_an_absent_windows_credential_reads_as_none(self):
         self.assertIsNone(dg._windows_credential("DeviceGuard/no-such-model-for-tests/admin-pin"))

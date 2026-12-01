@@ -16,8 +16,10 @@ local document a fleet policy can carry, the kiosk included. The server only rel
 
 The administrator PIN comes from Windows Credential Manager or the macOS Keychain,
 under the name DeviceGuard/<model>/admin-pin (for example DeviceGuard/SM-X230/admin-pin).
-It is sent to the device over the adb shell's standard input, never on a command
-line, and it is never printed or written to a file.
+It reaches the device over the adb shell's standard input (no PTY, so nothing echoes
+it), so it is on no command line of this computer; it is never printed or written to
+a file. On the device, `content call` still carries it as an argument for the length
+of the call, as every shell-bridge call does (docs/provisioning.md, security note).
 """
 from __future__ import annotations
 
@@ -158,7 +160,8 @@ class Adb:
 
     def shell(self, command: str, stdin: str | None = None) -> str:
         """Runs ``command`` in the device shell. With ``stdin`` the command is read from it."""
-        args = self._base() + ["shell"] + ([] if stdin is not None else [command])
+        # -T: no PTY, so a command read from stdin (with the PIN) is never echoed back.
+        args = self._base() + ["shell", "-T"] + ([] if stdin is not None else [command])
         try:
             result = self.run(args, input=stdin if stdin is not None else None,
                               capture_output=True, text=True, encoding="utf-8", timeout=120)
@@ -167,14 +170,23 @@ class Adb:
         except subprocess.TimeoutExpired:
             raise DgError("the device did not answer within 120 s") from None
         if result.returncode != 0:
-            raise DgError(f"adb failed: {(result.stderr or result.stdout).strip()[:300]}")
-        return result.stdout
+            raise DgError(f"adb failed: {redact((result.stderr or result.stdout).strip()[:300], stdin)}")
+        return redact(result.stdout, stdin) if stdin is not None else result.stdout
 
     def prop(self, name: str) -> str:
         return self.shell(f"getprop {shlex.quote(name)}").strip()
 
     def installed(self, package: str) -> bool:
         return f"package:{package}" in self.shell(f"pm list packages {shlex.quote(package)}").split()
+
+
+def redact(text: str, stdin: str | None) -> str:
+    """Removes any secret that went in on stdin (the PIN) from text that may be shown."""
+    if not stdin:
+        return text
+    for secret in re.findall(r"pin:s:([0-9]+)", stdin):
+        text = text.replace(secret, "******")
+    return text
 
 
 BUNDLE = re.compile(r"Bundle\[\{(.*)\}\]", re.S)
@@ -268,9 +280,18 @@ def require_ok(answer: dict[str, str]) -> None:
 # ------------------------------------------------------------------ documents
 
 
+def _unique(pairs: list[tuple[str, object]]) -> dict:
+    result: dict = {}
+    for key, value in pairs:
+        if key in result:
+            raise DgError(f"the file repeats the key {key}")
+        result[key] = value
+    return result
+
+
 def read_document(path: Path) -> dict:
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DgError(f"{path} is not readable JSON") from exc
     if not isinstance(document, dict):

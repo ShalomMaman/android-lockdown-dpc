@@ -64,14 +64,18 @@ public final class LocalPolicySeed {
         } catch (RuntimeException unreadable) {
             return KioskProvisioningSeed.Result.refusedWith(EXTRAS_INVALID + ":unreadable");
         }
+        if (extras == null || !extras.containsKey(EXTRA)) {
+            return KioskProvisioningSeed.Result.none();
+        }
         String encoded;
         try {
-            encoded = extras == null ? null : extras.getString(EXTRA);
+            encoded = extras.getString(EXTRA);
         } catch (RuntimeException wrongType) {
-            return KioskProvisioningSeed.Result.refusedWith(EXTRAS_INVALID + ":type");
+            encoded = null;
         }
         if (encoded == null) {
-            return KioskProvisioningSeed.Result.none();
+            // Present but not a string: refused, never silently ignored.
+            return KioskProvisioningSeed.Result.refusedWith(EXTRAS_INVALID + ":type");
         }
         for (String key : extras.keySet()) {
             if (key.startsWith(com.example.lockdowndpc.kiosk.KioskProvisioningExtras.PREFIX)) {
@@ -89,6 +93,16 @@ public final class LocalPolicySeed {
     }
 
     public static synchronized KioskProvisioningSeed.Result seed(Context context, byte[] json) {
+        try {
+            return seedChecked(context, json);
+        } catch (RuntimeException unexpected) {
+            // Provisioning must stop with a code, never crash.
+            Log.w(TAG, "policy-provisioning-seed-failed", unexpected);
+            return KioskProvisioningSeed.Result.refusedWith(SAVE_FAILED + ":" + unexpected.getClass().getSimpleName());
+        }
+    }
+
+    private static KioskProvisioningSeed.Result seedChecked(Context context, byte[] json) {
         Context app = context.getApplicationContext();
         SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         if (prefs.getBoolean(KEY_SEEDED, false)) {
@@ -172,8 +186,18 @@ public final class LocalPolicySeed {
         if (plan.apps != null && !storeApps(app, plan.apps)) {
             return "apps";
         }
-        if (settings.locale != null && !LocalPolicySettings.applyLocale(app, settings.locale)) {
-            Log.w(TAG, "policy-provisioning-locale-unverified");
+        // The seed runs on the main thread during setup. Android 13 and later keep the
+        // language in the platform, set without touching the screen; earlier releases
+        // would recreate the setup screen mid-pass, so there the language is left to
+        // `apply-policy` after enrolment.
+        if (settings.locale != null) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                if (!LocalPolicySettings.applyLocale(app, settings.locale)) {
+                    Log.w(TAG, "policy-provisioning-locale-unverified");
+                }
+            } else {
+                Log.w(TAG, "policy-provisioning-locale-deferred");
+            }
         }
         if (plan.kiosk != null && plan.kiosk.config.mode() != KioskMode.OFF
                 && !KioskProvisioningSeed.store(app, plan.kiosk.config, plan.kiosk.presentation,

@@ -277,6 +277,11 @@ object LocalPolicySettings {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             return AppLocales.applyPolicyChoice(context, choice)
         }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            // Never wait on the main looper from the main thread.
+            AppLocales.apply(choice)
+            return AppLocales.current() == choice
+        }
         val done = java.util.concurrent.CountDownLatch(1)
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             try {
