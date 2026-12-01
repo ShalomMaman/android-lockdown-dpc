@@ -84,6 +84,7 @@ internal object RemoteCrypto {
 
 internal enum class RemoteOverride(val code: String) {
     COMMANDS_OFF("commands-off"),
+    KIOSK_OFF("kiosk-off"),
     NETWORK_OFF("network-off");
 
     companion object {

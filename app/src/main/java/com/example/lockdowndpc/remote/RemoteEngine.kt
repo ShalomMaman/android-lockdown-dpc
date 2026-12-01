@@ -242,9 +242,14 @@ internal class RemoteEngine(
             } catch (_: IllegalArgumentException) {
                 return Pass(false, RemoteFailure("doc-field-invalid"))
             }
-            val effective = if (RemoteOverride.NETWORK_OFF in target.overrides) {
-                body + ("homeFilter" to mapOf("enabled" to false))
-            } else body
+            // A recovery override replaces exactly one field; every other field keeps the committed value.
+            var effective = body
+            if (RemoteOverride.NETWORK_OFF in target.overrides) {
+                effective = effective + ("homeFilter" to mapOf("enabled" to false))
+            }
+            if (RemoteOverride.KIOSK_OFF in target.overrides) {
+                effective = effective + ("kiosk" to mapOf("mode" to "OFF"))
+            }
             if (!projection.project(effective, target)) return Pass(false, WRITE_FAILED)
             if (state.generation() != target) return Pass(false)
             if (!journal.stamp(target)) return Pass(false, WRITE_FAILED)

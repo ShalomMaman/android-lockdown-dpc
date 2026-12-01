@@ -568,6 +568,218 @@
       },
       "note": "After process death, the in-memory call-made flag is gone and durable DISPATCHING is ambiguous.",
       "restarted": true
+    },
+    {
+      "id": "kiosk-off-only",
+      "choices": [
+        "kiosk-off"
+      ],
+      "expected": {
+        "outcome": "committed",
+        "failureCode": null,
+        "verifierPresent": false,
+        "uses": 1,
+        "overrides": [
+          "kiosk-off"
+        ],
+        "commandFloor": 4,
+        "commandStates": {
+          "accepted": "CANCELLED",
+          "dispatching": "CANCELLED",
+          "done": "DONE",
+          "pending-dispatch": "DISPATCHING"
+        },
+        "generation": "policy-5-kiosk-off",
+        "cancellationCode": "cancelled-by-recovery",
+        "policyFieldsChanged": [
+          "kiosk",
+          "kioskControlFloor"
+        ],
+        "rejectsNewCommands": false,
+        "kioskReadBackTarget": {
+          "mode": "OFF",
+          "lockTaskPackages": [],
+          "hostEnabled": false
+        },
+        "lockout": {
+          "failures": 0
+        },
+        "pendingCallOutcomeAtRecovery": "command-already-executed"
+      }
+    },
+    {
+      "id": "kiosk-off-joins-active-overrides",
+      "choices": [
+        "kiosk-off"
+      ],
+      "initial": {
+        "uses": 1,
+        "overrides": [
+          "commands-off",
+          "network-off"
+        ]
+      },
+      "expected": {
+        "outcome": "committed",
+        "failureCode": null,
+        "verifierPresent": false,
+        "uses": 2,
+        "overrides": [
+          "commands-off",
+          "kiosk-off",
+          "network-off"
+        ],
+        "commandFloor": 4,
+        "commandStates": {
+          "accepted": "CANCELLED",
+          "dispatching": "CANCELLED",
+          "done": "DONE",
+          "pending-dispatch": "DISPATCHING"
+        },
+        "generation": "policy-5-all",
+        "cancellationCode": "cancelled-by-recovery",
+        "policyFieldsChanged": [
+          "homeFilter",
+          "homeFilterControlFloor",
+          "kiosk",
+          "kioskControlFloor"
+        ],
+        "rejectsNewCommands": true,
+        "networkReadBackTarget": {
+          "vpnLockdown": false,
+          "proxy": null,
+          "caCertificate": null
+        },
+        "kioskReadBackTarget": {
+          "mode": "OFF",
+          "lockTaskPackages": [],
+          "hostEnabled": false
+        },
+        "lockout": {
+          "failures": 0
+        },
+        "pendingCallOutcomeAtRecovery": "command-already-executed"
+      }
+    },
+    {
+      "id": "all-three-in-one-commit",
+      "choices": [
+        "commands-off",
+        "kiosk-off",
+        "network-off"
+      ],
+      "expected": {
+        "outcome": "committed",
+        "failureCode": null,
+        "verifierPresent": false,
+        "uses": 1,
+        "overrides": [
+          "commands-off",
+          "kiosk-off",
+          "network-off"
+        ],
+        "commandFloor": 4,
+        "commandStates": {
+          "accepted": "CANCELLED",
+          "dispatching": "CANCELLED",
+          "done": "DONE",
+          "pending-dispatch": "DISPATCHING"
+        },
+        "generation": "policy-5-all",
+        "cancellationCode": "cancelled-by-recovery",
+        "policyFieldsChanged": [
+          "homeFilter",
+          "homeFilterControlFloor",
+          "kiosk",
+          "kioskControlFloor"
+        ],
+        "rejectsNewCommands": true,
+        "networkReadBackTarget": {
+          "vpnLockdown": false,
+          "proxy": null,
+          "caCertificate": null
+        },
+        "kioskReadBackTarget": {
+          "mode": "OFF",
+          "lockTaskPackages": [],
+          "hostEnabled": false
+        },
+        "lockout": {
+          "failures": 0
+        },
+        "pendingCallOutcomeAtRecovery": "command-already-executed"
+      }
+    },
+    {
+      "id": "newer-policy-removes-kiosk-off",
+      "choices": [
+        "commands-off",
+        "kiosk-off",
+        "network-off"
+      ],
+      "newerPolicy": "committed",
+      "expected": {
+        "outcome": "committed",
+        "failureCode": null,
+        "verifierPresent": false,
+        "uses": 1,
+        "overrides": [],
+        "commandFloor": 4,
+        "commandStates": {
+          "accepted": "CANCELLED",
+          "dispatching": "CANCELLED",
+          "done": "DONE",
+          "pending-dispatch": "DISPATCHING"
+        },
+        "generation": "policy-6",
+        "cancellationCode": "cancelled-by-recovery",
+        "policyFieldsChanged": [],
+        "rejectsNewCommands": false,
+        "lockout": {
+          "failures": 0
+        },
+        "pendingCallOutcomeAtRecovery": "command-already-executed"
+      }
+    },
+    {
+      "id": "failed-newer-policy-keeps-kiosk-off",
+      "choices": [
+        "kiosk-off"
+      ],
+      "newerPolicy": "write-failed",
+      "expected": {
+        "outcome": "committed",
+        "failureCode": null,
+        "verifierPresent": false,
+        "uses": 1,
+        "overrides": [
+          "kiosk-off"
+        ],
+        "commandFloor": 4,
+        "commandStates": {
+          "accepted": "CANCELLED",
+          "dispatching": "CANCELLED",
+          "done": "DONE",
+          "pending-dispatch": "DISPATCHING"
+        },
+        "generation": "policy-5-kiosk-off",
+        "cancellationCode": "cancelled-by-recovery",
+        "policyFieldsChanged": [
+          "kiosk",
+          "kioskControlFloor"
+        ],
+        "rejectsNewCommands": false,
+        "kioskReadBackTarget": {
+          "mode": "OFF",
+          "lockTaskPackages": [],
+          "hostEnabled": false
+        },
+        "newerPolicyFailureCode": "journal-write-failed",
+        "lockout": {
+          "failures": 0
+        },
+        "pendingCallOutcomeAtRecovery": "command-already-executed"
+      }
     }
   ]
 }

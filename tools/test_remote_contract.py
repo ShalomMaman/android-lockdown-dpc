@@ -1,6 +1,7 @@
 """Offline conformance checks for the public Maakeh v1 fixtures."""
 
 import hashlib
+import itertools
 import os
 import re
 import tempfile
@@ -484,11 +485,19 @@ def check_recovery(case, data, initial=None):
         extra["nextAttempt"] = check_recovery({"choices": choices, **case["nextAttempt"]}, data, state)
     if "network-off" in state["overrides"]:
         extra["networkReadBackTarget"] = {"vpnLockdown": False, "proxy": None, "caCertificate": None}
+    if "kiosk-off" in state["overrides"]:
+        # The projected kiosk is OFF: lock task released, the kiosk host disabled.
+        extra["kioskReadBackTarget"] = {"mode": "OFF", "lockTaskPackages": [], "hostEnabled": False}
+    fields_changed = []
+    if "network-off" in state["overrides"]:
+        fields_changed += ["homeFilter", "homeFilterControlFloor"]
+    if "kiosk-off" in state["overrides"]:
+        fields_changed += ["kiosk", "kioskControlFloor"]
     generation = next(name for name, item in GENERATIONS.items()
                       if item["source"] == policy and item["value"]["overrides"] == state["overrides"])
     return result(outcome, code, **state, generation=generation,
                   cancellationCode="cancelled-by-recovery" if outcome == "committed" else None,
-                  policyFieldsChanged=["homeFilter", "homeFilterControlFloor"] if "network-off" in state["overrides"] else [],
+                  policyFieldsChanged=fields_changed,
                   rejectsNewCommands="commands-off" in state["overrides"], **extra)
 
 
@@ -576,7 +585,11 @@ class RemoteContractTest(unittest.TestCase):
         self.assertEqual(PROTOCOL["dispatch"]["kinds"], SCHEMA["$defs"]["command"]["properties"]["kind"]["enum"])
         codes = PROTOCOL["hashes"]["generationSha256"]["overrideCodes"]
         self.assertEqual(codes, sorted(set(codes)))
-        self.assertEqual(SCHEMA["$defs"]["overrides"]["enum"], [[], *([code] for code in codes), codes])
+        self.assertEqual(codes, ["commands-off", "kiosk-off", "network-off"])
+        # Every ascending subset of the fixed codes, smallest first.
+        self.assertEqual(SCHEMA["$defs"]["overrides"]["enum"],
+                         [list(subset) for size in range(len(codes) + 1)
+                          for subset in itertools.combinations(codes, size)])
         self.assertIn(FOREIGN_FLEET, PROTOCOL["failureCodes"]["section5.6"])
         self.assertEqual(PROTOCOL["sync"]["documentValidationOrder"], [
             "signature", "closed-payload-schema", "fleet-binding", "keyset-role-separation",
@@ -716,6 +729,14 @@ class RemoteContractTest(unittest.TestCase):
             GENERATIONS["example-network-off"]["value"]["generationSha256"]])
         self.assertEqual(GENERATIONS["example-both"]["value"]["generationSha256"],
                          GENERATIONS["example-both-reversed"]["value"]["generationSha256"])
+        self.assertEqual(GENERATIONS["example-all"]["value"]["generationSha256"],
+                         GENERATIONS["example-all-reversed"]["value"]["generationSha256"])
+        # Every allowed override set has a golden generation for the example input, and each is distinct.
+        example_sets = [case["value"] for case in GENERATIONS.values() if case["source"] == "example"]
+        self.assertEqual({tuple(value["overrides"]) for value in example_sets},
+                         {tuple(item) for item in SCHEMA["$defs"]["overrides"]["enum"]})
+        self.assertEqual(len({value["generationSha256"] for value in example_sets}),
+                         len({tuple(value["overrides"]) for value in example_sets}))
 
     def test_sync(self):
         data = vectors("sync")

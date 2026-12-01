@@ -1032,8 +1032,12 @@
       "enum": [
         [],
         ["commands-off"],
+        ["kiosk-off"],
         ["network-off"],
-        ["commands-off", "network-off"]
+        ["commands-off", "kiosk-off"],
+        ["commands-off", "network-off"],
+        ["kiosk-off", "network-off"],
+        ["commands-off", "kiosk-off", "network-off"]
       ]
     },
     "generation": {
