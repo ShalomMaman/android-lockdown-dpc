@@ -87,6 +87,30 @@ public class LinkHandlerSweepTest {
         assertEquals(Set.of(ROLE_HOLDER, second), device.hidden);
     }
 
+    /**
+     * Field regression (0.7.3 QR enrolment, MQ-F07ACDFF): during setup with
+     * setup.deferHides, Chrome (the default browser) still wins http and https. The
+     * deferred pass neither hides it nor fails; after setup the same state fails as before.
+     */
+    @Test
+    public void aDeferredSetupPassNeitherContainsNorReportsTheWinningBrowser() {
+        device.system(CHROME).handlers(CHROME, SELF).holder(CHROME);
+        List<String> errors = new ArrayList<>();
+        for (String scheme : List.of("http", "https")) {
+            assertTrue(LinkHandlerSweep.verifyUnlessDeferred(device, keep, scheme,
+                    () -> SELF.equals(device.winner(scheme)), true, errors));
+        }
+        assertEquals(List.of(), errors);
+        assertFalse(device.hidden.contains(CHROME));
+
+        for (String scheme : List.of("http", "https")) {
+            LinkHandlerSweep.verifyUnlessDeferred(device, keep, scheme,
+                    () -> SELF.equals(device.winner(scheme)), false, errors);
+        }
+        assertTrue(errors.toString(), device.hidden.contains(CHROME) || errors.stream()
+                .anyMatch(error -> error.startsWith("link-filter-target-unverified:")));
+    }
+
     /** The fallback chain is bounded: three hide-and-retry rounds, then the winner is named. */
     @Test
     public void retryRoundsAreBoundedAndTheLastWinnerIsNamed() {
