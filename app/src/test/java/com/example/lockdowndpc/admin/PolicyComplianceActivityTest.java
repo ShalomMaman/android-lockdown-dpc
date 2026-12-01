@@ -234,6 +234,11 @@ public final class PolicyComplianceActivityTest {
         assertEquals("policy-provisioning-extras-invalid:kiosk-twice", com.example.lockdowndpc.policy.LocalPolicySeed
                 .seedFrom(RuntimeEnvironment.getApplication(), request().putExtra(
                         DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras)).code());
+        PersistableBundle wrongType = new PersistableBundle();
+        wrongType.putInt("dg.policy", 1);
+        assertEquals("policy-provisioning-extras-invalid:type", com.example.lockdowndpc.policy.LocalPolicySeed
+                .seedFrom(RuntimeEnvironment.getApplication(), request().putExtra(
+                        DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, wrongType)).code());
     }
 
     @Test

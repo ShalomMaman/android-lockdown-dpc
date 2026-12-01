@@ -495,8 +495,9 @@ POLICY_EXTRA = "dg.policy"
 # Sections whose console flow needs live device state or a running pass; the
 # device refuses them in a QR code (LocalPolicySeed). Apply them after enrolment.
 POLICY_NOT_IN_QR = ("homeFilter", "builtInExemptions", "schedule")
-# A version 40-L QR code holds 2953 bytes; leave room for the rest of the payload.
-MAX_POLICY_EXTRA_CHARACTERS = 1800
+# The whole payload must stay under MAX_PAYLOAD_BYTES (a reliably scannable
+# level-M QR code); the identity, download URL and Wi-Fi need about 600 of them.
+MAX_POLICY_EXTRA_CHARACTERS = 1200
 
 
 def policy_with_defaults(policy: object) -> dict[str, object]:
@@ -862,7 +863,7 @@ def render_payload(payload: dict[str, object]) -> bytes:
     if len(rendered) > MAX_PAYLOAD_BYTES:
         raise ProvisioningError(
             f"payload is {len(rendered)} bytes and exceeds the {MAX_PAYLOAD_BYTES}-byte "
-            "limit for a reliably scannable QR code; shorten the download URL or remove "
+            "limit for a reliably scannable QR code; shorten the download URL or the --policy file, or remove "
             "admin extras"
         )
     return rendered
