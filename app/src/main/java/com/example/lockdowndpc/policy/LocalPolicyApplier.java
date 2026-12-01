@@ -118,8 +118,9 @@ public final class LocalPolicyApplier {
         }
         return switch (config.mode()) {
             case SINGLE_SITE -> KioskConfig.singleSite(validation.normalizedSiteUrl());
-            case MULTI_SITE -> KioskConfig.multiSite(
-                    validation.sites().sites(), validation.sites().extraOriginValues());
+            // App tiles are shape-checked here; the controller checks them
+            // against the device before anything is stored.
+            case MULTI_SITE -> validation.sites().toConfig();
             default -> config;
         };
     }

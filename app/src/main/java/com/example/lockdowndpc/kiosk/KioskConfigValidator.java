@@ -19,6 +19,16 @@ public final class KioskConfigValidator {
     private KioskConfigValidator() {}
 
     /**
+     * What the device reports about one app-tile package; {@code null} when it
+     * cannot be resolved. The Android side is {@code KioskController::resolveTarget},
+     * the same resolver, and so the same refusal rule, as a single-app target.
+     */
+    @FunctionalInterface
+    public interface AppResolver {
+        KioskAppTarget resolve(String packageName);
+    }
+
+    /**
      * @param normalizedSiteUrl normalized target URL for {@link KioskMode#SINGLE_SITE},
      *                          otherwise {@code ""}
      * @param origin            containment origin for single-site, otherwise {@code null}
@@ -56,10 +66,24 @@ public final class KioskConfigValidator {
     }
 
     /**
+     * Shape-only validation of app tiles: every app tile is checked for its
+     * form, never against the device. Only for normalizing input before the
+     * controller validates it again with {@link #validate(KioskConfig, KioskAppTarget, AppResolver)}.
+     *
      * @param target resolved device state for the configured package; may be
      *               {@code null} for modes that do not use an app target
      */
     public static Validation validate(KioskConfig config, KioskAppTarget target) {
+        return validate(config, target, null);
+    }
+
+    /**
+     * @param target      resolved device state for the configured package; may be
+     *                    {@code null} for modes that do not use an app target
+     * @param appResolver resolves each app tile of a multi-site kiosk against the
+     *                    device; {@code null} checks their shape only
+     */
+    public static Validation validate(KioskConfig config, KioskAppTarget target, AppResolver appResolver) {
         List<String> errors = new ArrayList<>();
         if (config == null) {
             return new Validation(false, List.of("missing-config"), "", null);
@@ -87,9 +111,25 @@ public final class KioskConfigValidator {
                 );
             }
             case MULTI_SITE -> {
-                KioskSites.Result sites = KioskSites.normalize(config.sites(), config.extraOrigins());
+                KioskSites.Result sites = KioskSites.normalize(
+                        config.sites(), config.extraOrigins(), config.apps());
                 if (!sites.ok()) {
                     return new Validation(false, sites.errors(), "", null);
+                }
+                if (appResolver != null) {
+                    for (KioskApp app : sites.value().apps()) {
+                        List<String> appErrors = new ArrayList<>();
+                        checkTarget(app.packageName(), appResolver.resolve(app.packageName()), appErrors);
+                        for (String error : appErrors) {
+                            String code = error.replace("target:", "app:");
+                            if (!errors.contains(code)) {
+                                errors.add(code);
+                            }
+                        }
+                    }
+                    if (!errors.isEmpty()) {
+                        return new Validation(false, errors, "", null);
+                    }
                 }
                 return new Validation(true, List.of(), "", null, sites.value());
             }
@@ -104,7 +144,15 @@ public final class KioskConfigValidator {
             KioskAppTarget target,
             List<String> errors
     ) {
-        String packageName = config.targetPackage();
+        checkTarget(config.targetPackage(), target, errors);
+    }
+
+    /**
+     * The single-app target rule, shared with app tiles: an app tile must be
+     * exactly as acceptable as a pinned app, because lock task permits it the
+     * same way.
+     */
+    private static void checkTarget(String packageName, KioskAppTarget target, List<String> errors) {
         if (packageName.isEmpty()) {
             errors.add("target:not-selected");
             return;

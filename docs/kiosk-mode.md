@@ -195,8 +195,11 @@ corner.
 
 `KioskController.reconcile` sets:
 
-- `setLockTaskPackages(admin, {dpcPackage} ∪ {target if SINGLE_APP})` and verifies
-  each entry with `isLockTaskPermitted`.
+- `setLockTaskPackages(admin, {dpcPackage} ∪ {target if SINGLE_APP} ∪ {app tiles if
+  MULTI_SITE})` while the kiosk is `ACTIVE`, and verifies each entry with
+  `isLockTaskPermitted`. A pinned app or app tile is filtered through the refusal
+  rule again on every pass (`KioskController.allowedLockTaskApps`), so a stored
+  browser never reaches the allowlist.
 - The kiosk HOME preference: an `ACTION_MAIN` + `CATEGORY_HOME` persistent
   preferred activity pointing at `KioskHostActivity`, plus enabling that
   component. Both are removed on exit. This is applied **before** the feature set,
@@ -204,9 +207,9 @@ corner.
 - `setLockTaskFeatures` on **API 28+**, per profile:
   `LOCK_TASK_FEATURE_NONE` for single-site and for a fault state under managed
   filtering — no Home, no Overview, no notifications, no system info area, no
-  global actions, no keyguard — and `LOCK_TASK_FEATURE_HOME` for single-app, where
-  Home is the route back to the DPC's own kiosk home and to the administrator
-  gesture (see above). Everything else stays suppressed either way. The visible
+  global actions, no keyguard — and `LOCK_TASK_FEATURE_HOME` for single-app and
+  for a multi-site kiosk with app tiles, where Home is the route back to the DPC's
+  own kiosk home or tile launcher and to the administrator gesture (see above). Everything else stays suppressed either way. The visible
   cost is that the power-button menu is unavailable while kiosk holds; a device is
   still powered down by holding the power button. On **API 26–27** there is no
   feature selector at all and Lock Task uses the platform's legacy behaviour, so
@@ -358,7 +361,50 @@ On the device:
   tiles at the root; on the launcher it is swallowed — back never leaves the host.
 - The administrator corner gesture works on the launcher, the page and the error
   state, because all of them are this one activity.
-- Lock task holds only Device Guard itself. No browser is allowlisted.
+- Lock task holds only Device Guard itself, plus the app tiles below. No browser
+  is allowlisted.
+
+### App tiles
+
+A multi-site kiosk can also show **installed apps** as tiles, after the site
+tiles: at most four app tiles (`KioskSites.MAX_APPS`) and six tiles in total
+(`KioskSites.MAX_TILES`), with at least one site. Each app tile is a package
+name and an optional label; without a label the tile shows the app's own
+(sanitized) name and icon.
+
+- **Which apps.** An app tile goes through exactly the single-app target rule:
+  `KioskController.resolveTarget` and `KioskAppCatalog.isProtectedFromKiosk`, plus
+  browser evidence on the device. Browsers, app stores, Settings, social and
+  messaging apps (unless exempted and signer-verified), the setup wizard, file
+  managers and every other escape surface or essential system component are
+  refused (`app:essential-system-component`), as are Device Guard itself and an
+  app that is not installed, enabled and launchable. The console picker offers
+  only what that rule accepts, and the controller, the host and the shell
+  bridge check it again against the device.
+- **Containment.** While the kiosk is `ACTIVE` the app tiles are added to the
+  lock-task allowlist and nothing else is. The platform refuses to start an
+  activity of any package outside that allowlist, so a link or intent from an app
+  tile to a browser, the store or Settings goes nowhere. The policy engine keeps
+  app tiles visible and unsuspended while the kiosk contains the device, as it
+  does a single-app target.
+- **Not contained.** The WebView navigation guard covers Device Guard's own
+  WebView only. An app's own embedded web view is the app's business; choose
+  apps that do not browse the open web.
+- **Getting back.** A kiosk with app tiles enables `LOCK_TASK_FEATURE_HOME`
+  (`KioskRecoveryPolicy.allowHomeKeyFor`); HOME resolves to the kiosk host and
+  shows the tiles again. Closing the app (Back at its root) also lands on the
+  tiles. The launcher always shows first when there are app tiles, even with a
+  single site, and nothing reopens an app on its own, so there is no relaunch
+  loop. Overview and notifications stay disabled.
+- **Faults.** An app tile that is uninstalled or becomes a browser fails
+  validation, so the host moves the kiosk to `FAULT` (safe error screen, lock
+  task held) instead of opening it. A damaged stored value decodes to an
+  invalid tile and fails closed the same way.
+
+Configure app tiles in the console (**Set the locked websites → App tiles**),
+with `appN-package` / `appN-label` extras on the shell bridge's
+`set-multi-site`, or with `kiosk.apps[]` in a local policy document
+([provisioning.md](provisioning.md#remote-kiosk-configuration-over-adb)).
 
 ### Example: two school sites
 
@@ -389,7 +435,8 @@ pass does not run. Up to 0.6.0 the console therefore said every kiosk change
 was recorded but not verified, even with lock task in place. From 0.6.1 such a
 change is verified on its own evidence (`KioskReadback`): the stored profile
 still validates (every tile and extra origin of a multi-site kiosk), lock task
-holds exactly Device Guard (plus the pinned app of a single-app kiosk), the
+holds exactly Device Guard (plus the pinned app of a single-app kiosk or the
+app tiles of a multi-site kiosk), the
 kiosk host is enabled and HOME resolves to it, or, when kiosk is off or armed,
 lock task is released and the host is disabled. The shell provider's `status`
 reports the same readback.

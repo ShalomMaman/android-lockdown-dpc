@@ -25,6 +25,11 @@ public final class KioskConfigStore {
     private static final String KEY_SITES = "kiosk_sites";
     /** Multi-site extra allowed origins, encoded by {@link KioskSites#encodeValues}. */
     private static final String KEY_EXTRA_ORIGINS = "kiosk_extra_origins";
+    /**
+     * Multi-site app tiles as (label, package) pairs, encoded by
+     * {@link KioskSites#encodeSites}. Absent in stores written before app tiles, which reads as none.
+     */
+    private static final String KEY_APPS = "kiosk_apps";
     private static final String KEY_HOME_REGISTERED = "kiosk_home_registered";
     private static final String KEY_FAULT_REASON = "kiosk_fault_reason";
     private static final String KEY_ESCAPE_SURFACES_HIDDEN = "kiosk_escape_surfaces_hidden";
@@ -139,7 +144,8 @@ public final class KioskConfigStore {
                 prefs.getString(KEY_TARGET_PACKAGE, ""),
                 prefs.getString(KEY_SITE_URL, ""),
                 KioskSites.decodeSites(prefs.getString(KEY_SITES, "")),
-                KioskSites.decodeValues(prefs.getString(KEY_EXTRA_ORIGINS, ""))
+                KioskSites.decodeValues(prefs.getString(KEY_EXTRA_ORIGINS, "")),
+                decodeApps(prefs.getString(KEY_APPS, ""))
         );
         return new Settings(state, config, prefs.getString(KEY_FAULT_REASON, ""));
     }
@@ -180,11 +186,41 @@ public final class KioskConfigStore {
                 .putString(KEY_SITE_URL, normalizedSiteUrl == null ? "" : normalizedSiteUrl)
                 .putString(KEY_SITES, KioskSites.encodeSites(config.sites()))
                 .putString(KEY_EXTRA_ORIGINS, KioskSites.encodeValues(config.extraOrigins()))
+                .putString(KEY_APPS, encodeApps(config.apps()))
                 .putString(KEY_STATE, state.name())
                 .putString(KEY_FAULT_REASON, "");
         return DurablePreferences.commit(prefs, editor,
-                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS,
+                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS, KEY_APPS,
                 KEY_STATE, KEY_FAULT_REASON);
+    }
+
+    /** App tiles as (label, package) pairs in the site encoding. */
+    static String encodeApps(java.util.List<KioskApp> apps) {
+        java.util.List<KioskSite> pairs = new java.util.ArrayList<>();
+        for (KioskApp app : apps) {
+            pairs.add(new KioskSite(app.label(), app.packageName()));
+        }
+        return KioskSites.encodeSites(pairs);
+    }
+
+    /**
+     * Decodes {@link #encodeApps}. A damaged value decodes to one tile with no
+     * package, so the profile fails validation (FAULT) rather than silently
+     * losing its app tiles and the HOME route they need.
+     */
+    static java.util.List<KioskApp> decodeApps(String stored) {
+        if (stored == null || stored.isEmpty()) {
+            return java.util.List.of();
+        }
+        java.util.List<KioskSite> pairs = KioskSites.decodeSites(stored);
+        if (pairs.isEmpty()) {
+            return java.util.List.of(new KioskApp("", ""));
+        }
+        java.util.List<KioskApp> apps = new java.util.ArrayList<>();
+        for (KioskSite pair : pairs) {
+            apps.add(new KioskApp(pair.label(), pair.url()));
+        }
+        return apps;
     }
 
     static synchronized boolean writeState(Context context, KioskState state, String faultReason) {
@@ -204,9 +240,10 @@ public final class KioskConfigStore {
                 .remove(KEY_SITE_URL)
                 .remove(KEY_SITES)
                 .remove(KEY_EXTRA_ORIGINS)
+                .remove(KEY_APPS)
                 .remove(KEY_FAULT_REASON);
         return DurablePreferences.commit(prefs, editor,
-                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS,
+                KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS, KEY_APPS,
                 KEY_STATE, KEY_FAULT_REASON);
     }
 
