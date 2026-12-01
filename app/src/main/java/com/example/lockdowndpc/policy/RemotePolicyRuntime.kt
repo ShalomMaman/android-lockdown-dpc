@@ -228,7 +228,10 @@ internal object RemotePolicyRuntime {
         return mapOf(
             "mode" to ManagementModeStore.read(context).name,
             "health" to mapOf("verification" to policy.verification().name, "ownership" to policy.ownership().name,
-                "packages" to mapOf("allowed" to counts.allowed().toLong(), "blocked" to counts.blocked().toLong())),
+                "packages" to mapOf("allowed" to counts.allowed().toLong(), "blocked" to counts.blocked().toLong()),
+                "familyFilter" to RemoteHealthReport.familyFilter(health.familyFilter(),
+                    RemoteHealthReport.macDownMode(context)),
+                "homeFilter" to RemoteHealthReport.homeFilter(context)),
             "passErrors" to policy.verificationErrors(),
             "syncErrors" to current.syncErrors,
             "commands" to state.commands.values.filter { it.state.finished }.sortedBy { it.sequence }.map {
@@ -253,7 +256,8 @@ internal object RemotePolicyRuntime {
     }
 
     private fun isInlinePolicyRefusal(code: String) =
-        code == RemotePolicyProjection.LOCALE_UNSUPPORTED || code == RemotePolicyProjection.FILTER_CLEANUP_LIMIT
+        code == RemotePolicyProjection.LOCALE_UNSUPPORTED || code == RemotePolicyProjection.FILTER_CLEANUP_LIMIT ||
+            code == RemotePolicyProjection.LIGHT_UNSUPPORTED
 
     fun recover(context: Context, choices: Set<RemoteOverride>, code: String): RemoteEngine.RecoveryResult =
         onRemoteThread(context, RemoteEngine.RecoveryResult(RemoteEngine.RecoveryOutcome.REFUSED, DISABLED),

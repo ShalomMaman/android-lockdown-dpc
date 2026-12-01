@@ -195,6 +195,21 @@ object LocalPolicyDocument {
     }
 
     private fun filterPlan(context: Context, filter: Map<String, Any?>, errors: MutableList<String>): FilterPlan? {
+        val plan = parseFilter(filter, errors) ?: return null
+        if (plan.familyDns.enabled() && HomeFilterController.isEnabled(context) && !HomeFilterController.isDnsOnly(context)) {
+            // The full home filter (proxy) owns DNS and Chrome; the two are exclusive.
+            errors += "filter:familyDns:home-filter-enabled"
+            return null
+        }
+        return plan
+    }
+
+    /**
+     * The filter section's values, checked without looking at the device. A signed
+     * fleet policy's `filter` goes through the same function ([RemotePolicyProjection]),
+     * which checks exclusivity against the policy's own `homeFilter` instead.
+     */
+    internal fun parseFilter(filter: Map<String, Any?>, errors: MutableList<String>): FilterPlan? {
         val family = (filter["familyDns"] as Map<*, *>?)?.asObject() ?: return null
         val enabled = family["enabled"] as Boolean
         val settings = try {
@@ -212,11 +227,6 @@ object LocalPolicyDocument {
                 errors += "filter:familyDns:tailscale-invalid"
                 return null
             }
-        }
-        if (enabled && HomeFilterController.isEnabled(context) && !HomeFilterController.isDnsOnly(context)) {
-            // The full home filter (proxy) owns DNS and Chrome; the two are exclusive.
-            errors += "filter:familyDns:home-filter-enabled"
-            return null
         }
         return FilterPlan(settings, tailscale)
     }

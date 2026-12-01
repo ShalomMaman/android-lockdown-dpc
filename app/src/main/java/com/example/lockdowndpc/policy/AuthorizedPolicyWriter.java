@@ -270,6 +270,19 @@ public final class AuthorizedPolicyWriter {
                 && HomeFilterStore.projectRemote(context, settings);
     }
 
+    /** The committed fleet policy's family DNS filter ({@code filter.familyDns}). */
+    static boolean projectFamilyFilter(Context context, AdminAuthority authority, FamilyFilter.Settings settings) {
+        return AdminAuthority.CommittedPolicy.permits(context, authority)
+                && FamilyFilterStore.projectRemote(context, settings);
+    }
+
+    /** The committed fleet policy's protection profile. Only STANDARD reaches it; LIGHT is refused before commit. */
+    static boolean projectLightProfile(Context context, AdminAuthority authority, boolean light) {
+        return AdminAuthority.CommittedPolicy.permits(context, authority)
+                && !light
+                && LightProfileStore.projectRemote(context, false);
+    }
+
     public static boolean commitRemoteKioskChange(Context context, AdminAuthority authority,
                                                   BooleanSupplier commit) {
         return AdminAuthority.CommittedPolicy.permits(context, authority) && commit.getAsBoolean();

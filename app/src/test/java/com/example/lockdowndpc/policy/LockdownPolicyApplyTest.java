@@ -330,6 +330,37 @@ public class LockdownPolicyApplyTest {
             this.exemptions = exemptions;
         }
 
+        /** Global Private DNS, which Robolectric does not shadow. */
+        int privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
+        String privateDnsHost;
+        /** Accepts a host write and keeps the old setting, as a device that does not read back. */
+        boolean ignorePrivateDnsHost;
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected int getGlobalPrivateDnsMode(ComponentName admin) {
+            return privateDnsMode;
+        }
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected String getGlobalPrivateDnsHost(ComponentName admin) {
+            return privateDnsHost;
+        }
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected int setGlobalPrivateDnsModeSpecifiedHost(ComponentName admin, String host) {
+            if (ignorePrivateDnsHost) return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+            privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
+            privateDnsHost = host;
+            return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+        }
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected int setGlobalPrivateDnsModeOpportunistic(ComponentName admin) {
+            privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
+            privateDnsHost = null;
+            return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+        }
+
         private final android.os.Bundle userRestrictions = new android.os.Bundle();
 
         @Implementation
@@ -390,11 +421,6 @@ public class LockdownPolicyApplyTest {
         @Implementation
         protected void uninstallCaCert(ComponentName admin, byte[] certificate) {
             caCertificates.remove(HexFormat.of().formatHex(certificate));
-        }
-
-        @Implementation
-        protected int getGlobalPrivateDnsMode(ComponentName admin) {
-            return DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
         }
     }
 }

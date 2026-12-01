@@ -109,6 +109,17 @@ public final class FamilyFilterStore {
         return committed;
     }
 
+    /**
+     * Stores what a committed fleet policy carries. Every remote pass re-projects, so
+     * an unchanged value is not written again and is not audited again.
+     */
+    static synchronized boolean projectRemote(Context context, FamilyFilter.Settings settings) {
+        if (isReadable(context) && read(context).equals(settings)) {
+            return true;
+        }
+        return write(context, settings);
+    }
+
     /** Records the filter named in a local provisioning payload. A malformed value is ignored and audited. */
     public static void recordFromProvisioning(Context context, Intent intent) {
         PersistableBundle extras = intent == null ? null : IntentCompat.getParcelableExtra(intent,

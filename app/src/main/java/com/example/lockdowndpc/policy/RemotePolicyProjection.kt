@@ -34,6 +34,7 @@ internal class RemotePolicyProjection(
         val controls: Map<String, Boolean>,
         val pins: Map<String, Set<String>>,
         val filter: HomeFilterPolicy.Settings,
+        val familyDns: FamilyFilter.Settings,
         val kiosk: LocalPolicyDocument.KioskPlan,
         val locale: LanguageChoice
     ) {
@@ -60,7 +61,19 @@ internal class RemotePolicyProjection(
         if (AllowedAppsStore.guardedSystemSelection(systemPackages) != systemPackages) {
             refuse("doc-field-invalid", "/policy/apps/systemSelection")
         }
-        val filter = filterSettings(policy["homeFilter"]?.asObject())
+        // LIGHT changes what the pass hides; the strict remote pass cannot yet verify it
+        // with the rigour of the local LIGHT pass, so a fleet policy keeps STANDARD.
+        if (policy["profile"] == "light") refuse(LIGHT_UNSUPPORTED, "/policy/profile")
+        val family = familyPlan(policy["filter"]?.asObject())
+        val fleetFilter = filterSettings(policy["homeFilter"]?.asObject())
+        if (family.familyDns.enabled() && fleetFilter.enabled()) {
+            // The same rule as the local document: the full home filter owns DNS and Chrome.
+            refuse("doc-field-invalid", "/policy/filter/familyDns")
+        }
+        // The family filter's Tailscale route is the DNS-only home filter, as locally.
+        val filter = if (family.familyDns.enabled() && family.tailscale != null) {
+            HomeFilterPolicy.Settings(family.tailscale, true, null, false)
+        } else fleetFilter
         if (filter.enabled() && BuiltInBlockExemptions.isBuiltInBlocked(filter.config().vpnPackage())) {
             // The same rule as the local console: a blocked package never becomes the VPN.
             refuse("doc-field-invalid", "/policy/homeFilter/vpnPackage")
@@ -87,6 +100,7 @@ internal class RemotePolicyProjection(
                 (values as List<*>).map { it as String }.toSet()
             },
             filter = filter,
+            familyDns = family.familyDns,
             kiosk = kiosk,
             locale = when (policy["locale"]) {
                 null -> LanguageChoice.SYSTEM
@@ -109,6 +123,8 @@ internal class RemotePolicyProjection(
                 AuthorizedPolicyWriter.projectPlayCompatibility(context, authority, plan.playCompatibility) &&
                 AuthorizedPolicyWriter.projectControls(context, authority, plan.controls) &&
                 AuthorizedPolicyWriter.projectFilter(context, authority, plan.filter) &&
+                AuthorizedPolicyWriter.projectFamilyFilter(context, authority, plan.familyDns) &&
+                AuthorizedPolicyWriter.projectLightProfile(context, authority, false) &&
                 AuthorizedPolicyWriter.projectManagementPins(context, authority, plan.pins) &&
                 KioskController.projectRemote(context, authority, plan.kiosk.config, plan.kiosk.presentation,
                     plan.kiosk.locked != false) &&
@@ -179,6 +195,18 @@ internal class RemotePolicyProjection(
         return plan
     }
 
+    /**
+     * The light family filter a fleet policy carries (`filter.familyDns`), checked by
+     * the same code as the local document ([LocalPolicyDocument.parseFilter]). An
+     * absent section is off.
+     */
+    private fun familyPlan(filter: JsonObject?): LocalPolicyDocument.FilterPlan {
+        val errors = mutableListOf<String>()
+        val plan = filter?.let { LocalPolicyDocument.parseFilter(it, errors) }
+        if (errors.isNotEmpty()) refuse("doc-field-invalid", "/policy/filter/familyDns")
+        return plan ?: LocalPolicyDocument.FilterPlan(FamilyFilter.Settings.OFF, null)
+    }
+
     private fun filterSettings(filter: JsonObject?): HomeFilterPolicy.Settings {
         if (filter?.get("enabled") != true) return HomeFilterPolicy.Settings.OFF
         val routing = filter["routing"]?.asObject()?.let {
@@ -195,6 +223,7 @@ internal class RemotePolicyProjection(
     companion object {
         const val LOCALE_UNSUPPORTED = "remote-locale-sdk-unsupported"
         const val FILTER_CLEANUP_LIMIT = "remote-filter-cleanup-limit"
+        const val LIGHT_UNSUPPORTED = "remote-light-unsupported"
         private val KIOSK_MODES = setOf("OFF", "SINGLE_APP", "SINGLE_SITE", "MULTI_SITE")
         private const val LOCALE_PREFS = "remote_policy_locale"
         private const val LOCALE = "choice"

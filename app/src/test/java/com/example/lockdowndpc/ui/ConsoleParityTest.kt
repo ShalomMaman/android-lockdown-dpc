@@ -77,6 +77,19 @@ class ConsoleParityTest {
     }
 
     /** Blocker 10: the kiosk is a signed fleet policy field, reached by the same document shape as locally. */
+    /** PR5: the light filter and the profile are fleet policy fields; their projections are internal. */
+    @Test fun filterAndProfileAreFleetPolicyFields() {
+        for (key in listOf("writer:setFamilyFilter", "writer:setDnsOnlyHomeFilter", "writer:setLightProfile")) {
+            assertEquals(key, ConsoleParity.Kind.FLEET_POLICY, ConsoleParity.lookup(key)!!.kind())
+        }
+        for (key in listOf("writer:projectFamilyFilter", "writer:projectLightProfile")) {
+            assertEquals(key, ConsoleParity.Kind.INTERNAL, ConsoleParity.lookup(key)!!.kind())
+        }
+        val fleetBody = schemaDefs["policy"].asObject()["properties"].asObject()
+        assertEquals(mapOf("\$ref" to "#/\$defs/localFilter"), fleetBody["filter"])
+        assertEquals(mapOf("enum" to listOf("standard", "light")), fleetBody["profile"])
+    }
+
     @Test fun kioskIsAFleetPolicyField() {
         val kiosk = ConsoleParity.registry().filterKeys { it == "writer:commitKioskChange" || it.startsWith("screen:KIOSK") }
         assertEquals(6, kiosk.size)

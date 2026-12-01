@@ -112,12 +112,11 @@ public final class ConsoleParity {
         put(r, "writer:confirmFactoryResetProtectionAccounts", Kind.LATER,
                 "accounts and ownership stay outside the pilot (#129)", "doc:frp.accounts");
         put(r, "writer:setSystemUpdateWindow", Kind.LATER, "system update policy, 14.8", "doc:systemUpdateWindow");
-        put(r, "writer:setFamilyFilter", Kind.LATER, "family DNS filter; not in the v1 fleet body",
-                "doc:filter.familyDns");
-        put(r, "writer:setDnsOnlyHomeFilter", Kind.LATER,
-                "light filter's Tailscale DNS route; not in the v1 fleet body", "doc:filter.familyDns.tailscale");
-        put(r, "writer:setLightProfile", Kind.LATER, "LIGHT protection profile; not in the v1 fleet body",
-                "doc:profile");
+        put(r, "writer:setFamilyFilter", Kind.FLEET_POLICY, "filter.familyDns", "doc:filter.familyDns");
+        put(r, "writer:setDnsOnlyHomeFilter", Kind.FLEET_POLICY, "filter.familyDns.tailscale",
+                "doc:filter.familyDns.tailscale");
+        put(r, "writer:setLightProfile", Kind.FLEET_POLICY,
+                "profile: standard; a remote pass refuses light (remote-light-unsupported)", "doc:profile");
         put(r, "writer:setSchedule", Kind.LATER, "night and work hours; not in the v1 body, off in a remote pass",
                 "doc:schedule.enabled");
         put(r, "writer:setBuiltInExemptions", Kind.LATER, "built-in block exemptions; not in the v1 body",
@@ -134,6 +133,8 @@ public final class ConsoleParity {
         put(r, "writer:projectManagementPins", Kind.INTERNAL, "remote projection of managementPins", NONE);
         put(r, "writer:projectFilter", Kind.INTERNAL, "remote projection of homeFilter", NONE);
         put(r, "writer:commitRemoteKioskChange", Kind.INTERNAL, "remote projection of kiosk", NONE);
+        put(r, "writer:projectFamilyFilter", Kind.INTERNAL, "remote projection of filter.familyDns", NONE);
+        put(r, "writer:projectLightProfile", Kind.INTERNAL, "remote projection of profile", NONE);
         put(r, "writer:finishRemoteFilterReadback", Kind.INTERNAL, "remote home filter read-back", NONE);
         put(r, "writer:finishHomeFilterReadback", Kind.INTERNAL, "home filter read-back", NONE);
 

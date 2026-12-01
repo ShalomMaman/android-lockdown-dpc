@@ -434,7 +434,11 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
             assertEquals(binding.deviceId, body["deviceId"])
             assertEquals(keySetVersion, body["keySetVersion"])
             assertEquals(commandFloor, body["lastCommandSequence"])
-            val packages = body.obj("report").obj("health").obj("packages")
+            val health = body.obj("report").obj("health")
+            assertEquals(setOf("enabled", "host", "outcome", "privateDnsMode", "privateDnsHost", "light", "macDnsState",
+                "systemDnsFiltered", "vpnConnected", "macDownMode"), health.obj("familyFilter").keys)
+            assertEquals(setOf("enabled", "mode"), health.obj("homeFilter").keys)
+            val packages = health.obj("packages")
             assertEquals(AllowedAppsStore.getAllowedPackages(context).size.toLong(), packages["allowed"])
             assertEquals(0L, packages["blocked"])
         }

@@ -104,6 +104,7 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
             val refusalMessage = when (policyRefusal) {
                 RemotePolicyProjection.LOCALE_UNSUPPORTED -> R.string.remote_policy_locale_unsupported
                 RemotePolicyProjection.FILTER_CLEANUP_LIMIT -> R.string.remote_policy_filter_cleanup_limit
+                RemotePolicyProjection.LIGHT_UNSUPPORTED -> R.string.remote_policy_light_unsupported
                 else -> null
             }
             if (refusalMessage != null) {

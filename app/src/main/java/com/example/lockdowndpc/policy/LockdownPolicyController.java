@@ -720,6 +720,10 @@ public final class LockdownPolicyController {
     static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
                                              boolean strictRemote, boolean homeFilterOn, List<String> errors) {
         if (strictRemote) {
+            // A fleet policy carries the family filter (filter.familyDns), which the
+            // remote projection stored: reconcile it and read Private DNS back. FRP and
+            // the update window stay local.
+            reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
             return;
         }
         FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
@@ -727,7 +731,12 @@ public final class LockdownPolicyController {
         // OS updates install only inside the daily window (default 02:00-04:00).
         SystemUpdateWindow.Result window = SystemUpdateWindowStore.reconcile(context, dpm, admin);
         if (window.faultsProtection()) errors.add("system-update-window:" + window.detail());
-        // Light family filter: Private DNS pinned to a filtering resolver, Chrome DoH off.
+        reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
+    }
+
+    /** Light family filter: Private DNS pinned to a filtering resolver, Chrome DoH off, each read back. */
+    private static void reconcileFamilyFilter(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                              boolean homeFilterOn, List<String> errors) {
         FamilyFilter.HomeFilterMode homeFilterMode = !homeFilterOn ? FamilyFilter.HomeFilterMode.OFF
                 : HomeFilterController.isDnsOnly(context) ? FamilyFilter.HomeFilterMode.DNS_ONLY
                 : FamilyFilter.HomeFilterMode.FULL;
