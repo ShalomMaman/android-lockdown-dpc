@@ -317,9 +317,13 @@ console step:
 }
 ```
 
-`mode` is `SINGLE_SITE` (with `url`), `MULTI_SITE` (with 1–4 `sites` and up to
-8 `extraOrigins`) or `SINGLE_APP` (with `app`, only for an app that is already
-on a factory-reset tablet). `enter` defaults to `true`, which locks the
+`mode` is `SINGLE_SITE` (with `url`), `MULTI_SITE` (with 1–4 `sites`, up to
+8 `extraOrigins` and up to 4 optional app tiles in `apps`, each
+`{"package": "…", "label": "…"}` with an optional label, six tiles at most) or
+`SINGLE_APP` (with `app`). A single-app target or an app tile must already be on
+the factory-reset tablet (a preloaded app); otherwise setup stops with
+`config-invalid:app:not-installed` and the tool prints a reminder. App tiles are
+written as `dg.kiosk.app.N.package` / `dg.kiosk.app.N.label`. `enter` defaults to `true`, which locks the
 kiosk at once; `false` only arms it. The tool writes the profile as `dg.kiosk.*`
 string extras and refuses unknown fields, and plain `--admin-extra` cannot set
 `dg.kiosk.*` keys.

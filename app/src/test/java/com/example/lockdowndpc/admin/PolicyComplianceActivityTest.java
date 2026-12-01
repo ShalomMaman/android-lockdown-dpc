@@ -186,6 +186,25 @@ public final class PolicyComplianceActivityTest {
     }
 
     @Test
+    public void aQrAppTileThatIsNotInstalledStopsSetupBeforeAnythingIsStored() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.kiosk.v", "1");
+        extras.putString("dg.kiosk.mode", "MULTI_SITE");
+        extras.putString("dg.kiosk.site.1.label", "Reading");
+        extras.putString("dg.kiosk.site.1.url", "https://read.example.org/");
+        extras.putString("dg.kiosk.app.1.package", "org.example.notinstalled");
+        Intent request = request().putExtra(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertEquals(0, PolicyPass.starts);
+            assertEquals("kiosk-provisioning-config-invalid:app:not-installed",
+                    text(activity, R.id.provisioning_failure_steps));
+            assertEquals(KioskState.OFF, KioskConfigStore.readState(activity));
+        }
+    }
+
+    @Test
     public void unusableQrKioskProfileIsRefusedByTheConsoleValidator() {
         PersistableBundle extras = new PersistableBundle();
         extras.putString("dg.kiosk.v", "1");

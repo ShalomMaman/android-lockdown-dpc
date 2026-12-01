@@ -35,6 +35,9 @@ KIOSK_MODES = ("SINGLE_SITE", "MULTI_SITE", "SINGLE_APP")
 KIOSK_MAX_SITES = 4
 KIOSK_MAX_EXTRA_ORIGINS = 8
 KIOSK_MAX_LABEL_LENGTH = 40
+# Mirrors KioskSites.MAX_APPS / MAX_TILES.
+KIOSK_MAX_APPS = 4
+KIOSK_MAX_TILES = 6
 
 EXTRA_COMPONENT = "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME"
 EXTRA_DOWNLOAD_LOCATION = (
@@ -397,7 +400,7 @@ def kiosk_policy_extras(policy: object) -> dict[str, str]:
     """
     if not isinstance(policy, dict):
         raise ProvisioningError("kiosk policy must be a JSON object")
-    allowed = {"mode", "url", "app", "sites", "extraOrigins", "enter"}
+    allowed = {"mode", "url", "app", "sites", "extraOrigins", "apps", "enter"}
     unknown = sorted(set(policy) - allowed)
     if unknown:
         raise ProvisioningError(f"kiosk policy has unknown fields: {', '.join(unknown)}")
@@ -407,7 +410,7 @@ def kiosk_policy_extras(policy: object) -> dict[str, str]:
     extras = {"dg.kiosk.v": "1", "dg.kiosk.mode": mode}
     present = set(policy) - {"mode", "enter"}
     expected = {"SINGLE_SITE": {"url"}, "SINGLE_APP": {"app"},
-                "MULTI_SITE": {"sites", "extraOrigins"}}[mode]
+                "MULTI_SITE": {"sites", "extraOrigins", "apps"}}[mode]
     if present - expected:
         raise ProvisioningError(
             f"kiosk policy fields {', '.join(sorted(present - expected))} do not apply to {mode}"
@@ -449,6 +452,30 @@ def kiosk_policy_extras(policy: object) -> dict[str, str]:
             extras["dg.kiosk.origins"] = ",".join(cleaned)
             if len(extras["dg.kiosk.origins"]) > MAX_ADMIN_EXTRA_VALUE_CHARACTERS:
                 raise ProvisioningError("kiosk policy extraOrigins are too long for one QR value")
+        apps = policy.get("apps", [])
+        if not isinstance(apps, list) or len(apps) > KIOSK_MAX_APPS:
+            raise ProvisioningError(f"kiosk policy apps must list at most {KIOSK_MAX_APPS} app tiles")
+        if len(sites) + len(apps) > KIOSK_MAX_TILES:
+            raise ProvisioningError(f"kiosk policy sites and apps together must be at most {KIOSK_MAX_TILES} tiles")
+        seen = set()
+        for number, tile in enumerate(apps, 1):
+            if not isinstance(tile, dict) or "package" not in tile or set(tile) - {"package", "label"}:
+                raise ProvisioningError(f"kiosk policy app {number} needs package and an optional label")
+            package = tile["package"]
+            if not isinstance(package, str) or not is_dotted_name(package.strip()):
+                raise ProvisioningError(f"kiosk policy app {number} package must be an application ID")
+            if package.strip() in seen:
+                raise ProvisioningError(f"kiosk policy app {number} repeats {package.strip()}")
+            seen.add(package.strip())
+            extras[f"dg.kiosk.app.{number}.package"] = package.strip()
+            if "label" in tile:
+                label = tile["label"]
+                if (not isinstance(label, str) or not label.strip()
+                        or len(label.strip()) > KIOSK_MAX_LABEL_LENGTH):
+                    raise ProvisioningError(
+                        f"kiosk policy app {number} label must be 1-{KIOSK_MAX_LABEL_LENGTH} characters"
+                    )
+                extras[f"dg.kiosk.app.{number}.label"] = label.strip()
     enter = policy.get("enter", True)
     if not isinstance(enter, bool):
         raise ProvisioningError("kiosk policy enter must be true or false")
@@ -908,6 +935,10 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     if kiosk_extras:
         summary["kioskMode"] = kiosk_extras["dg.kiosk.mode"]
         summary["kioskEntersImmediately"] = kiosk_extras["dg.kiosk.enter"] == "true"
+        app_tiles = sorted(value for key, value in kiosk_extras.items()
+                           if key.startswith("dg.kiosk.app.") and key.endswith(".package"))
+        if app_tiles:
+            summary["kioskAppTiles"] = app_tiles
     if qr_png is not None:
         summary["qrPng"] = str(qr_png)
         summary["qrReadback"] = qr_readback
@@ -952,6 +983,12 @@ def main(argv: list[str]) -> int:
         print(
             "warning: no offline QR decoder (zbarimg, or zxing-cpp with Pillow) was found; "
             "scan the PNG once with a phone and compare before enrolling a class",
+            file=sys.stderr,
+        )
+    if "kioskAppTiles" in summary:
+        print(
+            "note: app tiles must already be installed on the factory-reset tablet; "
+            "otherwise setup stops with config-invalid:app:not-installed",
             file=sys.stderr,
         )
     if "kioskMode" in summary:
