@@ -9,8 +9,10 @@ on:
         type: string
 
 permissions:
-  # Read the `verify` check on the released SHA, to reuse it.
+  # Read the `verify` check on the released SHA, to reuse it, and whether the
+  # Android CI run that will produce it is still running.
   checks: read
+  actions: read
   contents: write
   pull-requests: write
   # Only to post `local-verified` on the exact generated metadata commit after
@@ -51,8 +53,10 @@ jobs:
 
       # Tests and lint already ran on this exact commit when either the
       # `verify` check (Android CI) or the `local-verified` status succeeded on
-      # it. Then the release only builds and verifies the signed APK. While
-      # `verify` is still running, wait for it (up to 15 minutes). In every
+      # it. Then the release only builds and verifies the signed APK. The
+      # aggregate `verify` check appears only when its other jobs finish, so
+      # while the Android CI push run for this commit is queued or running,
+      # wait for it (up to 15 minutes). In every
       # other case (no signal, a failure, a timeout) the release runs the
       # tests and lint itself, so it never waits on nothing. Emulator jobs are
       # a separate workflow and never gate a release.
@@ -65,15 +69,25 @@ jobs:
         run: |
           set -euo pipefail
           reuse=false
-          for _ in {1..30}; do
+          for attempt in {1..30}; do
             verify="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=verify&per_page=20"               --jq '[.check_runs[] | .status + ":" + (.conclusion // "")] | join(" ")')"
             local_verified="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status"               --jq '[.statuses[] | select(.context == "local-verified") | .state] | join(" ")')"
-            echo "verify: ${verify:-none}; local-verified: ${local_verified:-none}"
+            ci_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android-ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=20"               --jq '[.workflow_runs[] | .status] | join(" ")')"
+            echo "verify: ${verify:-none}; local-verified: ${local_verified:-none}; Android CI run: ${ci_run:-none}"
             if [[ " $verify " == *" completed:success "* || " $local_verified " == *" success "* ]]; then
               reuse=true
               break
             fi
-            if [[ " $verify " != *" queued:"* && " $verify " != *" in_progress:"* ]]; then
+            running=false
+            # A dispatch right after a push can come before GitHub creates the
+            # CI run; give it the first minute to appear.
+            if [[ -z "$ci_run" && "$attempt" -le 2 ]]; then
+              running=true
+            fi
+            for state in $verify $ci_run; do
+              case "$state" in queued*|in_progress*|waiting*|pending*|requested*) running=true ;; esac
+            done
+            if [[ "$running" != "true" ]]; then
               break
             fi
             sleep 30
