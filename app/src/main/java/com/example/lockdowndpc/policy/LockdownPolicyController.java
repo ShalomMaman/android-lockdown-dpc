@@ -365,7 +365,10 @@ public final class LockdownPolicyController {
         // Kiosk reconciles before the link handlers: turning kiosk off clears
         // every persistent preferred activity of this package, and
         // routeLinks below re-registers the managed-filtering ones.
+        // A remote pass enters a committed kiosk here as well, so containment never
+        // waits on the network read-back; it reads the kiosk back at the end.
         if (!strictRemote) KioskController.reconcile(context, dpm, admin, errors);
+        else KioskController.enterRemote(context, dpm, admin, errors);
         // Settled once, after kiosk (whose target stays available) and before
         // every package step: while a window is active, no step lifts a
         // suspension on a window target, whatever the ownership record says.
@@ -401,7 +404,11 @@ public final class LockdownPolicyController {
         } catch (RuntimeException exception) {
             errors.add("home-filter:reconcile:" + exception.getClass().getSimpleName());
         }
-        if (strictRemote && networkVerified && errors.isEmpty() && stillCurrent.getAsBoolean()) {
+        // Leaving a kiosk does not wait on the network either: kiosk-off is the local
+        // way out and has to work while the filter cannot be verified. The escape
+        // surfaces stay hidden until a verified pass releases them.
+        if (strictRemote && stillCurrent.getAsBoolean()
+                && ((networkVerified && errors.isEmpty()) || KioskController.holdsKioskToRelease(context))) {
             try {
                 if (KioskController.reconcileRemote(context, dpm, admin, errors)) {
                     // Leaving kiosk cleared this package's link handlers, which were

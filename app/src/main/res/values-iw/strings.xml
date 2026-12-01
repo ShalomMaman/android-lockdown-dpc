@@ -54,6 +54,8 @@
     <string name="remote_recovery_network_off_detail">מסיר את ה-VPN, ה-proxy ותעודת הסינון. הגבלות האפליקציות נשארות כמו שהן.</string>
     <string name="remote_recovery_commands_off">דחיית פקודות מרחוק</string>
     <string name="remote_recovery_commands_off_detail">השרת לא יוכל עוד לנעול את המסך או לכפות החלה מחדש.</string>
+    <string name="remote_recovery_kiosk_off">יציאה מהקיוסק</string>
+    <string name="remote_recovery_kiosk_off_detail">מסיים את מצב הקיוסק בטאבלט הזה. הגבלות האפליקציות וסינון הרשת נשארים כמו שהם.</string>
     <string name="remote_recovery_code">קוד שחזור (20 תווים)</string>
     <string name="remote_recovery_submit">החלה עם הקוד הזה</string>
     <string name="remote_recovery_committed">בוצע. הפעולות שנבחרו נשארות בתוקף עד שתגיע מדיניות הצי הבאה. יש לבקש מבעל המכשיר קוד שחזור חדש.</string>

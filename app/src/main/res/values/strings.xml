@@ -47,6 +47,8 @@
     <string name="remote_recovery_network_off_detail">Removes the filter VPN, proxy and certificate. App restrictions stay as they are.</string>
     <string name="remote_recovery_commands_off">Refuse remote commands</string>
     <string name="remote_recovery_commands_off_detail">The server can no longer lock this screen or force a reapply.</string>
+    <string name="remote_recovery_kiosk_off">Leave the kiosk</string>
+    <string name="remote_recovery_kiosk_off_detail">Ends the kiosk on this tablet. App restrictions and the network filter stay as they are.</string>
     <string name="remote_recovery_code">Recovery code (20 characters)</string>
     <string name="remote_recovery_submit">Apply with this code</string>
     <string name="remote_recovery_committed">Done. The chosen actions stay in effect until the next fleet policy arrives. Ask the owner for a new recovery code.</string>

@@ -139,10 +139,13 @@ class MainActivity : AppCompatActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, SYSTEM_BAR_DARK_SCRIM),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, SYSTEM_BAR_DARK_SCRIM),
         )
+        val openRecoveryEntry = RemoteRecoveryInput.openedFromKiosk(
+            intent?.action, ManagementModeStore.read(this).usesLocalPolicy())
         setContent {
             LockdownTheme {
                 AdminConsole(
                     onSecureScreen = ::setSecureScreen,
+                    openRecoveryEntry = openRecoveryEntry,
                     onOpenAppList = {
                         startActivity(Intent(this, AllowedAppsActivity::class.java))
                     },
@@ -310,6 +313,7 @@ internal fun lockoutText(context: Context, remainingMillis: Long): String {
 @Composable
 private fun AdminConsole(
     onSecureScreen: (Boolean) -> Unit,
+    openRecoveryEntry: Boolean,
     onOpenAppList: () -> Unit,
     onOpenSystemPolicy: () -> Unit,
     onOpenHomeFilter: () -> Unit,
@@ -322,7 +326,7 @@ private fun AdminConsole(
     var recoveryGrant by remember { mutableStateOf(AdminPinStore.getRecoveryGrant(context)) }
     var screen by remember { mutableStateOf(initialScreen(context, recoveryGrant)) }
     if (screen == ConsoleScreen.REMOTE_STATUS) {
-        RemoteConsole(onSecureScreen)
+        RemoteConsole(onSecureScreen, openRecoveryEntry)
         return
     }
     var pinSetupMode by remember {

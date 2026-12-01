@@ -69,6 +69,21 @@ class RemoteRecoveryEntryTest {
             recoveryFeedback(RecoveryResult(RecoveryOutcome.REFUSED, codeChecked = false)).message)
     }
 
+    /** Blocker 10: the kiosk administrator gesture opens this entry in remote mode, the PIN screen locally. */
+    @Test
+    fun kioskGestureOpensTheRecoveryEntryOnlyInRemoteMode() {
+        val gesture = com.example.lockdowndpc.kiosk.KioskAdminEntry.ACTION_ADMIN_ENTRY
+        assertTrue(RemoteRecoveryInput.openedFromKiosk(gesture, usesLocalPolicy = false))
+        assertFalse(RemoteRecoveryInput.openedFromKiosk(gesture, usesLocalPolicy = true))
+        assertFalse(RemoteRecoveryInput.openedFromKiosk(android.content.Intent.ACTION_MAIN, usesLocalPolicy = false))
+        assertFalse(RemoteRecoveryInput.openedFromKiosk(null, usesLocalPolicy = false))
+        // The entry offers kiosk-off next to the two other fixed overrides.
+        val entry = File("src/main/java/com/example/lockdowndpc/ui/RemoteRecoveryEntry.kt").readText()
+        assertTrue(entry.contains("add(RemoteOverride.KIOSK_OFF)"))
+        val main = File("src/main/java/com/example/lockdowndpc/ui/MainActivity.kt").readText()
+        assertTrue(main.contains("RemoteRecoveryInput.openedFromKiosk("))
+    }
+
     @Test
     fun mappedFailureCodesStillExistInTheEngine() {
         // The mapping matches on wire codes; a rename in the engine must fail here, not silently fall through.

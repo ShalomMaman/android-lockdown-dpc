@@ -76,6 +76,19 @@ class ConsoleParityTest {
             ConsoleParity.lookup("writer:setFactoryResetProtectionAccounts")!!.kind())
     }
 
+    /** Blocker 10: the kiosk is a signed fleet policy field, reached by the same document shape as locally. */
+    @Test fun kioskIsAFleetPolicyField() {
+        val kiosk = ConsoleParity.registry().filterKeys { it == "writer:commitKioskChange" || it.startsWith("screen:KIOSK") }
+        assertEquals(6, kiosk.size)
+        kiosk.forEach { (key, entry) ->
+            assertEquals(key, ConsoleParity.Kind.FLEET_POLICY, entry.kind())
+            assertEquals(key, "kiosk", entry.note())
+            assertTrue(key, entry.headless().startsWith("doc:kiosk"))
+        }
+        val fleetBody = schemaDefs["policy"].asObject()["properties"].asObject()
+        assertEquals(mapOf("\$ref" to "#/\$defs/kiosk"), fleetBody["kiosk"])
+    }
+
     private val schemaDefs: Map<String, Any?> by lazy {
         @Suppress("UNCHECKED_CAST")
         (WireJson.parse(File("src/main/assets/v1.schema.json").readBytes()) as Map<String, Any?>)["\$defs"]

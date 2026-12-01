@@ -108,8 +108,7 @@ public final class ConsoleParity {
         put(r, "writer:setPlayCompatibility", Kind.FLEET_POLICY, "apps.playCompatibility",
                 "doc:apps.playCompatibility");
         put(r, "writer:setHomeFilter", Kind.FLEET_POLICY, "homeFilter", "doc:homeFilter");
-        put(r, "writer:commitKioskChange", Kind.LATER,
-                "kiosk: a remote pass accepts only OFF (remote-kiosk-unsupported); #129 keeps it local", "doc:kiosk");
+        put(r, "writer:commitKioskChange", Kind.FLEET_POLICY, "kiosk", "doc:kiosk");
         put(r, "writer:confirmFactoryResetProtectionAccounts", Kind.LATER,
                 "accounts and ownership stay outside the pilot (#129)", "doc:frp.accounts");
         put(r, "writer:setSystemUpdateWindow", Kind.LATER, "system update policy, 14.8", "doc:systemUpdateWindow");
@@ -145,11 +144,11 @@ public final class ConsoleParity {
         put(r, "screen:LOCKED", Kind.READ, "status", "shell:status");
         put(r, "screen:ADMIN", Kind.READ, "status hub; its actions are registered separately", "shell:get-policy");
         put(r, "screen:RECOVERY", Kind.LOCAL_BY_DESIGN, "offline recovery (8)", NONE);
-        put(r, "screen:KIOSK", Kind.LATER, "kiosk stays locally managed in v1", "doc:kiosk.mode");
-        put(r, "screen:KIOSK_APPS", Kind.LATER, "kiosk stays locally managed in v1", "doc:kiosk.targetPackage");
-        put(r, "screen:KIOSK_SITE", Kind.LATER, "kiosk stays locally managed in v1", "doc:kiosk.siteUrl");
-        put(r, "screen:KIOSK_SITES", Kind.LATER, "kiosk stays locally managed in v1", "doc:kiosk.sites");
-        put(r, "screen:KIOSK_CONFIRM", Kind.LATER, "kiosk stays locally managed in v1", "doc:kiosk.locked");
+        put(r, "screen:KIOSK", Kind.FLEET_POLICY, "kiosk", "doc:kiosk.mode");
+        put(r, "screen:KIOSK_APPS", Kind.FLEET_POLICY, "kiosk", "doc:kiosk.targetPackage");
+        put(r, "screen:KIOSK_SITE", Kind.FLEET_POLICY, "kiosk", "doc:kiosk.siteUrl");
+        put(r, "screen:KIOSK_SITES", Kind.FLEET_POLICY, "kiosk", "doc:kiosk.sites");
+        put(r, "screen:KIOSK_CONFIRM", Kind.FLEET_POLICY, "kiosk", "doc:kiosk.locked");
 
         // System policy controls: every one is a systemControls key in the v1 schema,
         // the Wi-Fi lock (wifi_configuration) among them.

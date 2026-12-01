@@ -65,7 +65,6 @@ import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
-import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AppLabelSanitizer;
 
 import java.util.List;
@@ -330,14 +329,6 @@ public final class KioskHostActivity extends AppCompatActivity {
             finish();
             return;
         }
-        if (ManagementModeStore.hasCommittedRemoteIntent(this)) {
-            // A stored kiosk on a remote-managed device is not fleet intent.
-            releaseLockTask();
-            renderedUsable = false;
-            showError(str(R.string.remote_policy_unavailable));
-            return;
-        }
-
         enterLockTask();
 
         KioskConfigValidator.Validation validation =

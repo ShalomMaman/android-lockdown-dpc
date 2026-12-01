@@ -39,13 +39,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit) {
+internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var status by remember { mutableStateOf(RemoteReanchor.Status()) }
     var showingRecovery by remember { mutableStateOf(false) }
-    var showingCodeEntry by remember { mutableStateOf(false) }
+    // The kiosk administrator gesture opens the recovery code entry directly (kiosk-off).
+    var showingCodeEntry by remember { mutableStateOf(openRecoveryEntry) }
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var refreshFailed by remember { mutableStateOf(false) }

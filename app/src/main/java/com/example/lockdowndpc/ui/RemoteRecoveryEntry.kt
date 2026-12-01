@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.example.lockdowndpc.R
+import com.example.lockdowndpc.kiosk.KioskAdminEntry
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
 import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteOverride
@@ -57,6 +58,15 @@ internal object RemoteRecoveryInput {
         raw.uppercase().filter { it in 'A'..'Z' || it in '2'..'7' }.take(CODE_LENGTH)
 
     fun complete(code: String): Boolean = code.length == CODE_LENGTH
+
+    /**
+     * Whether the console opens straight on this entry: in remote mode, when the
+     * kiosk administrator gesture opened it. The gesture carries no authority; the
+     * one-use code is what authorizes an override. In local mode the gesture opens
+     * the PIN screen as before.
+     */
+    fun openedFromKiosk(action: String?, usesLocalPolicy: Boolean): Boolean =
+        !usesLocalPolicy && action == KioskAdminEntry.ACTION_ADMIN_ENTRY
 }
 
 internal data class RecoveryFeedback(
@@ -89,6 +99,7 @@ internal fun RemoteRecoveryEntry(onClose: () -> Unit) {
     val focus = LocalFocusManager.current
     var networkOff by remember { mutableStateOf(false) }
     var commandsOff by remember { mutableStateOf(false) }
+    var kioskOff by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<RecoveryFeedback?>(null) }
@@ -105,6 +116,8 @@ internal fun RemoteRecoveryEntry(onClose: () -> Unit) {
             networkOff, editable) { networkOff = it; feedback = null }
         RecoveryChoice(R.string.remote_recovery_commands_off, R.string.remote_recovery_commands_off_detail,
             commandsOff, editable) { commandsOff = it; feedback = null }
+        RecoveryChoice(R.string.remote_recovery_kiosk_off, R.string.remote_recovery_kiosk_off_detail,
+            kioskOff, editable) { kioskOff = it; feedback = null }
         Spacer(Modifier.height(12.dp))
         val ltr = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Start)
         OutlinedTextField(
@@ -128,7 +141,7 @@ internal fun RemoteRecoveryEntry(onClose: () -> Unit) {
         if (!committed) {
             PrimaryAction(
                 stringResource(R.string.remote_recovery_submit),
-                enabled = (networkOff || commandsOff) && RemoteRecoveryInput.complete(code),
+                enabled = (networkOff || commandsOff || kioskOff) && RemoteRecoveryInput.complete(code),
                 loading = busy,
                 onClick = {
                     haptics.tick()
@@ -137,6 +150,7 @@ internal fun RemoteRecoveryEntry(onClose: () -> Unit) {
                     val choices = buildSet {
                         if (networkOff) add(RemoteOverride.NETWORK_OFF)
                         if (commandsOff) add(RemoteOverride.COMMANDS_OFF)
+                        if (kioskOff) add(RemoteOverride.KIOSK_OFF)
                     }
                     val attempt = code
                     scope.launch {

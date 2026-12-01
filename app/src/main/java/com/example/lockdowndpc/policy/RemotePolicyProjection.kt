@@ -34,6 +34,7 @@ internal class RemotePolicyProjection(
         val controls: Map<String, Boolean>,
         val pins: Map<String, Set<String>>,
         val filter: HomeFilterPolicy.Settings,
+        val kiosk: LocalPolicyDocument.KioskPlan,
         val locale: LanguageChoice
     ) {
         val systemPackages: Set<String> get() = acceptances.map { it.packageName() }.toSet()
@@ -71,12 +72,7 @@ internal class RemotePolicyProjection(
         if (!HomeFilterStore.canProjectRemote(context, filter)) {
             refuse(FILTER_CLEANUP_LIMIT, "/policy/homeFilter")
         }
-        // A kiosk needs a local way out. The remote console's recovery entry has no
-        // override that leaves a kiosk yet (kiosk-off, activation blocker 10), so a
-        // fleet policy cannot contain a device in one.
-        if ((policy["kiosk"]?.asObject()?.get("mode") ?: "OFF") != "OFF") {
-            refuse("doc-field-invalid", "/policy/kiosk/mode")
-        }
+        val kiosk = kioskPlan(policy["kiosk"]?.asObject())
         return Plan(
             mode = when (apps.text("mode")) {
                 "ALLOW_SELECTED" -> AllowedAppsStore.ProtectionMode.ALLOW_SELECTED
@@ -91,6 +87,7 @@ internal class RemotePolicyProjection(
                 (values as List<*>).map { it as String }.toSet()
             },
             filter = filter,
+            kiosk = kiosk,
             locale = when (policy["locale"]) {
                 null -> LanguageChoice.SYSTEM
                 "en" -> languageOnThisRelease(LanguageChoice.ENGLISH)
@@ -113,7 +110,8 @@ internal class RemotePolicyProjection(
                 AuthorizedPolicyWriter.projectControls(context, authority, plan.controls) &&
                 AuthorizedPolicyWriter.projectFilter(context, authority, plan.filter) &&
                 AuthorizedPolicyWriter.projectManagementPins(context, authority, plan.pins) &&
-                KioskController.projectRemote(context, authority) &&
+                KioskController.projectRemote(context, authority, plan.kiosk.config, plan.kiosk.presentation,
+                    plan.kiosk.locked != false) &&
                 projectLocale(authority, plan.locale)
         }
     }
@@ -163,6 +161,24 @@ internal class RemotePolicyProjection(
         return AppLocales.applyPolicyChoice(context, locale)
     }
 
+    /**
+     * The kiosk a fleet policy carries, validated with the same rules as the local
+     * document and the console ([LocalPolicyDocument.kioskPlan]: [com.example.lockdowndpc.kiosk.KioskConfigValidator]
+     * and the presentation rules). A kiosk has a local way out in remote mode: the
+     * kiosk administrator gesture opens the recovery code entry, whose `kiosk-off`
+     * override projects OFF. An absent section is OFF; a fleet policy has no
+     * "keep what the device has".
+     */
+    private fun kioskPlan(kiosk: JsonObject?): LocalPolicyDocument.KioskPlan {
+        val section = kiosk ?: mapOf("mode" to "OFF")
+        // A mode this build does not know is refused, never read as OFF.
+        if (section["mode"] !in KIOSK_MODES) refuse("doc-field-invalid", "/policy/kiosk/mode")
+        val errors = mutableListOf<String>()
+        val plan = LocalPolicyDocument.kioskPlan(context, section, errors)
+        if (plan == null || errors.isNotEmpty()) refuse("doc-field-invalid", "/policy/kiosk")
+        return plan
+    }
+
     private fun filterSettings(filter: JsonObject?): HomeFilterPolicy.Settings {
         if (filter?.get("enabled") != true) return HomeFilterPolicy.Settings.OFF
         val routing = filter["routing"]?.asObject()?.let {
@@ -179,6 +195,7 @@ internal class RemotePolicyProjection(
     companion object {
         const val LOCALE_UNSUPPORTED = "remote-locale-sdk-unsupported"
         const val FILTER_CLEANUP_LIMIT = "remote-filter-cleanup-limit"
+        private val KIOSK_MODES = setOf("OFF", "SINGLE_APP", "SINGLE_SITE", "MULTI_SITE")
         private const val LOCALE_PREFS = "remote_policy_locale"
         private const val LOCALE = "choice"
     }

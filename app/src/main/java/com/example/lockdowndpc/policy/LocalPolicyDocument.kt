@@ -105,7 +105,11 @@ object LocalPolicyDocument {
         }
     }
 
-    private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
+    /**
+     * The kiosk section of a document, checked with the console's rules. A signed
+     * fleet policy's kiosk goes through the same function ([RemotePolicyProjection]).
+     */
+    internal fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
         val sites = (kiosk["sites"] as List<*>?).orEmpty().map { it.asObject() }
         // A label is a plain string, or a map of translations; the stored label
         // (what the console shows, and the fallback) is the Hebrew one, else English.
