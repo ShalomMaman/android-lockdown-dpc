@@ -176,6 +176,40 @@ public final class KioskProvisioningExtrasTest {
     }
 
     @Test
+    public void appTilesAreReadAfterTheSites() {
+        Map<String, Object> extras = twoSites();
+        extras.put("dg.kiosk.app.1.package", "org.example.reader");
+        extras.put("dg.kiosk.app.1.label", "ספרייה");
+        extras.put("dg.kiosk.app.2.package", "org.example.math");
+        KioskProvisioningExtras.Parsed parsed = parse(extras);
+        assertEquals(KioskProvisioningExtras.Status.PRESENT, parsed.status());
+        assertEquals(java.util.List.of(new KioskApp("ספרייה", "org.example.reader"),
+                new KioskApp("", "org.example.math")), parsed.config().apps());
+        assertTrue(KioskConfigValidator.validate(parsed.config(), null).valid());
+    }
+
+    @Test
+    public void appTileShapeErrorsStopEnrolment() {
+        Map<String, Object> labelOnly = twoSites();
+        labelOnly.put("dg.kiosk.app.1.label", "x");
+        assertInvalid("incomplete-app", labelOnly);
+
+        Map<String, Object> gap = twoSites();
+        gap.put("dg.kiosk.app.2.package", "org.example.reader");
+        assertInvalid("unexpected-key", gap);
+
+        Map<String, Object> tooMany = twoSites();
+        for (int i = 1; i <= KioskSites.MAX_APPS + 1; i++) {
+            tooMany.put("dg.kiosk.app." + i + ".package", "org.example.app" + (char) ('a' + i));
+        }
+        assertInvalid("too-many-apps", tooMany);
+
+        Map<String, Object> onSingleSite = extras("dg.kiosk.v", "1", "dg.kiosk.mode", "SINGLE_SITE",
+                "dg.kiosk.url", "https://school.example.org/", "dg.kiosk.app.1.package", "org.example.reader");
+        assertInvalid("unexpected-key", onSingleSite);
+    }
+
+    @Test
     public void moreThanTheKioskSiteLimitIsRefused() {
         Map<String, Object> extras = extras("dg.kiosk.v", "1", "dg.kiosk.mode", "MULTI_SITE");
         for (int i = 1; i <= KioskSites.MAX_SITES + 1; i++) {
