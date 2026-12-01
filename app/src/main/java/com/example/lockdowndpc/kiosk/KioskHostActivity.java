@@ -186,6 +186,8 @@ public final class KioskHostActivity extends AppCompatActivity {
     private TextView offlineStatus;
     /** A page is up but the network went away: a small, persistent indicator over it. */
     TextView offlineBanner;
+    /** The configured site the WebView last loaded. */
+    private String loadedSite = "";
     private float edgeSwipeStartY = -1f;
 
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
@@ -311,6 +313,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         // The sheet never outlives the screen it was opened on, nor its session.
         adminSheet.dismiss();
         stopNetworkStatus();
+        // Nothing reloads behind a screen that is off or covered; onResume re-arms.
+        stopOfflineTimers();
         try {
             unregisterReceiver(batteryReceiver);
         } catch (RuntimeException ignored) {
@@ -588,7 +592,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         offlineStatus.setPaddingRelative(0, 0, 0, dp(28));
         offlineView.addView(offlineStatus);
         Button retry = bigButton(str(R.string.kiosk_try_again), BAR_COLOR);
-        retry.setOnClickListener(view -> handle(offlineState.retryRequested()));
+        retry.setOnClickListener(view -> handle(offlineState.retryRequested(hasNetwork())));
         offlineView.addView(retry);
         offlineHome = bigButton(str(R.string.kiosk_sites_home), Color.parseColor("#5A6070"));
         offlineHome.setOnClickListener(view -> returnToLauncher());
@@ -884,6 +888,11 @@ public final class KioskHostActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onCapabilitiesChanged(Network network, android.net.NetworkCapabilities capabilities) {
+                root.post(KioskHostActivity.this::onNetworkChanged);
+            }
+
+            @Override
             public void onLost(Network network) {
                 root.post(KioskHostActivity.this::onNetworkChanged);
             }
@@ -927,25 +936,28 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     /** The default network came or went: the status line, the banner and the offline state follow. */
     void onNetworkChanged() {
+        if (isDestroyed()) {
+            return;
+        }
         showNetworkStatus();
-        boolean online = hasNetwork();
         if (siteView.getVisibility() == View.VISIBLE && offlineState.phase() != KioskOfflineState.Phase.IDLE) {
-            // A short pause lets DNS and routes settle before the page is asked again.
-            root.removeCallbacks(networkSettled);
-            if (online) {
-                root.postDelayed(networkSettled, 1_500L);
-            } else {
+            if (!hasNetwork()) {
                 handle(offlineState.networkLost());
             }
+            // Checked again after a short pause: the active network is not always
+            // in place yet when the callback runs, and DNS and routes need a moment.
+            root.removeCallbacks(networkSettled);
+            root.postDelayed(networkSettled, 1_500L);
         }
         showOfflineIndicators();
     }
 
     private final Runnable networkSettled = () -> {
-        if (hasNetwork()) {
-            handle(offlineState.networkAvailable());
-            showOfflineIndicators();
+        if (isDestroyed() || siteView.getVisibility() != View.VISIBLE) {
+            return;
         }
+        handle(hasNetwork() ? offlineState.networkAvailable() : offlineState.networkLost());
+        showOfflineIndicators();
     };
 
     private void showNetworkStatus() {
@@ -1412,11 +1424,20 @@ public final class KioskHostActivity extends AppCompatActivity {
             handle(offlineState.start(hasNetwork()));
         } else if (offlineState.offline()) {
             // Back on a tile that was offline: the message again, and a retry if the network is up.
-            handle(hasNetwork() ? offlineState.retryRequested() : KioskOfflineState.Action.SHOW_OFFLINE);
+            KioskOfflineState.Action retry = offlineState.retryRequested(hasNetwork());
+            handle(retry == KioskOfflineState.Action.NONE ? KioskOfflineState.Action.SHOW_OFFLINE : retry);
         } else if (offlineState.phase() == KioskOfflineState.Phase.IDLE) {
-            // The same page, resumed from the tiles: it is already there.
-            offlineState.start(true);
-            handle(offlineState.contentVisible());
+            if (webView.getProgress() >= 100) {
+                // The same page, resumed from the tiles: it is already there.
+                offlineState.start(true);
+                handle(offlineState.contentVisible());
+            } else {
+                // Left while it was still loading: load it again, watched.
+                handle(offlineState.start(hasNetwork()));
+            }
+        } else {
+            // Resumed while loading: the watchdog is armed again.
+            handle(KioskOfflineState.Action.NONE);
         }
         showOfflineIndicators();
     }
@@ -1445,6 +1466,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         // clearHistory() keeps the current entry; it is dropped once the
         // replacement has loaded.
         clearHistoryOnLoad = true;
+        loadedSite = siteUrl;
         view.loadUrl(siteUrl);
         if (notify) {
             showNotice(str(R.string.kiosk_blocked_friendly));
@@ -1461,7 +1483,9 @@ public final class KioskHostActivity extends AppCompatActivity {
                 resetToConfiguredSite(webView, false);
             }
             case RETRY -> {
-                hideOfflineView();
+                // The message stays until the page shows content, so a retry never
+                // uncovers the WebView's error page or a blank surface.
+                siteView.removeCallbacks(autoRetry);
                 reloadSite();
             }
             case SHOW_OFFLINE -> showOfflineView();
@@ -1482,7 +1506,17 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     private final Runnable loadTimeout = () -> handle(offlineState.timeout());
 
-    private final Runnable autoRetry = () -> handle(offlineState.retryRequested());
+    private final Runnable autoRetry = new Runnable() {
+        @Override
+        public void run() {
+            handle(offlineState.retryRequested(hasNetwork()));
+            if (offlineState.offline()) {
+                // Still no network: keep polling as the safety net behind the callback.
+                siteView.removeCallbacks(this);
+                siteView.postDelayed(this, offlineState.retryDelayMillis());
+            }
+        }
+    };
 
     /** The full-screen message over the page, never the WebView's own error page. */
     private void showOfflineView() {
@@ -1525,7 +1559,9 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         String current = webView.getUrl();
-        if (current != null && KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
+        // Only a page this tile loaded is reloaded; after a tile switch while
+        // offline the WebView may still hold the previous tile.
+        if (current != null && siteUrl.equals(loadedSite) && KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
             webView.reload();
         } else {
             resetToConfiguredSite(webView, false);

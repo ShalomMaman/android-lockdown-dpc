@@ -55,7 +55,10 @@ final class KioskIconLoader {
     private static final int MAX_PAGE_BYTES = 256 * 1024;
     private static final int TIMEOUT_MILLIS = 5_000;
     private static final long MISS_RETRY_MILLIS = TimeUnit.DAYS.toMillis(1);
-    private static final Pattern LINK = Pattern.compile("<link\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+    /** Bounded, so a page of unclosed tags cannot make the scan quadratic. */
+    private static final Pattern LINK = Pattern.compile("<link\\b[^<>]{0,2048}>", Pattern.CASE_INSENSITIVE);
+    private static final java.util.Map<String, Pattern> ATTRIBUTES = java.util.Map.of(
+            "rel", attributePattern("rel"), "href", attributePattern("href"), "type", attributePattern("type"));
 
     private final File directory;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -280,9 +283,13 @@ final class KioskIconLoader {
         return List.copyOf(all);
     }
 
+    private static Pattern attributePattern(String name) {
+        return Pattern.compile("\\s" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))",
+                Pattern.CASE_INSENSITIVE);
+    }
+
     private static String attribute(String tag, String name) {
-        Matcher matcher = Pattern.compile("\\s" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))",
-                Pattern.CASE_INSENSITIVE).matcher(tag);
+        Matcher matcher = ATTRIBUTES.get(name).matcher(tag);
         if (!matcher.find()) {
             return null;
         }

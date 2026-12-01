@@ -51,7 +51,7 @@ final class KioskOfflineState {
         LOAD,
         /** Show the full-screen message. */
         SHOW_OFFLINE,
-        /** Hide the message and load again. */
+        /** Load again; the message stays up until content is visible. */
         RETRY,
         /** Hide the message: content is visible. */
         HIDE_OFFLINE
@@ -68,10 +68,6 @@ final class KioskOfflineState {
 
     Reason reason() {
         return reason;
-    }
-
-    boolean networkUp() {
-        return network;
     }
 
     boolean offline() {
@@ -148,11 +144,21 @@ final class KioskOfflineState {
         if (phase == Phase.LOADING) {
             return goOffline(Reason.NO_NETWORK);
         }
+        if (phase == Phase.OFFLINE && reason != Reason.NO_NETWORK) {
+            // The message stays; it now says the network is gone.
+            reason = Reason.NO_NETWORK;
+            return Action.SHOW_OFFLINE;
+        }
         return Action.NONE;
     }
 
-    /** The backoff timer fired, or the student tapped "try again". */
-    Action retryRequested() {
+    /**
+     * The backoff timer fired, the student tapped "try again", or the tile was
+     * opened again. {@code networkNow} is the live default network, so a missed
+     * network callback never leaves the message up for good.
+     */
+    Action retryRequested(boolean networkNow) {
+        network = networkNow;
         if (phase != Phase.OFFLINE || !network) {
             return Action.NONE;
         }

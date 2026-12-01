@@ -27,7 +27,7 @@ public class KioskOfflineStateTest {
         assertEquals(Phase.OFFLINE, state.phase());
         assertEquals(Reason.NO_NETWORK, state.reason());
         // Tapping "try again" without a network keeps the message.
-        assertEquals(Action.NONE, state.retryRequested());
+        assertEquals(Action.NONE, state.retryRequested(false));
         assertEquals(KioskOfflineState.NO_NETWORK_POLL_MILLIS, state.retryDelayMillis());
         // The network returns: one retry, then content hides the message.
         assertEquals(Action.RETRY, state.networkAvailable());
@@ -55,6 +55,24 @@ public class KioskOfflineStateTest {
         KioskOfflineState state = loading();
         assertEquals(Action.SHOW_OFFLINE, state.networkLost());
         assertEquals(Reason.NO_NETWORK, state.reason());
+    }
+
+    @Test
+    public void aMissedNetworkCallbackDoesNotStrandTheMessage() {
+        KioskOfflineState state = new KioskOfflineState();
+        state.start(false);
+        // No networkAvailable() ever arrives; the poll or a tap sees the live network.
+        assertEquals(Action.RETRY, state.retryRequested(true));
+        assertEquals(Phase.LOADING, state.phase());
+    }
+
+    @Test
+    public void losingTheNetworkWhileTheSiteFailsUpdatesTheReason() {
+        KioskOfflineState state = loading();
+        state.mainFrameHttpError(502);
+        assertEquals(Action.SHOW_OFFLINE, state.networkLost());
+        assertEquals(Reason.NO_NETWORK, state.reason());
+        assertEquals(Action.NONE, state.networkLost());
     }
 
     @Test
@@ -95,13 +113,13 @@ public class KioskOfflineStateTest {
         assertEquals(5_000L, state.retryDelayMillis());
         long[] expected = {10_000L, 20_000L, 40_000L, 60_000L, 60_000L};
         for (long delay : expected) {
-            assertEquals(Action.RETRY, state.retryRequested());
+            assertEquals(Action.RETRY, state.retryRequested(true));
             state.pageStarted();
             assertEquals(Action.SHOW_OFFLINE, state.mainFrameError());
             assertEquals(delay, state.retryDelayMillis());
         }
         // Success resets the backoff.
-        state.retryRequested();
+        state.retryRequested(true);
         state.contentVisible();
         state.pageStarted();
         state.mainFrameError();
@@ -114,7 +132,7 @@ public class KioskOfflineStateTest {
         assertEquals(Action.NONE, state.mainFrameError());
         assertEquals(Action.NONE, state.mainFrameHttpError(500));
         assertEquals(Action.NONE, state.timeout());
-        assertEquals(Action.NONE, state.retryRequested());
+        assertEquals(Action.NONE, state.retryRequested(true));
         KioskOfflineState stopped = loading();
         stopped.stop();
         assertEquals(Phase.IDLE, stopped.phase());

@@ -288,8 +288,12 @@ public class KioskHostActivityTest {
         network(true);
         host.onNetworkChanged();
         ShadowLooper.idleMainLooper(2, java.util.concurrent.TimeUnit.SECONDS);
-        assertEquals(View.GONE, host.offlineView.getVisibility());
+        // Reloading: the message stays until the page shows something.
         assertEquals(KioskOfflineState.Phase.LOADING, host.offlineState.phase());
+        assertEquals(View.VISIBLE, host.offlineView.getVisibility());
+        Shadows.shadowOf(host.webView).getWebViewClient()
+                .onPageCommitVisible(host.webView, "https://maakav-lemida.com/");
+        assertEquals(View.GONE, host.offlineView.getVisibility());
     }
 
     @Test
