@@ -29,7 +29,7 @@ BOOTSTRAP_TOKEN = "boot-" + "C" * 40  # the server's all-fleet admin token
 OTHER_FLEET_TOKEN = "other-" + "D" * 40  # fleet-upload for another fleet
 SCOPES = {TOKEN: ("fleet-upload", "test-fleet"), READ_TOKEN: ("read", "test-fleet"),
           BOOTSTRAP_TOKEN: ("admin", None), OTHER_FLEET_TOKEN: ("fleet-upload", "other-fleet")}
-PASSPHRASE_ENV = "TEST_DG_FLEET_PASSPHRASE"
+UNLOCK_VARIABLE = "TEST_DG_FLEET_UNLOCK"
 DOCUMENT = {
     "apps": {"mode": "BLOCK_SELECTED", "allowed": []},
     "systemControls": {"developer_options_and_adb": False},
@@ -127,7 +127,7 @@ class FleetPushTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
         self.passphrase = secrets.token_urlsafe(32)
-        environment = patch.dict(os.environ, {PASSPHRASE_ENV: self.passphrase})
+        environment = patch.dict(os.environ, {UNLOCK_VARIABLE: self.passphrase})
         environment.start()
         self.addCleanup(environment.stop)
         keys = self.directory / "keys"
@@ -139,7 +139,7 @@ class FleetPushTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, fleet_admin.main([
                 "keyset", "--fleet-id", "test-fleet", f"--private-key={root}",
-                f"--key-passphrase-env={PASSPHRASE_ENV}", f"--output={keyset}", "--key-set-version", "1",
+                f"--key-passphrase-env={UNLOCK_VARIABLE}", f"--output={keyset}", "--key-set-version", "1",
                 "--server-url", "https://127.0.0.1/fleet", f"--server-public-key={server_pub}",
                 f"--policy-public-key={policy_pub}"]))
         # A device ID that is not a contract fixture key (fleet_admin refuses those).
@@ -152,7 +152,7 @@ class FleetPushTest(unittest.TestCase):
         self.config.parent.mkdir()
         self.config.write_text(json.dumps({
             "serverUrl": self.server.url, "fleetId": "test-fleet", "privateKey": str(policy),
-            "keyPassphraseEnv": PASSPHRASE_ENV, "keyset": str(keyset), "rootPublicKey": str(root_pub),
+            "keyPassphraseEnv": UNLOCK_VARIABLE, "keyset": str(keyset), "rootPublicKey": str(root_pub),
             "keySetVersion": 1, "deviceIds": [self.device_id]}), encoding="utf-8")
         self.state = self.config.parent / "fleet-state.json"
         self.document = self.directory / "class.json"
@@ -162,8 +162,8 @@ class FleetPushTest(unittest.TestCase):
         private, public = folder / f"{label}.pem", folder / f"{label}.pub"
         env = {**os.environ}
         openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-aes-256-cbc",
-                "-pass", f"env:{PASSPHRASE_ENV}", "-out", private, env=env)
-        openssl("pkey", "-in", private, "-passin", f"env:{PASSPHRASE_ENV}", "-pubout", "-out", public, env=env)
+                "-pass", f"env:{UNLOCK_VARIABLE}", "-out", private, env=env)
+        openssl("pkey", "-in", private, "-passin", f"env:{UNLOCK_VARIABLE}", "-pubout", "-out", public, env=env)
         return private, public
 
     def write_document(self, document):
