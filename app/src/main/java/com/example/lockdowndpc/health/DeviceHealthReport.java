@@ -410,7 +410,8 @@ public final class DeviceHealthReport {
         entry(out, "family-filter.vpn-connected", family.vpnConnected());
 
         for (DeviceHealthSnapshot.WifiNetwork network : device.wifiNetworks()) {
-            entry(out, "wifi.network", network.ssid() + " " + network.state());
+            // State first: an SSID may contain spaces.
+            entry(out, "wifi.network", network.state() + " " + network.ssid());
         }
 
         for (ManagementIdentity identity : device.managementIdentities()) {

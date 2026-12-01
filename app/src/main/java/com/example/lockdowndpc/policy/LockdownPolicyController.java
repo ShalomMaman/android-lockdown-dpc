@@ -1497,6 +1497,10 @@ public final class LockdownPolicyController {
         packageNames.addAll(social.approved());
         packageNames.addAll(linkOwned);
         boolean userSetupComplete = isUserSetupComplete(context);
+        if (!userSetupComplete) {
+            // Hide the wizard in the first pass after setup ends, not at the next reboot.
+            SetupCompleteJobService.schedule(context);
+        }
 
         for (String packageName : packageNames) {
             // While the Chrome exemption is in scope, ChromeFilterExemption owns

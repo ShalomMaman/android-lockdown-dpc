@@ -64,8 +64,8 @@ public final class WifiNetworkInstallerTest {
         }
 
         @Override
-        public boolean enable(int networkId) {
-            calls.add("enable");
+        public boolean enable(int networkId, boolean connect) {
+            calls.add(connect ? "connect" : "enable");
             return ssids.containsKey(networkId);
         }
 
@@ -109,7 +109,8 @@ public final class WifiNetworkInstallerTest {
         wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
         WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
         assertEquals(State.CONFIGURED, result.state());
-        assertEquals(List.of("add", "remove", "add", "enable"), wifi.calls);
+        // The device may have been connected through the deleted configuration: rejoin now.
+        assertEquals(List.of("add", "remove", "add", "connect"), wifi.calls);
         assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
         assertFalse(wifi.ssids.containsKey(3));
     }
@@ -122,7 +123,7 @@ public final class WifiNetworkInstallerTest {
         wifi.ssids.put(3, "School");
         wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
         WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
-        assertEquals(List.of("add", "remove", "add", "enable"), wifi.calls);
+        assertEquals(List.of("add", "remove", "add", "connect"), wifi.calls);
         assertEquals(State.CONFIGURED, result.state());
         assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
     }
@@ -136,6 +137,28 @@ public final class WifiNetworkInstallerTest {
         WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
         assertEquals(State.UNVERIFIED, result.state());
         assertEquals("wifi:not-owned", result.code());
+    }
+
+    @Test
+    public void anUnknowableCreatorThatCannotBeTakenOverIsNotClaimedAsSaved() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.refuseRemove = true;
+        wifi.ssids.put(3, "School");
+        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
+        assertEquals(State.UNVERIFIED, result.state());
+        assertEquals("wifi:not-owned", result.code());
+    }
+
+    @Test
+    public void aNetworkAlreadyOursIsUpdatedInPlaceWithoutADisconnect() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ssids.put(3, "School");
+        wifi.creators.put(3, FakeWifi.US);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
+        assertEquals(List.of("add", "enable"), wifi.calls);
+        assertEquals(3, result.networkId());
     }
 
     @Test

@@ -38,7 +38,9 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Gateway {
             return false;
         }
         if (security == WifiNetworkSpec.Security.SAE) {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && wifi.isWpa3SaeSupported();
+            // Android 11 and later: setSecurityParams(SAE) also sets the protected
+            // management frames WPA3 requires, which Android 10 offers no public API for.
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wifi.isWpa3SaeSupported();
         }
         return true;
     }
@@ -72,7 +74,7 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Gateway {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     config.setSecurityParams(WifiConfiguration.SECURITY_TYPE_SAE);
                 } else {
-                    config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.SAE);
+                    return -1;
                 }
                 config.preSharedKey = quote(new String(secret));
             }
@@ -90,8 +92,10 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Gateway {
     }
 
     @Override
-    public boolean enable(int networkId) {
-        return wifi != null && wifi.enableNetwork(networkId, false);
+    public boolean enable(int networkId, boolean connect) {
+        // disableOthers=true is the platform's "connect to this network now"; on
+        // Android 8 and later it does not keep the other networks disabled.
+        return wifi != null && wifi.enableNetwork(networkId, connect);
     }
 
     @Override

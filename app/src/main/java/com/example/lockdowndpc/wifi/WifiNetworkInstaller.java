@@ -37,8 +37,12 @@ public final class WifiNetworkInstaller {
 
         boolean remove(int networkId);
 
-        /** Enables the network for auto-join without disconnecting others. */
-        boolean enable(int networkId);
+        /**
+         * Enables the network for auto-join. With {@code connect} it also asks Android
+         * to join it now, which a takeover needs: it deleted the configuration the
+         * device may have been connected through.
+         */
+        boolean enable(int networkId, boolean connect);
 
         /**
          * The networks this app created, id to unquoted SSID; null when this
@@ -92,6 +96,7 @@ public final class WifiNetworkInstaller {
             return Result.failed("wifi:add-failed");
         }
         Map<Integer, String> own = ownNetworks(gateway);
+        boolean takenOver = false;
         if (own == null || !own.containsKey(id)) {
             // Another app created this configuration, or this release cannot say who
             // did: take it over, so hiding that app can never delete it.
@@ -110,13 +115,14 @@ public final class WifiNetworkInstaller {
                 if (id < 0) {
                     return Result.failed("wifi:add-failed");
                 }
-            } else if (own != null) {
-                // Saved with our values but still owned by another app.
-                enable(gateway, id);
+                takenOver = true;
+            } else {
+                // Saved with our values, but still (or possibly) owned by another app.
+                enable(gateway, id, false);
                 return new Result(State.UNVERIFIED, id, "wifi:not-owned");
             }
         }
-        String code = enable(gateway, id) ? "wifi:saved" : "wifi:enable-failed";
+        String code = enable(gateway, id, takenOver) ? "wifi:saved" : "wifi:enable-failed";
         return new Result(readBack(gateway, spec.ssid(), id), id, code);
     }
 
@@ -182,9 +188,9 @@ public final class WifiNetworkInstaller {
         }
     }
 
-    private static boolean enable(Gateway gateway, int id) {
+    private static boolean enable(Gateway gateway, int id, boolean connect) {
         try {
-            return gateway.enable(id);
+            return gateway.enable(id, connect);
         } catch (RuntimeException refused) {
             return false;
         }

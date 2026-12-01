@@ -171,13 +171,17 @@ passphrase), and the DPC saves it as **its own** network in
   app can never delete it. It persists across reboots like any saved network.
 - It works while the kiosk holds `DISALLOW_CONFIG_WIFI`: the platform refuses that
   restriction only to non-admin apps.
+- If it had to take the network over, it asks Android to rejoin it at once, because
+  the deleted configuration may have been the one the tablet was connected through.
 - The DPC reads the network back by SSID (Android 12 and later:
   `getCallerConfiguredNetworks`, which needs no location access; Android 8–11 can
   report it as unverified). Every policy pass reads it back again, and the health
   report lists each saved network as saved, unverified, missing or failed.
 - The passphrase is never stored by the DPC, logged, audited, reported or returned
-  by a shell method. It lives in a `char[]` that is wiped once the network is
-  saved; the one copy that must exist is Android's own Wi-Fi store. A network that
+  by a shell method. The DPC's working copy is a `char[]` that is wiped once the
+  network is saved. That is best effort: the provisioning intent's extras and the
+  `WifiConfiguration` Android requires hold it as immutable strings until the
+  runtime frees them. The one persistent copy is Android's own Wi-Fi store. A network that
   later disappears is therefore reported `missing` until you send the passphrase
   again (a new enrolment, or a `wifi_settings` maintenance
   window).
@@ -195,8 +199,9 @@ reports `"wifiPersisted": true|false`. The passphrase must be printable ASCII
 
 The setup wizard (`com.google.android.setupwizard`, "Android Setup") is a kiosk
 escape surface, but a policy pass leaves it exactly as it is until Android reports
-setup complete (`user_setup_complete`). Hiding it while setup still waits on the
-compliance step killed the wizard ("Android Setup keeps stopping" when it was later
+setup complete (`user_setup_complete`); a content-triggered job runs one pass when
+that value changes, so the wizard is hidden as soon as setup ends. Hiding it while
+setup still waits on the compliance step killed the wizard ("Android Setup keeps stopping" when it was later
 shown again) and deleted the network it had saved.
 
 ### Factory reset protection accounts

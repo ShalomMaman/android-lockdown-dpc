@@ -69,16 +69,27 @@ public final class WifiNetworks {
                 return KioskProvisioningSeed.Result.skipped();
             }
             WifiNetworkInstaller.Result result = save(app, parsed.spec(), secret, WifiNetworkStore.Source.PROVISIONING);
+            if (result.state() == State.FAILED) {
+                // Not marked done: the PROFILE_PROVISIONING_COMPLETE fallback still has
+                // the extras and tries once more. Nothing later can, with no passphrase kept.
+                Log.w(TAG, result.code());
+                return KioskProvisioningSeed.Result.skipped();
+            }
             if (!prefs.edit().putBoolean(KEY_SEEDED, true).commit()) {
                 Log.w(TAG, "wifi-provisioning-marker-not-saved");
             }
-            if (result.state() == State.FAILED) {
-                Log.w(TAG, result.code());
-            }
             return KioskProvisioningSeed.Result.seeded();
         } catch (RuntimeException unexpected) {
-            // Setup continues on the network Android joined; the failure is reported.
-            Log.w(TAG, "wifi-provisioning-failed:" + unexpected.getClass().getSimpleName());
+            // Setup continues on the network Android joined; health reports the failure.
+            String code = "wifi:failed:" + unexpected.getClass().getSimpleName();
+            Log.w(TAG, code);
+            try {
+                WifiNetworkStore.put(context, new WifiNetworkStore.Entry(parsed.spec().ssid(),
+                        parsed.spec().security(), parsed.spec().hidden(), WifiNetworkStore.Source.PROVISIONING,
+                        -1, State.FAILED, code));
+            } catch (RuntimeException unrecorded) {
+                Log.w(TAG, "wifi-state-not-saved");
+            }
             return KioskProvisioningSeed.Result.skipped();
         } finally {
             WifiNetworkSpec.wipe(secret);
@@ -109,6 +120,14 @@ public final class WifiNetworks {
      * @return the networks that are not {@link State#CONFIGURED}, as {@code wifi:<state>} codes
      */
     public static List<String> reconcile(Context context) {
+        // One lock across read, platform read-back and write, so a save landing in
+        // between (the provisioning fallback) is never overwritten by a stale list.
+        synchronized (WifiNetworkStore.class) {
+            return reconcileLocked(context);
+        }
+    }
+
+    private static List<String> reconcileLocked(Context context) {
         List<WifiNetworkStore.Entry> entries = WifiNetworkStore.read(context);
         List<String> notes = new ArrayList<>();
         if (entries.isEmpty()) {

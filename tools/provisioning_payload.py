@@ -348,7 +348,7 @@ def build_wifi_settings(
     if (
         not ssid
         or len(ssid.encode("utf-8")) > 32
-        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in ssid)
+        or any(ord(character) < 0x20 or 0x7F <= ord(character) < 0xA0 for character in ssid)
     ):
         raise ProvisioningError("--wifi-ssid must be 1-32 bytes of printable text")
     if security_type is None:
