@@ -59,12 +59,12 @@ val generateUnpublishedReleaseSigner by tasks.registering(Exec::class) {
 // Remote management v1 activation switch (docs/remote-management.md section 12, PR 9).
 // One value decides both the release build's compiled REMOTE_ENROLMENT_ENABLED and
 // whether release compiles the remote transport (src/remoteTest) instead of the
-// local stub (src/localBuild), so the two can never diverge. It stays false until
-// the owner explicitly approves activation. Flipping it is not enough on its own:
-// the strict checks in verify<Variant>RemoteEnrolmentGate below and in
-// tools/verify_release_apk.py refuse a release with the gate on, and must change in
-// the same reviewed PR. The exact activation diff is in docs/remote-v1-activation.md.
-val remoteEnrolmentInRelease = false
+// local stub (src/localBuild), so the two can never diverge. PR 9 turns it on in the
+// same reviewed change as the strict checks in verify<Variant>RemoteEnrolmentGate below
+// and in tools/verify_release_apk.py, which now require the gate (and the transport) in
+// release. Merge only after the owner's explicit approval; the activation diff is in
+// docs/remote-v1-activation.md section 6.
+val remoteEnrolmentInRelease = true
 
 android {
     namespace = "com.example.lockdowndpc"
@@ -150,9 +150,10 @@ android {
         getByName("debug").java.srcDir("src/localBuild/java")
         getByName("testDebug").java.srcDir("src/testLocalBuild/java")
         if (remoteEnrolmentInRelease) {
-            getByName("release").java.srcDir("src/remoteTest/java")
+            // The transport and its tests are Kotlin: java.srcDir would not compile them.
+            getByName("release").kotlin.srcDir("src/remoteTest/java")
             getByName("release").manifest.srcFile("src/remoteTest/AndroidManifest.xml")
-            getByName("testRelease").java.srcDir("src/testRemoteTest/java")
+            getByName("testRelease").kotlin.srcDir("src/testRemoteTest/java")
         } else {
             getByName("release").java.srcDir("src/localBuild/java")
             getByName("testRelease").java.srcDir("src/testLocalBuild/java")
@@ -211,8 +212,8 @@ androidComponents {
             group = "verification"
             doLast {
                 val gate = fields?.get()?.get("REMOTE_ENROLMENT_ENABLED")
-                check(gate?.type == "boolean" && gate.value.toString() == "false") {
-                    "$variantName must set REMOTE_ENROLMENT_ENABLED=false."
+                check(gate?.type == "boolean" && gate.value.toString() == "true") {
+                    "$variantName must set REMOTE_ENROLMENT_ENABLED=true."
                 }
             }
         }

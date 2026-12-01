@@ -120,6 +120,29 @@ Copy this table per record and fill only what a run produced.
 | --- | --- | --- |
 | C-1 … C-18 | `—` | |
 
+## Remote v1 activation candidate (Group R)
+
+The activation candidate is the release build of PR 9 (release signer,
+`REMOTE_ENROLMENT_ENABLED=true`) on a lab Galaxy Tab A11 (SM-X230). The cases
+are [Group R](hardware-validation.md#group-r--remote-v1-activation-drill-galaxy-tab-a11-sm-x230).
+R-1 to R-7 must pass on the candidate before PR 9 merges; R-8 must pass before
+any fleet policy sets `developer_options_and_adb: false`. Run IDs point to the
+private evidence folder; never put host names, tickets or device identifiers
+here.
+
+| Case | Firmware build | Maakeh version | Run ID | State |
+| --- | --- | --- | --- | --- |
+| R-0 Offline preparation | | | | `—` |
+| R-1 QR enrolment to a verified remote baseline | | | | `—` |
+| R-2 Enrolment completes with the relay down | | | | `—` |
+| R-3 Policy apply and read-back | | | | `—` |
+| R-4 Kiosk sites through a fleet policy | | | | `—` |
+| R-5 `lock_now` with and without a secure lock | | | | `—` |
+| R-6 Reboot before first unlock | | | | `—` |
+| R-7 Offline recovery with the one-use code | | | | `—` |
+| R-8 Self-update on this firmware family | | | | `—` |
+| R-9 Exit | | | | `—` |
+
 ## Minimum coverage before a customer rollout
 
 These are gates, not targets. They restate roadmap acceptance criteria 4, 5 and 6

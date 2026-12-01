@@ -31,16 +31,16 @@ class VerifyRemoteTestApkTest(unittest.TestCase):
         ):
             verifier.verify(self.RELEASE, self.REMOTE)
 
-    def test_accepts_both_components_only_in_remote_test(self):
-        self.verify([], [self.SERVICE, self.RECEIVER])
+    def test_accepts_both_components_in_release_and_remote_test(self):
+        self.verify([self.SERVICE, self.RECEIVER], [self.SERVICE, self.RECEIVER])
 
-    def test_rejects_receiver_in_release(self):
+    def test_rejects_missing_receiver_in_release(self):
         with self.assertRaisesRegex(verifier.VerificationError, self.RECEIVER):
-            self.verify([self.RECEIVER], [self.SERVICE, self.RECEIVER])
+            self.verify([self.SERVICE], [self.SERVICE, self.RECEIVER])
 
     def test_rejects_missing_receiver_in_remote_test(self):
         with self.assertRaisesRegex(verifier.VerificationError, self.RECEIVER):
-            self.verify([], [self.SERVICE, self.RECEIVER + "Other"])
+            self.verify([self.SERVICE, self.RECEIVER], [self.SERVICE, self.RECEIVER + "Other"])
 
 
 if __name__ == "__main__":

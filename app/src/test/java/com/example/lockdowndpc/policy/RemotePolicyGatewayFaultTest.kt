@@ -240,7 +240,7 @@ class RemotePolicyGatewayFaultTest : RemotePassFixture() {
         })
         // A closed authority.
         assertFalse(onPolicyThread { withAuthority { it }.let { AdminAuthority.CommittedPolicy.permits(context, it) } })
-        // Drop the test override. The remoteTest artifact still has its build gate on.
+        // Drop the test override. The release and remoteTest artifacts still have their build gate on.
         RemoteTestGate.open(false)
         if (BuildConfig.REMOTE_ENROLMENT_ENABLED) {
             assertTrue(onPolicyThread { permitted() })
@@ -251,7 +251,7 @@ class RemotePolicyGatewayFaultTest : RemotePassFixture() {
             return
         }
 
-        // The release gate is off: no authority, no projection and no pass.
+        // The debug gate is off: no authority, no projection and no pass.
         assertFalse(onPolicyThread { permitted() })
         val refused = onPolicyThread {
             withAuthority {

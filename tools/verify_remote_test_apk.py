@@ -34,7 +34,8 @@ def verify(release: Path, remote_test: Path) -> None:
     test_names = set(name.findall(test_manifest))
     for component in ("RemoteTestJobService", "RemoteTestLifecycleReceiver"):
         qualified = f"com.example.lockdowndpc.policy.{component}"
-        if qualified in release_names or qualified not in test_names:
+        # Remote management v1 is on in release (PR 9): both builds carry the transport.
+        if qualified not in release_names or qualified not in test_names:
             raise VerificationError(f"{component} has the wrong manifest scope")
     for attribute in ("debuggable", "testOnly"):
         match = re.search(rf"{android}{attribute}\([^)]*\)=(.+)", test_manifest)
