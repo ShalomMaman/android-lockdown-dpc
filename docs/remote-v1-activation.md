@@ -39,7 +39,7 @@ Numbers 10 and 11 were found in this audit.
 | 2 | Enrolment identity on real hardware (attestation, locked bootloader, A7 inventory match) | Client and offline checks merged | Group R R-1 steps 4–5 | Owner |
 | 3 | Final production application ID and signer | #138 open (`il.co.shalommaman.deviceguard`) | Merge #138. The owner decides whether the pilot signer becomes the production signer (`apksigner rotate` with a lineage can change it later) | Owner, #138 session |
 | 4 | Verifiable audit export matched to signed device read-back | Hash-chained audit exists in the server | Server PR: `export-audit` / `verify-audit` with checkpoints. Copy checkpoints off the Mac (see section 4) | Server PR, then owner |
-| 5 | Hosting approval; production relay, scoped access, server-key protection, relay recovery | Server PR adds the Mac mini kit | Mac mini + Tailscale Funnel (free). Device API public; admin API and MCP tailnet-only. The server key lives in the macOS Keychain instead of a KMS/HSM. **That substitute needs the owner's explicit acceptance** (section 4) | Owner approves; Mac runs the steps |
+| 5 | Hosting approval; production relay, scoped access, server-key protection, relay recovery | **Hosting approved 2026-12-01** (section 4). The server PR adds the Mac mini kit; it is not deployed yet | Mac mini + Tailscale Funnel (free). The device API is public; the admin API and MCP are tailnet-only. The server key lives in the macOS Keychain instead of a KMS/HSM. Still to do: deploy, then run the restore and key-down drills | Mac session or owner runs the steps |
 | 6 | Fleet policy key custody | Not decided | Recommendation in section 4 | Owner decides |
 | 7 | Signed self-update drill before anything disables ADB | 0.6.1 self-updated in the field on 2026-12-01 | The remote baseline keeps ADB on (`RemoteProvisioning.baseline()` uses the pilot defaults), so activation does not depend on it. Run Group R R-8 before any fleet policy sets `developer_options_and_adb: false` | Owner |
 | 8 | A1–A7 on the activation candidate, plus an independent review | Pending | After 1–7 and 10–11: rerun the A1–A7 regression tests on the candidate and ask for a review of this tracker and the PR 9 diff | Reviewer |
@@ -86,6 +86,14 @@ policy.
   rollback are in the private repository's `docs/hosting-mac-mini.md`. Never
   copy the Funnel host name or any Tailscale address into this public
   repository.
+- **Decision, 2026-12-01.** The owner approved hosting the relay on the Mac
+  mini over Tailscale Funnel, with the server key and admin token in the macOS
+  Keychain instead of a KMS/HSM. The owner accepts this residual risk: code
+  running as the relay's user on the Mac can read the Keychain item and issue
+  `lock_now` and `reapply` to enrolled devices. It cannot sign or change
+  policies, cannot touch the fleet root or the update key, and is bounded by
+  the device-side `commands-off` override. The upgrade path is a Secure Enclave
+  signing helper.
 - **TLS.** Funnel serves Let's Encrypt certificates that rotate. Leave
   `dg.remote.tls` empty, or pin both ISRG roots. The device authenticates every
   policy and command by signature (`RemoteVerifier`), not by TLS.
