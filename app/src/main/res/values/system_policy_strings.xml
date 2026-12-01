@@ -215,5 +215,6 @@
     <string name="audit_play_compatibility_changed">Google Play compatibility changed: %1$s</string>
     <string name="audit_system_policy_unverified">System policy not verified: %1$s</string>
     <string name="audit_system_policy_changed">System policy control changed: %1$s</string>
+    <string name="audit_management_pins_set">Management certificate pins set by a policy document: %1$s (%2$d)</string>
     <string name="audit_system_policy_applied">System policy controls were applied and verified</string>
 </resources>

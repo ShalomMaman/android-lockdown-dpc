@@ -152,6 +152,58 @@ broken, and EAP needs identity and certificate extras this tool does not model.
 The tool also refuses to write inside this repository. A provisioning payload is
 never committed.
 
+#### The network stays saved after setup
+
+Android joins the network from the `PROVISIONING_WIFI_*` extras during setup and
+does not pass them on to the DPC. The network it saved belongs to the setup
+component that saved it, and Android deletes an app's saved networks when the app
+is hidden, disabled or removed (`WifiServiceImpl` drops them with the package). A
+tablet could therefore finish setup and have no Wi-Fi, even after a reboot.
+
+So the tool repeats the network in the admin extras as `dg.wifi.ssid`,
+`dg.wifi.type` (`NONE` or `WPA`), `dg.wifi.hidden` and `dg.wifi.key` (the
+passphrase), and the DPC saves it as **its own** network in
+`PolicyComplianceActivity`, before the first policy pass:
+
+- `WifiManager.addNetwork` as Device Owner, then `enableNetwork` for auto-join.
+  If the add lands on a configuration another app created (the setup wizard's),
+  the DPC removes it and adds it again, so the Device Owner owns it and hiding an
+  app can never delete it. It persists across reboots like any saved network.
+- It works while the kiosk holds `DISALLOW_CONFIG_WIFI`: the platform refuses that
+  restriction only to non-admin apps.
+- If it had to take the network over, it asks Android to rejoin it at once, because
+  the deleted configuration may have been the one the tablet was connected through.
+- The DPC reads the network back by SSID (Android 12 and later:
+  `getCallerConfiguredNetworks`, which needs no location access; Android 8–11 can
+  report it as unverified). Every policy pass reads it back again, and the health
+  report lists each saved network as saved, unverified, missing or failed.
+- The passphrase is never stored by the DPC, logged, audited, reported or returned
+  by a shell method. The DPC's working copy is a `char[]` that is wiped once the
+  network is saved. That is best effort: the provisioning intent's extras and the
+  `WifiConfiguration` Android requires hold it as immutable strings until the
+  runtime frees them. The one persistent copy is Android's own Wi-Fi store. A network that
+  later disappears is therefore reported `missing` until you send the passphrase
+  again (a policy document's `wifi.networks`, or a `wifi_settings` maintenance
+  window).
+- Malformed `dg.wifi.*` extras stop setup with
+  `wifi-provisioning-extras-invalid:<reason>` (for example `security-unsupported`
+  for WEP or EAP). A platform that refuses to save a valid network does not stop
+  setup: the tablet keeps the network it joined, and health reports the failure.
+
+Carrying the passphrase a second time adds no new place it is written: it is the
+same owner-only payload file and the same QR code, which are credentials either
+way, and `--admin-extra` cannot set `dg.wifi.*`. `--wifi-setup-only` leaves the
+network out of the admin extras when it is meant only for enrolment. The summary
+reports `"wifiPersisted": true|false`. The passphrase must be printable ASCII
+(8–63 characters) or a 64-digit hexadecimal PSK, which is what Android accepts.
+
+The setup wizard (`com.google.android.setupwizard`, "Android Setup") is a kiosk
+escape surface, but a policy pass leaves it exactly as it is until Android reports
+setup complete (`user_setup_complete`); a content-triggered job runs one pass when
+that value changes, so the wizard is hidden as soon as setup ends. Hiding it while
+setup still waits on the compliance step killed the wizard ("Android Setup keeps stopping" when it was later
+shown again) and deleted the network it had saved.
+
 ### Factory reset protection accounts
 
 `--frp-account <id>` (repeatable, up to 10) names the Google accounts that may
@@ -233,6 +285,70 @@ The health report has a **System updates** section:
 
 The export carries the same facts under the `system-update.*` keys. Like
 `--frp-account`, this option is refused together with the remote options.
+
+### Classroom switches
+
+Each switch has a default, can be changed in the console (**Classroom
+settings**, behind the administrator PIN), in the local policy document
+(`classroom`, see [below](#the-local-policy-document)) and in the QR code as a
+`dg.class.*` admin extra. A malformed extra is ignored and audited as
+`policy.classroom.provisioning.invalid`; provisioning still completes with the
+default.
+
+| Option | Admin extra | Default | Meaning |
+| --- | --- | --- | --- |
+| `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 characters, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). Control and text-direction characters are refused. |
+| `--session-reset off\|button\|nightly\|both` | `dg.class.reset` | `both` | When the kiosk forgets the last student: the cookies (every site sign-in), web storage, HTTP cache and saved HTTP authentication of the kiosk WebView, and the remembered tile. |
+| `--session-reset-time HH:MM` | `dg.class.reset.time` | `02:30` | Local time of the nightly clear. |
+| `--school-hours "DAYS HH:MM-HH:MM"` or `off` | `dg.class.hours` | off (`sun-fri 07:30-16:00` when turned on) | Outside these hours a site kiosk rests. Days are `sun` … `sat`, as a list or a forward range (`sun-fri`, `sun,tue-thu`); the tool sends the device a plain list. Closing must be after opening on the same day. |
+| `--school-hours-zone ZONE` | `dg.class.hours.zone` | `Asia/Jerusalem` | Time zone of the school hours. |
+| `--update-ring pilot\|general` | `dg.class.update.ring` | `general` | Staged updates on the signed update channel: `pilot` installs a verified update at once, `general` waits. See [secure-updates.md](secure-updates.md#staged-updates-pilot-and-general-rings). |
+| `--update-delay-hours N` | `dg.class.update.delay` | `24` | How long a `general` tablet waits after the update's signed `issuedAt` (0–336). |
+
+**School hours.** While they are on and the time is outside them, a site
+kiosk (single or multi-site) shows a calm "הטאבלט במנוחה" (the tablet is
+resting) screen with the next opening time instead of its sites and app
+tiles, and on Android 9 and later the screen turns off after 30 seconds (the
+previous timeout is remembered and put back when the kiosk opens). The kiosk
+checks every 10 seconds while it is on screen and again whenever it comes
+forward. An administrator opens it early from **Classroom settings** ("Open
+the sites now for one hour", behind the PIN); the resting screen's
+"Administrator: open for now" link opens the console for that. The opening
+ends by itself after an hour, or with "Close the sites again now". A
+single-app kiosk is not affected: its pinned app runs on its own.
+
+**End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
+an "End lesson" button below the tiles; a kiosk without a tiles screen (one
+site) shows a small "End lesson" pill in the bottom corner instead. A tap only
+says "press and hold"; a long press asks for a confirmation; confirming clears
+the data and returns to the tiles (or reloads the one site). It needs no PIN,
+on purpose: the clear only removes data, opens nothing and changes no policy,
+so the worst a student can do with it is sign the class out, and the long
+press plus the confirmation make that deliberate rather than accidental. A
+PIN would put the administrator code in front of every teacher at the end of
+every lesson. The console's **Classroom settings** also has "End the lesson
+now", behind the PIN.
+
+**Nightly.** With `nightly` or `both`, an inexact `AlarmManager` alarm runs the
+same clear at the configured time (no exact-alarm permission needed). The
+default 02:30 sits inside the default OS update window (02:00–04:00); the
+clear respects it: it only deletes WebView data, starts no activity, holds no
+wake lock, never reboots and does not touch the system update policy, so an
+OTA in the window is neither delayed nor interrupted. If the tablet was off
+or rebooted (an OTA) before the clear ran, it runs at the next boot, before a
+student can sign in. A kiosk screen that was showing a site drops its WebView
+when it next comes forward, so no page from before the clear survives in
+memory. Every clear is audited as `kiosk.session.cleared` with its trigger.
+
+For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
+writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
+each named `PREFIX1` … `PREFIXN`; with an enrolment ticket file each ticket
+line gets the next number. Keep a trailing space in the prefix if you want one
+(`--name-prefix "כיתה ג' – טאבלט "`). A tablet's name is a label, so unlike the
+other classroom switches it is accepted with the remote options too.
+
+The name is free text, so the health **export** never carries it; the local
+report shows it as its first line.
 
 ### Defaults this tool chooses, and why
 
@@ -343,6 +459,71 @@ before you enrol the class.
 
 The admin extras are part of the printed QR code. Do not put anything private
 in them.
+
+## The whole local policy in the QR code
+
+The one-page Hebrew walkthrough for a school class is
+[הקמת כיתת טאבלטים](class-setup.he.md).
+
+`--policy FILE` puts a whole [local policy document](#the-local-policy-document)
+into the QR code, so one scan (plus Wi-Fi) configures the tablet completely: the
+kiosk with its look, the app selection, the light filter, the system controls,
+the OS update window, the console language and the owner's FRP accounts. It is
+the same document `apply-policy` and `tools/dg.py apply` take, so the file you
+enrol with is also the file you change the class with later.
+
+Keep the file short. Everything you leave out keeps the device default. The tool
+adds `schemaVersion: 1`, and locks a configured kiosk at once unless the file
+says `"locked": false`. The school example is
+[`docs/examples/school-class-policy.json`](examples/school-class-policy.json):
+
+```json
+{
+  "kiosk": {
+    "mode": "MULTI_SITE",
+    "sites": [
+      {"label": "מעקב למידה", "url": "https://maakav-lemida.com"},
+      {"label": "קידום קריאה", "url": "https://kidumlemida.com"}
+    ],
+    "allowedOrigins": ["https://kvofzfquirmrvuvmyceu.supabase.co"]
+  },
+  "systemUpdateWindow": "02:00-04:00",
+  "locale": "he"
+}
+```
+
+```powershell
+py tools\provisioning_payload.py --pilot-channel --github-release pilot-v0.6.1 --policy docs\examples\school-class-policy.json --wifi-ssid School --wifi-security-type WPA --wifi-password-prompt --locale iw_IL --time-zone Asia/Jerusalem --output $env:TEMP\class.json --qr-png $env:TEMP\class.png
+```
+
+The tool validates the file against `$defs/localPolicy` of the bundled contract
+before it writes anything, and sends it as one `dg.policy` admin extra (base64url
+of the compact JSON, at most 1200 characters, so the whole payload stays under 1800 bytes). `--policy` is the only source for
+what it carries: it is refused together with `--kiosk-policy`, `--frp-account`,
+`--update-window`, `--family-dns` and `--profile`, and with the remote enrolment
+options.
+
+On the device, `LocalPolicySeed` runs in `PolicyComplianceActivity` before the
+kiosk seed and the verified provisioning pass. Its rules are the kiosk seed's:
+once, only on a device with no administrator PIN and no kiosk, and the document
+is checked in full with the console's rules (`LocalPolicyDocument.check`) before
+anything is stored. Each section is then stored as its console writer stores it,
+and audited; the provisioning pass enforces it all.
+
+- FRP accounts from the QR code wait for confirmation, exactly like
+  `--frp-account`. Write them as `"frp": {"accounts": ["<id>"], "confirmed": true}`:
+  the QR code still stores them waiting, and applying the same file once over ADB
+  (`tools/dg.py apply`) confirms them. The console can confirm them too.
+- Five sections need a live device and are refused in a QR code, both by the tool
+  and by the device: `homeFilter` (its CA and read-back), `builtInExemptions`,
+  `schedule` (the clock lock), `apps.systemSelection` (the apps are not installed
+  yet) and `protection: "paused"`. Apply them after enrolment.
+- A refused or unusable document stops setup with a code such as
+  `policy-provisioning-invalid:kiosk:site-url-invalid` or
+  `policy-provisioning-unsupported:schedule`. Reset the tablet and scan a corrected
+  QR code.
+- The QR code never carries a PIN. Set it once from the computer after the scan
+  (`tools/dg.py set-pin`, from Windows Credential Manager or the macOS Keychain).
 
 ## Administrator PIN: set at the first administrator entry
 
@@ -544,6 +725,199 @@ passphrase, the administrator PIN or a recovery code.
 > handlers require `BIND_DEVICE_ADMIN`. After setup, check ownership and policy
 > read-back as described below. QR enrolment on physical devices is pending in
 > [Group Q](hardware-validation.md#group-q--android-12-qr-enrolment).
+
+## Light family filter (personal phone)
+
+A profile for a personal phone, such as a Xiaomi POCO enrolled after a factory
+reset. All apps keep working and the Play Store stays open. Web content is
+filtered by **the Mac's DNS filter (ai-filter), reached over Tailscale**, so it
+works away from home too. A public family resolver takes over while the Mac is
+down.
+
+### The LIGHT protection profile
+
+`dg.profile=light` (QR) or `"profile":"light"` (PIN-proven policy document)
+switches the device to LIGHT (`LightProfileStore`). A policy pass then works as
+follows:
+
+- **No app is hidden.** That includes the built-in browser, store and social
+  catalogues and unselected apps. Links open in the default browser.
+  - To hide specific apps anyway, select them in `BLOCK_SELECTED` mode, for
+    example a browser with its own DoH.
+  - An active kiosk keeps its containment.
+- **Only controls an administrator chose explicitly** apply, plus the
+  anti-bypass floor, which is always held:
+  - VPN settings and Private DNS settings
+  - factory reset and Safe Boot
+  - unknown-source installs
+  - adding users and profiles
+  - date and time
+
+  Accounts can be added, and the Play Store installs.
+- **The owner settings still apply:** factory reset protection accounts, the OS
+  update window, and the family filter below.
+
+LIGHT relaxes Maakeh's core "hide by default" guarantee, so only the owner's QR
+code, or a policy document applied with the administrator PIN, can turn it on.
+
+- **The family filter is required.** LIGHT is refused while the family filter is
+  off, and the family filter can't be turned off while LIGHT is on.
+- **ADB stays as it was.** Developer options and ADB keep the profile default;
+  LIGHT never opens them.
+
+The simplest setup needs **no Mac and no Tailscale**: LIGHT plus the public
+filter pinned as Private DNS. See [Without a Mac](#without-a-mac).
+
+### DNS through the Mac over Tailscale
+
+`ai-filter` already serves DNS on `0.0.0.0:53` and accepts tailnet clients
+(`100.64.0.0/10`). Its blocked names answer `0.0.0.0`, and it answers the
+Firefox DoH canary `use-application-dns.net` with NXDOMAIN.
+
+**What Maakeh does on the phone** (the home filter's DNS-only mode, decided on
+every policy pass):
+
+- **Tailscale VPN:** pins Tailscale as the always-on VPN (signer pin optional).
+  **Lockdown is on only while the Tailscale tunnel is up.**
+  - Before sign-in, lockdown would block the sign-in browser and leave the phone
+    with no network.
+  - After a logout or an expired node key, it would do the same.
+  - In both cases, Maakeh turns lockdown off and pins Private DNS to the public
+    filter instead, so the phone stays on a filtered network.
+  - In the Tailscale admin console, **disable key expiry** for this node.
+
+  It configures Tailscale through managed config:
+  - `ForceEnabled`;
+  - the tailnet and login URL;
+  - `UseTailscaleDNSSettings=always`;
+  - no exit node, PAC proxy or CA.
+- **Private DNS:** set to automatic, so Android uses the VPN's resolver (the
+  Mac), only while the tunnel is up **and** the watchdog has confirmed the Mac
+  filtering. Otherwise Private DNS is pinned to the public filter, and
+  Tailscale's DNS is switched off (`UseTailscaleDNSSettings=never`). That way
+  the public filter's hostname resolves through the underlying network, never
+  through a Mac that isn't answering.
+- **Chrome:** its own DoH is turned off (`DnsOverHttpsMode=off`).
+- **Anti-bypass floor:** locked as listed above.
+
+**Prerequisite, outside the phone: tailnet DNS.** Tailscale's Android app has
+no per-device DNS-server setting. Its managed-config keys are listed in
+`app_restrictions.xml`, and none sets a resolver. Android's Private DNS accepts
+only DNS-over-TLS hostnames, not `100.x:53`. So the tailnet itself must point
+DNS at the Mac:
+
+- In the Tailscale admin console, open DNS → Global nameservers, add the Mac's
+  Tailscale IP (`<mac-tailscale-ip>`, from `tailscale ip -4` on the Mac), and
+  turn on "Override local DNS".
+- This applies to **every** device on the tailnet that accepts Tailscale DNS,
+  not just this phone. It's a household decision. Devices that should not be
+  filtered (the Mac itself, admin laptops) can opt out with
+  `tailscale set --accept-dns=false`.
+- Don't add a public second nameserver there. Tailscale may race the two, and
+  then the phone would sometimes bypass the Mac.
+
+The phone checks the prerequisite and reports it. The console's **Family
+filter** row (he/en) and the health export show:
+
+- `family-filter.vpn-connected`: whether the tunnel is up;
+- `family-filter.system-dns-filtered`: whether the canary looked up through the
+  phone's own resolver path comes back filtered, which is the end-to-end check
+  that the phone's DNS really reaches a filter;
+- `family-filter.mac-dns`: the direct check of the Mac, one of:
+
+- `UP`: the Mac answered the canary with NXDOMAIN, so it's filtering;
+- `UNFILTERED`: something answered, but not as the filter would;
+- `DOWN`: no answer.
+
+### When the Mac is down
+
+A watchdog job (`MacDnsWatch`) runs every 15 minutes, the JobScheduler minimum.
+It asks the Mac's resolver directly (`<macDns>:53`, over Tailscale) for
+`use-application-dns.net`, with two tries per run. The state changes only when
+**two consecutive runs agree**, so one lost packet never flips the phone's DNS.
+The behaviour is configurable with `onMacDown`:
+
+- **`fallback` (default, recommended for this phone):** Private DNS uses the
+  public filter in `host` until the Mac is confirmed filtering (`UP`). That
+  covers the time after setup, when the Mac hasn't been checked yet, and the
+  times it is `DOWN` or answering without filtering (`UNFILTERED`). The host
+  defaults to `adult-filter-dns.cleanbrowsing.org` (DoT), which blocks adult
+  content and enforces SafeSearch. Switching back to the Mac takes two
+  agreeing runs, so up to about 30 minutes plus a policy pass.
+- **`closed`:** with the tunnel up, nothing switches while the Mac is down, so
+  DNS fails and there's no internet. With the tunnel down (before sign-in, or
+  after a logout or key expiry), the public filter is still pinned, because a
+  phone without the tunnel would otherwise be unfiltered.
+
+**To verify on the device before relying on it** (not covered by unit tests):
+
+- With the Mac switched off, confirm that the phone moves to the public filter.
+- Confirm that Tailscale honours `UseTailscaleDNSSettings=never` and that
+  `adult-filter-dns.cleanbrowsing.org` resolves.
+- Confirm that pages still load.
+
+### Without a Mac
+
+Leave out `macDns` and the Tailscale route, and the phone uses the public filter
+directly: Private DNS is pinned to `host` (CleanBrowsing adult, family, or any
+DoT host). This needs no tailnet DNS change and no Tailscale at all. The rest is
+the same: LIGHT, the floor and Chrome's DoH off.
+
+```text
+tools/provisioning_payload.py ... --profile light --family-dns adult
+```
+
+### Turn it on
+
+**QR code**, so the phone comes up filtered straight from the setup wizard:
+
+```text
+tools/provisioning_payload.py ... --profile light --family-dns adult \
+  --mac-dns <mac-tailscale-ip> --on-mac-down fallback \
+  --tailnet T<id> --tailscale-login-url https://login.tailscale.com --tailscale-org "Family"
+```
+
+- These travel as the `dg.profile`, `dg.filter.familyDns`, `dg.filter.macDns`,
+  `dg.filter.onMacDown`, `dg.filter.tailnet`, `dg.filter.loginUrl` and
+  `dg.filter.org` admin extras.
+- They're refused together with the remote options. A remote-managed device
+  gets the family filter from its signed fleet policy instead (`filter`, the
+  same shape as below). A fleet policy carries `profile: standard` only; the
+  device refuses `light` (`remote-light-unsupported`).
+- Install Tailscale from the Play Store and sign in. Until the tunnel is up, the
+  phone is on the public filter with lockdown off. The next watchdog run after
+  sign-in (within 15 minutes) turns lockdown on.
+
+**ADB**, through the policy document (`apply-policy`, see
+[Remote kiosk configuration over ADB](#remote-kiosk-configuration-over-adb)):
+
+```json
+{"schemaVersion":1,"profile":"light","filter":{"familyDns":{"enabled":true,
+ "host":"adult-filter-dns.cleanbrowsing.org","macDns":"<mac-tailscale-ip>","onMacDown":"fallback",
+ "tailscale":{"tailnet":"T<id>","loginUrl":"https://login.tailscale.com","organization":"Family"}}}}
+```
+
+What the QR code and the document cannot do:
+
+- They only *create* the DNS-only Tailscale route, or re-assert the same one.
+- A full (proxy) home filter, a different route, and turning the route off stay
+  with the console's home filter screen. That screen keeps its teardown checks.
+
+**Known bypass: browsers with built-in DoH.** Firefox honours the canary, and
+the Mac answers it with NXDOMAIN, so Firefox turns its DoH off unless the user
+forced it on. Other browsers may not honour it. Hide them with the policy
+document's app section:
+
+```json
+"apps":{"mode":"BLOCK_SELECTED","allowed":["org.mozilla.firefox"]}
+```
+
+In `BLOCK_SELECTED`, the listed packages are the ones hidden.
+
+**Xiaomi / HyperOS.** Enrol with the QR code from the welcome screen (tap it six
+times). That route needs neither Xiaomi's "USB debugging (Security settings)"
+toggle nor a Mi account, both of which the ADB route requires on MIUI and
+HyperOS.
 
 ## Home filter
 
@@ -902,6 +1276,14 @@ tile labels, and because driving the console over ADB is fragile.
 | `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `app1-package` … `app4-package` with optional `appN-label`, optional `extra-origins`, optional `lock:b:true` or `lock:b:false` | Shortcut for a kiosk-only `apply-policy`. Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`. Saving re-arms a locked kiosk, as in the console; without a `lock` extra the previous lock state is restored in the same call. |
 | `lock` | `pin` | Same as the console's "lock the device now": enters kiosk and brings the kiosk host forward. |
 | `unlock` | `pin` | Same as the console's exit. |
+| `frp-status`, `frp-set`, `frp-confirm` | see [FRP](#factory-reset-protection-accounts) | The owner's factory reset protection accounts. |
+| `reapply` | `pin` | The console's "apply protection": a full verified policy pass (`code=applied`). |
+| `lock-screen` | `pin` | Locks the screen now (`DevicePolicyManager.lockNow`). |
+| `health` | `pin` | The health report the console exports (`health`, `health-b64`). |
+| `audit` | `pin` | The audit log as the console shows it (`audit`, `audit-b64`). |
+| `update-check` | `pin` | Checks the signed update channel now (`update-up_to_date`, `update-installing`, `update-busy`, `update-failed`, `update-disabled`). |
+| `maintenance` | `pin`, `open` (capabilities, e.g. `wifi_settings,app_store_access`) and `minutes` (1 to 240), or `cancel:b:true` | Opens a bounded maintenance window, or ends the open one, through the console's maintenance guard (same bounds, restore and audit). |
+| `session-clear` | `pin` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache (`code=session-cleared`). |
 
 Rules:
 
@@ -931,10 +1313,17 @@ Rules:
 ### The local policy document
 
 `get-policy` returns, and `apply-policy` takes, the `localPolicy` shape of the
-bundled v1 contract (`app/src/main/assets/v1.schema.json`). Its `kiosk` and
-`apps` sections are exactly the shapes a fleet policy carries, so a future
-server path pushes the same document through the same pipeline
-(`LocalPolicyApplier`).
+bundled v1 contract (`app/src/main/assets/v1.schema.json`). It carries every
+console setting except the PIN and the recovery code, which stay on the device by
+design. Its `kiosk`, `apps`, `homeFilter`, `systemControls`, `managementPins`,
+`filter` and `profile` sections are exactly the shapes a fleet policy carries
+(a fleet policy refuses `profile: light`), so a server path pushes
+the same document through the same pipeline (`LocalPolicyApplier`).
+`ConsoleParityTest` fails the build when a console action has neither a document
+field nor a shell method.
+The `classroom` section is local only: v1 fleet policies do not carry it. It is
+applied first; every field in it is optional, and a field that is absent keeps
+its stored value.
 
 ```json
 {
@@ -964,7 +1353,7 @@ server path pushes the same document through the same pipeline
 | `kiosk.targetPackage` / `kiosk.siteUrl` | package / HTTPS URL | — | Single-app / single-site target. |
 | `kiosk.sites[]` | `label` (≤ 40, or a translation map such as `{"he": "מעקב למידה", "en": "Learning Tracker"}`), `url` (HTTPS), optional `icon`, optional `color` | — | One to four tiles. A map stores its Hebrew label (else English) as the site label and shows the translation for the kiosk language. |
 | `kiosk.locale` | `he`, `en` | the device / console language | Language and direction of the kiosk screens (Hebrew right-to-left, English left-to-right), including the clock and date format. |
-| `kiosk.sites[].icon` | an HTTPS URL on an allowed origin, or a short glyph (an emoji) | the site's own `apple-touch-icon`/`favicon`, fetched once and cached, else a letter | Tile icon. |
+| `kiosk.sites[].icon` | an HTTPS URL on an allowed origin, or a short glyph (an emoji) | the icons the site's start page declares (`<link rel="apple-touch-icon">`, `<link rel="icon">`), then `/apple-touch-icon.png` and `/favicon.ico`, on an allowed origin only, fetched once and cached, else a letter | Tile icon. |
 | `kiosk.sites[].color` | `#RRGGBB` | a built-in palette | Tile colour. |
 | `kiosk.allowedOrigins` | bare HTTPS origins, ≤ 8 | none | Extra navigable origins (sign-in). |
 | `kiosk.apps[]` | `package` (an installed app), optional `label` (≤ 40) | none | `MULTI_SITE` only. One to four installed-app tiles after the site tiles, six tiles at most. Each app must pass the single-app rule on the device (no browser, store, Settings or social app; installed, enabled, launchable). While the kiosk is locked lock task permits exactly these apps, and Home returns to the tiles. See [kiosk-mode.md — App tiles](kiosk-mode.md#app-tiles). |
@@ -974,10 +1363,134 @@ server path pushes the same document through the same pipeline
 | `kiosk.siteHeader` | `compact`, `autoHide`, `hidden` | `autoHide` | The "all websites" header on an open site. `compact`: a 40 dp bar with an icon-only button. `autoHide`: slides away after 3 s and comes back with a swipe down from the top edge or a tap on the small pill. `hidden`: only a floating round button. With a single site there is no header at all. |
 | `kiosk.homeButtonCorner` | `topEnd`, `bottomStart`, `bottomEnd` | `bottomEnd` | Corner of the floating button in `hidden` mode. `topStart` is refused: it is the administrator corner. |
 | `kiosk.rememberLastSite` | boolean | `false` | Reopen the last open tile after a reboot or restart. |
+| `kiosk.adminControls` | boolean | `true` | The small settings icon next to the kiosk clock (and on the offline, error and app-home screens). It asks for the administrator PIN, then opens a sheet with a Wi-Fi network picker, screen brightness and media volume, without leaving the kiosk. Shown only under a local PIN (a remotely managed device has none). |
+| `kiosk.brightness` | `0`–`255` or `"auto"` | absent: the device's own level | Screen brightness, set by the Device Owner (`setSystemSetting`, API 28+); `"auto"` turns on adaptive brightness. The sheet writes the same field. API 26–27 dim only the kiosk window. |
+| `kiosk.volume` | `0`–`100` | absent: the device's own level | Media volume in percent. Applied when it changes and when the kiosk is entered; the volume keys keep working in between. The sheet writes the same field. |
 | `kiosk.locked` | boolean | keep the current state | Lock (enter kiosk) or unlock. |
 | `apps.mode` | `ALLOW_SELECTED`, `BLOCK_SELECTED` | — | App filtering mode. |
 | `apps.allowed` | package names | — | The selection for that mode. |
 | `apps.playCompatibility` | boolean | keep | Play Store compatibility. |
+| `apps.systemSelection[]` | `package`, `signerSha256`, `versionCode` | keep | System or OEM packages to manage. Each must be admin-selectable and installed with exactly that signer and version code; the risk acceptance is recorded as the console's review screen records it. `get-policy` exports the *accepted* identity, so after an OEM update in place re-applying it fails with `identity-mismatch` until someone reviews the new version. |
+| `protection` | `on`, `paused` | keep | Managed filtering. `paused` is applied first; `on` last, as a full verified pass. `on` needs an app selection (`apps`), except under the LIGHT profile, which hides nothing by default. |
+| `profile` | `standard`, `light` | keep | The LIGHT protection profile; see [Light family filter](#light-family-filter-personal-phone). |
+| `filter.familyDns` | see [Turn it on](#turn-it-on) | keep | The light family DNS filter and its Tailscale route. |
+| `homeFilter` | the fleet policy's `homeFilter` shape (`enabled`, `vpnPackage`, `pacUrl`, `routing`, optional `vpnSignerSha256`, `caCertificate`, `canary`) | keep | The home filter (proxy over Tailscale). A different filter is changed in two steps: `{"enabled": false}` (read back), then the new one. |
+| `systemControls` | `{"<control>": true\|false}`, the 16 keys of the fleet policy | keep | System restrictions. `wifi_configuration: true` is the Wi-Fi lock. The kiosk, filter and profile floors still apply on top. |
+| `managementPins` | `{"com.tailscale.ipn": ["<sha256>", …]}` | keep | Signing-certificate pins of management apps. |
+| `systemUpdateWindow` | `HH:MM-HH:MM` | `02:00-04:00` | Daily OS update install window. |
+| `frp.accounts`, `frp.confirmed` | numeric Google account IDs, ≤ 10; boolean | keep | The owner's FRP accounts. A new list is stored confirmed (the document is the reviewed list); `[]` clears them. Accounts waiting for confirmation (from a QR code) are confirmed only by `"confirmed": true`; `get-policy` exports `false` for them, so re-applying an export never confirms them. |
+| `schedule.enabled` | boolean | keep | Night and work hours, both on or both off (the console's switch). |
+| `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). Only while protection is on, in a document that does not also change `protection`. |
+| `locale` | `system`, `he`, `en` | keep | The console language. |
+| `setup.deferHides` | boolean | `true` | While Android reports setup incomplete (`user_setup_complete`), a policy pass hides nothing: not the setup wizard, the Play Store, the Google app, the kiosk escape surfaces, the LIGHT selection, social apps or link handlers. Everything is hidden in the first pass after setup completes (a content-triggered job). `false` hides during setup as before, except the setup wizard, which is always left alone until setup completes. The same switch is a row on the console's system policy screen, and in a QR code it rides in `dg.policy` (`--policy`). Local only. |
+| `wifi.networks` | up to 3 of `ssid`, `security` (`NONE`, `WPA`, `SAE`), optional `hidden`, write-only `password` | keep | The Device Owner's Wi-Fi networks, the whole set; see [Pre-configured Wi-Fi networks](#pre-configured-wi-fi-networks). Local only: a fleet policy never carries it. |
+
+| `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |
+| `classroom.sessionReset` | `off`, `button`, `nightly`, `both` | `both` | When the kiosk clears site sign-ins and data between students. |
+| `classroom.sessionResetTime` | `HH:MM` | `02:30` | Local time of the nightly clear. |
+| `classroom.updateRing` | `pilot`, `general` | `general` | Staged-update ring. |
+| `classroom.updateDelayHours` | integer, 0–336 | `24` | Wait of a `general` tablet after publication. |
+| `classroom.schoolHours` | `enabled` (boolean), `days` (`sun` … `sat`), `start`, `end` (`HH:MM`), `timeZone` (IANA) | off, `sun`–`fri`, `07:30`–`16:00`, `Asia/Jerusalem` | When a site kiosk is open. Absent fields keep their stored values; the result must close after it opens. |
+
+#### Pre-configured Wi-Fi networks
+
+`wifi.networks` lists up to three networks the Device Owner saves as its own, so
+the tablet joins whichever is in range and roams between them. Each is
+`{"ssid": "...", "security": "NONE|WPA|SAE", "hidden": false, "password": "..."}`
+(`WPA` is WPA/WPA2 personal and also joins a WPA3 transition network; `SAE` is
+WPA3 only). WEP and enterprise EAP are refused.
+
+**The list is the whole set.** It names every network the documents keep: a
+network an earlier document saved and this list leaves out is removed, and
+`"networks": []` removes them all. A document without `wifi` changes nothing. The
+QR code's own provisioning network (`--wifi-ssid`) stays outside the set: a
+document never removes the network the tablet enrolled on, and `get-policy` does
+not list it. Listing its SSID with a password replaces it and moves it into the
+set. Saves run before removals, and when a network fails to save nothing is
+removed, so the tablet never loses the networks it can reach.
+
+**A network a teacher adds on the tablet stays outside the set too.** The kiosk
+settings sheet (⚙, after the administrator PIN) saves a network through the same
+Device Owner gateway: owned by the DPC, enabled for auto-join, read back by SSID,
+password never kept. It is recorded as added on the device, so re-applying a
+document (including an older export) never deletes a network someone added at
+school, and `get-policy` does not export it. `get-policy` says so: its result
+carries `wifi-networks-outside-document=<n>` (the QR network plus the ones added
+on the device) and a `wifi-note`. To bring such a network under the document,
+list its SSID with a password. If the sheet saves an SSID the document or the
+QR code already manages, it stays managed the way it was.
+
+**The password is write-only.** The device keeps no Wi-Fi password: only
+Android's Wi-Fi store holds it. So:
+
+- `get-policy` exports each network with `ssid`, `security` and `hidden`, never a
+  password;
+- **unchanged**: a network without `password` must already be saved with the same
+  SSID, security and hidden flag, and still be there (health: saved or
+  unverified), and is left exactly as it is. Re-applying an export is therefore
+  `unchanged`. A network that failed to save or went missing needs its password
+  again;
+- **replace**: a network with `password` is saved with it every time, even when the
+  SSID is already saved (the device cannot compare passwords it does not keep).
+  This is how a password is changed;
+- a network without `password` that is new, or whose security or hidden flag
+  differs from the saved one, is refused with
+  `wifi:networks:password-required:<index>`; an open (`NONE`) network takes no
+  password and is saved or kept as is.
+
+Passwords never appear in a log line, the audit log (it names the SSID), the
+health report (SSID and state), a shell result or an error code (codes name the
+list position, for example `wifi:networks:password-length:1`). On the device a
+password is held as a `char[]` and overwritten once the network is saved; the
+JSON text the shell bridge received is an immutable string the runtime frees on
+its own.
+
+**Not in a fleet policy.** `wifi` exists only in `$defs/localPolicy`. A fleet
+policy is signed but not encrypted, and the server stores and relays it, so a
+Wi-Fi password in it would sit in cleartext on the server and in every relay.
+`dg.py fleet-body` leaves `wifi` out, and the console parity entry
+(`writer:setWifiNetworks`, `doc:wifi.networks`) is local only. A fleet that needs
+networks can carry them in the enrolment QR code.
+
+**Where the password comes from.** A policy file never holds a Wi-Fi password;
+the tools refuse a literal `password` in a file. Each protected network names its
+source instead, and the tool fills `password` in memory just before sending:
+
+```json
+{"wifi": {"networks": [
+  {"ssid": "School-Staff", "security": "WPA", "passwordEnv": "DG_WIFI_STAFF"},
+  {"ssid": "School-Lab", "security": "SAE", "hidden": true, "passwordPrompt": true},
+  {"ssid": "School-Guest", "security": "NONE"}
+]}}
+```
+
+- `passwordEnv`: an environment variable your secret manager filled (scripted use);
+- `passwordPrompt`: asked on the terminal without echo;
+- neither: sent without a password, which keeps the saved network unchanged.
+
+`tools/dg.py apply FILE` reads the passwords, then sends the document over the adb
+shell's standard input, the way it sends the PIN, so no password is on a command
+line of the computer. On the device, `content call` holds the document as an
+argument for the length of the call, as it does the PIN.
+
+In a QR code, `provisioning_payload.py --policy FILE` resolves the same file, and
+every protected network needs `passwordEnv` or `passwordPrompt` (a QR code saves
+networks new). Without a policy file, repeat `--wifi-network`:
+
+```powershell
+$env:DG_WIFI_STAFF = '...'   # from your secret manager
+py tools\provisioning_payload.py ... `
+  --wifi-network "ssid=School-Staff,security=WPA,password-env=DG_WIFI_STAFF" `
+  --wifi-network "ssid=School-Lab,security=SAE,password-prompt,hidden"
+```
+
+The password then travels in the QR code exactly as the provisioning network's
+does: the payload is an owner-only file, the summary reports
+`"wifiPasswordEmbedded": true` and lists `wifiNetworks` by SSID, and the QR image is a
+credential. The networks go inside `dg.policy`, so they count against its
+1200-character budget and the 1800-byte payload limit. On the device the seed saves
+them during setup; a platform that refuses one does not stop setup, and health
+reports it.
 
 Notifications, Overview and the keyguard always stay off in lock task. A
 section that is absent is left exactly as it is; a value equal to the stored
@@ -986,10 +1499,13 @@ changes nothing. Rejections come back as `code=invalid-policy` with
 `errors=<code>:<JSON pointer>` (schema) or `kiosk:<rule>` (console rules); the
 document's values are never echoed.
 
-Not in the document yet, still console-only: system-app opt-ins
-(`apps.systemSelection`), system restrictions, the home filter/VPN, schedules,
-maintenance windows, the display language, and turning managed filtering on
-or off. These are the follow-ups for the same document model. Arabic and Russian
+Sections apply in a fixed order, and a refused step stops the steps after it:
+a pause, the profile and family filter, the home filter, the system controls,
+pins, update window, FRP, schedule, exemptions, language and Wi-Fi networks (then one verified
+pass for all of them), apps, the kiosk, and last `protection: on`. Each goes
+through the console's own writer and audit line, with the shell PIN as the
+authority. Maintenance windows are deliberately not in the document, because they
+are bounded in time; open them with the `maintenance` method. Arabic and Russian
 screens are prepared (language-agnostic keys, label maps, the RTL switch) but
 not shipped: the build refuses a partial translation of the console strings,
 so they come with a complete one.
@@ -1020,15 +1536,24 @@ decode it, edit it, and apply it.
 - The tile screen shows a large clock and date, the battery level, the title,
   and one large rounded card per site with its icon, in a responsive grid, in
   light or dark mode.
-- A thin progress line while a page loads; a Hebrew "the page did not load"
-  page with a large "לנסות שוב" (try again) button, which also retries by itself
-  when the network comes back; a short friendly notice when a link leads
-  outside the allowed sites.
-- Sign-ins survive app restarts and reboots: cookies are flushed to disk and
-  WebView storage is never cleared.
+- A thin progress line while a page loads. When a site cannot load (no
+  network at start, a network error, an HTTP 5xx on the page itself, or 45 s
+  with nothing on screen) a full-screen "אין חיבור לאינטרנט – קראו למורה"
+  ("No internet connection – please call your teacher") with a large
+  "לנסות שוב" button; it retries by itself when the network returns, and backs
+  off from 5 s to 60 s while the network is up but the site is not. A page
+  already on screen stays when the network drops, under a small "no internet"
+  banner. See [No internet](kiosk-mode.md#no-internet).
+- A short friendly notice when a link leads outside the allowed sites.
+- Sign-ins survive app restarts and reboots: cookies are flushed to disk. They
+  end with the lesson: the "End lesson" button and the nightly clear (see
+  [Classroom switches](#classroom-switches)), unless `sessionReset` is `off`.
 - Page alerts appear as an in-app notice; confirmations as an in-app dialog;
   camera, microphone and location requests are refused; no system dialog
   reaches the student screen.
+- Next to the clock, a small settings icon (⚙) that only asks for the administrator
+  PIN; the network status (connected / no network) next to the battery. See
+  [Administrator settings inside the kiosk](kiosk-mode.md#administrator-settings-inside-the-kiosk).
 - The administrator corner (seven taps within 3 s in the 56 dp top corner on the side the text
   starts from: top-right in Hebrew) works on every screen and in every header
   mode.

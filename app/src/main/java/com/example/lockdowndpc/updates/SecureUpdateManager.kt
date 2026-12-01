@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.SystemClock
 import com.example.lockdowndpc.policy.AuditEvent
 import com.example.lockdowndpc.policy.AuditLog
+import com.example.lockdowndpc.policy.ClassroomStore
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -20,7 +21,7 @@ import java.security.MessageDigest
 import java.util.concurrent.locks.ReentrantLock
 import javax.net.ssl.HttpsURLConnection
 
-enum class UpdateCheckResult { DISABLED, BUSY, UP_TO_DATE, INSTALLING, FAILED }
+enum class UpdateCheckResult { DISABLED, BUSY, UP_TO_DATE, INSTALLING, FAILED, DEFERRED }
 
 object SecureUpdateManager {
     const val ACTION_INSTALL_RESULT = "com.example.lockdowndpc.action.UPDATE_INSTALL_RESULT"
@@ -122,6 +123,24 @@ object SecureUpdateManager {
             UpdateStateStore.recordAuthorizedVersion(context, versionCodeOf(current))
             UpdateStateStore.recordUpToDate(context, current.versionName.orEmpty())
             return UpdateCheckResult.UP_TO_DATE
+        }
+
+        // Staged updates: the envelope above is fully verified; the ring only
+        // decides when this tablet may install it. "Published" is the signed
+        // issuedAt, the earliest one verified for this version.
+        val publishedAt = UpdateStateStore.recordRolloutSighting(
+            context, authorized.versionCode, authorized.issuedAtEpochSeconds,
+        )
+        val eligibleAt = ClassroomStore.readUpdateRollout(context).eligibleAtSeconds(publishedAt)
+        if (System.currentTimeMillis() / 1_000L < eligibleAt) {
+            UpdateStateStore.recordDeferred(context, authorized.versionName, authorized.versionCode, eligibleAt * 1_000L)
+            UpdateScheduler.scheduleAt(context, eligibleAt * 1_000L)
+            AuditLog.append(
+                context,
+                AuditEvent.UPDATE_DEFERRED,
+                "Update ${authorized.versionName} verified; waits for the general ring until $eligibleAt",
+            )
+            return UpdateCheckResult.DEFERRED
         }
 
         UpdateStateStore.recordDownloading(context, authorized.versionName)

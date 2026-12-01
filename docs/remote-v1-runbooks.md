@@ -55,13 +55,15 @@ record redacted outcomes in the [device matrix](device-matrix.md).
 1. For a bad filter or command abuse, pre-stage a one-use signed recovery
    verifier with `fleet_admin.py recovery` and verify delivery before pilot
    enrolment is considered complete. Give the clear code only through owner
-   custody. On the device, choose `network-off`, `commands-off`, or both as
-   needed, then enter the code. The journal consumes it and records the
+   custody. On the device, choose `network-off`, `commands-off`, `kiosk-off`,
+   or any combination as needed, then enter the code. On a kiosk tablet the
+   kiosk administrator corner gesture opens this entry. The journal consumes it and records the
    overrides in one durable commit. Verify the resulting restrictions and
    recovery evidence, then issue a fresh verifier. A newer fleet policy
    clears the overrides, so review when to deliver it. The recovery engine
-   is merged, and the owner-facing code-entry flow and physical drill remain
-   activation gates. [`RemoteEngine.recover`](../app/src/main/java/com/example/lockdowndpc/remote/RemoteEngine.kt),
+   and the owner-facing code entry (console → **Emergency recovery code**) are
+   merged. The physical drill ([Group R R-7](hardware-validation.md#r-7-offline-recovery-with-the-one-use-code))
+   remains an activation gate. [`RemoteEngine.recover`](../app/src/main/java/com/example/lockdowndpc/remote/RemoteEngine.kt),
    [recovery semantics](remote-management.md#8-recovery-code).
 2. For a supported journal fault, open the device's re-anchor screen and take
    the one-use challenge to the offline root operator. Verify the fleet,

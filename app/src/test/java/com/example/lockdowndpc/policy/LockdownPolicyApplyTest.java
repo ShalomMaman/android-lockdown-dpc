@@ -61,6 +61,8 @@ public class LockdownPolicyApplyTest {
     @Before
     public void setUp() throws Exception {
         context = RuntimeEnvironment.getApplication();
+        // A device past Android's setup: setup.deferHides holds no hide back here.
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
         admin = LockdownAdminReceiver.componentName(context);
         dpm = context.getSystemService(DevicePolicyManager.class);
         devicePolicy = Shadow.extract(dpm);
@@ -204,6 +206,26 @@ public class LockdownPolicyApplyTest {
         assertTrue(dpm.isPackageSuspended(admin, SOCIAL));
     }
 
+    /** setup.deferHides (default on): nothing is hidden until Android reports setup complete. */
+    @Test
+    public void deferHidesHoldsEveryHideUntilSetupCompletes() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        LockdownPolicyController.apply(context);
+        assertFalse(dpm.isApplicationHidden(admin, BLOCKED));
+
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+    }
+
+    @Test
+    public void withDeferHidesOffTheHideSetAppliesDuringSetup() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        assertTrue(SetupPolicyStore.setDefersHides(context, false));
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+    }
+
     private static HomeFilterPolicy.Settings filterSettings(String packageName, String signerPin, boolean enabled) {
         HomeFilterPolicy.Routing routing = new HomeFilterPolicy.Routing(
                 "T123", "https://vpn.example", "node", "Test");
@@ -330,6 +352,37 @@ public class LockdownPolicyApplyTest {
             this.exemptions = exemptions;
         }
 
+        /** Global Private DNS, which Robolectric does not shadow. */
+        int privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
+        String privateDnsHost;
+        /** Accepts a host write and keeps the old setting, as a device that does not read back. */
+        boolean ignorePrivateDnsHost;
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected int getGlobalPrivateDnsMode(ComponentName admin) {
+            return privateDnsMode;
+        }
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected String getGlobalPrivateDnsHost(ComponentName admin) {
+            return privateDnsHost;
+        }
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected int setGlobalPrivateDnsModeSpecifiedHost(ComponentName admin, String host) {
+            if (ignorePrivateDnsHost) return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+            privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
+            privateDnsHost = host;
+            return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+        }
+
+        @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
+        protected int setGlobalPrivateDnsModeOpportunistic(ComponentName admin) {
+            privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
+            privateDnsHost = null;
+            return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+        }
+
         private final android.os.Bundle userRestrictions = new android.os.Bundle();
 
         @Implementation
@@ -390,11 +443,6 @@ public class LockdownPolicyApplyTest {
         @Implementation
         protected void uninstallCaCert(ComponentName admin, byte[] certificate) {
             caCertificates.remove(HexFormat.of().formatHex(certificate));
-        }
-
-        @Implementation
-        protected int getGlobalPrivateDnsMode(ComponentName admin) {
-            return DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
         }
     }
 }

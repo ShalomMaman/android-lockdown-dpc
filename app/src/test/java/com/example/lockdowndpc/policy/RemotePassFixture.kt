@@ -49,6 +49,8 @@ abstract class RemotePassFixture {
 
     @Before fun enterRemoteMode() {
         context = RuntimeEnvironment.getApplication()
+        // A device past Android's setup: setup.deferHides holds no hide back here.
+        android.provider.Settings.Secure.putInt(context.contentResolver, "user_setup_complete", 1)
         admin = LockdownAdminReceiver.componentName(context)
         dpm = context.getSystemService(DevicePolicyManager::class.java)
         device = Shadow.extract(dpm)
@@ -62,11 +64,17 @@ abstract class RemotePassFixture {
         }
         projection = RemotePolicyProjection(context)
         install(VPN)
+        // The pass runs on a test harness, not the runtime's journal: kiosk-off is available
+        // unless a test says otherwise.
+        RemotePolicyRuntime.setKioskRecoveryForTests { true }
     }
 
     @After fun leaveRemoteMode() {
+        // A kiosk restore queues a pass on the policy thread; let it finish before the runtime is reset.
+        onPolicyThread { }
         RemoteTestGate.open(false)
         AdminAuthority.CommittedPolicy.bindJournal(null)
+        RemotePolicyRuntime.setKioskRecoveryForTests(null)
         RemotePolicyRuntime.closeForTests()
     }
 

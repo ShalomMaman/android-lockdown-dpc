@@ -238,6 +238,139 @@
         ],
         "generationSha256": "f1a8cadb1a7d2575d356e3c4c285faffc3b255dc9d775c9c430966535728eb93"
       }
+    },
+    "example-kiosk-off": {
+      "source": "example",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": "baseline",
+        "committedSha256": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+        "overrides": [
+          "kiosk-off"
+        ],
+        "generationSha256": "ec427d771e586d4c72939e857bdb55a35a694f6f973d0d1257420aceaa65a190"
+      }
+    },
+    "example-all": {
+      "source": "example",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": "baseline",
+        "committedSha256": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+        "overrides": [
+          "commands-off",
+          "kiosk-off",
+          "network-off"
+        ],
+        "generationSha256": "e0cc0cdfeca81ac51b5f7b1cf233ab5423649c92d928783d632caae307b8d047"
+      }
+    },
+    "example-all-reversed": {
+      "source": "example",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": "baseline",
+        "committedSha256": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+        "overrides": [
+          "commands-off",
+          "kiosk-off",
+          "network-off"
+        ],
+        "generationSha256": "e0cc0cdfeca81ac51b5f7b1cf233ab5423649c92d928783d632caae307b8d047"
+      },
+      "hashInputOverrides": [
+        "network-off",
+        "kiosk-off",
+        "commands-off"
+      ]
+    },
+    "policy-5-kiosk-off": {
+      "source": "policy-5",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": 5,
+        "committedSha256": "41ee49b1fb6365d3c93e9f75f93a55b9357a3e5dcf419efa5383f6108b777b38",
+        "overrides": [
+          "kiosk-off"
+        ],
+        "generationSha256": "2cbdd4c120837e1a6f28b8a30b537659f5ea84088ce4a63d0edcd71cee11db20"
+      }
+    },
+    "policy-5-all": {
+      "source": "policy-5",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": 5,
+        "committedSha256": "41ee49b1fb6365d3c93e9f75f93a55b9357a3e5dcf419efa5383f6108b777b38",
+        "overrides": [
+          "commands-off",
+          "kiosk-off",
+          "network-off"
+        ],
+        "generationSha256": "003ca6d85e54e60d2ad19712e41d9d1c922208a7904545426a63283df1d55be8"
+      }
+    },
+    "example-commands-off": {
+      "source": "example",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": "baseline",
+        "committedSha256": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+        "overrides": [
+          "commands-off"
+        ],
+        "generationSha256": "a99613cb03dd0e538a1d6a5b4feea8a3f63adbe3b0185899d05614237d93df2a"
+      }
+    },
+    "example-commands-kiosk-off": {
+      "source": "example",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": "baseline",
+        "committedSha256": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+        "overrides": [
+          "commands-off",
+          "kiosk-off"
+        ],
+        "generationSha256": "46cd8ec90a6b432b9be483a27b5378a427fe2f41591d9adc432631c3bec70318"
+      }
+    },
+    "example-kiosk-network-off": {
+      "source": "example",
+      "expected": {
+        "outcome": "reproduced",
+        "failureCode": null
+      },
+      "value": {
+        "fleetPolicyVersion": "baseline",
+        "committedSha256": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+        "overrides": [
+          "kiosk-off",
+          "network-off"
+        ],
+        "generationSha256": "190e62d089f461966a1e0175bcc9d2aec27ff236936125e1ebc4e330fba88f9f"
+      }
     }
   },
   "verifiedGeneration": {
@@ -283,6 +416,63 @@
       "overrides": [
         "network-off",
         "commands-off"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid"
+      }
+    },
+    {
+      "id": "unknown-kiosk-on",
+      "overrides": [
+        "kiosk-on"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid"
+      }
+    },
+    {
+      "id": "duplicate-kiosk-off",
+      "overrides": [
+        "kiosk-off",
+        "kiosk-off"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid"
+      }
+    },
+    {
+      "id": "unsorted-kiosk-pair",
+      "overrides": [
+        "network-off",
+        "kiosk-off"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid"
+      }
+    },
+    {
+      "id": "unsorted-three",
+      "overrides": [
+        "kiosk-off",
+        "commands-off",
+        "network-off"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid"
+      }
+    },
+    {
+      "id": "four-with-duplicate",
+      "overrides": [
+        "commands-off",
+        "kiosk-off",
+        "kiosk-off",
+        "network-off"
       ],
       "expected": {
         "outcome": "refused",

@@ -191,6 +191,85 @@ person who is expected to service these devices, and treat the gesture as a
 convenience rather than as a secret: the security boundary is the PIN, not the
 corner.
 
+### Administrator settings inside the kiosk
+
+A small settings icon (⚙) sits next to the clock on the tile screen, in the
+site header, and on the offline, error and single-app home screens. It is there
+so a teacher can fix the classroom basics without leaving the kiosk:
+
+1. A tap asks for the administrator PIN. The PIN goes through the console's own
+   verification (`AdminPinStore.verifyAndUnlock`): a wrong PIN changes nothing,
+   is audited (`kiosk.admin.controls.refused`) and counts toward the same
+   progressive lockout as the console PIN screen. A recovery code does not open
+   the sheet; it hands over to the console's PIN reset.
+2. A match opens the ordinary three-minute administrator session and a sheet:
+   - **Wi-Fi**: the visible networks (one row per SSID, strongest first) and
+     "Add a network" (name, open / WPA2 / WPA3 personal, password typed on the
+     device). Enterprise (EAP) and WEP networks are not offered.
+   - **Screen brightness**: a slider and "Automatic".
+   - **Media volume**: a slider in percent.
+3. Closing the sheet, leaving the screen or the session timing out ends the
+   session. The sheet never leaves lock task and never opens a maintenance
+   window.
+
+Students see only the clock, the battery, the read-only network status and the
+power menu; without the PIN the icon shows nothing else. The icon is shown only
+under a local PIN (`LOCAL_PIN` mode with a PIN set) and only while
+`kiosk.adminControls` is not `false`.
+
+Brightness and volume are stored as `kiosk.brightness` and `kiosk.volume`, the
+same fields a policy document sets, so `get-policy` shows what the sheet chose.
+The Wi-Fi picker goes through one seam, `kiosk/KioskWifi`, whose `Adder` saves
+through the Wi-Fi store's Device Owner gateway (`wifi/WifiNetworks.save`), the
+same path as `localPolicy.wifi.networks`: owned by the DPC and auto-joining. A
+network added here stays outside the document's managed set (see
+[provisioning.md](provisioning.md#pre-configured-wi-fi-networks)); headless, the
+owner lists it in `wifi.networks` instead.
+
+| Control | Device Owner call | API 26–27 | API 28–32 | API 33–36 |
+| --- | --- | --- | --- | --- |
+| Join / add Wi-Fi | the Wi-Fi store's gateway: `WifiManager.addNetwork`, `enableNetwork` (deprecated for apps at API 29, still allowed for the Device Owner) | yes | yes | yes |
+| Visible networks | `WifiManager.getScanResults` | not listed: no location permission is declared; add by name | not listed; add by name | `NEARBY_WIFI_DEVICES` (`neverForLocation`), granted by the Device Owner |
+| Brightness | `DevicePolicyManager.setSystemSetting(SCREEN_BRIGHTNESS[_MODE])` | not available: only the kiosk window is dimmed | yes | yes |
+| Volume | `AudioManager.setStreamVolume(STREAM_MUSIC)` | yes | yes | yes |
+
+`DISALLOW_CONFIG_WIFI` (`systemControls.wifi_configuration`) stays on: it
+limits the user and ordinary apps, not the Device Owner, so no restriction is
+lifted to join a network. Lock task does not limit any of these calls. Without
+location permission Android hides the current network's name, so on API 33+
+the sheet may say "Connected to Wi-Fi" without the SSID.
+
+### No internet
+
+A student never looks at a blank or white page. `KioskOfflineState` (a small
+state machine, tested on its own) decides, and the kiosk host draws:
+
+| Situation | What the student sees |
+| --- | --- |
+| The site opens while there is no network | The full-screen message at once; nothing is loaded. |
+| A main-frame network error (DNS, refused, reset, timeout in the network stack) | The full-screen message over the WebView's own error page, which never replaces it. |
+| HTTP 5xx on the page itself | The full-screen message. A 4xx page is left as the site draws it: sign-in pages answer 401 and 403 with real content. |
+| 45 s of loading with nothing on screen | The full-screen message (the load is stopped). |
+| The network drops under a page already on screen | The page stays (the student may still be reading) and a small "no internet" banner appears over it. |
+
+The message is "אין חיבור לאינטרנט – קראו למורה" in Hebrew and "No internet
+connection – please call your teacher" in English, in the kiosk language,
+with a line that says whether the kiosk is waiting for the network or the site
+is not answering, a large "try again" button, "All websites" when there are
+other tiles, and the administrator settings icon (so a teacher can join a
+network right there). When the network returns the page loads again after
+1.5 s without a tap; while the network is up but the site keeps failing, the
+kiosk retries after 5, 10, 20, 40 and then every 60 s. The tile screen's
+read-only status shows "connected" or "no network".
+
+There is deliberately no `kiosk.offlineMessage`. The default says what a
+student needs in both shipped languages; a free-text override would be a new
+field in the signed fleet contract (every v1 field stays forever), could not be
+checked for Hebrew/English parity the way the shipped strings are, and would
+put administrator-entered text on the one screen that must stay clear when
+everything else has failed. A school that wants a different wording changes
+the string resources, where the locale-parity check covers it.
+
 ## Lock Task
 
 `KioskController.reconcile` sets:
@@ -489,6 +568,9 @@ Kiosk writes to the same `AuditLog` as the rest of the console:
 | `audit_kiosk_restored` / `audit_kiosk_restore_failed` | Reboot or update reconciliation |
 | `audit_kiosk_fault` | The runtime could not honour the stored configuration |
 | `audit_kiosk_admin_entry` | The corner gesture opened the console |
+| `audit_kiosk_admin_controls_opened` / `_refused` | The settings icon's PIN matched / was wrong |
+| `audit_kiosk_brightness` / `audit_kiosk_volume` | The sheet changed the brightness / media volume |
+| `audit_kiosk_wifi_added` / `_failed` | The sheet added a Wi-Fi network (SSID and security type; never the password) |
 
 What is deliberately **not** logged: administrator PINs and recovery codes (they
 never reach this layer at all), and the path, query and fragment of a single-site

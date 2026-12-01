@@ -14,7 +14,8 @@ class RemoteJournalTest {
 
     @Test fun everyJournalCrashAndWriteFailureVector() {
         val stores = listOf("apps-mode-selection", "apps-system-selection", "apps-system-risk-acceptance",
-            "play-compatibility", "system-controls", "home-filter", "management-pins", "kiosk", "locale")
+            "play-compatibility", "system-controls", "home-filter", "family-filter", "profile", "management-pins", "kiosk",
+            "locale")
         for (raw in f.vectors("journal").items("cases")) {
             val case = raw.asObject()
             val phase = case.text("phase")
@@ -315,9 +316,19 @@ class RemoteJournalTest {
                 val next = active.recover(choices, code(), RemoteTime(now.boot, case.obj("nextAttempt").number("elapsedMs")))
                 evidence["nextAttempt"] = recoveryResult(active.state, next, identifiers)
             }
-            if (RemoteOverride.NETWORK_OFF in active.state.overrides && active === engine) {
+            val overrides = active.state.overrides
+            if ((RemoteOverride.NETWORK_OFF in overrides || RemoteOverride.KIOSK_OFF in overrides) && active === engine) {
                 assertTrue(active.ensureProjected().verified)
-                assertEquals(mapOf("enabled" to false), effective?.get("homeFilter"))
+                val committed = engine.state.policy!!.body(f.schema)
+                assertEquals(if (RemoteOverride.NETWORK_OFF in overrides) mapOf("enabled" to false)
+                    else committed["homeFilter"], effective?.get("homeFilter"))
+                assertEquals(if (RemoteOverride.NETWORK_OFF in overrides) mapOf("familyDns" to mapOf("enabled" to false))
+                    else committed["filter"], effective?.get("filter"))
+                assertEquals(if (RemoteOverride.KIOSK_OFF in overrides) mapOf("mode" to "OFF")
+                    else committed["kiosk"], effective?.get("kiosk"))
+                // Every other field keeps the committed fleet policy's value.
+                val replaced = setOf("homeFilter", "filter", "kiosk")
+                assertEquals(committed - replaced, effective!! - replaced)
             }
             f.check(case, recoveryResult(active.state, result, identifiers) + evidence)
         }
@@ -725,6 +736,7 @@ class RemoteJournalTest {
     private fun recoveryResult(state: JournalState, result: RemoteEngine.RecoveryResult,
                                identifiers: Map<String, Long>): JsonObject {
         val networkOff = RemoteOverride.NETWORK_OFF in state.overrides
+        val kioskOff = RemoteOverride.KIOSK_OFF in state.overrides
         val lockout = state.lockout
         val lock = mapOf("failures" to lockout.failures().toLong()) +
             if (lockout.penaltyArmed()) mapOf("boot" to lockout.armedBoot().value(), "untilElapsedMs" to lockout.armedElapsedDeadline())
@@ -734,9 +746,14 @@ class RemoteJournalTest {
             "commandFloor" to state.commandFloor, "commandStates" to identifiers.mapValues { state.commands[it.value]?.state?.name },
             "lockout" to lock, "generation" to generationName(state.generation()),
             "cancellationCode" to if (result.outcome == RemoteEngine.RecoveryOutcome.COMMITTED) "cancelled-by-recovery" else null,
-            "policyFieldsChanged" to if (networkOff) listOf("homeFilter", "homeFilterControlFloor") else emptyList<String>(),
+            "policyFieldsChanged" to (if (networkOff) listOf("filter", "filterControlFloor", "homeFilter",
+                "homeFilterControlFloor") else emptyList()) +
+                (if (kioskOff) listOf("kiosk", "kioskControlFloor") else emptyList()),
             "rejectsNewCommands" to (RemoteOverride.COMMANDS_OFF in state.overrides))
-        if (networkOff) facts += "networkReadBackTarget" to mapOf("vpnLockdown" to false, "proxy" to null, "caCertificate" to null)
+        if (networkOff) facts += "networkReadBackTarget" to mapOf("vpnLockdown" to false, "proxy" to null,
+            "caCertificate" to null, "privateDnsHost" to null)
+        if (kioskOff) facts += "kioskReadBackTarget" to mapOf("mode" to "OFF", "lockTaskPackages" to emptyList<String>(),
+            "hostEnabled" to false)
         if (result.codeChecked != null) facts += "codeChecked" to result.codeChecked
         return facts
     }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- סינון משפחתי קל לטלפון אישי. -->
+<resources>
+    <string name="family_filter_section_title">סינון משפחתי</string>
+    <string name="family_filter_status_off">כבוי. אפשר להפעיל בקוד ה-QR או במסמך המדיניות דרך ADB.</string>
+    <string name="family_filter_status_on">פעיל. סינון DNS דרך %1$s. גם Chrome משתמש באותו סינון, והגדרות VPN ו-DNS פרטי נעולות.</string>
+    <string name="family_filter_status_cleared">כבוי. ה-DNS הפרטי חזר למצב אוטומטי.</string>
+    <string name="family_filter_status_superseded">הסינון הביתי פעיל ומטפל בסינון. הסינון המשפחתי ימתין עד שיכובה.</string>
+    <string name="family_filter_status_unsupported">הסינון המשפחתי דורש Android 10 ומעלה.</string>
+    <string name="family_filter_status_failed">לא אומת: %1$s</string>
+    <string name="family_filter_locked_control">נשאר פעיל כל עוד הסינון המשפחתי פעיל</string>
+    <string name="audit_family_filter_on">הסינון המשפחתי הופעל: %1$s</string>
+    <string name="audit_family_filter_off">הסינון המשפחתי כובה</string>
+    <string name="audit_family_filter_provisioning_invalid">הסינון המשפחתי בקוד ההקצאה לא היה תקין, והמערכת התעלמה ממנו</string>
+    <string name="audit_family_filter_status">סינון משפחתי: %1$s</string>
+    <string name="health_section_family_filter">סינון משפחתי</string>
+    <string name="family_filter_status_through_mac">פעיל. ה-DNS עובר דרך הסינון של ה-Mac ב-Tailscale. גם Chrome משתמש בו, והגדרות VPN ו-DNS פרטי נעולות.</string>
+    <string name="audit_light_profile_on">הפרופיל הקל הופעל: אפליקציות כבר לא מוסתרות</string>
+    <string name="audit_light_profile_off">הפרופיל הקל כובה: הפרופיל הרגיל חל</string>
+    <string name="light_profile_on">פרופיל: קל. אף אפליקציה לא מוסתרת כברירת מחדל; הסינון המשפחתי והנעילות שלו חלים.</string>
+    <string name="light_profile_off">פרופיל: רגיל.</string>
+    <string name="mac_dns_up">סינון ה-DNS של ה-Mac: עונה.</string>
+    <string name="mac_dns_down_fallback">סינון ה-DNS של ה-Mac: לא עונה. הסינון המשפחתי הציבורי בשימוש עד שיענה.</string>
+    <string name="mac_dns_down_closed">סינון ה-DNS של ה-Mac: לא עונה. לא הוגדר גיבוי, ולכן אין אינטרנט עד שיענה.</string>
+    <string name="mac_dns_unfiltered">סינון ה-DNS של ה-Mac: עונה, אבל לא מסנן. יש לבדוק את ה-Mac.</string>
+    <string name="mac_dns_unknown">סינון ה-DNS של ה-Mac: עדיין לא נבדק.</string>
+    <string name="audit_light_profile_refused">המערכת התעלמה מהפרופיל הקל בקוד ההקצאה: הוא דורש שהסינון המשפחתי יהיה פעיל</string>
+    <string name="audit_family_filter_route_set">נתיב הסינון המשפחתי אל ה-Mac דרך Tailscale הוגדר</string>
+</resources>

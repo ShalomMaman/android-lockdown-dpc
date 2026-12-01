@@ -34,8 +34,9 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
     }
 
     /**
-     * The settings a {@link LocalPolicyDocument} carries (kiosk, app selection)
-     * may be changed by an open console session or by a PIN-proven shell call.
+     * The settings a {@link LocalPolicyDocument} carries (every console setting
+     * but the PIN and the recovery code) may be changed by an open console session
+     * or by a PIN-proven shell call.
      */
     static boolean permitsLocalOrShell(Context context, AdminAuthority authority) {
         return permitsLocal(context, authority) || ShellPin.permits(context, authority);
@@ -46,14 +47,17 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
      *
      * <p>Issued only from a PIN verification that matched without a recovery
      * grant, and only in local PIN management. It opens no console session and
-     * permits only the writes a {@link LocalPolicyDocument} carries (kiosk and
-     * app selection) and the owner's FRP accounts (see {@link #permitsLocalOrShell}), on the issuing thread
-     * until it is closed. The shell provider closes it before its call returns.
+     * permits only the writes a {@link LocalPolicyDocument} carries (see
+     * {@link #permitsLocalOrShell}), on the issuing thread, or on the policy thread
+     * while it runs work handed to it by {@link #onPolicyThread}, until it is
+     * closed. The shell provider closes it before its call returns.
      */
     final class ShellPin implements AdminAuthority, AutoCloseable {
         private final Context context;
         private final Thread thread = Thread.currentThread();
         private volatile boolean active = true;
+        /** The policy thread while it runs work this call handed it, else null. */
+        private volatile Thread delegate;
 
         private ShellPin(Context context) {
             this.context = context;
@@ -72,7 +76,7 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
 
         static boolean permits(Context context, AdminAuthority authority) {
             return authority instanceof ShellPin shell && shell.active
-                    && shell.thread == Thread.currentThread()
+                    && (shell.thread == Thread.currentThread() || shell.delegate == Thread.currentThread())
                     && shell.context == appContext(context)
                     && ManagementModeStore.read(context) == ManagementMode.LOCAL_PIN;
         }
@@ -82,8 +86,30 @@ public sealed interface AdminAuthority permits AdminAuthority.LocalSession, Admi
             return app == null ? context : app;
         }
 
+        /**
+         * Runs {@code work} on the serialized policy thread with this authority, for
+         * the controllers that write there (home filter, schedule, exemptions). The
+         * issuing thread blocks until it returns, so the authority is still used by
+         * one thread at a time, and the policy thread loses it when the work ends.
+         */
+        public <T> T onPolicyThread(Supplier<T> work) {
+            if (!active || thread != Thread.currentThread()) {
+                throw new SecurityException("A shell authority runs work only from its own call");
+            }
+            return PolicyReconciliationCoordinator.callOnPolicyThread(() -> {
+                Thread previous = delegate;
+                delegate = Thread.currentThread();
+                try {
+                    return work.get();
+                } finally {
+                    delegate = previous;
+                }
+            });
+        }
+
         @Override public void close() {
             active = false;
+            delegate = null;
         }
     }
 

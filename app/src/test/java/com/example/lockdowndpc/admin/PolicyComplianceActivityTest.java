@@ -165,6 +165,82 @@ public final class PolicyComplianceActivityTest {
                 RuntimeEnvironment.getApplication(), request).outcome());
     }
 
+    private static String policyExtra(String json) {
+        return java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void qrPolicyDocumentConfiguresKioskControlsWindowAndWaitingFrpBeforeThePass() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.policy", policyExtra("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + "\"sites\":[{\"label\":\"מעקב למידה\",\"url\":\"https://maakav-lemida.com\"},"
+                + "{\"label\":\"קידום קריאה\",\"url\":\"https://kidumlemida.com\",\"color\":\"#0B6E4F\"}],"
+                + "\"allowedOrigins\":[\"https://kvofzfquirmrvuvmyceu.supabase.co\"],\"locked\":true},"
+                + "\"systemControls\":{\"usb_file_transfer\":true},\"systemUpdateWindow\":\"01:00-03:00\","
+                + "\"frp\":{\"accounts\":[\"123456789\"]}}"));
+        Intent request = request().putExtra(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+        try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+            var activity = controller.get();
+            assertEquals(1, PolicyPass.starts);
+            var settings = KioskConfigStore.read(activity);
+            assertEquals(KioskState.ACTIVE, settings.state());
+            assertEquals(List.of("https://kvofzfquirmrvuvmyceu.supabase.co"), settings.config().extraOrigins());
+            assertEquals("#0B6E4F", KioskConfigStore.readPresentation(activity).tile(1).color());
+            assertTrue(com.example.lockdowndpc.policy.SystemPolicyStore.explicitChoices(activity)
+                    .get(com.example.lockdowndpc.policy.SystemPolicyControl.USB_FILE_TRANSFER));
+            assertEquals("01:00-03:00",
+                    com.example.lockdowndpc.policy.SystemUpdateWindowStore.readWindow(activity).text());
+            assertEquals(List.of("123456789"),
+                    com.example.lockdowndpc.policy.FactoryResetProtectionStore.readAccounts(activity));
+            // As with --frp-account: QR accounts wait for the owner's confirmation.
+            assertFalse(com.example.lockdowndpc.policy.FactoryResetProtectionStore.isConfirmed(activity));
+            PolicyPass.completion.accept(new ProvisioningResult(true, List.of()));
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(RESULT_OK, shadowOf(activity).getResultCode());
+        }
+        assertEquals(KioskProvisioningSeed.Outcome.SKIPPED, com.example.lockdowndpc.policy.LocalPolicySeed
+                .seedFrom(RuntimeEnvironment.getApplication(), request).outcome());
+    }
+
+    @Test
+    public void qrPolicyDocumentThatFailsTheConsoleRulesStopsSetupWithItsCode() {
+        for (String[] bad : new String[][]{
+                {"{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_SITE\",\"siteUrl\":\"http://x.example.org/\"}}",
+                        "policy-provisioning-invalid:"},
+                {"{\"schemaVersion\":1,\"schedule\":{\"enabled\":true}}", "policy-provisioning-unsupported:schedule"},
+                {"not base64!", "policy-provisioning-extras-invalid:base64"},
+        }) {
+            PersistableBundle extras = new PersistableBundle();
+            extras.putString("dg.policy", bad[0].startsWith("{") ? policyExtra(bad[0]) : bad[0]);
+            Intent request = request().putExtra(
+                    DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras);
+            try (var controller = Robolectric.buildActivity(PolicyComplianceActivity.class, request).setup()) {
+                var activity = controller.get();
+                assertEquals(bad[1], 0, PolicyPass.starts);
+                assertTrue(text(activity, R.id.provisioning_failure_steps),
+                        text(activity, R.id.provisioning_failure_steps).startsWith(bad[1]));
+                assertEquals(KioskState.OFF, KioskConfigStore.readState(activity));
+            }
+        }
+    }
+
+    @Test
+    public void aPolicyDocumentAndKioskExtrasTogetherAreRefused() {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putString("dg.policy", policyExtra("{\"schemaVersion\":1}"));
+        extras.putString("dg.kiosk.v", "1");
+        assertEquals("policy-provisioning-extras-invalid:kiosk-twice", com.example.lockdowndpc.policy.LocalPolicySeed
+                .seedFrom(RuntimeEnvironment.getApplication(), request().putExtra(
+                        DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras)).code());
+        PersistableBundle wrongType = new PersistableBundle();
+        wrongType.putInt("dg.policy", 1);
+        assertEquals("policy-provisioning-extras-invalid:type", com.example.lockdowndpc.policy.LocalPolicySeed
+                .seedFrom(RuntimeEnvironment.getApplication(), request().putExtra(
+                        DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, wrongType)).code());
+    }
+
     @Test
     public void malformedQrKioskProfileStopsSetupWithItsCodeAndNoPass() {
         PersistableBundle extras = new PersistableBundle();

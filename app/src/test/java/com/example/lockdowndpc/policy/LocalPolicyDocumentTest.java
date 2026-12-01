@@ -144,6 +144,68 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
+    public void kioskAdminControlsBrightnessAndVolumeValidateAndRoundTrip() {
+        String sites = "\"sites\":[{\"label\":\"a\",\"url\":\"https://maakav-lemida.com\"}]";
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + sites + ",\"adminControls\":false,\"brightness\":180,\"volume\":35}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        KioskPresentation.Controls controls = checked.plan.kiosk.presentation.controls();
+        assertEquals(Boolean.FALSE, controls.adminControls());
+        assertEquals(Integer.valueOf(180), controls.brightness());
+        assertEquals(Integer.valueOf(35), controls.volume());
+
+        LocalPolicyDocument.Checked auto = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_SITE\","
+                + "\"siteUrl\":\"https://maakav-lemida.com\",\"brightness\":\"auto\"}}");
+        assertTrue(auto.errors.toString(), auto.getValid());
+        assertEquals(Integer.valueOf(KioskPresentation.Controls.BRIGHTNESS_AUTO),
+                auto.plan.kiosk.presentation.controls().brightness());
+        // Absent: the device's own levels are left alone and the icon is on.
+        LocalPolicyDocument.Checked absent = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_SITE\","
+                + "\"siteUrl\":\"https://maakav-lemida.com\",\"volume\":0}}");
+        assertTrue(absent.errors.toString(), absent.getValid());
+        assertEquals(KioskPresentation.Controls.DEFAULT.withVolume(0), absent.plan.kiosk.presentation.controls());
+        assertTrue(absent.plan.kiosk.presentation.controls().adminControlsEnabled());
+
+        for (String bad : List.of("\"brightness\":256", "\"brightness\":-1", "\"brightness\":\"dim\"",
+                "\"volume\":101", "\"volume\":-5", "\"volume\":\"50\"", "\"adminControls\":\"yes\"")) {
+            LocalPolicyDocument.Checked refused = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                    + sites + "," + bad + "}}");
+            assertFalse(bad, refused.getValid());
+            assertTrue(bad + " " + refused.errors, refused.errors.get(0).startsWith("doc-field-invalid:/kiosk"));
+            assertFalse(refused.errors.toString(), refused.errors.toString().contains("dim"));
+        }
+        // OFF carries nothing else.
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\",\"volume\":10}}").getValid());
+
+        java.util.Map<String, ?> exported = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        checked.plan.kiosk.config, ""),
+                checked.plan.kiosk.presentation);
+        assertEquals(Boolean.FALSE, exported.get("adminControls"));
+        assertEquals(180L, exported.get("brightness"));
+        assertEquals(35L, exported.get("volume"));
+        java.util.Map<String, ?> autoExport = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        auto.plan.kiosk.config, ""),
+                auto.plan.kiosk.presentation);
+        assertEquals("auto", autoExport.get("brightness"));
+        assertFalse(autoExport.containsKey("volume"));
+        assertFalse(autoExport.containsKey("adminControls"));
+    }
+
+    @Test
+    public void kioskControlsSurviveTheStore() {
+        KioskPresentation look = KioskPresentation.DEFAULT.withControls(
+                new KioskPresentation.Controls(true, KioskPresentation.Controls.BRIGHTNESS_AUTO, 70));
+        assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context, look));
+        assertEquals(look, KioskConfigStore.readPresentation(context));
+        KioskPresentation fixed = KioskPresentation.DEFAULT.withControls(
+                new KioskPresentation.Controls(null, 0, null));
+        assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context, fixed));
+        assertEquals(fixed, KioskConfigStore.readPresentation(context));
+    }
+
+    @Test
     public void schemaErrorsCarryAPointerAndNeverTheValue() {
         assertEquals(List.of("doc-field-invalid:/schemaVersion"), check("{\"schemaVersion\":2}").errors);
         assertEquals(List.of("doc-field-invalid:"), check("{not json").errors);
@@ -166,7 +228,7 @@ public class LocalPolicyDocumentTest {
 
         assertTrue(LocalPolicyDocument.isSystemPackage(context, "com.oem.settingsprovider"));
         assertFalse(LocalPolicyDocument.isSystemPackage(context, "org.example.notinstalled"));
-        assertEquals(List.of("apps:system-package-needs-console"), check("{\"schemaVersion\":1,"
+        assertEquals(List.of("apps:system-package-needs-systemSelection"), check("{\"schemaVersion\":1,"
                 + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"com.oem.settingsprovider\"]}}").errors);
         assertTrue(check("{\"schemaVersion\":1,"
                 + "\"apps\":{\"mode\":\"BLOCK_SELECTED\",\"allowed\":[\"org.example.game\"]}}").getValid());
@@ -202,11 +264,12 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
-    public void systemAppsAreLeftToTheConsoleForNow() {
+    public void aSystemSelectionNeedsAnAdminSelectableInstalledPackage() {
         LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"apps\":{\"mode\":\"ALLOW_SELECTED\","
                 + "\"allowed\":[],\"systemSelection\":[{\"package\":\"com.android.chrome\","
                 + "\"signerSha256\":\"" + "a".repeat(64) + "\",\"versionCode\":1}]}}");
-        assertEquals(List.of("apps:system-selection-unsupported"), checked.errors);
+        // Chrome is never admin-selectable, and nothing about it is installed here.
+        assertEquals(List.of("apps:systemSelection:not-selectable:0"), checked.errors);
     }
 
     @Test
@@ -244,5 +307,62 @@ public class LocalPolicyDocumentTest {
         assertEquals(Boolean.TRUE, checked.plan.kiosk.locked);
         assertTrue(exported, exported.contains("\"title\":\"בית הספר\""));
         assertTrue(checked.plan.apps != null);
+    }
+
+    @Test
+    public void theFamilyFilterSectionValidatesAndRoundTrips() {
+        LocalPolicyDocument.Checked checked = check(
+                "{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,\"host\":\"family\"}}}");
+        // "family" is not a hostname: the schema refuses it, so documents name the host itself.
+        assertFalse(checked.getValid());
+
+        checked = check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"host\":\"family-filter-dns.cleanbrowsing.org\"}}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertTrue(checked.plan.filter.familyDns.enabled());
+        assertEquals(FamilyFilter.FAMILY_FILTER_HOST, checked.plan.filter.familyDns.host());
+
+        checked = check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true}}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertEquals(FamilyFilter.DEFAULT_HOST, checked.plan.filter.familyDns.host());
+
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"host\":\"https://dns.example.org\"}}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"host\":\"a.org\"}}}")
+                .getValid());
+
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"filter\":{\"familyDns\":{\"enabled\":false,"
+                + "\"host\":\"adult-filter-dns.cleanbrowsing.org\"}}"));
+        assertTrue(check(exported).getValid());
+    }
+
+    @Test
+    public void theLightPhoneDocumentCarriesProfileMacAndTailscaleRoute() {
+        LocalPolicyDocument.Checked checked = check("{\"schemaVersion\":1,\"profile\":\"light\","
+                + "\"filter\":{\"familyDns\":{\"enabled\":true,\"macDns\":\"100.101.102.103\","
+                + "\"onMacDown\":\"fallback\",\"tailscale\":{\"tailnet\":\"T123456CNTRL\","
+                + "\"loginUrl\":\"https://login.tailscale.com\",\"organization\":\"Family\"}}}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        assertEquals(Boolean.TRUE, checked.plan.light);
+        assertTrue(checked.plan.filter.familyDns.throughMac());
+        assertEquals(FamilyFilter.OnMacDown.FALLBACK, checked.plan.filter.familyDns.onMacDown());
+        assertTrue(checked.plan.filter.tailscale.dnsOnly());
+        assertEquals("always", checked.plan.filter.tailscale.routing().restrictions().get("UseTailscaleDNSSettings"));
+
+        // Only a Tailscale address names the Mac; only fallback or closed are outage choices.
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"macDns\":\"192.168.1.177\"}}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"filter\":{\"familyDns\":{\"enabled\":true,"
+                + "\"onMacDown\":\"open\"}}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"profile\":\"lite\"}").getValid());
+        // LIGHT needs the family filter on afterwards.
+        LocalPolicyDocument.Checked alone = check("{\"schemaVersion\":1,\"profile\":\"light\"}");
+        assertFalse(alone.getValid());
+        assertTrue(alone.errors.toString(), alone.errors.contains("profile:light-needs-family-filter"));
+
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"profile\":\"standard\""));
+        assertTrue(check(exported).getValid());
     }
 }

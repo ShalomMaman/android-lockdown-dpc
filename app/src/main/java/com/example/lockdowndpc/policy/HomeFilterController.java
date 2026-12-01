@@ -110,7 +110,7 @@ public final class HomeFilterController {
                                    UnaryOperator<HomeFilterPolicy.Settings> operation) {
         return PolicyReconciliationCoordinator.callOnPolicyThread(() -> {
             DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
-            if (!AdminAuthority.permitsLocal(context, authority) || dpm == null
+            if (!AdminAuthority.permitsLocalOrShell(context, authority) || dpm == null
                     || !dpm.isDeviceOwnerApp(context.getPackageName())) {
                 throw new SecurityException("An unlocked device owner is required");
             }
@@ -447,6 +447,15 @@ public final class HomeFilterController {
                         || AllowedAppsStore.isProtectionEnabled(context));
     }
 
+    /** Whether the stored filter is in DNS-only mode. An unreadable record is not. */
+    public static boolean isDnsOnly(Context context) {
+        try {
+            return HomeFilterPolicy.dnsOnly(readStored(context));
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
     public static boolean isEnabled(Context context) {
         HomeFilterPolicy.Settings settings = readStored(context);
         return settings == null || settings.enabled();
@@ -696,6 +705,41 @@ public final class HomeFilterController {
         }
 
         @Override
+        public String privateDnsFallbackHost() {
+            return MacDnsWatch.fallbackHost(context);
+        }
+
+        @Override
+        public boolean vpnConnected() {
+            return MacDnsWatch.vpnConnected(context);
+        }
+
+        @Override
+        public String publicFamilyHost() {
+            FamilyFilter.Settings family = FamilyFilterStore.read(context);
+            return family.enabled() ? family.host() : null;
+        }
+
+        @Override
+        public boolean setVpnLockdown(String packageName, boolean lockdown) {
+            return setVpn(packageName, lockdown, Collections.emptySet());
+        }
+
+        @Override
+        public boolean privateDnsHostIs(String host) {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    && dpm.getGlobalPrivateDnsMode(admin) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME
+                    && host.equalsIgnoreCase(String.valueOf(dpm.getGlobalPrivateDnsHost(admin)));
+        }
+
+        @Override
+        public boolean setPrivateDnsHost(String host) {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    && dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host)
+                        == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+        }
+
+        @Override
         public boolean setPrivateDnsOpportunistic() {
             return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                     && dpm.setGlobalPrivateDnsModeOpportunistic(admin)
@@ -742,7 +786,7 @@ public final class HomeFilterController {
             Map<SystemPolicyControl, Boolean> choices =
                     appsProtected ? SystemPolicyStore.baseChoices(context) : Map.of();
             SystemPolicyProfile profile = appsProtected ? SystemPolicyStore.effectiveProfile(context) : null;
-            for (SystemPolicyControl control : HomeFilterPolicy.REQUIRED_CONTROLS) {
+            for (SystemPolicyControl control : HomeFilterPolicy.requiredControls(isDnsOnly(context))) {
                 if (!control.supportedOn(Build.VERSION.SDK_INT)) {
                     if (enabled) {
                         return false;

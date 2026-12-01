@@ -100,14 +100,63 @@ to read, exactly as `publish_update.py` does for the key passphrase.
 `--pilot-channel` and `--github-release TAG` fill the component, signer and
 download location from the committed pilot channel and a published release,
 `--kiosk-policy FILE` adds the initial kiosk profile as `dg.kiosk.*` admin
-extras, and `--qr-png FILE` renders and reads back the QR image with the pinned
+extras, `--policy FILE` adds a whole local policy document (kiosk, apps, filter,
+controls, update window, FRP) as one `dg.policy` extra, and `--qr-png FILE` renders and reads back the QR image with the pinned
 `segno` dependency in `requirements-provisioning.txt` (BSD-3-Clause). The
+classroom switches travel as `dg.class.*` extras: `--device-name`, or
+`--name-prefix` with `--count N` (or a ticket file) for a numbered batch. The
 operator runbook is
 [`../docs/provisioning.md`](../docs/provisioning.md).
+
+## Managing a tablet from the computer: `dg.py`
+
+`dg.py` changes a tablet without a tap on it, over ADB and the PIN-guarded shell
+bridge (`content://<applicationId>.shellkiosk`):
+
+```powershell
+py tools\dg.py status
+py tools\dg.py get --out class.json
+py tools\dg.py apply class.json
+py tools\dg.py add-site "ספרייה" https://library.example.org
+py tools\dg.py remove-site "ספרייה"
+py tools\dg.py lock
+py tools\dg.py unlock
+py tools\dg.py set-pin
+```
+
+- The administrator PIN is read from Windows Credential Manager or the macOS
+  Keychain, under `DeviceGuard/<model>/admin-pin` (for example
+  `DeviceGuard/SM-X230/admin-pin`). Store it once with
+  `cmdkey /generic:DeviceGuard/SM-X230/admin-pin /user:deviceguard /pass` (Windows asks
+  for the value) or `security add-generic-password -s DeviceGuard/SM-X230/admin-pin
+  -a deviceguard -w` (macOS asks). On Linux and in CI, a secret manager fills
+  `DG_ADMIN_PIN`.
+- `dg.py` sends the PIN over the adb shell's standard input. It is on no command
+  line, never printed and never written to a file.
+- `set-pin` sets the first PIN of a newly scanned tablet from that credential. The
+  recovery code the device issues goes into the credential store as
+  `DeviceGuard/<model>/<serial>/recovery-code`; it is not shown.
+- `apply` runs `validate-policy` first, so a broken file costs no PIN attempt.
+  `add-site` and `remove-site` read the device's own document and send back only
+  the changed kiosk section, with its look and lock state kept.
+- `-s SERIAL` picks one of several connected tablets. `--package` overrides the
+  application ID (the default is `il.co.shalommaman.deviceguard`, and the pilot ID
+  when that is not installed).
+
+The remote path is a signed fleet policy, built offline: `dg.py fleet-body
+class.json` prints the part of a local document a v1 fleet policy carries, for
+`fleet_admin.py policy --body`. The server only relays the signed envelope
+(ADR 43). The kiosk is carried as is, `locked` included: a fleet kiosk is
+entered unless it says `locked: false`. The light filter (`filter`) and
+`profile` are carried too; `fleet-body` refuses `profile: light`, which the
+device would refuse (`remote-light-unsupported`).
 
 ## Offline fleet administration
 
 Run `python3 tools/fleet_admin.py --help` or add `--help` after a subcommand.
+It also runs on native Windows Python: private outputs (keys, recovery bundles)
+are owner-only through an ACL there, because Windows has no `os.fchmod`. OpenSSL
+comes from Git for Windows (`C:\Program Files\Git\usr\bin` on `PATH`).
 Pass base64url values in the `--option=value` form (for example
 `--device-id=<id>`, `--nonce=<nonce>`): a value may start with `-`, which a
 separate argument would turn into an option.

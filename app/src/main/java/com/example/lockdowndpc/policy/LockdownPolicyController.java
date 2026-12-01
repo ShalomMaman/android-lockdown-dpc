@@ -50,7 +50,87 @@ public final class LockdownPolicyController {
         if (!ManagementModeStore.read(context).usesLocalPolicy()) {
             return RemotePolicyApplier.refusedLegacyPass();
         }
+        if (LightProfileStore.isEnabled(context)) {
+            return applyLight(context);
+        }
         return applyProtectionOn(context, true, new ArrayList<>(), null, null);
+    }
+
+    /**
+     * The LIGHT profile's pass ({@link LightProfileStore}): every application
+     * visible except the ones an administrator selected to hide, links to the
+     * default browser, and the filter, floor and owner settings enforced.
+     */
+    private static PolicyResult applyLight(Context context) {
+        DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+        ComponentName admin = LockdownAdminReceiver.componentName(context);
+        if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
+            String error = "device-owner-required";
+            AllowedAppsStore.markApplyFailed(context, error);
+            return new PolicyResult(false, false, 0, 0, List.of(error));
+        }
+        HomeFilterPolicy.Settings homeFilter = HomeFilterController.readStored(context);
+        if (homeFilter == null) return corruptHomeFilter();
+        ArrayList<String> errors = new ArrayList<>();
+        Set<String> selectedToHide = lightSelection(context);
+        int visible = releasePackageHiding(context, dpm, admin, homeFilter, selectedToHide, errors);
+        int hidden = hideSelection(context, dpm, admin, selectedToHide, errors);
+        // System controls: the explicit choices plus the floors (SystemPolicyStore.baseChoices
+        // knows LIGHT), so a maintenance window still relaxes what it may.
+        applySystemPolicy(context, dpm, admin, homeFilter.enabled(), false, errors);
+        HomeFilterController.reconcile(context, dpm, admin, errors);
+        reconcileOwnerDeviceSettings(context, dpm, admin, false, homeFilter.enabled(), errors);
+        protectManagementApps(context, dpm, admin, resolveTrustedManagementPackages(context, errors), errors);
+        // An active kiosk keeps its lock task allowlist and HOME preference.
+        KioskController.reconcile(context, dpm, admin, errors);
+        reconcileCredentialsLock(context, dpm, admin, errors);
+        boolean verified = errors.isEmpty();
+        if (verified) {
+            AllowedAppsStore.markApplySucceeded(context);
+            Log.i(TAG, "Light policy verified; visible=" + visible + ", hidden=" + hidden);
+        } else {
+            String summary = summarizeErrors(errors);
+            AllowedAppsStore.markApplyFailed(context, summary);
+            AuditLog.append(context, AuditEvent.POLICY_APPLY_FAILED, "Policy apply failed: " + summary);
+            Log.e(TAG, "Light policy failed verification: " + summary);
+        }
+        return new PolicyResult(true, verified, hidden, visible, errors);
+    }
+
+    /** Under LIGHT only BLOCK_SELECTED hides anything: exactly the selected packages. */
+    static Set<String> lightSelection(Context context) {
+        if (!AllowedAppsStore.isAllowlistConfigured(context)
+                || AllowedAppsStore.getProtectionMode(context) != AllowedAppsStore.ProtectionMode.BLOCK_SELECTED) {
+            return Set.of();
+        }
+        Set<String> selection = new LinkedHashSet<>(AllowedAppsStore.getAllowedPackages(context));
+        selection.remove(context.getPackageName());
+        selection.removeAll(LockdownPackages.managementPackageNames());
+        return selection;
+    }
+
+    private static int hideSelection(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                     Set<String> packages, List<String> errors) {
+        int hidden = 0;
+        if (deferringHides(context)) {
+            return hidden;
+        }
+        for (String packageName : packages) {
+            if (!isInstalled(context.getPackageManager(), packageName)) continue;
+            try {
+                if (!dpm.isApplicationHidden(admin, packageName)) {
+                    dpm.setApplicationHidden(admin, packageName, true);
+                }
+                if (dpm.isApplicationHidden(admin, packageName)) {
+                    hidden++;
+                } else {
+                    errors.add("package-hide-unverified:" + packageName);
+                }
+            } catch (RuntimeException exception) {
+                errors.add("package-hide:" + packageName + ":" + exception.getClass().getSimpleName());
+            }
+        }
+        return hidden;
     }
 
     /** Temporary enforcement while remote policy projection is unavailable. */
@@ -154,7 +234,9 @@ public final class LockdownPolicyController {
         HomeFilterPolicy.Settings homeFilter = HomeFilterController.readStored(context);
         boolean filterReadable = homeFilter != null;
         boolean filterEnabled = filterReadable && homeFilter.enabled();
-        String pacUrl = filterReadable && homeFilter.configured() ? homeFilter.config().pacUrl() : null;
+        // A DNS-only filter has no proxy to route Chrome through.
+        String pacUrl = filterReadable && homeFilter.configured() && !homeFilter.config().dnsOnly()
+                ? homeFilter.config().pacUrl() : null;
         BuiltInBlockExemptions.Settings exemptions = strictRemote
                 ? BuiltInBlockExemptions.Settings.NONE : BuiltInBlockExemptionsStore.read(context);
         SocialPass social = new SocialPass(context, exemptions, activeAdminPackages(dpm));
@@ -216,7 +298,8 @@ public final class LockdownPolicyController {
             @Override
             public ChromeFilterExemption.Containment containChrome(
                     List<String> containErrors, boolean mayKeepAllowed) {
-                return chromeGateway == null ? null : ChromeFilterExemption.contain(
+                // setup.deferHides: Chrome is not hidden during setup either.
+                return chromeGateway == null || deferringHides(context) ? null : ChromeFilterExemption.contain(
                         exemptions.chrome(), filterEnabled, pacUrl, mayKeepAllowed, chromeGateway, containErrors);
             }
 
@@ -243,6 +326,11 @@ public final class LockdownPolicyController {
         }, errors);
         if (start.stop() == ExemptionPassStart.Stop.CORRUPT_HOME_FILTER) {
             errors.add(0, HomeFilterController.CORRUPT_CONFIGURATION);
+            if (deviceOwner && strictRemote) {
+                // The kiosk does not wait on the filter: kiosk-off releases it here too,
+                // so HOME never stays on a host that finishes itself.
+                KioskController.enterRemote(context, dpm, admin, errors);
+            }
             if (deviceOwner) {
                 // Preserve the live VPN, proxy and CA. Active windows still
                 // suspend their targets and ended windows keep their suspensions.
@@ -266,7 +354,7 @@ public final class LockdownPolicyController {
                 context, dpm, admin, enforcedFilter.enabled(), strictRemote, errors);
         if (strictRemote) verifyRemoteControls(systemPolicy.report(),
                 SystemPolicyStore.explicitChoices(context).keySet(), Build.VERSION.SDK_INT, errors);
-        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, errors);
+        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, enforcedFilter.enabled(), errors);
         // Resolved from this pass's read-back evidence, never from the stored
         // switch: a compatibility mode whose install lock the device did not
         // confirm leaves the Store hidden and the pass unverified.
@@ -285,7 +373,10 @@ public final class LockdownPolicyController {
         // Kiosk reconciles before the link handlers: turning kiosk off clears
         // every persistent preferred activity of this package, and
         // routeLinks below re-registers the managed-filtering ones.
+        // A remote pass enters a committed kiosk here as well, so containment never
+        // waits on the network read-back; it reads the kiosk back at the end.
         if (!strictRemote) KioskController.reconcile(context, dpm, admin, errors);
+        else KioskController.enterRemote(context, dpm, admin, errors);
         // Settled once, after kiosk (whose target stays available) and before
         // every package step: while a window is active, no step lifts a
         // suspension on a window target, whatever the ownership record says.
@@ -301,7 +392,7 @@ public final class LockdownPolicyController {
         // The credentials lock first, so the CA check that follows cannot be
         // undone from Android Settings before Chrome is released on it.
         boolean lockConfirmed = strictRemote || reconcileCredentialsLock(context, dpm, admin, errors);
-        if (strictRemote && KioskConfigStore.requiresContainment(context)
+        if (strictRemote && KioskConfigStore.requiresContainment(context) && !deferringHides(context)
                 && !KioskConfigStore.wasEscapeSurfaceHidingApplied(context)
                 && !KioskController.recordEscapeSurfaceState(context, true)) {
             errors.add("journal-write-failed");
@@ -321,7 +412,11 @@ public final class LockdownPolicyController {
         } catch (RuntimeException exception) {
             errors.add("home-filter:reconcile:" + exception.getClass().getSimpleName());
         }
-        if (strictRemote && networkVerified && errors.isEmpty() && stillCurrent.getAsBoolean()) {
+        // Leaving a kiosk does not wait on the network either: kiosk-off is the local
+        // way out and has to work while the filter cannot be verified. The escape
+        // surfaces stay hidden until a verified pass releases them.
+        if (strictRemote && stillCurrent.getAsBoolean()
+                && ((networkVerified && errors.isEmpty()) || KioskController.holdsKioskToRelease(context))) {
             try {
                 if (KioskController.reconcileRemote(context, dpm, admin, errors)) {
                     // Leaving kiosk cleared this package's link handlers, which were
@@ -407,7 +502,7 @@ public final class LockdownPolicyController {
         boolean verified = errors.isEmpty();
         if (!strictRemote) recordScheduleOutcome(context, schedule, scheduleNow, verified);
         if (verified) {
-            if (enforcedFilter.enabled() && conflictsWithHomeFilter(liveMaintenanceWindow(context))) {
+            if (enforcedFilter.enabled() && conflictsWithHomeFilter(context, liveMaintenanceWindow(context))) {
                 clearMaintenanceWindow(context, "home-filter");
             }
             if (local) {
@@ -467,6 +562,41 @@ public final class LockdownPolicyController {
         // administrator has just paused.
         clearMaintenanceWindow(context, "pause");
         releaseSystemPolicy(context, dpm, admin, errors);
+        int visibleCount = releasePackageHiding(context, dpm, admin, homeFilter, Set.of(), errors);
+        protectManagementApps(context, dpm, admin, resolveTrustedManagementPackages(context, errors), errors);
+        // Pausing managed filtering is not a way out of kiosk: an active kiosk
+        // keeps its lock task allowlist and re-registers the HOME preference that
+        // clearPackagePersistentPreferredActivities() above removed.
+        KioskController.reconcile(context, dpm, admin, errors);
+        HomeFilterController.reconcile(context, dpm, admin, errors);
+        BuiltInBlockExemptions.Settings exemptions = BuiltInBlockExemptionsStore.read(context);
+        reconcileCredentialsLock(context, dpm, admin, errors);
+        recordExemptionReadback(context, dpm, admin, exemptions,
+                ChromeFilterExemption.Decision.PROTECTION_PAUSED, errors);
+        boolean verified = errors.isEmpty();
+        if (verified) {
+            AllowedAppsStore.markPauseSucceeded(context);
+            Log.i(TAG, "Policy pause verified; visible=" + visibleCount);
+        } else {
+            String summary = summarizeErrors(errors);
+            AllowedAppsStore.markPauseFailed(context, summary);
+            AuditLog.append(context, AuditEvent.POLICY_PAUSE_FAILED, "Policy pause failed: " + summary);
+            Log.e(TAG, "Policy pause failed verification: " + summary);
+        }
+        return new PolicyResult(true, verified, 0, visibleCount, errors);
+    }
+
+    /**
+     * Makes every application this DPC may have hidden visible again, and releases
+     * link routing, Chrome routing, contained-browser suspensions and night-hours
+     * suspensions. Shared by pause and the LIGHT profile.
+     *
+     * @param keepHidden packages to leave as they are (LIGHT's explicit selection)
+     * @return how many packages were verified visible
+     */
+    private static int releasePackageHiding(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                            HomeFilterPolicy.Settings homeFilter, Set<String> keepHidden,
+                                            List<String> errors) {
         try {
             dpm.clearPackagePersistentPreferredActivities(admin, context.getPackageName());
         } catch (RuntimeException exception) {
@@ -497,7 +627,11 @@ public final class LockdownPolicyController {
         if (!kioskActive && KioskConfigStore.wasEscapeSurfaceHidingApplied(context)) {
             packagesToShow.addAll(LockdownPackages.KIOSK_ESCAPE_SURFACES);
         }
+        if (!isUserSetupComplete(context)) {
+            packagesToShow.remove(LockdownPackages.SETUP_WIZARD);
+        }
 
+        packagesToShow.removeAll(keepHidden);
         int visibleCount = 0;
         for (String packageName : packagesToShow) {
             if (packageName.equals(context.getPackageName())) {
@@ -536,30 +670,10 @@ public final class LockdownPolicyController {
             }
         }
         unsuspendBrowserProviders(dpm, admin, errors);
-        // Pause releases night and work hours like every other protection, and
-        // cancels the boundary alarm until protection is applied again.
+        // Night and work hours are released like every other protection, and the
+        // boundary alarm is cancelled until the standard profile applies again.
         ScheduleSuspension.releaseAll(new ScheduleDeviceGateway(context, dpm, admin), errors);
-        protectManagementApps(context, dpm, admin, resolveTrustedManagementPackages(context, errors), errors);
-        // Pausing managed filtering is not a way out of kiosk: an active kiosk
-        // keeps its lock task allowlist and re-registers the HOME preference that
-        // clearPackagePersistentPreferredActivities() above removed.
-        KioskController.reconcile(context, dpm, admin, errors);
-        HomeFilterController.reconcile(context, dpm, admin, errors);
-        BuiltInBlockExemptions.Settings exemptions = BuiltInBlockExemptionsStore.read(context);
-        reconcileCredentialsLock(context, dpm, admin, errors);
-        recordExemptionReadback(context, dpm, admin, exemptions,
-                ChromeFilterExemption.Decision.PROTECTION_PAUSED, errors);
-        boolean verified = errors.isEmpty();
-        if (verified) {
-            AllowedAppsStore.markPauseSucceeded(context);
-            Log.i(TAG, "Policy pause verified; visible=" + visibleCount);
-        } else {
-            String summary = summarizeErrors(errors);
-            AllowedAppsStore.markPauseFailed(context, summary);
-            AuditLog.append(context, AuditEvent.POLICY_PAUSE_FAILED, "Policy pause failed: " + summary);
-            Log.e(TAG, "Policy pause failed verification: " + summary);
-        }
-        return new PolicyResult(true, verified, 0, visibleCount, errors);
+        return visibleCount;
     }
 
     private static PolicyResult corruptHomeFilter() {
@@ -615,7 +729,27 @@ public final class LockdownPolicyController {
      */
     static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
                                              boolean strictRemote, List<String> errors) {
+        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote,
+                HomeFilterController.isEnabled(context), errors);
+    }
+
+    static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                             boolean strictRemote, boolean homeFilterOn, List<String> errors) {
+        // The device owner's saved Wi-Fi networks, read back by SSID on every pass and
+        // reported in health. Advisory: a kiosk without Wi-Fi is still contained, so a
+        // missing network never makes the pass unverified.
+        try {
+            for (String note : com.example.lockdowndpc.wifi.WifiNetworks.reconcile(context)) {
+                Log.w(TAG, note);
+            }
+        } catch (RuntimeException unreadable) {
+            Log.w(TAG, "wifi-readback-failed:" + unreadable.getClass().getSimpleName());
+        }
         if (strictRemote) {
+            // A fleet policy carries the family filter (filter.familyDns), which the
+            // remote projection stored: reconcile it and read Private DNS back. FRP and
+            // the update window stay local.
+            reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
             return;
         }
         FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
@@ -623,6 +757,22 @@ public final class LockdownPolicyController {
         // OS updates install only inside the daily window (default 02:00-04:00).
         SystemUpdateWindow.Result window = SystemUpdateWindowStore.reconcile(context, dpm, admin);
         if (window.faultsProtection()) errors.add("system-update-window:" + window.detail());
+        reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
+    }
+
+    /** Light family filter: Private DNS pinned to a filtering resolver, Chrome DoH off, each read back. */
+    private static void reconcileFamilyFilter(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                              boolean homeFilterOn, List<String> errors) {
+        FamilyFilter.HomeFilterMode homeFilterMode = !homeFilterOn ? FamilyFilter.HomeFilterMode.OFF
+                : HomeFilterController.isDnsOnly(context) ? FamilyFilter.HomeFilterMode.DNS_ONLY
+                : FamilyFilter.HomeFilterMode.FULL;
+        FamilyFilter.Result family = FamilyFilterStore.reconcile(context, dpm, admin, homeFilterMode);
+        if (family.fault()) errors.add("family-filter:" + family.detail());
+        try {
+            MacDnsWatch.schedule(context);
+        } catch (RuntimeException scheduling) {
+            // The watchdog is best effort; the next pass arms it again.
+        }
     }
 
     static void verifyRemoteControls(SystemPolicyReport report, Set<SystemPolicyControl> explicit,
@@ -684,7 +834,7 @@ public final class LockdownPolicyController {
         if (window == null) {
             return null;
         }
-        if (homeFilterEnabled && conflictsWithHomeFilter(window)) {
+        if (homeFilterEnabled && conflictsWithHomeFilter(context, window)) {
             return null;
         }
         // The full liveness evaluation, not a bare expiry check. An expiry-only
@@ -708,8 +858,9 @@ public final class LockdownPolicyController {
         return MaintenanceStore.liveWindow(context);
     }
 
-    private static boolean conflictsWithHomeFilter(MaintenanceWindow window) {
-        return window != null && !HomeFilterPolicy.permitsRelaxing(window.relaxableControls());
+    private static boolean conflictsWithHomeFilter(Context context, MaintenanceWindow window) {
+        return window != null && !HomeFilterPolicy.permitsRelaxing(
+                window.relaxableControls(), HomeFilterController.isDnsOnly(context));
     }
 
     /** Clears a maintenance record whose policy is handled by the enclosing pass. */
@@ -746,7 +897,8 @@ public final class LockdownPolicyController {
         SystemPolicyReport report = SystemPolicyEnforcer.release(
                 Build.VERSION.SDK_INT,
                 new SystemPolicyDeviceGateway(dpm, admin),
-                HomeFilterController.enforcedEnabled(context) ? HomeFilterPolicy.REQUIRED_CONTROLS : Set.of()
+                HomeFilterController.enforcedEnabled(context)
+                        ? HomeFilterPolicy.requiredControls(HomeFilterController.isDnsOnly(context)) : Set.of()
         );
         recordSystemPolicy(context, report, false);
         for (SystemPolicyControlStatus failure : report.failures()) {
@@ -809,7 +961,9 @@ public final class LockdownPolicyController {
         // The default-browser role holder hides every other catch-all browser
         // from resolution, the target included; it goes first (LinkHandlerSweep).
         LinkHandlerSweep.Gateway handlers = new LinkHandlerSweep.AndroidGateway(context, dpm, admin);
-        LinkHandlerSweep.sweep(handlers, keep, LinkHandlerSweep.owned(LinkHandlerSweep.recorded(context), keep));
+        if (!deferringHides(context)) {
+            LinkHandlerSweep.sweep(handlers, keep, LinkHandlerSweep.owned(LinkHandlerSweep.recorded(context), keep));
+        }
         if (toChrome) {
             ComponentName target = resolveBrowserViewActivity(
                     context.getPackageManager(), BuiltInBlockExemptions.CHROME);
@@ -1288,7 +1442,7 @@ public final class LockdownPolicyController {
         Set<String> adminSelectedSystem = revalidatedSystemSelection(context, pm, remoteReleases != null, errors);
         MaintenanceWindow window = liveMaintenanceWindow(context);
         boolean appStoreMaintenanceOpen = MaintenanceAppPolicy.opensApplicationStores(window)
-                && !(homeFilter.enabled() && conflictsWithHomeFilter(window));
+                && !(homeFilter.enabled() && conflictsWithHomeFilter(context, window));
         boolean playStoreAvailable = playCompatibility.keepsPlayStoreAvailable();
         boolean allowlistConfigured = AllowedAppsStore.isAllowlistConfigured(context);
         AllowedAppsStore.ProtectionMode mode = AllowedAppsStore.getProtectionMode(context);
@@ -1347,12 +1501,25 @@ public final class LockdownPolicyController {
         }
         packageNames.addAll(social.approved());
         packageNames.addAll(linkOwned);
+        boolean userSetupComplete = isUserSetupComplete(context);
+        if (!userSetupComplete) {
+            // Hide the wizard in the first pass after setup ends, not at the next reboot.
+            SetupCompleteJobService.schedule(context);
+        }
+        // setup.deferHides: nothing in the hide set changes until setup completes.
+        boolean deferHides = !userSetupComplete && SetupPolicyStore.readDeferHides(context);
 
         for (String packageName : packageNames) {
             // While the Chrome exemption is in scope, ChromeFilterExemption owns
             // Chrome's visibility; otherwise Chrome is handled here, as always.
             if (packageName.equals(context.getPackageName())
                     || (chromeInScope && packageName.equals(BuiltInBlockExemptions.CHROME))) {
+                continue;
+            }
+            // The setup wizard is not touched until setup has completed, in either
+            // direction (LockdownPackages.leftAloneDuringSetup); with setup.deferHides
+            // nothing else is either.
+            if (deferHides || LockdownPackages.leftAloneDuringSetup(packageName, userSetupComplete)) {
                 continue;
             }
             // A browser the link routing contained (LinkHandlerSweep) is its
@@ -1510,7 +1677,7 @@ public final class LockdownPolicyController {
             }
         }
         // Local reconciliation updates its escape-surface cleanup debt in this pass.
-        if (remoteReleases == null && reconcileEscapeSurfaces && (kioskActive || errors.isEmpty())
+        if (!deferHides && remoteReleases == null && reconcileEscapeSurfaces && (kioskActive || errors.isEmpty())
                 && !KioskController.recordEscapeSurfaceState(context, kioskActive)) {
             errors.add("kiosk-escape-surface-state-save-failed");
         }
@@ -1567,6 +1734,31 @@ public final class LockdownPolicyController {
                 && !KioskController.recordEscapeSurfaceState(context, false)) {
             errors.add("kiosk-escape-surface-state-save-failed");
         }
+    }
+
+    /**
+     * {@code Settings.Secure.USER_SETUP_COMPLETE}, which the SDK does not expose. An
+     * unreadable value counts as incomplete, which only ever leaves the setup wizard alone.
+     */
+    static boolean isUserSetupComplete(Context context) {
+        try {
+            return android.provider.Settings.Secure.getInt(
+                    context.getContentResolver(), "user_setup_complete", 0) == 1;
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether this pass must hide nothing: setup is incomplete and the owner's
+     * {@code setup.deferHides} switch is on (the default). Arms the end-of-setup pass.
+     */
+    static boolean deferringHides(Context context) {
+        if (isUserSetupComplete(context) || !SetupPolicyStore.readDeferHides(context)) {
+            return false;
+        }
+        SetupCompleteJobService.schedule(context);
+        return true;
     }
 
     static boolean reconcilePackageVisibility(
@@ -1666,7 +1858,7 @@ public final class LockdownPolicyController {
         }
         MaintenanceWindow window = liveMaintenanceWindow(context);
         if (MaintenanceAppPolicy.opensApplicationStores(window)
-                && !(homeFilter.enabled() && conflictsWithHomeFilter(window))) {
+                && !(homeFilter.enabled() && conflictsWithHomeFilter(context, window))) {
             core.addAll(MaintenanceAppPolicy.managedStorePackages());
         }
         if (playCompatibility.keepsPlayStoreAvailable()) {
@@ -1943,6 +2135,9 @@ public final class LockdownPolicyController {
             SocialPass social,
             List<String> errors
     ) {
+        if (deferringHides(context)) {
+            return;
+        }
         PackageManager pm = context.getPackageManager();
         LinkedHashSet<String> refused = new LinkedHashSet<>();
         LinkedHashSet<String> confirmed = new LinkedHashSet<>();

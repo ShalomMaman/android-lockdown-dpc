@@ -165,7 +165,8 @@ public final class MaintenanceGuard {
         // teardown guard is holding is still on for every policy writer.
         if (HomeFilterController.enforcedEnabled(appContext)
                 && !HomeFilterPolicy.permitsRelaxing(
-                        MaintenanceCapability.relaxedControls(request.capabilities()))) {
+                        MaintenanceCapability.relaxedControls(request.capabilities()),
+                        com.example.lockdowndpc.policy.HomeFilterController.isDnsOnly(appContext))) {
             return refusedBeforeAnySend(current, "home-filter-controls-required");
         }
         // Whether a restore was already owed before this call. A refusal below

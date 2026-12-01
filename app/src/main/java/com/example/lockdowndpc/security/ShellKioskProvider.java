@@ -27,6 +27,18 @@ import com.example.lockdowndpc.policy.AuthorizedPolicyWriter;
 import com.example.lockdowndpc.policy.LocalPolicyApplier;
 import com.example.lockdowndpc.policy.LocalPolicyDocument;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
+import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.policy.AuditEvent;
+import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.policy.BuiltInBlockExemptions;
+import com.example.lockdowndpc.policy.BuiltInExemptionsController;
+import com.example.lockdowndpc.policy.HomeFilterController;
+import com.example.lockdowndpc.policy.LocalPolicySettings;
+import com.example.lockdowndpc.policy.LockdownPolicyController;
+import com.example.lockdowndpc.policy.ScheduleChange;
+import com.example.lockdowndpc.policy.ScheduleController;
+import com.example.lockdowndpc.policy.SystemPolicyControl;
+import com.example.lockdowndpc.policy.SystemUpdateWindow;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -58,6 +70,11 @@ import java.util.regex.Pattern;
  *   contract's {@code localPolicy}) through {@link LocalPolicyApplier}.</li>
  *   <li>{@code set-multi-site}, {@code lock}, {@code unlock}: shortcuts that
  *   build a kiosk section and run the same pipeline.</li>
+ *   <li>{@code frp-status}, {@code frp-set}, {@code frp-confirm}: the owner's FRP accounts.</li>
+ *   <li>{@code reapply}, {@code lock-screen}, {@code health}, {@code audit},
+ *   {@code update-check}, {@code maintenance}: the console's one-off actions, so
+ *   that no console action is left without a headless path
+ *   ({@link com.example.lockdowndpc.policy.ConsoleParity}).</li>
  * </ul>
  *
  * <p>Every change needs the administrator PIN in the {@code pin} extra. It is
@@ -83,6 +100,32 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String METHOD_FRP_STATUS = "frp-status";
     static final String METHOD_FRP_SET = "frp-set";
     static final String METHOD_FRP_CONFIRM = "frp-confirm";
+    static final String METHOD_REAPPLY = "reapply";
+    static final String METHOD_LOCK_SCREEN = "lock-screen";
+    /** The console's "End the lesson now": clears the kiosk sites' sign-ins and data (SessionClear). */
+    static final String METHOD_SESSION_CLEAR = "session-clear";
+    static final String METHOD_HEALTH = "health";
+    static final String METHOD_AUDIT = "audit";
+    static final String METHOD_UPDATE_CHECK = "update-check";
+    static final String METHOD_MAINTENANCE = "maintenance";
+
+    /**
+     * Every method this provider serves. {@code ConsoleParityTest} checks that each
+     * {@code shell:} path in {@link com.example.lockdowndpc.policy.ConsoleParity} names one.
+     */
+    public static final Set<String> METHODS = Set.of(METHOD_STATUS, METHOD_SET_MULTI_SITE, METHOD_LOCK,
+            METHOD_UNLOCK, METHOD_GET_POLICY, METHOD_VALIDATE_POLICY, METHOD_APPLY_POLICY, METHOD_FRP_STATUS,
+            METHOD_FRP_SET, METHOD_FRP_CONFIRM, METHOD_REAPPLY, METHOD_LOCK_SCREEN, METHOD_HEALTH, METHOD_AUDIT,
+            METHOD_UPDATE_CHECK, METHOD_MAINTENANCE, METHOD_SESSION_CLEAR);
+
+    static final String EXTRA_OPEN = "open";
+    static final String EXTRA_MINUTES = "minutes";
+    static final String EXTRA_CANCEL = "cancel";
+    static final String KEY_HEALTH = "health";
+    static final String KEY_HEALTH_B64 = "health-b64";
+    static final String KEY_AUDIT = "audit";
+    static final String KEY_AUDIT_B64 = "audit-b64";
+    static final String KEY_DETAIL = "detail";
 
     static final String EXTRA_ACCOUNTS = "accounts";
     static final String EXTRA_CONFIRM_ACCOUNTS = "confirm-accounts";
@@ -121,6 +164,16 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String KEY_LOCK_TASK = "lock-task";
     static final String KEY_POLICY = "policy";
     static final String KEY_POLICY_B64 = "policy-b64";
+    /**
+     * How many saved networks {@code get-policy}'s {@code wifi.networks} leaves out
+     * on purpose: the QR code's network and the ones added on the device from the
+     * kiosk settings. Re-applying the document never removes them.
+     */
+    static final String KEY_WIFI_OUTSIDE = "wifi-networks-outside-document";
+    static final String KEY_WIFI_NOTE = "wifi-note";
+    static final String WIFI_NOTE = "wifi.networks lists only the document's own networks; networks from the "
+            + "QR code or added on the device are kept and never removed by apply-policy";
+    static final String KEY_DEVICE_NAME = "device-name";
 
     static final String STATUS_OK = "ok";
     static final String STATUS_ERROR = "error";
@@ -169,6 +222,16 @@ public final class ShellKioskProvider extends ContentProvider {
             throw new UnsupportedOperationException();
         }
 
+        /** Saved Wi-Fi networks outside the document's managed set (QR code, added on the device). */
+        default int wifiNetworksOutsideDocument() {
+            return 0;
+        }
+
+        /** The tablet's name, or "" when none is set. */
+        default String deviceName() {
+            return "";
+        }
+
         default LocalPolicyDocument.Checked checkPolicy(byte[] json) {
             throw new UnsupportedOperationException();
         }
@@ -185,6 +248,50 @@ public final class ShellKioskProvider extends ContentProvider {
 
         /** Confirms the stored, unconfirmed accounts; they must equal {@code accounts} exactly. */
         default boolean confirmFrp(List<String> accounts, AdminAuthority authority) {
+            throw new UnsupportedOperationException();
+        }
+
+        /** Whether an app selection exists, which the console's apply requires. */
+        default boolean allowlistConfigured() {
+            return true;
+        }
+
+        /** Whether the LIGHT profile is on: it hides nothing, so protection needs no app selection. */
+        default boolean lightProfile() {
+            return false;
+        }
+
+        /** Clears the kiosk sites' data as the console's "End the lesson now" does; false on timeout. */
+        default boolean clearSession() {
+            return false;
+        }
+
+        /** Locks the screen now (the console's lock action). */
+        default boolean lockScreen() {
+            throw new UnsupportedOperationException();
+        }
+
+        /** The health report as the console exports it. */
+        default String healthReport() {
+            throw new UnsupportedOperationException();
+        }
+
+        /** The audit log as the console shows it. */
+        default String auditText() {
+            throw new UnsupportedOperationException();
+        }
+
+        /** Checks the signed update channel now; the {@code UpdateCheckResult} name. */
+        default String checkForUpdate() {
+            throw new UnsupportedOperationException();
+        }
+
+        /**
+         * Opens a maintenance window for {@code capabilities} and {@code minutes}, or
+         * with {@code cancel} ends the open one. Returns status ("ok" or "error"),
+         * code and an optional detail.
+         */
+        default String[] maintenance(Set<String> capabilities, long minutes, boolean cancel) {
             throw new UnsupportedOperationException();
         }
     }
@@ -287,13 +394,8 @@ public final class ShellKioskProvider extends ContentProvider {
             if (method == null) {
                 return Result.error("unknown-method");
             }
-            switch (method) {
-                case METHOD_STATUS, METHOD_SET_MULTI_SITE, METHOD_LOCK, METHOD_UNLOCK,
-                        METHOD_GET_POLICY, METHOD_VALIDATE_POLICY, METHOD_APPLY_POLICY,
-                        METHOD_FRP_STATUS, METHOD_FRP_SET, METHOD_FRP_CONFIRM -> { }
-                default -> {
-                    return Result.error("unknown-method");
-                }
+            if (!METHODS.contains(method)) {
+                return Result.error("unknown-method");
             }
             if (backend.isBridgeDisabled()) {
                 return Result.error("disabled");
@@ -311,6 +413,35 @@ public final class ShellKioskProvider extends ContentProvider {
                         authority -> lock(authority, backend));
                 case METHOD_UNLOCK -> withPin(METHOD_UNLOCK, args, Set.of(EXTRA_PIN), backend,
                         authority -> unlock(authority, backend));
+                case METHOD_REAPPLY -> withPin(METHOD_REAPPLY, args, Set.of(EXTRA_PIN), backend, authority -> {
+                    if (!backend.allowlistConfigured() && !backend.lightProfile()) {
+                        // The console's apply needs an app selection first (LIGHT hides
+                        // nothing, so it needs none); so does this.
+                        return Result.error("protection:apps-required");
+                    }
+                    String error = backend.setProtection(true, authority);
+                    return error == null ? Result.ok("applied") : Result.error(error);
+                });
+                case METHOD_LOCK_SCREEN -> withPin(METHOD_LOCK_SCREEN, args, Set.of(EXTRA_PIN), backend,
+                        authority -> backend.lockScreen() ? Result.ok("screen-locked") : Result.error("lock-failed"));
+                case METHOD_SESSION_CLEAR -> withPin(METHOD_SESSION_CLEAR, args, Set.of(EXTRA_PIN), backend,
+                        authority -> backend.clearSession() ? Result.ok("session-cleared")
+                                : Result.error("session-clear-timeout"));
+                case METHOD_HEALTH -> withPin(METHOD_HEALTH, args, Set.of(EXTRA_PIN), backend, authority -> {
+                    String report = backend.healthReport();
+                    return Result.ok("health").put(KEY_HEALTH, report).put(KEY_HEALTH_B64, b64(report));
+                });
+                case METHOD_AUDIT -> withPin(METHOD_AUDIT, args, Set.of(EXTRA_PIN), backend, authority -> {
+                    String text = backend.auditText();
+                    return Result.ok("audit").put(KEY_AUDIT, text).put(KEY_AUDIT_B64, b64(text));
+                });
+                case METHOD_UPDATE_CHECK -> withPin(METHOD_UPDATE_CHECK, args, Set.of(EXTRA_PIN), backend,
+                        authority -> {
+                            String outcome = backend.checkForUpdate().toLowerCase(java.util.Locale.ROOT);
+                            return "failed".equals(outcome) || "disabled".equals(outcome)
+                                    ? Result.error("update-" + outcome) : Result.ok("update-" + outcome);
+                        });
+                case METHOD_MAINTENANCE -> maintenance(args, backend);
                 default -> Result.error("unknown-method");
             };
         } catch (RuntimeException exception) {
@@ -322,6 +453,12 @@ public final class ShellKioskProvider extends ContentProvider {
 
     static Result status(Backend backend) {
         Result result = Result.ok("status");
+        String deviceName = backend.deviceName();
+        if (deviceName != null && !deviceName.isEmpty()) {
+            result.put(KEY_DEVICE_NAME, deviceName);
+            // Windows consoles mangle Hebrew; the base64 form survives any shell.
+            result.put(KEY_DEVICE_NAME + "-b64", b64(deviceName));
+        }
         describe(result, backend.readKiosk());
         result.put(KEY_PROTECTION, backend.protectionEnabled() ? "enabled" : "paused");
         String policyError = backend.policyError();
@@ -387,7 +524,9 @@ public final class ShellKioskProvider extends ContentProvider {
 
     static Result getPolicy(Backend backend) {
         String json = backend.exportPolicy();
-        return Result.ok("policy").put(KEY_POLICY, json).put(KEY_POLICY_B64, b64(json));
+        return Result.ok("policy").put(KEY_POLICY, json).put(KEY_POLICY_B64, b64(json))
+                .put(KEY_WIFI_OUTSIDE, Integer.toString(backend.wifiNetworksOutsideDocument()))
+                .put(KEY_WIFI_NOTE, WIFI_NOTE);
     }
 
     /** The document from {@code policy} or {@code policy-b64}, or an error result. */
@@ -414,6 +553,7 @@ public final class ShellKioskProvider extends ContentProvider {
             return error;
         }
         LocalPolicyDocument.Checked checked = backend.checkPolicy((byte[]) bytes);
+        wipe(checked);
         return checked.getValid()
                 ? Result.ok("valid")
                 : Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
@@ -549,8 +689,20 @@ public final class ShellKioskProvider extends ContentProvider {
         if (!checked.getValid()) {
             return Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
         }
-        return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
-                authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
+        try {
+            return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,
+                    authority -> report(LocalPolicyApplier.apply(checked.plan, authority, backend), null, backend));
+        } finally {
+            // Also when the PIN was refused and nothing was applied.
+            wipe(checked);
+        }
+    }
+
+    /** Overwrites the Wi-Fi passphrases a checked document holds. */
+    private static void wipe(LocalPolicyDocument.Checked checked) {
+        if (checked.plan != null && checked.plan.settings.wifi != null) {
+            checked.plan.settings.wifi.wipe();
+        }
     }
 
     private static Result unknownExtra(Map<String, String> args, Set<String> known) {
@@ -629,7 +781,8 @@ public final class ShellKioskProvider extends ContentProvider {
             tiles.remove(tiles.size() - 1);
         }
         return new KioskPresentation(stored.statusBar(), stored.powerMenu(), stored.siteHeader(),
-                stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(), tiles, stored.locale());
+                stored.homeButtonCorner(), stored.title(), stored.rememberLastSite(), tiles, stored.locale(),
+                stored.controls());
     }
 
     /**
@@ -807,6 +960,65 @@ public final class ShellKioskProvider extends ContentProvider {
             return null;
         }
     }
+
+    // ------------------------------------------------------------- maintenance
+
+    /**
+     * Opens a bounded maintenance window ({@code open=wifi_settings,...} and
+     * {@code minutes}), or ends the open one ({@code cancel=true}). The same guard,
+     * state machine and audit as the console's maintenance screen. Checked before
+     * the PIN, so a typo never spends an attempt.
+     */
+    static Result maintenance(Map<String, String> args, Backend backend) {
+        Set<String> known = Set.of(EXTRA_PIN, EXTRA_OPEN, EXTRA_MINUTES, EXTRA_CANCEL);
+        Result unknown = unknownExtra(args, known);
+        if (unknown != null) {
+            return unknown;
+        }
+        String cancelValue = args.get(EXTRA_CANCEL);
+        if (args.containsKey(EXTRA_CANCEL) && !"true".equals(cancelValue) && !"false".equals(cancelValue)) {
+            return Result.error("invalid-extra:" + EXTRA_CANCEL);
+        }
+        boolean cancel = "true".equals(cancelValue);
+        Set<String> capabilities = new java.util.LinkedHashSet<>();
+        long minutes = 0;
+        if (cancel) {
+            if (args.containsKey(EXTRA_OPEN) || args.containsKey(EXTRA_MINUTES)) {
+                return Result.error("cancel-with-open");
+            }
+        } else {
+            String open = args.get(EXTRA_OPEN);
+            if (open == null || open.isBlank()) {
+                return Result.error("missing-extra:" + EXTRA_OPEN);
+            }
+            for (String key : open.split("[,\\s]+")) {
+                if (!key.isEmpty()) {
+                    if (com.example.lockdowndpc.maintenance.MaintenanceCapability.fromStorageKey(key) == null) {
+                        return Result.error("invalid-extra:" + EXTRA_OPEN);
+                    }
+                    capabilities.add(key);
+                }
+            }
+            try {
+                minutes = Long.parseLong(String.valueOf(args.get(EXTRA_MINUTES)));
+            } catch (NumberFormatException invalid) {
+                return Result.error("invalid-extra:" + EXTRA_MINUTES);
+            }
+            if (minutes < 1 || minutes > MAX_MAINTENANCE_MINUTES) {
+                return Result.error("invalid-extra:" + EXTRA_MINUTES);
+            }
+        }
+        long requested = minutes;
+        return withPin(METHOD_MAINTENANCE, args, known, backend, authority -> {
+            String[] outcome = backend.maintenance(capabilities, requested, cancel);
+            Result result = "ok".equals(outcome[0]) ? Result.ok(outcome[1]) : Result.error(outcome[1]);
+            return result.put(KEY_DETAIL, outcome.length > 2 ? outcome[2] : null);
+        });
+    }
+
+    /** The maintenance state machine's own bound, in minutes. */
+    static final long MAX_MAINTENANCE_MINUTES = java.util.concurrent.TimeUnit.MILLISECONDS.toMinutes(
+            com.example.lockdowndpc.maintenance.MaintenanceStateMachine.MAX_DURATION_MILLIS);
 
     // --------------------------------------------------------------- lock/unlock
 
@@ -1076,13 +1288,228 @@ public final class ShellKioskProvider extends ContentProvider {
             // All or nothing: the writer snapshots both stores and restores them
             // when any of the three writes fails.
             if (!AuthorizedPolicyWriter.setAppSection(context, authority, apps.mode, apps.selection,
-                    apps.playCompatibility)) {
+                    apps.playCompatibility, apps.systemSelection)) {
                 return "apps:save-failed";
             }
             com.example.lockdowndpc.policy.AuditLog.append(context,
                     com.example.lockdowndpc.policy.AuditEvent.POLICY_ALLOWLIST_SAVED,
                     context.getString(com.example.lockdowndpc.R.string.audit_apps_saved));
             return null;
+        }
+
+        @Override
+        public String saveFilter(LocalPolicyDocument.FilterPlan filter, AdminAuthority authority) {
+            if (!AuthorizedPolicyWriter.setFamilyFilter(context, authority, filter.familyDns)) {
+                return "filter:save-failed";
+            }
+            if (filter.tailscale != null && filter.familyDns.enabled()
+                    && !AuthorizedPolicyWriter.setDnsOnlyHomeFilter(context, authority, filter.tailscale)) {
+                // A different home filter is configured: change it in the console.
+                return "filter:tailscale-route-refused";
+            }
+            return null;
+        }
+
+        @Override
+        public String saveProfile(boolean light, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setLightProfile(context, authority, light) ? null : "profile:save-failed";
+        }
+
+        @Override
+        public String setProtection(boolean on, AdminAuthority authority) {
+            if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+                return "protection:refused";
+            }
+            LockdownPolicyController.PolicyResult result = PolicyReconciliationCoordinator.callOnPolicyThread(
+                    () -> on ? LockdownPolicyController.apply(context) : LockdownPolicyController.pause(context));
+            if (!result.deviceOwner() || !result.applied()) {
+                return on ? "protection:apply-failed" : "protection:pause-failed";
+            }
+            // The console's own audit lines for apply and pause.
+            AuditLog.append(context, on ? AuditEvent.POLICY_APPLIED : AuditEvent.POLICY_PAUSED,
+                    context.getString(on ? R.string.audit_apply : R.string.audit_pause));
+            return null;
+        }
+
+        @Override
+        public String saveHomeFilter(LocalPolicySettings.HomeFilterPlan plan, AdminAuthority authority) {
+            if (!(authority instanceof AdminAuthority.ShellPin shell)) {
+                return "homeFilter:refused";
+            }
+            try {
+                // The console's controller: it audits the change and runs the pass itself.
+                shell.onPolicyThread(() -> switch (plan.op) {
+                    case ENABLE -> HomeFilterController.enable(context, authority, plan.target.config(),
+                            plan.target.ca());
+                    case INSTALL_CA -> HomeFilterController.installCa(context, authority, plan.target.ca());
+                    case REMOVE_CA -> HomeFilterController.removeCa(context, authority);
+                    case DISABLE -> HomeFilterController.disable(context, authority);
+                });
+                return null;
+            } catch (HomeFilterController.FilterTeardownRefusedException refused) {
+                return "homeFilter:teardown-refused";
+            } catch (UnsupportedOperationException unsupported) {
+                return "homeFilter:sdk-unsupported";
+            } catch (RuntimeException failed) {
+                return "homeFilter:" + ShellPinProvider.safeErrorCode(failed);
+            }
+        }
+
+        @Override
+        public String saveControls(Map<SystemPolicyControl, Boolean> controls, AdminAuthority authority) {
+            for (Map.Entry<SystemPolicyControl, Boolean> entry : controls.entrySet()) {
+                if (!AuthorizedPolicyWriter.setSystemControl(context, authority, entry.getKey(), entry.getValue())) {
+                    return "systemControls:save-failed:" + entry.getKey().storageKey();
+                }
+                // The console's own audit line for the same change.
+                AuditLog.append(context, AuditEvent.SYSTEM_POLICY_CHANGED,
+                        context.getString(R.string.audit_system_policy_changed,
+                                entry.getKey().storageKey() + "=" + entry.getValue()));
+            }
+            return null;
+        }
+
+        @Override
+        public String savePins(Map<String, Set<String>> pins, AdminAuthority authority) {
+            for (Map.Entry<String, Set<String>> entry : pins.entrySet()) {
+                try {
+                    if (!AuthorizedPolicyWriter.setManagementCertificatePins(
+                            context, authority, entry.getKey(), entry.getValue())) {
+                        return "managementPins:save-failed";
+                    }
+                } catch (IllegalArgumentException notManagement) {
+                    return "managementPins:not-management-package";
+                }
+                AuditLog.append(context, entry.getValue().isEmpty()
+                                ? AuditEvent.MANAGEMENT_PIN_REMOVED : AuditEvent.MANAGEMENT_PIN_ADDED,
+                        context.getString(R.string.audit_management_pins_set,
+                                entry.getKey(), entry.getValue().size()));
+            }
+            return null;
+        }
+
+        @Override
+        public String saveUpdateWindow(SystemUpdateWindow.Window window, AdminAuthority authority) {
+            // The store audits the new window itself.
+            return AuthorizedPolicyWriter.setSystemUpdateWindow(context, authority, window)
+                    ? null : "systemUpdateWindow:save-failed";
+        }
+
+        @Override
+        public String saveFrpAccounts(List<String> accounts, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setFactoryResetProtectionAccounts(context, authority, accounts)
+                    ? null : "frp:save-failed";
+        }
+
+        @Override
+        public String saveSchedule(boolean enabled, AdminAuthority authority) {
+            // The console's controller: same session rule, audit and pass.
+            ScheduleController.Result result = ScheduleController.setEnabled(context, authority, enabled);
+            return result.outcome().status() == ScheduleChange.Status.SAVED
+                    ? null : "schedule:" + result.outcome().status().name().toLowerCase(java.util.Locale.ROOT);
+        }
+
+        @Override
+        public String saveExemptions(BuiltInBlockExemptions.Settings exemptions, AdminAuthority authority) {
+            if (!(authority instanceof AdminAuthority.ShellPin shell)) {
+                return "builtInExemptions:refused";
+            }
+            BuiltInExemptionsController.Outcome outcome = BuiltInExemptionsController.change(
+                    context, shell, current -> exemptions, "local-policy-document");
+            return switch (outcome.status()) {
+                case APPLIED, UNCHANGED -> null;
+                default -> "builtInExemptions:" + outcome.status().name().toLowerCase(java.util.Locale.ROOT);
+            };
+        }
+
+        @Override
+        public String saveSetupDeferHides(boolean defer, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setSetupDeferHides(context, authority, defer) ? null : "setup:save-failed";
+        }
+
+        @Override
+        public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
+            return AuthorizedPolicyWriter.setWifiNetworks(context, authority, wifi);
+        }
+
+        @Override
+        public String saveLocale(String locale, AdminAuthority authority) {
+            if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+                return "locale:refused";
+            }
+            return LocalPolicySettings.applyLocale(context, locale) ? null : "locale:unverified";
+        }
+
+        @Override
+        public boolean allowlistConfigured() {
+            return AllowedAppsStore.isAllowlistConfigured(context);
+        }
+
+        @Override
+        public boolean lightProfile() {
+            return com.example.lockdowndpc.policy.LightProfileStore.isEnabled(context);
+        }
+
+        @Override
+        public boolean clearSession() {
+            // SessionClear needs the main thread (WebView storage); the shell call waits for it.
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                try {
+                    com.example.lockdowndpc.classroom.SessionClear.clear(context,
+                            com.example.lockdowndpc.classroom.SessionClear.TRIGGER_SHELL, done::countDown);
+                } catch (RuntimeException failed) {
+                    done.countDown();
+                }
+            });
+            try {
+                return done.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+
+        @Override
+        public boolean lockScreen() {
+            android.app.admin.DevicePolicyManager dpm =
+                    context.getSystemService(android.app.admin.DevicePolicyManager.class);
+            if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
+                return false;
+            }
+            dpm.lockNow();
+            return true;
+        }
+
+        @Override
+        public String healthReport() {
+            return com.example.lockdowndpc.health.DeviceHealthReport.export(
+                    com.example.lockdowndpc.health.DeviceHealthCollector.read(context), System.currentTimeMillis());
+        }
+
+        @Override
+        public String auditText() {
+            return AuditLog.formatted(context);
+        }
+
+        @Override
+        public String checkForUpdate() {
+            return com.example.lockdowndpc.updates.SecureUpdateManager.INSTANCE.checkNow(context).name();
+        }
+
+        @Override
+        public String[] maintenance(Set<String> capabilities, long minutes, boolean cancel) {
+            return com.example.lockdowndpc.maintenance.ShellMaintenance.run(context, capabilities, minutes, cancel);
+        }
+
+        @Override
+        public List<String> saveClassroom(LocalPolicyDocument.ClassroomPlan classroom, AdminAuthority authority) {
+            return com.example.lockdowndpc.policy.ClassroomSection.save(context, classroom, authority);
+        }
+
+        @Override
+        public String deviceName() {
+            return com.example.lockdowndpc.policy.ClassroomStore.readDeviceName(context);
         }
 
         @Override
@@ -1146,6 +1573,18 @@ public final class ShellKioskProvider extends ContentProvider {
         @Override
         public String exportPolicy() {
             return LocalPolicyDocument.export(context);
+        }
+
+        @Override
+        public int wifiNetworksOutsideDocument() {
+            int outside = 0;
+            for (com.example.lockdowndpc.wifi.WifiNetworkStore.Entry entry
+                    : com.example.lockdowndpc.wifi.WifiNetworkStore.read(context)) {
+                if (entry.source() != com.example.lockdowndpc.wifi.WifiNetworkStore.Source.POLICY) {
+                    outside++;
+                }
+            }
+            return outside;
         }
 
         @Override

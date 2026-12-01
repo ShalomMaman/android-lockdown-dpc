@@ -8,6 +8,7 @@ import android.content.Context
 object UpdateScheduler {
     private const val PERIODIC_JOB_ID = 0x44555044
     private const val INITIAL_JOB_ID = 0x44555045
+    private const val ROLLOUT_JOB_ID = 0x44555046
     private const val PERIOD_MS = 24L * 60L * 60L * 1_000L
     private const val FLEX_MS = 6L * 60L * 60L * 1_000L
 
@@ -44,5 +45,21 @@ object UpdateScheduler {
                 .build()
             scheduler.schedule(initialJob)
         }
+    }
+
+    /**
+     * One check as soon as a deferred version may install, rather than at the
+     * next daily check. It re-verifies everything from the start.
+     */
+    @JvmStatic
+    fun scheduleAt(context: Context, atMillis: Long) {
+        val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+        val job = JobInfo.Builder(ROLLOUT_JOB_ID, ComponentName(context, UpdateCheckJobService::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setMinimumLatency((atMillis - System.currentTimeMillis()).coerceAtLeast(0L) + 60_000L)
+            .setPersisted(true)
+            .setBackoffCriteria(30L * 60L * 1_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+            .build()
+        scheduler.schedule(job)
     }
 }

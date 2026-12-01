@@ -99,6 +99,26 @@
       }
     },
     {
+      "id": "kiosk-off-does-not-suspend-new-commands",
+      "document": "lock-2",
+      "secureLock": true,
+      "overrides": [
+        "kiosk-off"
+      ],
+      "expected": {
+        "outcome": "executed",
+        "failureCode": null,
+        "state": "DONE",
+        "sequenceFloor": 2,
+        "calls": 1,
+        "evidence": {
+          "secureLock": true,
+          "effect": "lockNow"
+        },
+        "cutoffElapsed": 120100
+      }
+    },
+    {
       "id": "already-suspended",
       "document": "lock-2",
       "overrides": [
@@ -273,6 +293,19 @@
       "id": "network-off-atomic-cancel-before-call",
       "document": "lock-2",
       "recoveryOverride": "network-off",
+      "expected": {
+        "outcome": "cancelled",
+        "failureCode": "cancelled-by-recovery",
+        "state": "CANCELLED",
+        "sequenceFloor": 2,
+        "calls": 0,
+        "cutoffElapsed": 120100
+      }
+    },
+    {
+      "id": "kiosk-off-atomic-cancel-before-call",
+      "document": "lock-2",
+      "recoveryOverride": "kiosk-off",
       "expected": {
         "outcome": "cancelled",
         "failureCode": "cancelled-by-recovery",

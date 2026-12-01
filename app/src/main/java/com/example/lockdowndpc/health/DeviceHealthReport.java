@@ -82,6 +82,22 @@ public final class DeviceHealthReport {
             Strings strings,
             Timestamps timestamps
     ) {
+        return local(snapshot, assessment, generatedAtMillis, strings, timestamps, "");
+    }
+
+    /**
+     * The local report headed by the tablet's name. The name is administrator
+     * free text, so it is shown here, to someone holding the tablet, and never
+     * written into {@link #export}.
+     */
+    public static String local(
+            DeviceHealthSnapshot snapshot,
+            Assessment assessment,
+            long generatedAtMillis,
+            Strings strings,
+            Timestamps timestamps,
+            String deviceName
+    ) {
         DeviceHealthSnapshot device =
                 snapshot == null ? DeviceHealthSnapshot.unreadable() : snapshot;
         Assessment result = assessment == null
@@ -90,6 +106,9 @@ public final class DeviceHealthReport {
 
         StringBuilder report = new StringBuilder();
         report.append(strings.get(R.string.health_title)).append(NEW_LINE);
+        if (deviceName != null && !deviceName.isBlank()) {
+            line(report, strings, R.string.health_field_device_name, deviceName);
+        }
         report.append(strings.get(
                 R.string.health_generated_at, timestamps.format(generatedAtMillis)))
                 .append(NEW_LINE);
@@ -116,6 +135,8 @@ public final class DeviceHealthReport {
         appendKiosk(report, device.kiosk(), strings);
         appendUpdates(report, device.updates(), strings, timestamps);
         appendSystemUpdates(report, device.systemUpdates(), strings, timestamps);
+        appendFamilyFilter(report, device.familyFilter(), strings);
+        appendWifiNetworks(report, device.wifiNetworks(), strings);
         appendManagement(report, device, strings);
         appendReconciliation(report, device.reconciliation(), strings, timestamps);
         appendPlatform(report, device.platform(), strings);
@@ -218,6 +239,46 @@ public final class DeviceHealthReport {
                     strings.get(patchRes(system.patch()))));
         }
         report.append(NEW_LINE).append(NEW_LINE);
+    }
+
+    /** The family filter's status sentence and the Private DNS host Android reports. */
+    static void appendFamilyFilter(StringBuilder report, DeviceHealthSnapshot.FamilyFilter filter, Strings strings) {
+        if (!filter.enabled() && "NOT_CONFIGURED".equals(filter.outcome())) {
+            return;
+        }
+        com.example.lockdowndpc.policy.FamilyFilter.Outcome outcome;
+        try {
+            outcome = com.example.lockdowndpc.policy.FamilyFilter.Outcome.valueOf(filter.outcome());
+        } catch (IllegalArgumentException unknown) {
+            outcome = com.example.lockdowndpc.policy.FamilyFilter.Outcome.FAILED;
+        }
+        report.append(strings.get(R.string.health_section_family_filter)).append(NEW_LINE);
+        String detail = outcome == com.example.lockdowndpc.policy.FamilyFilter.Outcome.APPLIED
+                ? filter.privateDnsHost() : filter.outcome().toLowerCase(java.util.Locale.ROOT);
+        report.append(strings.get(com.example.lockdowndpc.policy.FamilyFilterLabels.status(outcome),
+                        com.example.lockdowndpc.policy.FactoryResetProtectionLabels.isolate(detail)))
+                .append(NEW_LINE).append(NEW_LINE);
+    }
+
+    /** The device owner's saved Wi-Fi networks, one line each. Nothing when there are none. */
+    static void appendWifiNetworks(StringBuilder report, java.util.List<DeviceHealthSnapshot.WifiNetwork> networks,
+                                   Strings strings) {
+        if (networks.isEmpty()) {
+            return;
+        }
+        report.append(strings.get(R.string.health_section_wifi)).append(NEW_LINE);
+        for (DeviceHealthSnapshot.WifiNetwork network : networks) {
+            String ssid = com.example.lockdowndpc.wifi.WifiNetworks.isolate(network.ssid());
+            String line = switch (network.state()) {
+                case "CONFIGURED" -> strings.get(R.string.health_wifi_configured, ssid);
+                case "MISSING" -> strings.get(R.string.health_wifi_missing, ssid);
+                case "FAILED" -> strings.get(R.string.health_wifi_failed, ssid,
+                        com.example.lockdowndpc.policy.FactoryResetProtectionLabels.isolate(network.code()));
+                default -> strings.get(R.string.health_wifi_unverified, ssid);
+            };
+            report.append(line).append(NEW_LINE);
+        }
+        report.append(NEW_LINE);
     }
 
     public static int patchRes(DeviceHealthSnapshot.PatchState patch) {
@@ -355,6 +416,22 @@ public final class DeviceHealthReport {
         entry(out, "system-update.pending", system.pending().name());
         entry(out, "system-update.pending-received-at", system.pendingReceivedAtMillis());
         entry(out, "system-update.security-patch", system.patch().name());
+
+        DeviceHealthSnapshot.FamilyFilter family = device.familyFilter();
+        entry(out, "family-filter.enabled", family.enabled());
+        entry(out, "family-filter.host", family.host());
+        entry(out, "family-filter.outcome", family.outcome());
+        entry(out, "family-filter.private-dns-mode", family.privateDnsMode());
+        entry(out, "family-filter.private-dns-host", family.privateDnsHost());
+        entry(out, "family-filter.light-profile", family.light());
+        entry(out, "family-filter.mac-dns", family.macDnsState());
+        entry(out, "family-filter.system-dns-filtered", family.systemDnsFiltered());
+        entry(out, "family-filter.vpn-connected", family.vpnConnected());
+
+        for (DeviceHealthSnapshot.WifiNetwork network : device.wifiNetworks()) {
+            // State first: an SSID may contain spaces.
+            entry(out, "wifi.network", network.state() + " " + network.ssid());
+        }
 
         for (ManagementIdentity identity : device.managementIdentities()) {
             entry(out, "management.identity",

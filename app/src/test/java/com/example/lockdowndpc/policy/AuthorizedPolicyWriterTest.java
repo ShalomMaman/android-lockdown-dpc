@@ -180,6 +180,8 @@ public class AuthorizedPolicyWriterTest {
         assertFalse(AuthorizedPolicyWriter.setSystemUpdateWindow(
                 context, authority, SystemUpdateWindow.parse("22:00-23:00")));
         assertEquals(SystemUpdateWindow.DEFAULT, SystemUpdateWindowStore.readWindow(context));
+        assertFalse(AuthorizedPolicyWriter.setDeviceName(context, authority, "Class 3 - tablet 5"));
+        assertEquals("", ClassroomStore.readDeviceName(context));
         assertThrows(SecurityException.class, () -> HomeFilterController.retry(context, authority));
         assertEquals(AllowedAppsStore.ProtectionMode.BLOCK_SELECTED, AllowedAppsStore.getProtectionMode(context));
         assertFalse(AllowedAppsStore.isAllowlistConfigured(context));
@@ -205,7 +207,13 @@ public class AuthorizedPolicyWriterTest {
             case "ManagementModeStore" -> method.equals("selectLocal");
             case "AllowedAppsStore" -> method.equals("rememberPackageLabel");
             // The owner's QR provisioning payload, read once in onProfileProvisioningComplete.
-            case "FactoryResetProtectionStore", "SystemUpdateWindowStore" -> method.equals("recordFromProvisioning");
+            case "FactoryResetProtectionStore", "SystemUpdateWindowStore", "FamilyFilterStore",
+                    "LightProfileStore" ->
+                    method.equals("recordFromProvisioning");
+            // The QR payload's dg.class.* extras, read once like the ones above, and
+            // the record of a session clear that already happened (no setting changes).
+            case "ClassroomStore" -> Set.of("recordFromProvisioning", "recordNameFromProvisioning",
+                    "recordSessionCleared", "recordSavedScreenTimeout").contains(method);
             case "BuiltInBlockExemptionsStore" -> Set.of("record", "chromeFlag", "readback").contains(method);
             case "PlayStoreCompatibilityStore" -> method.equals("changedAt");
             // The tile a student last opened: runtime state the kiosk host keeps only
@@ -217,7 +225,9 @@ public class AuthorizedPolicyWriterTest {
                     "clearRestorePending", "clearWindow", "clearForRemoteIntent").contains(method);
             case "UpdateStateStore" -> Set.of("recordChecking", "recordRetryPending", "recordDownloading",
                     "recordInstalling", "recordUpToDate", "recordInstalled", "recordFailure",
-                    "highestAuthorizedVersion", "recordAuthorizedVersion").contains(method);
+                    "highestAuthorizedVersion", "recordAuthorizedVersion",
+                    // Staged updates: a verified version's earliest signed issuedAt, and the wait.
+                    "recordRolloutSighting", "recordDeferred").contains(method);
             default -> false;
         };
     }

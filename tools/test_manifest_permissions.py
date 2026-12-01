@@ -30,6 +30,18 @@ class ManifestPermissionsTest(unittest.TestCase):
         # back to an inexact window instead.
         self.assertNotIn("android.permission.USE_EXACT_ALARM", permissions)
 
+    def test_device_owner_can_save_and_read_back_its_wifi_networks_without_location(self):
+        manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
+        permissions = {
+            element.attrib[ANDROID_NAME]
+            for element in manifest.findall("uses-permission")
+        }
+
+        self.assertIn("android.permission.ACCESS_WIFI_STATE", permissions)
+        self.assertIn("android.permission.CHANGE_WIFI_STATE", permissions)
+        # Read-back uses getCallerConfiguredNetworks, which needs no location access.
+        self.assertNotIn("android.permission.ACCESS_FINE_LOCATION", permissions)
+
     def test_clock_and_timezone_changes_reach_the_unexported_policy_receiver(self):
         manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
         receivers = [

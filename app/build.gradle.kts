@@ -51,6 +51,16 @@ val generateUnpublishedReleaseSigner by tasks.registering(Exec::class) {
     )
 }
 
+// Remote management v1 activation switch (docs/remote-management.md section 12, PR 9).
+// One value decides both the release build's compiled REMOTE_ENROLMENT_ENABLED and
+// whether release compiles the remote transport (src/remoteTest) instead of the
+// local stub (src/localBuild), so the two can never diverge. It stays false until
+// the owner explicitly approves activation. Flipping it is not enough on its own:
+// the strict checks in verify<Variant>RemoteEnrolmentGate below and in
+// tools/verify_release_apk.py refuse a release with the gate on, and must change in
+// the same reviewed PR. The exact activation diff is in docs/remote-v1-activation.md.
+val remoteEnrolmentInRelease = false
+
 android {
     namespace = "com.example.lockdowndpc"
     compileSdk {
@@ -69,8 +79,8 @@ android {
         targetSdk = 36
         // Every published pilot increments this identity so Android and the
         // signed update channel can perform an in-place, replay-safe update.
-        versionCode = 22
-        versionName = "0.7.0"
+        versionCode = 24
+        versionName = "0.7.2"
         // Device-matrix smoke suite (src/androidTest). CI runs it on emulators with
         // this app provisioned as device owner; see .github/workflows/device-matrix.yml.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -104,6 +114,7 @@ android {
 
     buildTypes {
         release {
+            buildConfigField("boolean", "REMOTE_ENROLMENT_ENABLED", remoteEnrolmentInRelease.toString())
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
@@ -129,11 +140,18 @@ android {
     }
 
     // Local variants do not compile the remote-test transport, even before R8.
+    // Release follows remoteEnrolmentInRelease; remoteTest always has the transport.
     sourceSets {
         getByName("debug").java.srcDir("src/localBuild/java")
-        getByName("release").java.srcDir("src/localBuild/java")
         getByName("testDebug").java.srcDir("src/testLocalBuild/java")
-        getByName("testRelease").java.srcDir("src/testLocalBuild/java")
+        if (remoteEnrolmentInRelease) {
+            getByName("release").java.srcDir("src/remoteTest/java")
+            getByName("release").manifest.srcFile("src/remoteTest/AndroidManifest.xml")
+            getByName("testRelease").java.srcDir("src/testRemoteTest/java")
+        } else {
+            getByName("release").java.srcDir("src/localBuild/java")
+            getByName("testRelease").java.srcDir("src/testLocalBuild/java")
+        }
     }
 
     buildFeatures {

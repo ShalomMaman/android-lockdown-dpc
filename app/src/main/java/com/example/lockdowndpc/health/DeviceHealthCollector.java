@@ -76,7 +76,67 @@ public final class DeviceHealthCollector {
                 readPlatform(),
                 readAudit(appContext),
                 readMaintenance(appContext),
-                readSystemUpdates(appContext));
+                readSystemUpdates(appContext),
+                readFamilyFilter(appContext),
+                readWifiNetworks(appContext));
+    }
+
+    /** The networks the device owner saved, as the last pass read them back. Never a password. */
+    private static List<DeviceHealthSnapshot.WifiNetwork> readWifiNetworks(Context context) {
+        List<DeviceHealthSnapshot.WifiNetwork> networks = new java.util.ArrayList<>();
+        try {
+            for (com.example.lockdowndpc.wifi.WifiNetworkStore.Entry entry
+                    : com.example.lockdowndpc.wifi.WifiNetworkStore.read(context)) {
+                networks.add(new DeviceHealthSnapshot.WifiNetwork(entry.ssid(), entry.state().name(), entry.code()));
+            }
+        } catch (RuntimeException unreadable) {
+            return List.of();
+        }
+        return networks;
+    }
+
+    private static DeviceHealthSnapshot.FamilyFilter readFamilyFilter(Context context) {
+        boolean enabled;
+        String host;
+        String outcome;
+        try {
+            com.example.lockdowndpc.policy.FamilyFilter.Settings settings =
+                    com.example.lockdowndpc.policy.FamilyFilterStore.read(context);
+            enabled = settings.enabled();
+            host = settings.host();
+            outcome = com.example.lockdowndpc.policy.FamilyFilterStore.readLastOutcome(context).name();
+        } catch (RuntimeException exception) {
+            return DeviceHealthSnapshot.FamilyFilter.unknown();
+        }
+        int mode = -1;
+        String dnsHost = "";
+        try {
+            android.app.admin.DevicePolicyManager dpm =
+                    context.getSystemService(android.app.admin.DevicePolicyManager.class);
+            if (dpm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                android.content.ComponentName admin =
+                        com.example.lockdowndpc.admin.LockdownAdminReceiver.componentName(context);
+                mode = dpm.getGlobalPrivateDnsMode(admin);
+                dnsHost = dpm.getGlobalPrivateDnsHost(admin);
+            }
+        } catch (RuntimeException exception) {
+            // Not the device owner, or the platform refused: report the mode as unreadable.
+        }
+        boolean light = false;
+        String macState = "UNKNOWN";
+        String systemFiltered = "unknown";
+        boolean vpn = false;
+        try {
+            light = com.example.lockdowndpc.policy.LightProfileStore.isEnabled(context);
+            macState = com.example.lockdowndpc.policy.MacDnsWatch.readState(context).name();
+            Boolean filtered = com.example.lockdowndpc.policy.MacDnsWatch.readSystemFiltered(context);
+            systemFiltered = filtered == null ? "unknown" : String.valueOf(filtered);
+            vpn = com.example.lockdowndpc.policy.MacDnsWatch.vpnConnected(context);
+        } catch (RuntimeException exception) {
+            // Reported as unknown.
+        }
+        return new DeviceHealthSnapshot.FamilyFilter(enabled, host, outcome, mode, dnsHost, light, macState,
+                systemFiltered, vpn);
     }
 
     private static DeviceHealthSnapshot.SystemUpdates readSystemUpdates(Context context) {
@@ -286,6 +346,8 @@ public final class DeviceHealthCollector {
                 case CHECKING, DOWNLOADING, INSTALLING -> DeviceHealthSnapshot.UpdateState.IN_PROGRESS;
                 case UP_TO_DATE, INSTALLED -> DeviceHealthSnapshot.UpdateState.UP_TO_DATE;
                 case FAILED -> DeviceHealthSnapshot.UpdateState.FAILED;
+                // Verified, and waiting for this tablet's staged-update ring.
+                case DEFERRED -> DeviceHealthSnapshot.UpdateState.UPDATE_PENDING;
                 case IDLE -> lastChecked == 0L
                         ? DeviceHealthSnapshot.UpdateState.NEVER_CHECKED
                         : DeviceHealthSnapshot.UpdateState.UP_TO_DATE;

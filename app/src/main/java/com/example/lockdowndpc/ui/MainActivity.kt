@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Rule
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
@@ -79,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import com.example.lockdowndpc.R
+import com.example.lockdowndpc.classroom.SessionResetScheduler
 import com.example.lockdowndpc.kiosk.KioskConfig
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskLabels
@@ -90,6 +92,7 @@ import com.example.lockdowndpc.policy.ManagementModeStore
 import com.example.lockdowndpc.policy.AllowedAppsStore
 import com.example.lockdowndpc.policy.AuditEvent
 import com.example.lockdowndpc.policy.AuditLog
+import com.example.lockdowndpc.policy.ClassroomStore
 import com.example.lockdowndpc.policy.HomeFilterController
 import com.example.lockdowndpc.policy.LockdownPolicyController
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator
@@ -125,6 +128,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         UpdateScheduler.schedule(applicationContext)
+        SessionResetScheduler.schedule(applicationContext)
         // Start fail-closed: on release builds the window is protected before
         // Compose can draw its first frame. Public/admin screens explicitly
         // clear the flag after their state has been resolved.
@@ -139,10 +143,13 @@ class MainActivity : AppCompatActivity() {
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, SYSTEM_BAR_DARK_SCRIM),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, SYSTEM_BAR_DARK_SCRIM),
         )
+        val openRecoveryEntry = RemoteRecoveryInput.openedFromKiosk(
+            intent?.action, ManagementModeStore.read(this).usesLocalPolicy())
         setContent {
             LockdownTheme {
                 AdminConsole(
                     onSecureScreen = ::setSecureScreen,
+                    openRecoveryEntry = openRecoveryEntry,
                     onOpenAppList = {
                         startActivity(Intent(this, AllowedAppsActivity::class.java))
                     },
@@ -297,7 +304,7 @@ internal fun ConsoleBackHandler(
  * format string cannot express. `getQuantityString` takes an `Int`, so the rounded
  * delay is clamped rather than truncated.
  */
-private fun lockoutText(context: Context, remainingMillis: Long): String {
+internal fun lockoutText(context: Context, remainingMillis: Long): String {
     val delay = lockoutDelayOf(remainingMillis)
     val template = when (delay.unit) {
         LockoutUnit.SECONDS -> R.plurals.lockout_seconds
@@ -310,6 +317,7 @@ private fun lockoutText(context: Context, remainingMillis: Long): String {
 @Composable
 private fun AdminConsole(
     onSecureScreen: (Boolean) -> Unit,
+    openRecoveryEntry: Boolean,
     onOpenAppList: () -> Unit,
     onOpenSystemPolicy: () -> Unit,
     onOpenHomeFilter: () -> Unit,
@@ -322,7 +330,7 @@ private fun AdminConsole(
     var recoveryGrant by remember { mutableStateOf(AdminPinStore.getRecoveryGrant(context)) }
     var screen by remember { mutableStateOf(initialScreen(context, recoveryGrant)) }
     if (screen == ConsoleScreen.REMOTE_STATUS) {
-        RemoteConsole(onSecureScreen)
+        RemoteConsole(onSecureScreen, openRecoveryEntry)
         return
     }
     var pinSetupMode by remember {
@@ -364,6 +372,9 @@ private fun AdminConsole(
             status
         }
     }
+    // Re-read when the console comes back from the classroom screen.
+    var deviceName by remember { mutableStateOf(ClassroomStore.readDeviceName(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { deviceName = ClassroomStore.readDeviceName(context) }
     DisposableEffect(context) {
         val detachFilter = HomeFilterController.watch(context) { statusRevision++ }
         val detachPolicy = AllowedAppsStore.watchPolicyState(context) { statusRevision++ }
@@ -588,7 +599,10 @@ private fun AdminConsole(
             return
         }
         AdminSession.extend()
-        if (!AllowedAppsStore.isAllowlistConfigured(context)) {
+        // LIGHT hides nothing by default, so it needs no app selection first.
+        if (!AllowedAppsStore.isAllowlistConfigured(context) &&
+            !com.example.lockdowndpc.policy.LightProfileStore.isEnabled(context)
+        ) {
             haptics.reject()
             message = UiMessage(resources.getString(R.string.admin_error_allowlist), isError = true)
             onOpenAppList()
@@ -712,6 +726,7 @@ private fun AdminConsole(
                         UpdateCheckResult.UP_TO_DATE -> R.string.update_up_to_date
                         UpdateCheckResult.INSTALLING -> R.string.update_installing_title
                         UpdateCheckResult.FAILED -> R.string.update_failed_title
+                        UpdateCheckResult.DEFERRED -> R.string.update_deferred_title
                     }
                     val isError = result == UpdateCheckResult.FAILED ||
                         result == UpdateCheckResult.DISABLED || result == UpdateCheckResult.BUSY
@@ -1001,6 +1016,14 @@ private fun AdminConsole(
             onCheckUpdate = ::checkForUpdates,
             onPickLanguage = { if (requireSession()) languagePickerVisible = true },
             onLock = { showLocked() },
+            deviceName = deviceName,
+            onOpenClassroom = {
+                // ClassroomActivity refuses to draw without a live session of its own.
+                if (requireSession()) {
+                    AdminSession.extend()
+                    context.startActivity(Intent(context, ClassroomActivity::class.java))
+                }
+            },
         )
 
         ConsoleScreen.RECOVERY -> RecoveryScreen(
@@ -1342,11 +1365,13 @@ private fun AdminScreen(
     onCheckUpdate: () -> Unit,
     onPickLanguage: () -> Unit,
     onLock: () -> Unit,
+    deviceName: String,
+    onOpenClassroom: () -> Unit,
 ) {
     val allowSelected = status.mode == AllowedAppsStore.ProtectionMode.ALLOW_SELECTED
 
     LockdownScreen(
-        title = stringResource(R.string.app_name),
+        title = consoleTitle(deviceName),
         subtitle = stringResource(
             if (allowSelected) R.string.admin_subtitle_allow else R.string.admin_subtitle_block
         ),
@@ -1485,6 +1510,17 @@ private fun AdminScreen(
                 title = stringResource(R.string.language_row_title),
                 supporting = stringResource(AppLocales.labelOf(AppLocales.current())),
                 onClick = onPickLanguage,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        SectionCard(title = stringResource(R.string.admin_section_classroom)) {
+            ActionRow(
+                icon = Icons.Rounded.School,
+                title = stringResource(R.string.classroom_row_title),
+                supporting = deviceName.takeIf { it.isNotEmpty() }?.bidiIsolated()
+                    ?: stringResource(R.string.classroom_name_none),
+                onClick = onOpenClassroom,
             )
         }
 

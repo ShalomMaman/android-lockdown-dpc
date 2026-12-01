@@ -200,8 +200,12 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     val profile = remember(revision) { SystemPolicyStore.effectiveProfile(context) }
     val protectionEnabled = remember(revision) { AllowedAppsStore.isProtectionEnabled(context) }
     val homeFilterEnabled = remember(revision) { HomeFilterController.isEnabled(context) }
+    val homeFilterDnsOnly = remember(revision) { HomeFilterController.isDnsOnly(context) }
     val kioskContained = remember(revision) {
         com.example.lockdowndpc.kiosk.KioskConfigStore.requiresContainment(context)
+    }
+    val familyFilterOn = remember(revision) {
+        com.example.lockdowndpc.policy.FamilyFilterStore.isEnabled(context)
     }
     val playCompatibilityRequested =
         remember(revision) { PlayStoreCompatibilityStore.isEnabled(context) }
@@ -214,6 +218,7 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
     val scheduleExact = remember(revision) { ScheduleAlarm.exactPermitted(context) }
     val scheduleClockLocked = remember(revision) { ScheduleClock.locked(context) }
     var pendingSchedule by remember { mutableStateOf<Boolean?>(null) }
+    val deferHides = remember(revision) { com.example.lockdowndpc.policy.SetupPolicyStore.readDeferHides(context) }
 
     fun requireSession(): Boolean {
         if (AdminSession.isUnlocked()) {
@@ -289,6 +294,19 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
             ),
             isError = false,
         )
+        haptics.confirm()
+    }
+
+    fun commitDeferHides(requested: Boolean) {
+        if (!requireSession()) {
+            return
+        }
+        if (!AuthorizedPolicyWriter.setSetupDeferHides(context, AdminAuthority.localSession(context), requested)) {
+            haptics.reject()
+            message = UiMessage(resources.getString(R.string.policy_settings_save_failed), isError = true)
+            return
+        }
+        revision++
         haptics.confirm()
     }
 
@@ -707,9 +725,11 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                                 playCompatibilityRequested,
                             ),
                             lockedByHomeFilter = homeFilterEnabled &&
-                                control in HomeFilterPolicy.REQUIRED_CONTROLS,
+                                control in HomeFilterPolicy.requiredControls(homeFilterDnsOnly),
                             lockedByKiosk = com.example.lockdowndpc.policy.StudentKioskHardening
                                 .locksControl(control, kioskContained),
+                            lockedByFamilyFilter = familyFilterOn &&
+                                control in com.example.lockdowndpc.policy.FamilyFilter.FLOOR,
                             showDivider = index > 0,
                             onToggle = { requested ->
                                 pending = PendingChange(control, requested)
@@ -730,6 +750,20 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                     onToggle = { requested -> pendingPlayCompatibility = requested },
                 )
             }
+        }
+
+        // Light family filter: set by the QR code or the ADB policy document; status only here.
+        Spacer(Modifier.height(20.dp))
+        SectionCard(title = stringResource(R.string.family_filter_section_title)) {
+            val familyStatus = remember(revision) {
+                com.example.lockdowndpc.policy.FamilyFilterLabels.consoleText(context)
+            }
+            Text(
+                text = familyStatus,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
         }
 
         // Owner accounts: confirm what provisioning delivered, or change or clear them.
@@ -753,6 +787,15 @@ private fun SystemPolicyScreen(onBack: () -> Unit) {
                     onToggle = { requested -> pendingSchedule = requested },
                 )
             }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        SectionCard(title = stringResource(R.string.system_policy_section_setup)) {
+            SetupDeferHidesRow(
+                requested = deferHides,
+                enabled = !working,
+                onToggle = { requested -> commitDeferHides(requested) },
+            )
         }
 
         Spacer(Modifier.height(20.dp))
@@ -850,6 +893,50 @@ private fun PlayCompatibilityRow(
     }
     Text(
         text = stringResource(R.string.system_policy_play_compat_body),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
+
+/**
+ * The owner's setup.deferHides switch: nothing is hidden until Android's setup has
+ * finished. The same switch as the policy document's setup.deferHides and the QR code.
+ */
+@Composable
+private fun SetupDeferHidesRow(
+    requested: Boolean,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val haptics = rememberHaptics()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .toggleable(
+                value = requested,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { requested ->
+                    haptics.toggle(requested)
+                    onToggle(requested)
+                },
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.system_policy_setup_defer_row),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.size(16.dp))
+        Switch(checked = requested, onCheckedChange = null, enabled = enabled)
+    }
+    Text(
+        text = stringResource(R.string.system_policy_setup_defer_body),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1026,6 +1113,7 @@ private fun SystemPolicyControlRow(
     lockedByPlayCompatibility: Boolean,
     lockedByHomeFilter: Boolean,
     lockedByKiosk: Boolean,
+    lockedByFamilyFilter: Boolean,
     showDivider: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -1033,7 +1121,8 @@ private fun SystemPolicyControlRow(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
     val haptics = rememberHaptics()
-    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter && !lockedByKiosk
+    val rowEnabled = enabled && !lockedByPlayCompatibility && !lockedByHomeFilter && !lockedByKiosk &&
+        !lockedByFamilyFilter
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1080,11 +1169,12 @@ private fun SystemPolicyControlRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (lockedByPlayCompatibility || lockedByHomeFilter || lockedByKiosk) {
+            if (lockedByPlayCompatibility || lockedByHomeFilter || lockedByKiosk || lockedByFamilyFilter) {
                 Text(
                     text = stringResource(
                         when {
                             lockedByKiosk -> R.string.system_policy_kiosk_locked_control
+                            lockedByFamilyFilter -> R.string.family_filter_locked_control
                             lockedByHomeFilter -> R.string.home_filter_control_required
                             else -> R.string.system_policy_play_compat_locked_control
                         },

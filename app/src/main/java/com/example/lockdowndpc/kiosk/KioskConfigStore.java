@@ -49,6 +49,14 @@ public final class KioskConfigStore {
     private static final String KEY_TILE_LABELS = "kiosk_tile_labels";
     /** "" to follow the device, else a {@link KioskPresentation#LOCALES} tag. */
     private static final String KEY_LOCALE = "kiosk_locale";
+    /** {@link KioskPresentation.Controls}: "" for the default, else "true" / "false". */
+    private static final String KEY_ADMIN_CONTROLS = "kiosk_admin_controls";
+    /** "" leaves the device alone, "auto", or a level 0-255. */
+    private static final String KEY_BRIGHTNESS = "kiosk_brightness";
+    /** "" leaves the device alone, or a percent 0-100. */
+    private static final String KEY_VOLUME = "kiosk_volume";
+    /** Runtime, not policy: the brightness and volume last applied to the device. */
+    private static final String KEY_CONTROLS_APPLIED = "kiosk_controls_applied";
 
     public static synchronized KioskPresentation readPresentation(Context context) {
         SharedPreferences prefs = prefs(context);
@@ -80,7 +88,32 @@ public final class KioskConfigStore {
                 prefs.getString(KEY_TITLE, ""),
                 prefs.getBoolean(KEY_REMEMBER_LAST_SITE, false),
                 tiles,
-                prefs.getString(KEY_LOCALE, ""));
+                prefs.getString(KEY_LOCALE, ""),
+                new KioskPresentation.Controls(
+                        tristate(prefs.getString(KEY_ADMIN_CONTROLS, "")),
+                        brightness(prefs.getString(KEY_BRIGHTNESS, "")),
+                        level(prefs.getString(KEY_VOLUME, ""), KioskPresentation.Controls.MAX_VOLUME)));
+    }
+
+    private static Integer brightness(String stored) {
+        return "auto".equals(stored)
+                ? Integer.valueOf(KioskPresentation.Controls.BRIGHTNESS_AUTO)
+                : level(stored, KioskPresentation.Controls.MAX_BRIGHTNESS);
+    }
+
+    /** A stored level, or null when absent or damaged (the device is then left alone). */
+    private static Integer level(String stored, int max) {
+        try {
+            int value = Integer.parseInt(stored);
+            return value >= 0 && value <= max ? value : null;
+        } catch (NumberFormatException absent) {
+            return null;
+        }
+    }
+
+    private static String encodeBrightness(Integer brightness) {
+        return brightness == null ? ""
+                : brightness == KioskPresentation.Controls.BRIGHTNESS_AUTO ? "auto" : brightness.toString();
     }
 
     private static Boolean tristate(String stored) {
@@ -107,13 +140,30 @@ public final class KioskConfigStore {
                 .putBoolean(KEY_REMEMBER_LAST_SITE, presentation.rememberLastSite())
                 .putString(KEY_TILES, KioskSites.encodeSites(pairs))
                 .putString(KEY_TILE_LABELS, KioskSites.encodeValues(labels))
-                .putString(KEY_LOCALE, presentation.locale());
+                .putString(KEY_LOCALE, presentation.locale())
+                .putString(KEY_ADMIN_CONTROLS, presentation.controls().adminControls() == null
+                        ? "" : presentation.controls().adminControls().toString())
+                .putString(KEY_BRIGHTNESS, encodeBrightness(presentation.controls().brightness()))
+                .putString(KEY_VOLUME, presentation.controls().volume() == null
+                        ? "" : presentation.controls().volume().toString());
         if (!presentation.rememberLastSite()) {
             editor.remove(KEY_LAST_SITE);
         }
         return DurablePreferences.commit(prefs, editor, KEY_STATUS_BAR, KEY_POWER_MENU, KEY_SITE_HEADER,
                 KEY_HOME_CORNER, KEY_TITLE, KEY_REMEMBER_LAST_SITE, KEY_TILES, KEY_LAST_SITE,
-                KEY_TILE_LABELS, KEY_LOCALE);
+                KEY_TILE_LABELS, KEY_LOCALE, KEY_ADMIN_CONTROLS, KEY_BRIGHTNESS, KEY_VOLUME);
+    }
+
+    /** What {@link KioskDeviceControls} last applied, or "" when nothing is recorded. */
+    public static String readAppliedControls(Context context) {
+        return prefs(context).getString(KEY_CONTROLS_APPLIED, "");
+    }
+
+    /** Runtime bookkeeping of the device controls; no policy choice changes. */
+    static void writeAppliedControls(Context context, String applied) {
+        if (!applied.equals(readAppliedControls(context))) {
+            prefs(context).edit().putString(KEY_CONTROLS_APPLIED, applied).apply();
+        }
     }
 
     public static int readLastSite(Context context) {

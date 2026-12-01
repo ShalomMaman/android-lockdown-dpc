@@ -68,7 +68,26 @@ public final class AuditEventTest {
             entry(AuditEvent.FRP_CHANGED, "policy.frp.changed"),
             entry(AuditEvent.FRP_UNVERIFIED, "policy.frp.unverified"),
             entry(AuditEvent.UPDATE_WINDOW_CHANGED, "policy.update.window.changed"),
-            entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"));
+            entry(AuditEvent.UPDATE_WINDOW_UNVERIFIED, "policy.update.window.unverified"),
+            entry(AuditEvent.FAMILY_FILTER_CHANGED, "policy.family.filter.changed"),
+            entry(AuditEvent.FAMILY_FILTER_UNVERIFIED, "policy.family.filter.unverified"),
+            entry(AuditEvent.LIGHT_PROFILE_CHANGED, "policy.light.profile.changed"),
+            entry(AuditEvent.WIFI_NETWORK_CHANGED, "policy.wifi.changed"),
+            entry(AuditEvent.WIFI_NETWORK_UNVERIFIED, "policy.wifi.unverified"),
+            entry(AuditEvent.KIOSK_ADMIN_CONTROLS_OPENED, "kiosk.admin.controls.opened"),
+            entry(AuditEvent.KIOSK_ADMIN_CONTROLS_REFUSED, "kiosk.admin.controls.refused"),
+            entry(AuditEvent.KIOSK_BRIGHTNESS_CHANGED, "kiosk.brightness.changed"),
+            entry(AuditEvent.KIOSK_VOLUME_CHANGED, "kiosk.volume.changed"),
+            entry(AuditEvent.KIOSK_WIFI_ADDED, "kiosk.wifi.added"),
+            entry(AuditEvent.KIOSK_WIFI_FAILED, "kiosk.wifi.failed"),
+            entry(AuditEvent.CLASSROOM_NAME_CHANGED, "policy.classroom.name.changed"),
+            entry(AuditEvent.CLASSROOM_PROVISIONING_INVALID, "policy.classroom.provisioning.invalid"),
+            entry(AuditEvent.CLASSROOM_SESSION_RESET_CHANGED, "policy.classroom.reset.changed"),
+            entry(AuditEvent.KIOSK_SESSION_CLEARED, "kiosk.session.cleared"),
+            entry(AuditEvent.CLASSROOM_SCHOOL_HOURS_CHANGED, "policy.classroom.hours.changed"),
+            entry(AuditEvent.CLASSROOM_SCHOOL_HOURS_OVERRIDE, "policy.classroom.hours.override"),
+            entry(AuditEvent.CLASSROOM_UPDATE_RING_CHANGED, "policy.classroom.update.ring.changed"),
+            entry(AuditEvent.UPDATE_DEFERRED, "update.deferred"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

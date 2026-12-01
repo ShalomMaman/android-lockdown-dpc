@@ -19,6 +19,7 @@ from shlex import quote
 from urllib.parse import urlsplit
 
 import publish_update
+import wifi_networks
 from remote_contract import SCHEMA, schema_error, ticket_bytes, write_private_bundle
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,11 @@ LOCALE = re.compile(r"[a-z]{2,3}(_[A-Z]{2})?")
 TIME_ZONE = re.compile(r"(UTC|[A-Za-z][A-Za-z0-9+_-]*(/[A-Za-z0-9+_.-]+){1,2})")
 ADMIN_EXTRA_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
 HEX_PSK = re.compile(r"[0-9a-fA-F]{64}")
+# Android's WifiConfiguration accepts only printable ASCII in a WPA passphrase.
+PRINTABLE_ASCII = re.compile(r"[ -~]+")
+# The provisioning network again, for the device owner itself: Android consumes the
+# PROVISIONING_WIFI_* extras during setup and passes only the admin extras on.
+WIFI_EXTRA_PREFIX = "dg.wifi."
 # Keys whose value would put a device credential into a printable QR code.
 FORBIDDEN_ADMIN_EXTRA_FRAGMENTS = (
     "credential",
@@ -125,6 +131,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="JSON file with the initial kiosk profile the device applies right after provisioning",
     )
     parser.add_argument(
+        "--policy",
+        type=Path,
+        help=(
+            "Local policy document (the localPolicy shape, see docs/provisioning.md) the device "
+            "stores right after provisioning: kiosk, apps, filter, controls, update window, FRP"
+        ),
+    )
+    parser.add_argument(
         "--qr-png",
         type=Path,
         help="Also render the payload as a QR PNG here (needs the segno package)",
@@ -161,6 +175,24 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="The provisioning Wi-Fi network does not broadcast its SSID",
     )
+    parser.add_argument(
+        "--wifi-setup-only",
+        action="store_true",
+        help=(
+            "Use the provisioning Wi-Fi network for setup only; by default the device owner "
+            "also saves it as its own network, so it stays after setup and reboots"
+        ),
+    )
+    parser.add_argument(
+        "--wifi-network",
+        action="append",
+        metavar="ssid=NAME,security=WPA,password-env=VAR",
+        help=(
+            "Repeatable (up to 3): a Wi-Fi network the device saves and roams between, as "
+            "ssid=,security=NONE|WPA|SAE and password-env=VAR or password-prompt, optionally "
+            "hidden. Never the password itself. Goes into the local policy (wifi.networks)"
+        ),
+    )
     parser.add_argument("--locale", help="Provisioning locale, for example en_US or iw_IL")
     parser.add_argument("--time-zone", help="Provisioning time zone, for example Asia/Jerusalem")
     parser.add_argument(
@@ -183,6 +215,80 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--update-window",
         metavar="HH:MM-HH:MM",
         help="Daily OS update install window in local time (device default 02:00-04:00); local provisioning only",
+    )
+    parser.add_argument(
+        "--family-dns",
+        metavar="adult|family|off|HOST",
+        help=(
+            "Light family filter: pin Private DNS to CleanBrowsing's adult filter (adult), "
+            "its family filter (family), or a DNS-over-TLS HOST; local provisioning only"
+        ),
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("standard", "light"),
+        help="light: hide no apps; only the family filter and its anti-bypass locks (local provisioning only)",
+    )
+    parser.add_argument("--mac-dns", metavar="TAILSCALE_IP",
+                        help="The Mac filter's Tailscale IPv4 (100.64.0.0/10) for --family-dns")
+    parser.add_argument("--on-mac-down", choices=("fallback", "closed"),
+                        help="When the Mac's DNS does not answer: public family filter (default) or no internet")
+    parser.add_argument("--tailnet", metavar="TAILNET_ID",
+                        help="Tailscale tailnet ID (T...) for the DNS-only route to the Mac")
+    parser.add_argument("--tailscale-login-url", metavar="URL", help="Tailscale login URL (https)")
+    parser.add_argument("--tailscale-org", metavar="NAME", help="Organization name shown by Tailscale")
+    parser.add_argument("--tailscale-signer", metavar="SHA256",
+                        help="Optional Tailscale APK signing-certificate SHA-256 to pin")
+    names = parser.add_mutually_exclusive_group()
+    names.add_argument(
+        "--device-name",
+        metavar="NAME",
+        help=f"The tablet's name, for example a class and a number (at most {DEVICE_NAME_MAX_LENGTH} characters)",
+    )
+    names.add_argument(
+        "--name-prefix",
+        metavar="PREFIX",
+        help=(
+            "Batch: name each tablet PREFIX plus its number (1, 2, ...); with --count N "
+            "for a local class, or one per line of the enrolment ticket file"
+        ),
+    )
+    parser.add_argument(
+        "--count",
+        type=int,
+        metavar="N",
+        help=f"Local batch: write N numbered payloads (2-{MAX_LOCAL_BATCH}) into a new --output directory; needs --name-prefix",
+    )
+    parser.add_argument(
+        "--session-reset",
+        choices=SESSION_RESET_MODES,
+        help="When the kiosk clears site sign-ins and data between students (device default: both)",
+    )
+    parser.add_argument(
+        "--session-reset-time",
+        metavar="HH:MM",
+        help="Local time of the nightly clear (device default 02:30)",
+    )
+    parser.add_argument(
+        "--school-hours",
+        metavar="DAYS HH:MM-HH:MM|off",
+        help=(
+            "Rest the kiosk outside these hours, for example 'sun-fri 07:30-16:00' or "
+            "'sun,mon,wed 08:00-13:00' (device default: off; sun-fri 07:30-16:00 when turned on)"
+        ),
+    )
+    parser.add_argument("--school-hours-zone", metavar="ZONE",
+                        help="Time zone of the school hours (device default Asia/Jerusalem)")
+    parser.add_argument(
+        "--update-ring",
+        choices=UPDATE_RINGS,
+        help="Staged updates on the signed channel: pilot installs at once, general waits (device default: general)",
+    )
+    parser.add_argument(
+        "--update-delay-hours",
+        type=int,
+        metavar="HOURS",
+        help=f"How long a general tablet waits after an update is published (0-{MAX_UPDATE_DELAY_HOURS}, device default 24)",
     )
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
@@ -307,7 +413,7 @@ def build_wifi_settings(
     if (
         not ssid
         or len(ssid.encode("utf-8")) > 32
-        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in ssid)
+        or any(ord(character) < 0x20 or 0x7F <= ord(character) < 0xA0 for character in ssid)
     ):
         raise ProvisioningError("--wifi-ssid must be 1-32 bytes of printable text")
     if security_type is None:
@@ -341,12 +447,36 @@ def build_wifi_settings(
             "--wifi-password-prompt or --wifi-password-env is required for a WPA network; "
             "the passphrase is never accepted on the command line"
         )
-    if not (8 <= len(passphrase) <= 63) and not HEX_PSK.fullmatch(passphrase):
+    if not HEX_PSK.fullmatch(passphrase) and not (
+        8 <= len(passphrase) <= 63 and PRINTABLE_ASCII.fullmatch(passphrase)
+    ):
         raise ProvisioningError(
-            f"{source} must be 8-63 characters or a 64-character hexadecimal PSK"
+            f"{source} must be 8-63 printable ASCII characters or a 64-character hexadecimal PSK"
         )
     settings[EXTRA_WIFI_PASSWORD] = passphrase
     return settings
+
+
+def wifi_admin_extras(wifi_settings: dict[str, object], setup_only: bool = False) -> dict[str, str]:
+    """The provisioning network as dg.wifi.* admin extras, for the device owner to save.
+
+    Android joins the network from the PROVISIONING_WIFI_* extras during setup and
+    passes only the admin-extras bundle to the DPC, which saves the network as its
+    own so it outlives setup (WifiNetworks on the device). The passphrase is already
+    in the same payload, so repeating it here adds no new place it is written: the
+    payload stays an owner-only file and the QR code stays a credential.
+    """
+    if not wifi_settings or setup_only:
+        return {}
+    extras = {
+        f"{WIFI_EXTRA_PREFIX}ssid": str(wifi_settings[EXTRA_WIFI_SSID]),
+        f"{WIFI_EXTRA_PREFIX}type": str(wifi_settings[EXTRA_WIFI_SECURITY_TYPE]),
+    }
+    if wifi_settings.get(EXTRA_WIFI_HIDDEN):
+        extras[f"{WIFI_EXTRA_PREFIX}hidden"] = "true"
+    if EXTRA_WIFI_PASSWORD in wifi_settings:
+        extras[f"{WIFI_EXTRA_PREFIX}key"] = str(wifi_settings[EXTRA_WIFI_PASSWORD])
+    return extras
 
 
 def parse_admin_extras(values: list[str]) -> dict[str, str]:
@@ -360,10 +490,18 @@ def parse_admin_extras(values: list[str]) -> dict[str, str]:
         lowered = key.lower()
         if lowered.startswith("dg.remote."):
             raise ProvisioningError("--admin-extra reserves dg.remote.* for dedicated remote options")
-        if lowered.startswith(("dg.frp.", "dg.update.")):
-            raise ProvisioningError("--admin-extra reserves dg.frp.* and dg.update.* for their dedicated options")
+        if lowered.startswith(("dg.frp.", "dg.update.", "dg.filter.", "dg.profile")):
+            raise ProvisioningError(
+                "--admin-extra reserves dg.frp.*, dg.update.* and dg.filter.* for their dedicated options"
+            )
         if lowered.startswith(KIOSK_EXTRA_PREFIX):
             raise ProvisioningError("--admin-extra reserves dg.kiosk.* for --kiosk-policy")
+        if lowered == POLICY_EXTRA:
+            raise ProvisioningError("--admin-extra reserves dg.policy for --policy")
+        if lowered.startswith(WIFI_EXTRA_PREFIX):
+            raise ProvisioningError("--admin-extra reserves dg.wifi.* for the --wifi-* options")
+        if lowered.startswith(CLASSROOM_EXTRA_PREFIX):
+            raise ProvisioningError("--admin-extra reserves dg.class.* for the classroom options")
         if key in extras:
             raise ProvisioningError(f"--admin-extra key is repeated: {key}")
         if any(fragment in lowered for fragment in FORBIDDEN_ADMIN_EXTRA_FRAGMENTS):
@@ -481,6 +619,106 @@ def kiosk_policy_extras(policy: object) -> dict[str, str]:
         raise ProvisioningError("kiosk policy enter must be true or false")
     extras["dg.kiosk.enter"] = "true" if enter else "false"
     return extras
+
+
+POLICY_EXTRA = "dg.policy"
+# Sections whose console flow needs live device state or a running pass; the
+# device refuses them in a QR code (LocalPolicySeed). Apply them after enrolment.
+POLICY_NOT_IN_QR = ("homeFilter", "builtInExemptions", "schedule")
+# The whole payload must stay under MAX_PAYLOAD_BYTES (a reliably scannable
+# level-M QR code); the identity, download URL and Wi-Fi need about 600 of them.
+MAX_POLICY_EXTRA_CHARACTERS = 1200
+
+
+def policy_with_defaults(policy: object) -> dict[str, object]:
+    """The short policy file with the defaults the device would otherwise ask for.
+
+    Only two defaults are filled: schemaVersion 1, and a configured kiosk is
+    locked straight away. Everything absent stays as the device's own default.
+    """
+    if not isinstance(policy, dict):
+        raise ProvisioningError("policy must be a JSON object")
+    document = {"schemaVersion": 1, **policy}
+    kiosk = document.get("kiosk")
+    if isinstance(kiosk, dict) and kiosk.get("mode", "OFF") != "OFF" and "locked" not in kiosk:
+        document["kiosk"] = {**kiosk, "locked": True}
+    return document
+
+
+def policy_extras(policy: object) -> dict[str, str]:
+    """A local policy document as the dg.policy admin extra (base64url of compact JSON).
+
+    Validated against $defs/localPolicy of the bundled contract first, so a typo
+    never reaches a QR code; the device validates it again with the console rules.
+    """
+    document = policy_with_defaults(policy)
+    error = schema_error(SCHEMA["$defs"]["localPolicy"], document)
+    if error:
+        raise ProvisioningError(f"policy is not a valid local policy document: {error[0]} at {error[1] or '/'}")
+    refused = [key for key in POLICY_NOT_IN_QR if key in document]
+    if document.get("protection") == "paused":
+        refused.append("protection")
+    if isinstance(document.get("apps"), dict) and "systemSelection" in document["apps"]:
+        refused.append("apps.systemSelection")
+    if refused:
+        raise ProvisioningError(
+            f"policy sections {', '.join(refused)} cannot travel in a QR code; apply them after "
+            "enrolment (tools/dg.py apply)"
+        )
+    raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    if len(encoded) > MAX_POLICY_EXTRA_CHARACTERS:
+        raise ProvisioningError(
+            f"policy is too long for one QR code ({len(encoded)} > {MAX_POLICY_EXTRA_CHARACTERS} "
+            "characters encoded); drop optional fields and apply them after enrolment"
+        )
+    return {POLICY_EXTRA: encoded}
+
+
+def load_policy(path: Path) -> dict:
+    try:
+        policy = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProvisioningError(f"policy is not readable JSON: {path}") from exc
+    if not isinstance(policy, dict):
+        raise ProvisioningError("policy must be a JSON object")
+    return policy
+
+
+def policy_with_wifi(policy: dict | None, cli_networks: list[str] | None,
+                     read_secret=getpass.getpass) -> tuple[dict | None, list[str]]:
+    """The policy with its Wi-Fi passwords read from env vars or the prompt.
+
+    --wifi-network entries and a policy file's wifi section are two ways to write
+    the same wifi.networks; one document takes one of them. Every protected network
+    needs passwordEnv or passwordPrompt here, because a QR code saves it new.
+    Returns the document (None when there is none) and the SSIDs that carry a password.
+    """
+    try:
+        if cli_networks:
+            if policy is not None and "wifi" in policy:
+                raise ProvisioningError("pass Wi-Fi networks either with --wifi-network or in the policy file")
+            networks = [wifi_networks.cli_network(value) for value in cli_networks]
+            policy = {**(policy or {}), "wifi": {"networks": networks}}
+        if policy is None:
+            return None, []
+        return wifi_networks.resolve(policy, read_secret=read_secret, require_passwords=True)
+    except wifi_networks.WifiSecretError as exc:
+        raise ProvisioningError(str(exc)) from None
+
+
+def read_policy(path: Path) -> dict[str, str]:
+    policy, _ = policy_with_wifi(load_policy(path), None)
+    return policy_extras(policy)
+
+
+def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ProvisioningError(f"policy repeats the key {key}")
+        result[key] = value
+    return result
 
 
 def read_kiosk_policy(path: Path) -> dict[str, str]:
@@ -654,6 +892,203 @@ def update_window(value: str | None) -> dict[str, str]:
     return {UPDATE_WINDOW_EXTRA: value.strip()}
 
 
+FAMILY_DNS_EXTRA = "dg.filter.familyDns"
+FAMILY_DNS_HOST = re.compile(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
+
+def family_dns(value: str | None) -> dict[str, str]:
+    """The family filter as an admin extra, in the format FamilyFilter.parseProvisioning reads."""
+    if value is None:
+        return {}
+    normalized = value.strip().lower()
+    if normalized not in ("adult", "family", "off") and (
+        len(normalized) > 253 or not FAMILY_DNS_HOST.fullmatch(normalized)
+    ):
+        raise ProvisioningError("--family-dns takes adult, family, off or a DNS-over-TLS hostname")
+    return {FAMILY_DNS_EXTRA: normalized}
+
+
+TAILNET_IP = re.compile(r"100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.([0-9]{1,3})\.([0-9]{1,3})")
+
+
+def light_filter(args: argparse.Namespace) -> dict[str, str]:
+    """The LIGHT profile, the Mac's DNS and the Tailscale route as admin extras."""
+    extras: dict[str, str] = {}
+    profile = getattr(args, "profile", None)
+    if profile:
+        extras["dg.profile"] = profile
+    mac = getattr(args, "mac_dns", None)
+    tailnet = getattr(args, "tailnet", None)
+    if (mac or tailnet or getattr(args, "on_mac_down", None)) and not getattr(args, "family_dns", None):
+        raise ProvisioningError("--mac-dns, --on-mac-down and --tailnet need --family-dns")
+    if mac:
+        match = TAILNET_IP.fullmatch(mac.strip())
+        if not match or any(int(octet) > 255 for octet in match.groups()[1:]):
+            raise ProvisioningError("--mac-dns takes the Mac's Tailscale IPv4 address (100.64.0.0/10)")
+        extras["dg.filter.macDns"] = mac.strip()
+    if getattr(args, "on_mac_down", None):
+        extras["dg.filter.onMacDown"] = args.on_mac_down
+    if tailnet:
+        login = getattr(args, "tailscale_login_url", None) or ""
+        org = (getattr(args, "tailscale_org", None) or "").strip()
+        if not re.fullmatch(r"T[A-Za-z0-9]+", tailnet) or not login.startswith("https://") or not org:
+            raise ProvisioningError("--tailnet needs a T... ID, an https --tailscale-login-url and --tailscale-org")
+        extras.update({"dg.filter.tailnet": tailnet, "dg.filter.loginUrl": login, "dg.filter.org": org})
+        signer = getattr(args, "tailscale_signer", None)
+        if signer:
+            digest, _ = normalize_signature_digest(signer)
+            extras["dg.filter.vpnSigner"] = digest
+    return extras
+
+
+CLASSROOM_EXTRA_PREFIX = "dg.class."
+DEVICE_NAME_EXTRA = "dg.class.name"
+# Mirrors com.example.lockdowndpc.classroom.DeviceName on the device.
+DEVICE_NAME_MAX_LENGTH = 40
+MAX_LOCAL_BATCH = 200
+SESSION_RESET_EXTRA = "dg.class.reset"
+SESSION_RESET_TIME_EXTRA = "dg.class.reset.time"
+# Mirrors com.example.lockdowndpc.classroom.SessionReset.Mode.
+SESSION_RESET_MODES = ("off", "button", "nightly", "both")
+CLOCK_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+UPDATE_RING_EXTRA = "dg.class.update.ring"
+UPDATE_DELAY_EXTRA = "dg.class.update.delay"
+# Mirrors com.example.lockdowndpc.classroom.UpdateRollout.
+UPDATE_RINGS = ("pilot", "general")
+MAX_UPDATE_DELAY_HOURS = 336
+SCHOOL_HOURS_EXTRA = "dg.class.hours"
+SCHOOL_HOURS_ZONE_EXTRA = "dg.class.hours.zone"
+# The week in the order a school in Israel reads it; mirrors SchoolHours.WEEK.
+WEEK = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+
+
+def school_hours(value: str) -> str:
+    """'sun-fri 07:30-16:00' as the device reads it: 'sun,mon,tue,wed,thu,fri 07:30-16:00', or 'off'."""
+    text = " ".join(value.strip().lower().split())
+    if text == "off":
+        return text
+    match = re.fullmatch(r"([a-z,-]+) (\S+)-(\S+)", text)
+    if not match or not CLOCK_TIME.fullmatch(match.group(2)) or not CLOCK_TIME.fullmatch(match.group(3)):
+        raise ProvisioningError("--school-hours takes DAYS HH:MM-HH:MM, for example 'sun-fri 07:30-16:00', or off")
+    if match.group(2) >= match.group(3):
+        raise ProvisioningError("--school-hours must close after it opens, on the same day")
+    days: list[str] = []
+    for part in match.group(1).split(","):
+        first, _, last = part.partition("-")
+        if first not in WEEK or (last and last not in WEEK):
+            raise ProvisioningError("--school-hours days are sun, mon, tue, wed, thu, fri and sat")
+        span = WEEK[WEEK.index(first):WEEK.index(last) + 1] if last else (first,)
+        if not span:
+            raise ProvisioningError("--school-hours day ranges run forward within one week, such as sun-fri")
+        for day in span:
+            if day in days:
+                raise ProvisioningError(f"--school-hours names {day} twice")
+            days.append(day)
+    ordered = [day for day in WEEK if day in days]
+    return f"{','.join(ordered)} {match.group(2)}-{match.group(3)}"
+# Controls, and the text-direction marks and overrides a name could hide behind.
+_DEVICE_NAME_FORBIDDEN = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]"
+)
+
+
+def device_name(value: str, option: str = "--device-name") -> str:
+    """The tablet's name as DeviceName.normalize stores it: stripped, at most 40 code points."""
+    name = value.strip()
+    if not name:
+        raise ProvisioningError(f"{option} must not be empty")
+    if len(name) > DEVICE_NAME_MAX_LENGTH:
+        raise ProvisioningError(f"{option} must be at most {DEVICE_NAME_MAX_LENGTH} characters")
+    if _DEVICE_NAME_FORBIDDEN.search(name):
+        raise ProvisioningError(f"{option} must not contain control or text-direction characters")
+    return name
+
+
+def batch_names(prefix: str, count: int) -> list[str]:
+    """PREFIX1 ... PREFIXn, each checked like --device-name. The prefix keeps its trailing space."""
+    if not prefix.strip():
+        raise ProvisioningError("--name-prefix must not be empty")
+    return [device_name(f"{prefix}{index}", "--name-prefix plus its number") for index in range(1, count + 1)]
+
+
+def classroom_options(
+    args: argparse.Namespace, remote_extras: dict[str, str], tickets: list[str], batch: bool,
+) -> tuple[dict[str, str], list[str]]:
+    """The dg.class.* admin extras shared by every payload, and the per-payload names of a batch.
+
+    The device parses the same keys (ClassroomStore.recordFromProvisioning). A
+    tablet's name is a label, so a remotely enrolled tablet may carry one too.
+    """
+    extras: dict[str, str] = {}
+    name = getattr(args, "device_name", None)
+    prefix = getattr(args, "name_prefix", None)
+    count = getattr(args, "count", None)
+    if name is not None:
+        extras[DEVICE_NAME_EXTRA] = device_name(name)
+    local: dict[str, str] = {}
+    reset = getattr(args, "session_reset", None)
+    if reset is not None:
+        if reset not in SESSION_RESET_MODES:
+            raise ProvisioningError(f"--session-reset must be one of {', '.join(SESSION_RESET_MODES)}")
+        local[SESSION_RESET_EXTRA] = reset
+    reset_time = getattr(args, "session_reset_time", None)
+    if reset_time is not None:
+        if not CLOCK_TIME.fullmatch(reset_time.strip()):
+            raise ProvisioningError("--session-reset-time takes HH:MM (24-hour), for example 02:30")
+        local[SESSION_RESET_TIME_EXTRA] = reset_time.strip()
+    hours = getattr(args, "school_hours", None)
+    if hours is not None:
+        local[SCHOOL_HOURS_EXTRA] = school_hours(hours)
+    zone = getattr(args, "school_hours_zone", None)
+    if zone is not None:
+        if not TIME_ZONE.fullmatch(zone.strip()) or len(zone.strip()) > 64:
+            raise ProvisioningError("--school-hours-zone must be an IANA identifier such as Asia/Jerusalem")
+        local[SCHOOL_HOURS_ZONE_EXTRA] = zone.strip()
+    ring = getattr(args, "update_ring", None)
+    if ring is not None:
+        if ring not in UPDATE_RINGS:
+            raise ProvisioningError(f"--update-ring must be one of {', '.join(UPDATE_RINGS)}")
+        local[UPDATE_RING_EXTRA] = ring
+    delay = getattr(args, "update_delay_hours", None)
+    if delay is not None:
+        if not 0 <= delay <= MAX_UPDATE_DELAY_HOURS:
+            raise ProvisioningError(f"--update-delay-hours must be between 0 and {MAX_UPDATE_DELAY_HOURS}")
+        local[UPDATE_DELAY_EXTRA] = str(delay)
+    if local and remote_extras:
+        raise ProvisioningError(
+            "the classroom options other than the tablet's name apply to local provisioning only; "
+            "v1 fleet policies do not carry them"
+        )
+    extras |= local
+    if count is not None:
+        if prefix is None:
+            raise ProvisioningError("--count needs --name-prefix, so every tablet in the batch gets its own name")
+        if remote_extras:
+            raise ProvisioningError("--count is for a local class; a remote batch has one payload per ticket line")
+        if not 2 <= count <= MAX_LOCAL_BATCH:
+            raise ProvisioningError(f"--count must be between 2 and {MAX_LOCAL_BATCH}")
+        return extras, batch_names(prefix, count)
+    if prefix is not None:
+        if not batch:
+            raise ProvisioningError("--name-prefix needs --count N, or an enrolment ticket file with one ticket per tablet")
+        return extras, batch_names(prefix, len(tickets))
+    return extras, []
+
+
+def write_batch_directory(output: Path, files: dict[str, bytes], mode: int) -> None:
+    """Write numbered payloads into a new directory; nothing is left behind on failure."""
+    output = output.expanduser().resolve()
+    if output.exists():
+        raise ProvisioningError("batch output directory already exists")
+    output.mkdir(parents=True)
+    try:
+        for name, content in files.items():
+            write_atomic(output / name, content, False, mode)
+    except BaseException:
+        shutil.rmtree(output, ignore_errors=True)
+        raise
+
+
 def remote_enrolment(args: argparse.Namespace) -> tuple[dict[str, str], list[str], bool]:
     server = getattr(args, "remote_server", None)
     root = getattr(args, "remote_root", None)
@@ -735,7 +1170,7 @@ def render_payload(payload: dict[str, object]) -> bytes:
     if len(rendered) > MAX_PAYLOAD_BYTES:
         raise ProvisioningError(
             f"payload is {len(rendered)} bytes and exceeds the {MAX_PAYLOAD_BYTES}-byte "
-            "limit for a reliably scannable QR code; shorten the download URL or remove "
+            "limit for a reliably scannable QR code; shorten the download URL or the --policy file, or remove "
             "admin extras"
         )
     return rendered
@@ -828,9 +1263,11 @@ def create(args: argparse.Namespace) -> dict[str, object]:
     remote_extras, tickets, batch = remote_enrolment(args)
     frp_extras = frp_accounts(getattr(args, "frp_account", None))
     frp_extras |= update_window(getattr(args, "update_window", None))
+    frp_extras |= family_dns(getattr(args, "family_dns", None))
+    frp_extras |= light_filter(args)
     if frp_extras and remote_extras:
         raise ProvisioningError(
-            "--frp-account and --update-window apply to local provisioning only; v1 fleet "
+            "--frp-account, --update-window and --family-dns apply to local provisioning only; v1 fleet "
             "policies do not carry them"
         )
     if kiosk_extras and remote_extras:
@@ -838,9 +1275,30 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             "--kiosk-policy applies to locally managed devices; a remotely enrolled "
             "device takes its policy from the fleet instead"
         )
-    if batch and args.force:
+    policy_file = getattr(args, "policy", None)
+    policy_document, wifi_carried = policy_with_wifi(
+        load_policy(policy_file) if policy_file is not None else None, getattr(args, "wifi_network", None))
+    policy_extra = policy_extras(policy_document) if policy_document is not None else {}
+    if policy_extra and (kiosk_extras or frp_extras):
+        raise ProvisioningError(
+            "--policy carries the kiosk, FRP, update window and filter itself; drop --kiosk-policy, "
+            "--frp-account, --update-window, --family-dns and --profile"
+        )
+    if policy_extra and remote_extras:
+        raise ProvisioningError(
+            "--policy applies to locally managed devices; a remotely enrolled device takes its "
+            "policy from the fleet instead"
+        )
+    classroom_extras, names = classroom_options(args, remote_extras, tickets, batch)
+    if classroom_extras and policy_document is not None and "classroom" in policy_document:
+        raise ProvisioningError(
+            "the policy file has a classroom section; set the classroom switches there or with the "
+            "classroom options, not both"
+        )
+    local_batch = getattr(args, "count", None) is not None
+    if (batch or local_batch) and args.force:
         raise ProvisioningError("batch enrolment requires a new --output directory")
-    if batch and qr_png is not None:
+    if (batch or local_batch) and qr_png is not None:
         raise ProvisioningError("--qr-png renders one payload; use the batch QR commands instead")
     wifi_settings = build_wifi_settings(
         args.wifi_ssid,
@@ -849,6 +1307,10 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         args.wifi_hidden,
         prompt=getattr(args, "wifi_password_prompt", False),
     )
+    setup_only = bool(getattr(args, "wifi_setup_only", False))
+    if setup_only and not wifi_settings:
+        raise ProvisioningError("--wifi-setup-only needs --wifi-ssid")
+    wifi_extras = wifi_admin_extras(wifi_settings, setup_only)
 
     apk_verification = "skipped-by-operator"
     version_code: int | None = None
@@ -885,14 +1347,18 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         wifi_settings,
         args.locale,
         args.time_zone,
-        admin_extras | kiosk_extras | remote_extras | frp_extras,
+        admin_extras | kiosk_extras | remote_extras | frp_extras | policy_extra | wifi_extras | classroom_extras,
     )
-    embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload
-    if tickets:
-        bundle = payload[EXTRA_ADMIN_EXTRAS_BUNDLE]
+    # The provisioning network's passphrase, or a wifi.networks password inside dg.policy.
+    embeds_wifi_password = EXTRA_WIFI_PASSWORD in payload or bool(wifi_carried)
+    if tickets or names:
+        bundle = payload.setdefault(EXTRA_ADMIN_EXTRAS_BUNDLE, {})
         files = {}
-        for number, ticket in enumerate(tickets, 1):
-            bundle["dg.remote.ticket"] = ticket
+        for number in range(1, max(len(tickets), len(names)) + 1):
+            if tickets:
+                bundle["dg.remote.ticket"] = tickets[number - 1]
+            if names:
+                bundle[DEVICE_NAME_EXTRA] = names[number - 1]
             files[f"payload-{number}.json"] = render_payload(payload)
     else:
         files = {"payload-1.json": render_payload(payload)}
@@ -902,6 +1368,8 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             write_private_bundle(output, files)
         except FileExistsError:
             raise ProvisioningError("batch output directory already exists") from None
+    elif local_batch:
+        write_batch_directory(output, files, 0o600 if embeds_wifi_password else 0o644)
     else:
         write_atomic(
             output, rendered, args.force,
@@ -928,10 +1396,19 @@ def create(args: argparse.Namespace) -> dict[str, object]:
         "signerSha256": signer_sha256,
         "skipEncryption": bool(args.skip_encryption),
         "wifiPasswordEmbedded": embeds_wifi_password,
+        "wifiPersisted": bool(wifi_extras),
     }
     if version_code is not None:
         summary["versionCode"] = version_code
         summary["versionName"] = version_name
+    if policy_extra:
+        decoded = json.loads(base64.urlsafe_b64decode(policy_extra[POLICY_EXTRA] + "=="))
+        summary["policySections"] = sorted(key for key in decoded if key != "schemaVersion")
+        if "wifi" in decoded:
+            summary["wifiNetworks"] = wifi_networks.ssids(decoded)
+        if isinstance(decoded.get("kiosk"), dict):
+            summary["kioskMode"] = decoded["kiosk"].get("mode")
+            summary["kioskEntersImmediately"] = decoded["kiosk"].get("locked") is True
     if kiosk_extras:
         summary["kioskMode"] = kiosk_extras["dg.kiosk.mode"]
         summary["kioskEntersImmediately"] = kiosk_extras["dg.kiosk.enter"] == "true"
@@ -939,6 +1416,14 @@ def create(args: argparse.Namespace) -> dict[str, object]:
                            if key.startswith("dg.kiosk.app.") and key.endswith(".package"))
         if app_tiles:
             summary["kioskAppTiles"] = app_tiles
+    if DEVICE_NAME_EXTRA in classroom_extras:
+        summary["deviceName"] = classroom_extras[DEVICE_NAME_EXTRA]
+    if local_batch:
+        summary.pop("payloadBytes")
+        summary["qrEncodeCommand"] = f"qrencode -8 -l M -s 8 -m 4 -o {output}/payload-N.json.png -r {output}/payload-N.json"
+        summary["qrVerifyCommand"] = f"zbarimg --raw --quiet {output}/payload-N.json.png"
+        summary["payloads"] = [{"number": number, "file": name, "bytes": len(content), "deviceName": names[number - 1]}
+                               for number, (name, content) in enumerate(files.items(), 1)]
     if qr_png is not None:
         summary["qrPng"] = str(qr_png)
         summary["qrReadback"] = qr_readback
@@ -958,6 +1443,8 @@ def create(args: argparse.Namespace) -> dict[str, object]:
             summary.pop("payloadBytes")
             summary["payloads"] = [{"ticketLine": number, "file": name, "bytes": len(content)}
                                    for number, (name, content) in enumerate(files.items(), 1)]
+            for entry, name in zip(summary["payloads"], names):
+                entry["deviceName"] = name
     return summary
 
 
@@ -997,6 +1484,9 @@ def main(argv: list[str]) -> int:
             "with the admin entry gesture and set the PIN before handing it to a student",
             file=sys.stderr,
         )
+    if hasattr(sys.stdout, "reconfigure"):
+        # A Hebrew tablet name must not fail on a Windows console's code page.
+        sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 

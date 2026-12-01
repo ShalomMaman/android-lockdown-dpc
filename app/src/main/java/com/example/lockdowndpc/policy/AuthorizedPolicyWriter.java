@@ -25,19 +25,19 @@ public final class AuthorizedPolicyWriter {
 
     public static boolean recordSystemRiskAcceptance(Context context, AdminAuthority authority,
                                                       SystemAppRiskAcceptance acceptance) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.recordSystemRiskAcceptance(context, acceptance);
     }
 
     public static boolean setManagementCertificatePins(Context context, AdminAuthority authority,
                                                        String packageName, Set<String> digests) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && AllowedAppsStore.setManagementCertificatePins(context, packageName, digests);
     }
 
     public static boolean setSystemControl(Context context, AdminAuthority authority,
                                            SystemPolicyControl control, boolean requested) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && SystemPolicyStore.setRequested(context, control, requested);
     }
 
@@ -55,8 +55,27 @@ public final class AuthorizedPolicyWriter {
     public static synchronized boolean setAppSection(Context context, AdminAuthority authority,
                                                      AllowedAppsStore.ProtectionMode mode, Set<String> selection,
                                                      Boolean playCompatibility) {
+        return setAppSection(context, authority, mode, selection, playCompatibility, null);
+    }
+
+    /**
+     * The same, with {@code systemSelection} (when not null) replacing the
+     * admin-selected system packages: each one with the risk acceptance recorded
+     * for the signer and version the document named and the device showed.
+     */
+    public static synchronized boolean setAppSection(Context context, AdminAuthority authority,
+                                                     AllowedAppsStore.ProtectionMode mode, Set<String> selection,
+                                                     Boolean playCompatibility,
+                                                     java.util.List<SystemAppRiskAcceptance> systemSelection) {
         if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
             return false;
+        }
+        Set<String> systemPackages = AllowedAppsStore.getAdminSelectedSystemPackages(context);
+        if (systemSelection != null) {
+            systemPackages = new java.util.HashSet<>();
+            for (SystemAppRiskAcceptance acceptance : systemSelection) {
+                systemPackages.add(acceptance.packageName());
+            }
         }
         Map<String, ?> apps = AllowedAppsStore.snapshot(context);
         boolean play = PlayStoreCompatibilityStore.isEnabled(context);
@@ -69,9 +88,23 @@ public final class AuthorizedPolicyWriter {
             }
         }
         boolean saved = AllowedAppsStore.setProtectionMode(context, mode)
-                && AllowedAppsStore.setAllowedPackages(context, selection, managed,
-                        AllowedAppsStore.getAdminSelectedSystemPackages(context))
+                && AllowedAppsStore.setAllowedPackages(context, selection, managed, systemPackages)
                 && (playCompatibility == null || PlayStoreCompatibilityStore.setEnabled(context, playCompatibility));
+        if (saved && systemSelection != null) {
+            for (SystemAppRiskAcceptance acceptance : systemSelection) {
+                SystemAppRiskAcceptance stored = AllowedAppsStore.getSystemRiskAcceptance(
+                        context, acceptance.packageName());
+                // An acceptance already on file for the same identity is kept as recorded.
+                if (stored != null && stored.signerDigest().equals(acceptance.signerDigest())
+                        && stored.version().equals(acceptance.version())) {
+                    continue;
+                }
+                saved = AllowedAppsStore.recordSystemRiskAcceptance(context, acceptance);
+                if (!saved) {
+                    break;
+                }
+            }
+        }
         if (!saved) {
             AllowedAppsStore.restore(context, apps);
             if (PlayStoreCompatibilityStore.isEnabled(context) != play) {
@@ -105,13 +138,128 @@ public final class AuthorizedPolicyWriter {
     }
 
     /**
-     * Sets the daily OS update install window. Local administrator only. The
-     * system update policy is design section 14.8 (Later) for fleet policies.
+     * Turns the light family filter on or off, or changes its resolver. A console
+     * session or a PIN-proven shell call. Refused while the home filter is on,
+     * which owns DNS and Chrome. Not part of the v1 fleet policy.
      */
+    public static boolean setFamilyFilter(Context context, AdminAuthority authority,
+                                          FamilyFilter.Settings settings) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && !(settings.enabled() && HomeFilterController.isEnabled(context)
+                        && !HomeFilterController.isDnsOnly(context))
+                // LIGHT hides nothing; without the filter it would be no protection at all.
+                && !(!settings.enabled() && LightProfileStore.isEnabled(context))
+                && FamilyFilterStore.write(context, settings);
+    }
+
+    /**
+     * The light filter's route to the Mac: a DNS-only home filter (Tailscale lockdown
+     * VPN, tailnet DNS forced on). A console session or a PIN-proven shell call. Only
+     * creates the route or re-asserts the same one; anything else is the console's.
+     */
+    public static boolean setDnsOnlyHomeFilter(Context context, AdminAuthority authority,
+                                               HomeFilterPolicy.Config route) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && FamilyFilterStore.installDnsOnlyRoute(context, route);
+    }
+
+    /**
+     * Turns the LIGHT protection profile on or off: no app hiding, only the family
+     * filter and its floor. A console session or a PIN-proven shell call.
+     */
+    public static boolean setLightProfile(Context context, AdminAuthority authority, boolean light) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && (!light || FamilyFilterStore.isEnabled(context))
+                && LightProfileStore.write(context, light);
+    }
+
+    /**
+     * Sets the daily OS update install window. A console session or a PIN-proven
+     * shell call ({@code localPolicy.systemUpdateWindow}). The system update policy
+     * is design section 14.8 (Later) for fleet policies.
+     */
+    /**
+     * The Device Owner's Wi-Fi networks ({@code wifi.networks} of a local policy
+     * document): saves the networks that carry a passphrase or are new and open, and
+     * removes the saved ones the list leaves out. Null on success, else the first
+     * error code. Never a passphrase in a code, a log or the audit line.
+     */
+    public static String setWifiNetworks(Context context, AdminAuthority authority,
+                                         com.example.lockdowndpc.wifi.WifiPolicyPlan plan) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+            return "wifi:refused";
+        }
+        return com.example.lockdowndpc.wifi.WifiNetworks.apply(context, plan);
+    }
+
+    /**
+     * The owner's {@code setup.deferHides} switch: whether a policy pass waits for
+     * Android's end of setup before it hides anything ({@link SetupPolicyStore}).
+     */
+    public static boolean setSetupDeferHides(Context context, AdminAuthority authority, boolean defer) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
+            return false;
+        }
+        boolean saved = SetupPolicyStore.setDefersHides(context, defer);
+        if (saved) {
+            AuditLog.append(context, AuditEvent.SYSTEM_POLICY_CHANGED, context.getString(
+                    com.example.lockdowndpc.R.string.audit_system_policy_changed, "setup.deferHides=" + defer));
+        }
+        return saved;
+    }
+
     public static boolean setSystemUpdateWindow(Context context, AdminAuthority authority,
                                                 SystemUpdateWindow.Window window) {
-        return AdminAuthority.permitsLocal(context, authority)
+        return AdminAuthority.permitsLocalOrShell(context, authority)
                 && SystemUpdateWindowStore.setWindow(context, window);
+    }
+
+    /**
+     * Names this tablet (a label; {@code ""} clears it). The console behind the
+     * administrator PIN, or a PIN-proven shell {@code apply-policy}.
+     *
+     * @throws IllegalArgumentException for a name {@link com.example.lockdowndpc.classroom.DeviceName} refuses
+     */
+    public static boolean setDeviceName(Context context, AdminAuthority authority, String name) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setDeviceName(context, name);
+    }
+
+    /**
+     * When the kiosk forgets the last student: the "End lesson" button, the
+     * nightly clear, both or neither. Re-arms the nightly alarm.
+     */
+    public static boolean setSessionReset(Context context, AdminAuthority authority,
+                                          com.example.lockdowndpc.classroom.SessionReset reset) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setSessionReset(context, reset);
+    }
+
+    /** When the kiosk is open to students; outside these hours it rests. */
+    public static boolean setSchoolHours(Context context, AdminAuthority authority,
+                                         com.example.lockdowndpc.classroom.SchoolHours hours) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setSchoolHours(context, hours);
+    }
+
+    /**
+     * Opens the kiosk outside school hours until {@code untilMillis} (wall
+     * clock), or with 0 ends such an opening. The administrator PIN at the
+     * tablet only: an opening is for the person standing in front of it.
+     */
+    public static boolean openOutsideSchoolHours(Context context, AdminAuthority authority, long untilMillis) {
+        return AdminAuthority.permitsLocal(context, authority)
+                && ClassroomStore.setOverrideUntil(context, Math.max(0L, untilMillis));
+    }
+
+    /**
+     * The staged-update ring: pilot installs a verified update at once, general
+     * waits until it has been published for the delay. Never touches verification.
+     */
+    public static boolean setUpdateRollout(Context context, AdminAuthority authority,
+                                           com.example.lockdowndpc.classroom.UpdateRollout rollout) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setUpdateRollout(context, rollout);
     }
 
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
@@ -119,7 +267,7 @@ public final class AuthorizedPolicyWriter {
             return false;
         }
         // Tightening remains available from the locked local console.
-        return (AdminAuthority.permitsLocal(context, authority)
+        return (AdminAuthority.permitsLocalOrShell(context, authority)
                 || ScheduleSettings.classify(ScheduleStore.read(context), settings)
                     != SchedulePolicy.Change.LOOSEN)
                 && ScheduleStore.write(context, settings);
@@ -131,7 +279,7 @@ public final class AuthorizedPolicyWriter {
             return false;
         }
         BuiltInBlockExemptions.Record current = BuiltInBlockExemptionsStore.record(context);
-        return (AdminAuthority.permitsLocal(context, authority)
+        return (AdminAuthority.permitsLocalOrShell(context, authority)
                 || (!current.unreadable() && !BuiltInBlockExemptionsStore.untrusted(context)
                     && !current.enforced().loosensTo(settings)))
                 && BuiltInBlockExemptionsStore.write(context, settings);
@@ -156,7 +304,7 @@ public final class AuthorizedPolicyWriter {
 
     static boolean setHomeFilter(Context context, AdminAuthority authority,
                                  HomeFilterPolicy.Settings settings) {
-        if (!AdminAuthority.permitsLocal(context, authority)) {
+        if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
             return false;
         }
         HomeFilterStore.write(context, settings);
@@ -198,6 +346,19 @@ public final class AuthorizedPolicyWriter {
     static boolean projectFilter(Context context, AdminAuthority authority, HomeFilterPolicy.Settings settings) {
         return AdminAuthority.CommittedPolicy.permits(context, authority)
                 && HomeFilterStore.projectRemote(context, settings);
+    }
+
+    /** The committed fleet policy's family DNS filter ({@code filter.familyDns}). */
+    static boolean projectFamilyFilter(Context context, AdminAuthority authority, FamilyFilter.Settings settings) {
+        return AdminAuthority.CommittedPolicy.permits(context, authority)
+                && FamilyFilterStore.projectRemote(context, settings);
+    }
+
+    /** The committed fleet policy's protection profile. Only STANDARD reaches it; LIGHT is refused before commit. */
+    static boolean projectLightProfile(Context context, AdminAuthority authority, boolean light) {
+        return AdminAuthority.CommittedPolicy.permits(context, authority)
+                && !light
+                && LightProfileStore.projectRemote(context, false);
     }
 
     public static boolean commitRemoteKioskChange(Context context, AdminAuthority authority,

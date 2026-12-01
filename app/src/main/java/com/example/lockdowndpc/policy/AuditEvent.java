@@ -61,7 +61,26 @@ public enum AuditEvent {
     FRP_CHANGED("policy.frp.changed"),
     FRP_UNVERIFIED("policy.frp.unverified"),
     UPDATE_WINDOW_CHANGED("policy.update.window.changed"),
-    UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified");
+    UPDATE_WINDOW_UNVERIFIED("policy.update.window.unverified"),
+    FAMILY_FILTER_CHANGED("policy.family.filter.changed"),
+    FAMILY_FILTER_UNVERIFIED("policy.family.filter.unverified"),
+    LIGHT_PROFILE_CHANGED("policy.light.profile.changed"),
+    WIFI_NETWORK_CHANGED("policy.wifi.changed"),
+    WIFI_NETWORK_UNVERIFIED("policy.wifi.unverified"),
+    KIOSK_ADMIN_CONTROLS_OPENED("kiosk.admin.controls.opened"),
+    KIOSK_ADMIN_CONTROLS_REFUSED("kiosk.admin.controls.refused"),
+    KIOSK_BRIGHTNESS_CHANGED("kiosk.brightness.changed"),
+    KIOSK_VOLUME_CHANGED("kiosk.volume.changed"),
+    KIOSK_WIFI_ADDED("kiosk.wifi.added"),
+    KIOSK_WIFI_FAILED("kiosk.wifi.failed"),
+    CLASSROOM_NAME_CHANGED("policy.classroom.name.changed"),
+    CLASSROOM_PROVISIONING_INVALID("policy.classroom.provisioning.invalid"),
+    CLASSROOM_SESSION_RESET_CHANGED("policy.classroom.reset.changed"),
+    KIOSK_SESSION_CLEARED("kiosk.session.cleared"),
+    CLASSROOM_SCHOOL_HOURS_CHANGED("policy.classroom.hours.changed"),
+    CLASSROOM_SCHOOL_HOURS_OVERRIDE("policy.classroom.hours.override"),
+    CLASSROOM_UPDATE_RING_CHANGED("policy.classroom.update.ring.changed"),
+    UPDATE_DEFERRED("update.deferred");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";
