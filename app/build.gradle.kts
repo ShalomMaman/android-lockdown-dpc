@@ -1,3 +1,5 @@
+import javax.inject.Inject
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -155,6 +157,12 @@ android {
             getByName("release").java.srcDir("src/localBuild/java")
             getByName("testRelease").java.srcDir("src/testLocalBuild/java")
         }
+        // The contract-vector replay and schema samples run in the JVM tests and,
+        // unchanged, on ART in the device matrix (androidTest RemoteOnArtTest).
+        // The vectors reach the device as test-APK assets from their one copy in docs/.
+        getByName("test").kotlin.srcDir("src/sharedTest/java")
+        getByName("androidTest").kotlin.srcDir("src/sharedTest/java")
+        getByName("androidTest").assets.srcDir(rootProject.file("docs/remote-contract"))
     }
 
     buildFeatures {
@@ -209,6 +217,53 @@ androidComponents {
             }
         }
         tasks.matching { it.name == "pre${capitalized}Build" }.configureEach { dependsOn(gateCheck) }
+    }
+}
+
+// The device matrix tests the debug app, which compiles the local stub instead of
+// the remote-test transport. These remote-test classes have no stub twin, so the
+// debug test APK compiles them as they are and RemoteOnArtTest runs them on ART:
+// attestation key generation (AndroidRemoteIdentity) and the pinned trust manager.
+// RemoteTransport.kt and the job service stay out: the stub defines RemoteTransport.
+abstract class RemoteTestSourcesForDeviceTests : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceRoot: DirectoryProperty
+
+    @get:Input
+    abstract val files: ListProperty<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val fileSystem: FileSystemOperations
+
+    @TaskAction
+    fun copy() {
+        val included = files.get()
+        val root = sourceRoot.get().asFile
+        included.forEach { check(File(root, it).isFile) { "Missing remote-test source $it" } }
+        fileSystem.sync {
+            from(root) { include(included) }
+            into(outputDir)
+        }
+    }
+}
+
+val remoteTestSourcesForDeviceTests = tasks.register<RemoteTestSourcesForDeviceTests>("remoteTestSourcesForDeviceTests") {
+    sourceRoot.set(layout.projectDirectory.dir("src/remoteTest/java"))
+    files.set(listOf(
+        "com/example/lockdowndpc/policy/AndroidRemoteIdentity.kt",
+        "com/example/lockdowndpc/policy/RemoteClientStore.kt",
+        "com/example/lockdowndpc/remote/RemoteHttps.kt",
+    ))
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.androidTest?.sources?.kotlin?.addGeneratedSourceDirectory(
+            remoteTestSourcesForDeviceTests, RemoteTestSourcesForDeviceTests::outputDir)
     }
 }
 

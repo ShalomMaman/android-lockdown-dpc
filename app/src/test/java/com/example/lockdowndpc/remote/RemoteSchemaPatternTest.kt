@@ -36,4 +36,16 @@ class RemoteSchemaPatternTest {
             "\"host\":\"adult-filter-dns.cleanbrowsing.org\"}}}").toByteArray())
         schema.requireValid("localPolicy", document)
     }
+
+    // The shared samples below run on the device too (RemoteOnArtTest).
+    private val schemaBytes = File("src/main/assets/v1.schema.json").readBytes()
+
+    @Test fun everySchemaPatternHasSamplesThatHoldOnTheJvm() = RemoteSchemaSamples.compileEveryPattern(schemaBytes)
+
+    @Test fun everySchemaPatternHasSamplesThatHoldWithoutTheUnicodeFlag() =
+        RemoteSchemaSamples.compileEveryPattern(schemaBytes) { compilePattern(it, androidLike) }
+
+    @Test fun namedPatternDefinitionsValidate() = RemoteSchemaSamples.namedDefinitionsValidate(RemoteSchema(schemaBytes))
+
+    @Test fun localPolicySamplesAgainstTheSchema() = RemoteSchemaSamples.localPoliciesAgainstSchema(RemoteSchema(schemaBytes))
 }

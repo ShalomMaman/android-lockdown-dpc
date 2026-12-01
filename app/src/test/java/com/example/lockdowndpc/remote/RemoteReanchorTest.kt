@@ -25,8 +25,7 @@ class RemoteReanchorTest {
     @get:Rule val directory = TemporaryFolder()
     private val f = RemoteFixtures
     private val now = RemoteTime(4, 100)
-    private val floors = mapOf(DocumentType.KEY_SET to 2L, DocumentType.POLICY to 6L,
-        DocumentType.RECOVERY to 4L, DocumentType.COMMAND to 7L)
+    private val floors = RemoteContractReplay.REANCHOR_FLOORS
 
     private val floorHashes = mapOf(
         "keyset" to RemoteCrypto.hex(RemoteCrypto.sha256(WireJson.canonical(f.doc("keyset-2-current-root")))),
@@ -472,30 +471,7 @@ class RemoteReanchorTest {
         assertEquals(listOf(null, null), device.receive(recoveryDoc, commandDoc).decisions.map { it.failure?.code })
     }
 
-    @Test fun publicReanchorVectorsVerifyAndProductionRefusesTheirKey() {
-        val fixture = f.vectors("re-anchor")
-        val envelope = WireJson.canonical(fixture.obj("envelope"))
-        val signer = fixture.text("signer")
-        for (value in fixture.items("cases")) {
-            val case = value.asObject()
-            val rootId = f.keys.obj(case["key"] as? String ?: signer).text("keyId")
-            val binding = RemoteBinding(case["fleetId"] as? String ?: f.binding.fleetId,
-                (case["deviceKey"] as? String)?.let { f.keys.obj(it).text("keyId") } ?: f.binding.deviceId)
-            val pin = RecoveryPin(rootId, binding.fingerprint())
-            val nonce = case["nonce"] as? String ?: f.nonce
-            val result = runCatching { f.verifier.authenticateReanchor(envelope, pin, nonce) }
-            assertEquals(case.text("id"), case["expectedFailure"],
-                (result.exceptionOrNull() as? Refused)?.failure?.code)
-            if (result.isSuccess) {
-                val verified = result.getOrThrow()
-                assertEquals(binding, verified.binding)
-                assertEquals(floors, verified.floors)
-                assertEquals(f.policy("policy-6").hash, verified.floorPayloadSha256[DocumentType.POLICY])
-                val release = runCatching { RemoteVerifier(f.schema).authenticateReanchor(envelope, pin, nonce) }
-                assertEquals("re-anchor-root-mismatch", (release.exceptionOrNull() as? Refused)?.failure?.code)
-            } else assertTrue(result.exceptionOrNull() is Refused)
-        }
-    }
+    @Test fun publicReanchorVectorsVerifyAndProductionRefusesTheirKey() = f.replay.reanchorVectors()
 
     @Test fun fullJournalRoundTripsAndSealsAllDurableFields() {
         val device = Device()

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs the instrumented smoke suite on an already booted emulator with the app
-# provisioned as device owner. Called by .github/workflows/device-matrix.yml from
-# inside reactivecircus/android-emulator-runner; also usable by hand against a
+# Runs the instrumented suite (the kiosk smoke test and RemoteOnArtTest) on an
+# already booted emulator with the app provisioned as device owner. Called by
+# .github/workflows/device-matrix.yml from inside
+# reactivecircus/android-emulator-runner; also usable by hand against a
 # throwaway emulator (never against a pilot tablet: it sets the device owner).
 #
 #   ./gradlew assembleDebug assembleDebugAndroidTest

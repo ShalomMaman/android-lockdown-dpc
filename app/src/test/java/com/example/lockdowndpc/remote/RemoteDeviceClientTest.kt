@@ -24,51 +24,10 @@ class RemoteDeviceClientTest {
         }
     }
 
-    @Test fun matchesReferenceServerTranscriptsAndDerSignatures() {
-        val vector = fixtures.vectors("client-wire")
-        val signer = RemoteCrypto.publicKey(vector.text("signerSpki"))
-        val enrol = vector.obj("enrolment")
-        val transcript = wire.enrolTranscript(enrol.text("challenge"), enrol.text("ticket"),
-            enrol.items("chain").map { it as String }, enrol.obj("facts"))
-        assertArrayEquals(enrol.text("transcriptUtf8").toByteArray(), transcript)
-        assertTrue(RemoteCrypto.verifies(signer, transcript, RemoteCrypto.decode(enrol.text("signature"))))
+    @Test fun matchesReferenceServerTranscriptsAndDerSignatures() = fixtures.replay.clientWireTranscripts()
 
-        val sync = vector.obj("sync")
-        val body = sync.obj("body")
-        val journal = JournalState(
-            binding = RemoteBinding("fixture", body.text("deviceId")),
-            trust = fixtures.trust("keyset-2", "successor"),
-            policy = CommittedPolicy("", body.text("committedSha256"), 0),
-            overrides = setOf(RemoteOverride.NETWORK_OFF),
-            recoveryVersion = 1,
-            commandFloor = 3,
-        )
-        val exchange = RemoteSync.Exchange(body.text("nonce"), RemoteTime(1, 50))
-        val request = wire.syncBody(exchange, journal, body.obj("report"))
-        assertArrayEquals(sync.text("bodyUtf8").toByteArray(), request)
-        val signed = wire.syncTranscript(sync.number("timestamp"), request)
-        val signature = RemoteCrypto.decode(sync.text("signature"))
-        assertArrayEquals(sync.text("transcriptUtf8").toByteArray(), signed)
-        assertTrue(RemoteCrypto.verifies(signer, signed, signature))
-        assertFalse(RemoteCrypto.verifies(signer, wire.syncTranscript(sync.number("timestamp") + 1, request), signature))
-    }
-
-    @Test fun matchesAwaitingPolicyWireVectorOnlyForAReanchoredBindingWithTrust() {
-        val vector = fixtures.vectors("client-wire").obj("awaitingPolicy")
-        val body = vector.obj("body")
-        val journal = JournalState(
-            binding = RemoteBinding("fixture", body.text("deviceId")),
-            trust = fixtures.trust("keyset-2", "successor"),
-            reanchorFloors = mapOf(DocumentType.COMMAND to body.number("lastCommandSequence")),
-        )
-        val exchange = RemoteSync.Exchange(body.text("nonce"), RemoteTime(1, 50))
-        val report = body.obj("report")
-        assertArrayEquals(vector.text("bodyUtf8").toByteArray(), wire.syncBody(exchange, journal, report))
-        for (ineligible in listOf(journal.copy(reanchorFloors = emptyMap()),
-            journal.copy(binding = null), journal.copy(trust = null))) {
-            assertThrows(IllegalArgumentException::class.java) { wire.syncBody(exchange, ineligible, report) }
-        }
-    }
+    @Test fun matchesAwaitingPolicyWireVectorOnlyForAReanchoredBindingWithTrust() =
+        fixtures.replay.clientWireAwaitingPolicy()
 
     @Test fun bootstrapCommitsOnlyThePinnedKeySetAfterTheVerifiedBaseline() {
         val harness = fixtures.harness(JournalState())
