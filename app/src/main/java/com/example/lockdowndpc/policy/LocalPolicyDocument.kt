@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.lockdowndpc.classroom.DeviceName
 import com.example.lockdowndpc.classroom.SchoolHours
 import com.example.lockdowndpc.classroom.SessionReset
+import com.example.lockdowndpc.classroom.UpdateRollout
 import java.time.LocalTime
 import com.example.lockdowndpc.kiosk.KioskApp
 import com.example.lockdowndpc.kiosk.KioskConfig
@@ -65,8 +66,14 @@ object LocalPolicyDocument {
         @JvmField val sessionResetTime: LocalTime?,
         /** The stored hours with the document's fields over them, already checked whole. */
         @JvmField val schoolHours: SchoolHours?,
+        @JvmField val updateRing: UpdateRollout.Ring?,
+        @JvmField val updateDelayHours: Int?,
     ) {
-        constructor(deviceName: String?) : this(deviceName, null, null, null)
+        constructor(deviceName: String?) : this(deviceName, null, null, null, null, null)
+
+        /** The stored ring with this plan's fields over it. */
+        fun updateRollout(current: UpdateRollout): UpdateRollout =
+            UpdateRollout(updateRing ?: current.ring(), updateDelayHours ?: current.delayHours())
 
         /** The stored reset with this plan's fields over it. */
         fun sessionReset(current: SessionReset): SessionReset =
@@ -144,7 +151,9 @@ object LocalPolicyDocument {
                 null
             }
         }
-        return if (errors.isEmpty()) ClassroomPlan(deviceName, resetMode, resetTime, hours) else null
+        val ring = (classroom["updateRing"] as String?)?.let { UpdateRollout.Ring.fromWire(it) }
+        val delay = (classroom["updateDelayHours"] as Number?)?.toInt()
+        return if (errors.isEmpty()) ClassroomPlan(deviceName, resetMode, resetTime, hours, ring, delay) else null
     }
 
     private fun kioskPlan(context: Context, kiosk: Map<String, Any?>, errors: MutableList<String>): KioskPlan? {
@@ -298,6 +307,7 @@ object LocalPolicyDocument {
     fun exportClassroom(context: Context): Map<String, Any?> {
         val reset = ClassroomStore.readSessionReset(context)
         val hours = ClassroomStore.readSchoolHours(context)
+        val rollout = ClassroomStore.readUpdateRollout(context)
         return linkedMapOf(
             "deviceName" to ClassroomStore.readDeviceName(context),
             "sessionReset" to reset.mode().wire,
@@ -309,6 +319,8 @@ object LocalPolicyDocument {
                 "end" to SessionReset.formatTime(hours.end()),
                 "timeZone" to hours.zone().id,
             ),
+            "updateRing" to rollout.ring().wire,
+            "updateDelayHours" to rollout.delayHours().toLong(),
         )
     }
 

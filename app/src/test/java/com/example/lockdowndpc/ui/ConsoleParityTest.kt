@@ -21,7 +21,7 @@ class ConsoleParityTest {
     private companion object {
         /** One writer per classroom switch. */
         val CLASSROOM_WRITERS = setOf("writer:setDeviceName", "writer:setSessionReset",
-            "writer:setSchoolHours", "writer:openOutsideSchoolHours")
+            "writer:setSchoolHours", "writer:openOutsideSchoolHours", "writer:setUpdateRollout")
     }
 
     private val handListed = setOf(

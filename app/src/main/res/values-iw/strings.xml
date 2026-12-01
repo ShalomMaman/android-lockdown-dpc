@@ -509,4 +509,14 @@
     <string name="audit_classroom_hours_saved">שעות הלימודים הוגדרו: %1$s</string>
     <string name="audit_classroom_hours_override_started">המנהל פתח את הקיוסק מחוץ לשעות הלימודים</string>
     <string name="audit_classroom_hours_override_ended">המנהל סיים את הפתיחה מחוץ לשעות הלימודים</string>
+    <string name="update_deferred_title">עדכון ממתין לקבוצת העדכון של הטאבלט</string>
+    <string name="update_state_deferred">העדכון %1$s אומת ויותקן החל מ-%2$s (עדכונים מדורגים).</string>
+    <string name="classroom_updates_section">עדכונים מדורגים</string>
+    <string name="classroom_updates_body">טאבלטים בקבוצת הפיילוט מתקינים עדכון מאומת מיד כשהוא מתפרסם. האחרים ממתינים, כך שגרסה בעייתית מגיעה קודם לטאבלטי הפיילוט. בדיקות החתימה זהות לשתי הקבוצות.</string>
+    <string name="classroom_updates_pilot">פיילוט: התקנה מיידית</string>
+    <string name="classroom_updates_general">כללי: המתנה אחרי הפרסום</string>
+    <string name="classroom_updates_delay">שעות המתנה (0 עד 336)</string>
+    <string name="classroom_updates_delay_invalid">יש להזין מספר שעות בין 0 ל-336.</string>
+    <string name="classroom_updates_save">שמירת העדכונים המדורגים</string>
+    <string name="audit_classroom_update_ring_saved">העדכונים המדורגים הוגדרו: %1$s</string>
 </resources>

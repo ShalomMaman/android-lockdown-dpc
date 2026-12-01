@@ -12,6 +12,9 @@ enum class UpdatePhase {
     UP_TO_DATE,
     INSTALLED,
     FAILED,
+
+    /** A verified newer version waits for this tablet's staged-update ring. */
+    DEFERRED,
 }
 
 data class UpdateSnapshot(
@@ -32,6 +35,8 @@ object UpdateStateStore {
     private const val KEY_CANDIDATE_SESSION = "candidate_session_id"
     private const val KEY_LAST_CHECKED = "last_checked_at"
     private const val KEY_HIGHEST_AUTHORIZED_VERSION = "highest_authorized_version"
+    private const val KEY_ROLLOUT_VERSION_CODE = "rollout_version_code"
+    private const val KEY_ROLLOUT_PUBLISHED_AT = "rollout_published_at"
 
     @JvmStatic
     fun read(context: Context): UpdateSnapshot {
@@ -106,6 +111,44 @@ object UpdateStateStore {
         reason,
         checked = true,
     )
+
+    /**
+     * A verified version that waits for the staged-update ring until
+     * [eligibleAtMillis]. Nothing is downloaded and the replay floor is unchanged.
+     */
+    fun recordDeferred(context: Context, versionName: String, versionCode: Long, eligibleAtMillis: Long) = write(
+        context,
+        UpdatePhase.DEFERRED,
+        context.getString(
+            R.string.update_state_deferred,
+            versionName,
+            java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                .format(java.util.Date(eligibleAtMillis)),
+        ),
+        versionName,
+        versionCode,
+        checked = true,
+    )
+
+    /**
+     * When [versionCode] was published, as far as this device can prove: the
+     * earliest signed `issuedAt` it has verified for it. A refreshed envelope
+     * for the same version never moves it later; a new version starts afresh.
+     */
+    fun recordRolloutSighting(context: Context, versionCode: Long, issuedAtSeconds: Long): Long {
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val publishedAt = com.example.lockdowndpc.classroom.UpdateRollout.publishedAt(
+            preferences.getLong(KEY_ROLLOUT_VERSION_CODE, -1L),
+            preferences.getLong(KEY_ROLLOUT_PUBLISHED_AT, 0L),
+            versionCode,
+            issuedAtSeconds,
+        )
+        preferences.edit()
+            .putLong(KEY_ROLLOUT_VERSION_CODE, versionCode)
+            .putLong(KEY_ROLLOUT_PUBLISHED_AT, publishedAt)
+            .commit()
+        return publishedAt
+    }
 
     fun highestAuthorizedVersion(context: Context): Long =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -70,7 +70,9 @@ public enum AuditEvent {
     CLASSROOM_SESSION_RESET_CHANGED("policy.classroom.reset.changed"),
     KIOSK_SESSION_CLEARED("kiosk.session.cleared"),
     CLASSROOM_SCHOOL_HOURS_CHANGED("policy.classroom.hours.changed"),
-    CLASSROOM_SCHOOL_HOURS_OVERRIDE("policy.classroom.hours.override");
+    CLASSROOM_SCHOOL_HOURS_OVERRIDE("policy.classroom.hours.override"),
+    CLASSROOM_UPDATE_RING_CHANGED("policy.classroom.update.ring.changed"),
+    UPDATE_DEFERRED("update.deferred");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";
