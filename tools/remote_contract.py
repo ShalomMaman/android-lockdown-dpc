@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -212,6 +213,54 @@ def ticket_bytes(value: str) -> bytes:
     return raw
 
 
+def _windows_tool(name: str) -> str:
+    # Never a same-named tool from Git's or MSYS's PATH entries.
+    return str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / name)
+
+
+def _windows_user_sid() -> str:
+    result = subprocess.run([_windows_tool("whoami.exe"), "/user", "/fo", "csv", "/nh"],
+                            capture_output=True, text=True, check=True)
+    sid = result.stdout.strip().rsplit(",", 1)[-1].strip('"')
+    if not re.fullmatch(r"S-1-[0-9-]+", sid):
+        raise OSError("could not read the current Windows user SID")
+    return sid
+
+
+def restrict_to_owner(path: Path, directory: bool = False) -> None:
+    """Owner-only access to a file (0600) or directory (0700), on POSIX and Windows.
+
+    Windows has no fchmod and ignores the mode bits; there the inherited ACL is
+    replaced by one entry granting the current user full control.
+    """
+    if os.name != "nt":
+        os.chmod(path, 0o700 if directory else 0o600)
+        return
+    subprocess.run([_windows_tool("icacls.exe"), str(path), "/inheritance:r",
+                    "/grant:r", f"*{_windows_user_sid()}:(OI)(CI)F" if directory
+                    else f"*{_windows_user_sid()}:F", "/q"],
+                   capture_output=True, check=True)
+
+
+def write_owner_only(path: Path, content: bytes) -> None:
+    """Create a new file only its owner can read (O_EXCL), portable to Windows."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        if os.name == "nt":
+            # Restrict before any content is written.
+            restrict_to_owner(path)
+        with os.fdopen(fd, "wb") as file:
+            fd = -1
+            file.write(content)
+            file.flush()
+            if os.name != "nt":
+                os.fchmod(file.fileno(), 0o600)
+            os.fsync(file.fileno())
+    finally:
+        if fd != -1:
+            os.close(fd)
+
+
 def write_private_bundle(output: Path, files: dict[str, bytes]) -> None:
     """Publish owner-only files in a new directory and clean up on failure."""
     if output.exists():
@@ -220,13 +269,10 @@ def write_private_bundle(output: Path, files: dict[str, bytes]) -> None:
     with tempfile.TemporaryDirectory(prefix=f".{output.name}.", dir=output.parent) as temporary:
         directory = Path(temporary)
         for name, content in files.items():
-            fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as file:
-                file.write(content)
-                file.flush()
-                os.fchmod(file.fileno(), 0o600)
-                os.fsync(file.fileno())
+            write_owner_only(directory / name, content)
         os.mkdir(output, 0o700)
+        if os.name == "nt":
+            restrict_to_owner(output, directory=True)
         published = []
         try:
             for name in files:
