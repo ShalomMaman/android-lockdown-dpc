@@ -13,11 +13,13 @@ import com.example.lockdowndpc.classroom.DeviceName;
 import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SessionReset;
 import com.example.lockdowndpc.classroom.SessionResetScheduler;
+import com.example.lockdowndpc.classroom.UpdateRollout;
 import com.example.lockdowndpc.security.DurablePreferences;
 
 /**
  * The classroom switches: the tablet's name, the session reset between
- * students and school hours, and the runtime state behind them (the last
+ * students, school hours and the staged update ring, and the runtime state
+ * behind them (the last
  * reset, an administrator's override, the screen timeout the resting screen
  * replaced).
  *
@@ -52,7 +54,43 @@ public final class ClassroomStore {
     private static final String KEY_OVERRIDE_UNTIL = "school_hours_override_until";
     private static final String KEY_SAVED_SCREEN_TIMEOUT = "resting_saved_screen_timeout";
 
+    public static final String EXTRA_UPDATE_RING = "dg.class.update.ring";
+    public static final String EXTRA_UPDATE_DELAY = "dg.class.update.delay";
+
+    private static final String KEY_UPDATE_RING = "update_ring";
+    private static final String KEY_UPDATE_DELAY = "update_delay_hours";
+
     private ClassroomStore() {}
+
+    /** The staged-update ring; {@link UpdateRollout#DEFAULT} (general, 24 h) until changed. */
+    public static synchronized UpdateRollout readUpdateRollout(Context context) {
+        SharedPreferences preferences = prefs(context);
+        try {
+            return new UpdateRollout(
+                    UpdateRollout.Ring.fromWire(preferences.getString(KEY_UPDATE_RING, UpdateRollout.DEFAULT.ring().wire)),
+                    preferences.getInt(KEY_UPDATE_DELAY, UpdateRollout.DEFAULT.delayHours()));
+        } catch (IllegalArgumentException corrupt) {
+            return UpdateRollout.DEFAULT;
+        }
+    }
+
+    /** Package-private: {@link AuthorizedPolicyWriter#setUpdateRollout} or provisioning. */
+    static synchronized boolean setUpdateRollout(Context context, UpdateRollout rollout) {
+        if (rollout.equals(readUpdateRollout(context))) {
+            return true;
+        }
+        SharedPreferences preferences = prefs(context);
+        SharedPreferences.Editor editor = preferences.edit()
+                .putString(KEY_UPDATE_RING, rollout.ring().wire)
+                .putInt(KEY_UPDATE_DELAY, rollout.delayHours());
+        boolean committed = DurablePreferences.commit(preferences, editor, KEY_UPDATE_RING, KEY_UPDATE_DELAY);
+        if (committed) {
+            AuditLog.append(context, AuditEvent.CLASSROOM_UPDATE_RING_CHANGED,
+                    context.getString(R.string.audit_classroom_update_ring_saved,
+                            FactoryResetProtectionLabels.isolate(rollout.ring().wire + " " + rollout.delayHours() + "h")));
+        }
+        return committed;
+    }
 
     /** When the kiosk is open; {@link SchoolHours#DEFAULT} (off) until changed. */
     public static synchronized SchoolHours readSchoolHours(Context context) {
@@ -272,6 +310,25 @@ public final class ClassroomStore {
                 provisioningInvalid(context, EXTRA_SCHOOL_HOURS);
             }
         }
+        String ring = extras.get(EXTRA_UPDATE_RING);
+        String delay = extras.get(EXTRA_UPDATE_DELAY);
+        if (ring != null || delay != null) {
+            UpdateRollout current = readUpdateRollout(context);
+            try {
+                setUpdateRollout(context, new UpdateRollout(
+                        ring == null ? current.ring() : UpdateRollout.Ring.fromWire(ring),
+                        delay == null ? current.delayHours() : parseHours(delay)));
+            } catch (IllegalArgumentException invalid) {
+                provisioningInvalid(context, EXTRA_UPDATE_RING);
+            }
+        }
+    }
+
+    private static int parseHours(String value) {
+        if (!value.matches("[0-9]{1,3}")) {
+            throw new IllegalArgumentException("update-delay-invalid");
+        }
+        return Integer.parseInt(value);
     }
 
     private static void recordName(Context context, Values extras) {

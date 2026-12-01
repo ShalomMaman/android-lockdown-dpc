@@ -494,4 +494,14 @@
     <string name="audit_classroom_hours_saved">School hours set to %1$s</string>
     <string name="audit_classroom_hours_override_started">The administrator opened the kiosk outside school hours</string>
     <string name="audit_classroom_hours_override_ended">The administrator ended the opening outside school hours</string>
+    <string name="update_deferred_title">An update is waiting for this tablet\'s ring</string>
+    <string name="update_state_deferred">Update %1$s is verified and installs from %2$s (staged updates).</string>
+    <string name="classroom_updates_section">Staged updates</string>
+    <string name="classroom_updates_body">Pilot tablets install a verified update as soon as it is published. The others wait, so a bad release reaches the pilot tablets first. Signature checks are the same for both.</string>
+    <string name="classroom_updates_pilot">Pilot: install at once</string>
+    <string name="classroom_updates_general">General: wait after publication</string>
+    <string name="classroom_updates_delay">Hours to wait (0 to 336)</string>
+    <string name="classroom_updates_delay_invalid">Enter a number of hours from 0 to 336.</string>
+    <string name="classroom_updates_save">Save staged updates</string>
+    <string name="audit_classroom_update_ring_saved">Staged updates set to %1$s</string>
 </resources>

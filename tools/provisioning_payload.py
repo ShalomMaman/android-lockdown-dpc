@@ -247,6 +247,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--school-hours-zone", metavar="ZONE",
                         help="Time zone of the school hours (device default Asia/Jerusalem)")
+    parser.add_argument(
+        "--update-ring",
+        choices=UPDATE_RINGS,
+        help="Staged updates on the signed channel: pilot installs at once, general waits (device default: general)",
+    )
+    parser.add_argument(
+        "--update-delay-hours",
+        type=int,
+        metavar="HOURS",
+        help=f"How long a general tablet waits after an update is published (0-{MAX_UPDATE_DELAY_HOURS}, device default 24)",
+    )
     parser.add_argument("--remote-server", help="Remote enrolment HTTPS server base URL")
     parser.add_argument("--remote-root", help="Unpadded base64url SHA-256 of the fleet root SPKI")
     parser.add_argument("--remote-tls-pin", action="append", help="Optional SPKI pin (up to two)")
@@ -780,6 +791,11 @@ SESSION_RESET_TIME_EXTRA = "dg.class.reset.time"
 # Mirrors com.example.lockdowndpc.classroom.SessionReset.Mode.
 SESSION_RESET_MODES = ("off", "button", "nightly", "both")
 CLOCK_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+UPDATE_RING_EXTRA = "dg.class.update.ring"
+UPDATE_DELAY_EXTRA = "dg.class.update.delay"
+# Mirrors com.example.lockdowndpc.classroom.UpdateRollout.
+UPDATE_RINGS = ("pilot", "general")
+MAX_UPDATE_DELAY_HOURS = 336
 SCHOOL_HOURS_EXTRA = "dg.class.hours"
 SCHOOL_HOURS_ZONE_EXTRA = "dg.class.hours.zone"
 # The week in the order a school in Israel reads it; mirrors SchoolHours.WEEK.
@@ -868,6 +884,16 @@ def classroom_options(
         if not TIME_ZONE.fullmatch(zone.strip()) or len(zone.strip()) > 64:
             raise ProvisioningError("--school-hours-zone must be an IANA identifier such as Asia/Jerusalem")
         local[SCHOOL_HOURS_ZONE_EXTRA] = zone.strip()
+    ring = getattr(args, "update_ring", None)
+    if ring is not None:
+        if ring not in UPDATE_RINGS:
+            raise ProvisioningError(f"--update-ring must be one of {', '.join(UPDATE_RINGS)}")
+        local[UPDATE_RING_EXTRA] = ring
+    delay = getattr(args, "update_delay_hours", None)
+    if delay is not None:
+        if not 0 <= delay <= MAX_UPDATE_DELAY_HOURS:
+            raise ProvisioningError(f"--update-delay-hours must be between 0 and {MAX_UPDATE_DELAY_HOURS}")
+        local[UPDATE_DELAY_EXTRA] = str(delay)
     if local and remote_extras:
         raise ProvisioningError(
             "the classroom options other than the tablet's name apply to local provisioning only; "

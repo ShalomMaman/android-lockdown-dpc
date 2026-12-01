@@ -134,5 +134,23 @@ class SchoolHoursTest(unittest.TestCase):
                 provisioning_payload.create(_namespace(output=output, force=True, school_hours_zone="Jerusalem"))
 
 
+class UpdateRingTest(unittest.TestCase):
+    def test_ring_and_delay_travel_as_admin_extras(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            provisioning_payload.create(_namespace(output=output, update_ring="general", update_delay_hours=48))
+            bundle = json.loads(output.read_bytes())[BUNDLE]
+            self.assertEqual("general", bundle["dg.class.update.ring"])
+            self.assertEqual("48", bundle["dg.class.update.delay"])
+
+    def test_out_of_range_values_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "payload.json"
+            for options in ({"update_ring": "beta"}, {"update_delay_hours": -1},
+                            {"update_delay_hours": 337}):
+                with self.subTest(options=options), self.assertRaises(provisioning_payload.ProvisioningError):
+                    provisioning_payload.create(_namespace(output=output, **options))
+
+
 if __name__ == "__main__":
     unittest.main()

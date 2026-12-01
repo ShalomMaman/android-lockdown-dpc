@@ -125,6 +125,29 @@ has completed on hardware.
 
 The device also records the highest authorized version code it has accepted. A compromised file host therefore cannot replay an older signed manifest after the device has observed a newer one.
 
+## Staged updates (pilot and general rings)
+
+Each tablet is in a ring, set in **Classroom settings**, the local policy
+document (`classroom.updateRing`, `classroom.updateDelayHours`) or the QR
+(`--update-ring`, `--update-delay-hours`; `dg.class.update.*`):
+
+- `pilot` installs a verified version as soon as it sees it;
+- `general` (the default) installs it only once it has been published for at
+  least the delay, **24 hours** by default (0–336).
+
+"Published" is the envelope's signed `issuedAt`, a field the update key
+already signs; no new field and no unsigned input is involved. A metadata
+refresh re-signs the same `versionCode` with a later `issuedAt`, so the device
+keeps the **earliest** `issuedAt` it has verified for that version: a refresh
+never restarts the wait, and a new version starts its own. The ring check runs
+after the signature, package, replay-floor and expiry checks and before the
+download; it neither raises the replay floor nor skips any APK check. A waiting
+version shows as `DEFERRED` ("installs from …"), is `update.deferred` in the
+audit log and "update pending" in the health report, and a one-off job checks
+again (re-verifying everything) a minute after it becomes eligible, besides the
+daily check. An administrator who needs a tablet on a release now moves it to
+the `pilot` ring.
+
 ## Bootstrap and rollback
 
 A device running a version without the updater needs one bootstrap installation through ADB. Routine updates no longer need a computer after that, provided the device has network access and can reach the HTTPS channel.

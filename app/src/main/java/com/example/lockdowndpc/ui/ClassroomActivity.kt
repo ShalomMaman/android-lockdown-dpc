@@ -19,6 +19,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Switch
 import androidx.compose.ui.platform.LocalConfiguration
 import com.example.lockdowndpc.classroom.SchoolHours
+import com.example.lockdowndpc.classroom.UpdateRollout
 import java.time.format.TextStyle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -225,8 +226,58 @@ private fun ClassroomScreen(onBack: () -> Unit) {
             },
         )
 
+        Spacer(Modifier.height(20.dp))
+        UpdatesSection(busy = busy, onSave = { rollout ->
+            save({ authority -> AuthorizedPolicyWriter.setUpdateRollout(context, authority, rollout) })
+        })
+
         Spacer(Modifier.height(24.dp))
         SecondaryAction(text = stringResource(R.string.classroom_close), enabled = !busy, onClick = onBack)
+    }
+}
+
+@Composable
+private fun UpdatesSection(busy: Boolean, onSave: (UpdateRollout) -> Unit) {
+    val context = LocalContext.current
+    val stored = ClassroomStore.readUpdateRollout(context)
+    var ring by remember { mutableStateOf(stored.ring()) }
+    var delay by remember { mutableStateOf(stored.delayHours().toString()) }
+    // A pilot tablet ignores the delay, so a half-typed one never blocks saving it.
+    val hours = delay.toIntOrNull()?.takeIf { it in 0..UpdateRollout.MAX_DELAY_HOURS }
+        ?: if (ring == UpdateRollout.Ring.PILOT) stored.delayHours() else null
+    val candidate = hours?.let { runCatching { UpdateRollout(ring, it) }.getOrNull() }
+    SectionCard(title = stringResource(R.string.classroom_updates_section)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.classroom_updates_body), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            ChoiceRow(stringResource(R.string.classroom_updates_general), ring == UpdateRollout.Ring.GENERAL, !busy) {
+                ring = UpdateRollout.Ring.GENERAL
+            }
+            ChoiceRow(stringResource(R.string.classroom_updates_pilot), ring == UpdateRollout.Ring.PILOT, !busy) {
+                ring = UpdateRollout.Ring.PILOT
+            }
+            if (ring == UpdateRollout.Ring.GENERAL) {
+                OutlinedTextField(
+                    value = delay,
+                    onValueChange = { delay = it.filter(Char::isDigit).take(3) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.classroom_updates_delay)) },
+                    singleLine = true,
+                    isError = candidate == null,
+                    supportingText = if (candidate != null) null else {
+                        { Text(stringResource(R.string.classroom_updates_delay_invalid)) }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    enabled = !busy,
+                )
+            }
+            ConsoleTextAction(
+                text = stringResource(R.string.classroom_updates_save),
+                enabled = candidate != null && candidate != stored,
+                loading = busy,
+                onClick = { candidate?.let(onSave) },
+            )
+        }
     }
 }
 

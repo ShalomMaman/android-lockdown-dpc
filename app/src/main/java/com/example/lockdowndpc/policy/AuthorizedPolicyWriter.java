@@ -188,6 +188,16 @@ public final class AuthorizedPolicyWriter {
                 && ClassroomStore.setOverrideUntil(context, Math.max(0L, untilMillis));
     }
 
+    /**
+     * The staged-update ring: pilot installs a verified update at once, general
+     * waits until it has been published for the delay. Never touches verification.
+     */
+    public static boolean setUpdateRollout(Context context, AdminAuthority authority,
+                                           com.example.lockdowndpc.classroom.UpdateRollout rollout) {
+        return AdminAuthority.permitsLocalOrShell(context, authority)
+                && ClassroomStore.setUpdateRollout(context, rollout);
+    }
+
     static boolean setSchedule(Context context, AdminAuthority authority, ScheduleSettings settings) {
         if (ManagementModeStore.read(context) != ManagementMode.LOCAL_PIN) {
             return false;

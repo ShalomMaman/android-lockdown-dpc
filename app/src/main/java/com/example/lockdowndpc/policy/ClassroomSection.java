@@ -35,6 +35,17 @@ public final class ClassroomSection {
             require(AuthorizedPolicyWriter.setSchoolHours(context, authority, plan.schoolHours), "school-hours");
             changed.add("school-hours");
         }
+        com.example.lockdowndpc.classroom.UpdateRollout currentRollout = ClassroomStore.readUpdateRollout(context);
+        com.example.lockdowndpc.classroom.UpdateRollout rollout;
+        try {
+            rollout = plan.updateRollout(currentRollout);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalStateException("classroom:" + invalid.getMessage());
+        }
+        if (!rollout.equals(currentRollout)) {
+            require(AuthorizedPolicyWriter.setUpdateRollout(context, authority, rollout), "update-ring");
+            changed.add("update-ring");
+        }
         return changed;
     }
 

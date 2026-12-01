@@ -15,6 +15,7 @@ import android.os.PersistableBundle;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SessionReset;
+import com.example.lockdowndpc.classroom.UpdateRollout;
 import com.example.lockdowndpc.security.AdminSession;
 
 import org.junit.After;
@@ -252,6 +253,36 @@ public class ClassroomStoreTest {
         LocalPolicyDocument.Checked again = check(LocalPolicyDocument.export(context));
         assertTrue(again.errors.toString(), again.getValid());
         assertEquals(List.of(), ClassroomSection.save(context, again.plan.classroom, authority));
+    }
+
+    @Test
+    public void theUpdateRingDefaultsToGeneralAndIsSetEverywhere() {
+        assertEquals(UpdateRollout.DEFAULT, ClassroomStore.readUpdateRollout(context));
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of(
+                ClassroomStore.EXTRA_UPDATE_RING, "pilot", ClassroomStore.EXTRA_UPDATE_DELAY, "48")));
+        assertEquals(new UpdateRollout(UpdateRollout.Ring.PILOT, 48), ClassroomStore.readUpdateRollout(context));
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of(ClassroomStore.EXTRA_UPDATE_DELAY, "999")));
+        assertEquals(48, ClassroomStore.readUpdateRollout(context).delayHours());
+
+        LocalPolicyDocument.Checked checked = check(
+                "{\"schemaVersion\":1,\"classroom\":{\"updateRing\":\"general\",\"updateDelayHours\":12}}");
+        assertTrue(checked.errors.toString(), checked.getValid());
+        AdminAuthority authority = localAuthority();
+        assertEquals(List.of("update-ring"), ClassroomSection.save(context, checked.plan.classroom, authority));
+        assertEquals(new UpdateRollout(UpdateRollout.Ring.GENERAL, 12), ClassroomStore.readUpdateRollout(context));
+        assertFalse(check("{\"schemaVersion\":1,\"classroom\":{\"updateDelayHours\":337}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"classroom\":{\"updateRing\":\"beta\"}}").getValid());
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"updateDelayHours\":12,\"updateRing\":\"general\""));
+        assertFalse(AuthorizedPolicyWriter.setUpdateRollout(context, null, UpdateRollout.DEFAULT));
+    }
+
+    @Test
+    public void theDeviceRemembersTheEarliestSignedPublicationOfAVersion() {
+        com.example.lockdowndpc.updates.UpdateStateStore store = com.example.lockdowndpc.updates.UpdateStateStore.INSTANCE;
+        assertEquals(1_000L, store.recordRolloutSighting(context, 23L, 1_000L));
+        assertEquals(1_000L, store.recordRolloutSighting(context, 23L, 5_000L));
+        assertEquals(9_000L, store.recordRolloutSighting(context, 24L, 9_000L));
     }
 
     /** A device without a kiosk: the classroom section never touches one. */
