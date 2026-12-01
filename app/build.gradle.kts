@@ -39,12 +39,15 @@ val unpublishedReleaseSignerAllowed =
         providers.environmentVariable("CODEQL_EXTRACTOR_JAVA_ROOT").isPresent
 val unpublishedReleaseKeystore = rootProject.file(".gradle/device-guard-unpublished-release.p12")
 val generateUnpublishedReleaseSigner by tasks.registering(Exec::class) {
-    outputs.file(unpublishedReleaseKeystore)
-    onlyIf { !unpublishedReleaseKeystore.exists() }
-    doFirst { unpublishedReleaseKeystore.parentFile.mkdirs() }
+    // Local vals only: a lambda that touches a script-level value captures the
+    // script object, which the configuration cache cannot serialize.
+    val keystore = unpublishedReleaseKeystore
+    outputs.file(keystore)
+    onlyIf { !keystore.exists() }
+    doFirst { keystore.parentFile.mkdirs() }
     commandLine(
         File(System.getProperty("java.home"), "bin/keytool"), "-genkeypair",
-        "-keystore", unpublishedReleaseKeystore, "-storetype", "PKCS12",
+        "-keystore", keystore, "-storetype", "PKCS12",
         "-storepass", "android", "-alias", "unpublished-release", "-keyalg", "RSA",
         "-keysize", "2048", "-validity", "3650",
         "-dname", "CN=Device Guard Unpublished Release",
@@ -229,8 +232,12 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// Evaluated once the init scripts have chosen the signer, and stored by the
+// configuration cache as a plain value.
+val releaseUsesUnpublishedSigner = provider { releaseSigningConfigName() == unpublishedReleaseSignerName }
 generateUnpublishedReleaseSigner.configure {
-    onlyIf { releaseSigningConfigName() == unpublishedReleaseSignerName }
+    val usesUnpublished = releaseUsesUnpublishedSigner
+    onlyIf { usesUnpublished.get() }
 }
 tasks.matching { it.name == "validateSigningRelease" }.configureEach {
     dependsOn(generateUnpublishedReleaseSigner)
