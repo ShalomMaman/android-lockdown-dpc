@@ -393,7 +393,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                     render();
                 }
             });
-        }, "kiosk-recovery-check").start();
+        }).start();
     }
 
     /**
