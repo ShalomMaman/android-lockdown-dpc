@@ -77,6 +77,7 @@ public final class DeviceName {
 
     private static int[] loadForbiddenBoundaries() {
         // Shared with the QR tool so Android's and Python's Unicode versions cannot disagree.
+        // Refresh this table with each Android/Unicode release.
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(Objects.requireNonNull(
                 DeviceName.class.getResourceAsStream("/device-name-forbidden.txt"),
                 "Missing device-name-forbidden.txt"), StandardCharsets.US_ASCII))) {

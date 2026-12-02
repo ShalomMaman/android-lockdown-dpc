@@ -1,4 +1,4 @@
-"""Verify the merged manifest and remote-enrolment boundary of a release APK."""
+"""Verify a release APK manifest, remote-enrolment boundary, and device-name resource."""
 
 import re
 import subprocess
@@ -109,7 +109,10 @@ def verify_release(apk: Path, aapt2: Path, dexdump: Path) -> dict[str, str]:
     if fields.get("REMOTE_ENROLMENT_ENABLED") != "false":
         raise VerificationError("compiled REMOTE_ENROLMENT_ENABLED must be false")
     with ZipFile(apk) as archive:
-        for entry in archive.namelist():
+        entries = archive.namelist()
+        if "device-name-forbidden.txt" not in entries:
+            raise VerificationError("release APK is missing device-name-forbidden.txt at the archive root")
+        for entry in entries:
             if re.fullmatch(r"classes\d*\.dex", entry):
                 dex = archive.read(entry)
                 if any(marker in dex for marker in LAB_MARKERS):

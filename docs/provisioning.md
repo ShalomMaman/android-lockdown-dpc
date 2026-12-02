@@ -314,6 +314,7 @@ characters (including bidirectional controls), surrogate code points,
 unassigned code points and private-use code points. Zero-width joiner (U+200D)
 and zero-width non-joiner (U+200C) are allowed for emoji and text shaping.
 Hangul fillers U+115F, U+1160, U+3164 and U+FFA0 are refused.
+If a stored name contains a character that is now forbidden, it reads back as empty.
 
 **School hours.** While they are on and the time is outside them, a site
 kiosk (single or multi-site) shows a calm "הטאבלט במנוחה" (the tablet is

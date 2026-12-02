@@ -4,12 +4,15 @@ import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.NetworkCapabilities
 import android.os.PersistableBundle
 import android.os.UserManager
 import com.example.lockdowndpc.admin.LockdownAdminReceiver
 import com.example.lockdowndpc.remote.RemoteClockSample
+import com.example.lockdowndpc.remote.RemoteCrypto
 import com.example.lockdowndpc.remote.RemoteHttpRefusal
 import com.example.lockdowndpc.remote.RemoteSync
 import com.example.lockdowndpc.remote.RemoteTime
@@ -82,6 +85,37 @@ class RemoteTestJobTest {
         assertFalse(RemoteEnrolmentGate.permitsLocalProvisioning(request))
         LockdownAdminReceiver().onProfileProvisioningComplete(context, request)
         assertEquals("", ClassroomStore.readDeviceName(context))
+    }
+
+    @Test fun successfulRemoteProvisioningSavesDeviceName() {
+        val context = RuntimeEnvironment.getApplication()
+        assertTrue(RemoteEnrolmentGate.permits())
+        shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        assertTrue(shadowOf(dpm).setDeviceOwner(LockdownAdminReceiver.componentName(context)))
+        val appInfo = context.applicationInfo
+        appInfo.flags = appInfo.flags and (ApplicationInfo.FLAG_TEST_ONLY or ApplicationInfo.FLAG_DEBUGGABLE).inv()
+        // The compliance activity has already finished when the receiver is notified.
+        assertTrue(context.getSharedPreferences("provisioning", Context.MODE_PRIVATE)
+            .edit().putBoolean("compliance_done", true).commit())
+
+        val server = "https://enrolment.example.test"
+        val name = "Class 3 tablet 5"
+        val extras = PersistableBundle().apply {
+            putString("dg.remote.v", "1")
+            putString("dg.remote.server", server)
+            putString("dg.remote.root", RemoteCrypto.encode(ByteArray(32)))
+            putString("dg.remote.ticket", RemoteCrypto.encode(ByteArray(24)))
+            putString(ClassroomStore.EXTRA_DEVICE_NAME, " $name ")
+        }
+        val request = Intent(DeviceAdminReceiver.ACTION_PROFILE_PROVISIONING_COMPLETE)
+            .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras)
+
+        assertFalse(RemoteEnrolmentGate.permitsLocalProvisioning(request))
+        assertEquals("", ClassroomStore.readDeviceName(context))
+        LockdownAdminReceiver().onProfileProvisioningComplete(context, request)
+        assertEquals(server, RemoteClientStore(context).config()?.server)
+        assertEquals(name, ClassroomStore.readDeviceName(context))
     }
 
     @Test fun staleClockIsCorrectedOnceWithAFreshExchangeAndReasonInTheNextReport() {

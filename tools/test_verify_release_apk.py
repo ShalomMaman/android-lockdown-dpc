@@ -27,12 +27,14 @@ MANIFEST = """
 class VerifyReleaseApkTest(unittest.TestCase):
     package = "com.example.lockdowndpc"
 
-    def verify(self, gate="false", secondary_dex=b""):
+    def verify(self, gate="false", secondary_dex=b"", resource_path="device-name-forbidden.txt"):
         with tempfile.TemporaryDirectory() as directory:
             apk = Path(directory) / "app.apk"
             with ZipFile(apk, "w") as archive:
                 archive.writestr("classes.dex", b"")
                 archive.writestr("classes2.dex", secondary_dex)
+                if resource_path is not None:
+                    archive.writestr(resource_path, "0000 0020\n")
             with (
                 patch("verify_release_apk.read_apk_identity", return_value=(self.package, 14, "1.0")),
                 patch("verify_release_apk.subprocess.check_output", return_value=MANIFEST),
@@ -43,6 +45,11 @@ class VerifyReleaseApkTest(unittest.TestCase):
 
     def test_release_boundary_accepts_disabled_gate_and_expected_exports(self):
         self.verify()
+
+    def test_requires_device_name_resource_at_archive_root(self):
+        for path in (None, "assets/device-name-forbidden.txt"):
+            with self.subTest(path=path), self.assertRaisesRegex(VerificationError, "missing device-name-forbidden"):
+                self.verify(resource_path=path)
 
     def test_rejects_enabled_or_missing_compiled_gate(self):
         for value in ("true", None):
