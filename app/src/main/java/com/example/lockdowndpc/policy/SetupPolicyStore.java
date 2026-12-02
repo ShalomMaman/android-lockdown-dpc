@@ -28,21 +28,25 @@ import android.content.Context;
  * <p>Anything the count cannot see ends the deferral (fails closed): a reboot (the
  * time between the last saved check and the shutdown is unknown, so it is taken to
  * reach the cap), a boot count that cannot be read, a wall clock that reads earlier
- * than the recorded start, a count that cannot be saved, and a checkpoint that
- * cannot be scheduled. Once ended, a permanent marker is saved with the reason and
- * never cleared; after that every pass hides as if setup were complete (the setup
- * wizard itself is still left alone). An end other than the cap is logged and
- * written to the audit log.
+ * than the recorded start, a count or marker that cannot be saved or read, and
+ * neither a checkpoint nor the cap alarm can be scheduled. Once ended, a permanent
+ * marker is saved with the reason (a checked {@code commit()}) and never cleared;
+ * if that write fails, the end still holds for the rest of this process. After that
+ * every pass hides as if setup were complete (the setup wizard itself is still left
+ * alone). An end other than the cap is logged and written to the audit log.
  *
- * <p>The hides apply at the first check after the deferral ends. Checkpoints are
- * requested every {@link #DEFERRAL_CHECKPOINT_MILLIS}, but Android may run them
- * later (for example in Doze), so on a device left idle the hides can apply some
- * time after the 30 minutes; any pass that runs sooner applies them then.
+ * <p>The hides apply at the first check after the deferral ends. There are two
+ * independent triggers at the cap: checkpoint jobs, requested every
+ * {@link #DEFERRAL_CHECKPOINT_MILLIS} but which Android may run later (for example
+ * in Doze), and an alarm set for the moment the cap falls due
+ * ({@link SetupCompleteJobService#scheduleCapAlarm}). Any pass that runs sooner
+ * applies them then.
  *
  * <p>A pass that defers is stored as not verified: the local state stays
- * {@code APPLYING} with {@link #HIDES_DEFERRED_FLAG} as its error, the
- * reconciliation record says {@code DEFERRED} rather than {@code VERIFIED}, and the
- * flag is reported in health for as long as the last pass deferred.
+ * {@code APPLYING} with {@link #HIDES_DEFERRED_FLAG} as its error, the pass result
+ * carries {@code hidesDeferred}, so the reconciliation record says {@code DEFERRED}
+ * rather than {@code VERIFIED} and the verification callback says not verified, and
+ * the flag is reported in health for as long as the last pass deferred.
  */
 public final class SetupPolicyStore {
     private static final String PREFS = "setup_policy";
@@ -172,8 +176,45 @@ public final class SetupPolicyStore {
         return sum < a ? Long.MAX_VALUE : sum;
     }
 
-    /** The saved deferral, or null when no pass has deferred yet. */
+    /**
+     * Set once this process has ended the deferral, whether or not the marker could
+     * be saved: the application context it was ended for and the reason. A marker
+     * that was never written lives here, so this process keeps failing closed. Never
+     * cleared; keyed by the application context (one per process) so that each
+     * Robolectric test, which gets a new application, starts clean.
+     */
+    private static volatile java.lang.ref.WeakReference<Context> endedInProcessFor;
+    private static volatile String endedInProcessReason = "";
+
+    private static boolean endedInProcess(Context context) {
+        java.lang.ref.WeakReference<Context> ended = endedInProcessFor;
+        return ended != null && ended.get() == context.getApplicationContext();
+    }
+
+    private static Deferral endedState(String reason) {
+        return new Deferral(0L, SETUP_DEFERRAL_CAP_MILLIS, 0L, -1L, true, reason);
+    }
+
+    /**
+     * The saved deferral, or null when no pass has deferred yet. Once this process
+     * has ended the deferral, an ended state even if the marker was never saved.
+     */
     static Deferral readDeferral(Context context) {
+        if (endedInProcess(context)) {
+            try {
+                Deferral saved = readSavedDeferral(context);
+                if (saved != null && saved.capReached()) {
+                    return saved;
+                }
+            } catch (RuntimeException unreadable) {
+                // The in-process end below.
+            }
+            return endedState(endedInProcessReason);
+        }
+        return readSavedDeferral(context);
+    }
+
+    private static Deferral readSavedDeferral(Context context) {
         android.content.SharedPreferences prefs = prefs(context);
         boolean capReached = prefs.getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
         long started = prefs.getLong(KEY_DEFERRAL_STARTED_AT, 0L);
@@ -188,16 +229,30 @@ public final class SetupPolicyStore {
                 capReached ? prefs.getString(KEY_DEFERRAL_END_REASON, "") : "");
     }
 
-    /** Whether the deferral has ended. Permanent: nothing clears it. */
+    /**
+     * Whether the deferral has ended. Permanent: nothing clears it. True as well when
+     * this process ended it without saving the marker, and when the marker cannot be
+     * read (fail closed).
+     */
     static boolean deferralCapReached(Context context) {
-        return prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+        if (endedInProcess(context)) {
+            return true;
+        }
+        try {
+            return prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+        } catch (RuntimeException unreadable) {
+            return true;
+        }
     }
 
     /** Why the deferral ended, or empty while it holds or never started. */
     public static String readDeferralEndReason(Context context) {
         try {
-            return deferralCapReached(context)
-                    ? prefs(context).getString(KEY_DEFERRAL_END_REASON, "") : "";
+            if (!deferralCapReached(context)) {
+                return "";
+            }
+            String saved = prefs(context).getString(KEY_DEFERRAL_END_REASON, "");
+            return saved == null || saved.isEmpty() ? endedInProcessReason : saved;
         } catch (RuntimeException unreadable) {
             return "";
         }
@@ -209,6 +264,9 @@ public final class SetupPolicyStore {
      * defers without a bound.
      */
     static synchronized Deferral countDeferral(Context context, long nowWall, long nowRealtime, long boot) {
+        if (endedInProcess(context)) {
+            return readDeferral(context);
+        }
         try {
             Deferral previous = readDeferral(context);
             Deferral next = advance(previous, nowWall, nowRealtime, boot);
@@ -234,26 +292,43 @@ public final class SetupPolicyStore {
             // Fall through: ended.
         }
         markCapReached(context, END_STORAGE);
-        return new Deferral(0L, SETUP_DEFERRAL_CAP_MILLIS, 0L, -1L, true, END_STORAGE);
+        return endedState(END_STORAGE);
     }
 
     /**
      * Ends the deferral for good, keeping the first saved reason, and reports it.
      * Used where the count itself is fine but the deferral cannot be kept bounded.
+     * The end holds in this process first; the marker is then saved with
+     * {@code commit()}, whose result is checked. Returns whether the marker is saved:
+     * when it is not, this process still treats the deferral as ended, and the
+     * failure is logged and audited.
      */
-    static synchronized void markCapReached(Context context, String reason) {
+    static synchronized boolean markCapReached(Context context, String reason) {
+        boolean first = !endedInProcess(context);
+        if (first) {
+            endedInProcessReason = reason;
+            endedInProcessFor = new java.lang.ref.WeakReference<>(context.getApplicationContext());
+        }
+        boolean saved;
         try {
-            if (deferralCapReached(context)) {
-                return;
+            android.content.SharedPreferences prefs = prefs(context);
+            if (prefs.getBoolean(KEY_DEFERRAL_CAP_REACHED, false)) {
+                return true;
             }
-            prefs(context).edit()
+            saved = prefs.edit()
                     .putBoolean(KEY_DEFERRAL_CAP_REACHED, true)
                     .putString(KEY_DEFERRAL_END_REASON, reason)
                     .commit();
-        } catch (RuntimeException ignored) {
-            // A pass that cannot save this still sees the fault and does not defer.
+        } catch (RuntimeException unsaved) {
+            saved = false;
         }
-        reportEnded(context, reason);
+        if (first) {
+            reportEnded(context, reason);
+        }
+        if (!saved) {
+            reportEnded(context, END_STORAGE + ":marker-not-saved");
+        }
+        return saved;
     }
 
     /** Logs and audits an end of the deferral other than the cap itself. */

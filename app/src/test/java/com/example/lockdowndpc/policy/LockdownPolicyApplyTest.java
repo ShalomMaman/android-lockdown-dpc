@@ -330,9 +330,14 @@ public class LockdownPolicyApplyTest {
     public void aDeferringPassIsRecordedAsDeferredNotVerified() throws Exception {
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
         LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+        // Provisioning keeps its own success: the pass read back clean.
         assertTrue(result.errors().toString(), result.applied());
+        // The deferral travels with the pass result: not verified.
+        assertTrue(result.hidesDeferred());
+        assertFalse(result.verified());
 
-        assertTrue(PolicyReconciliationCoordinator.recordResult(
+        // The stored outcome and the verification answer agree: DEFERRED, not verified.
+        assertFalse(PolicyReconciliationCoordinator.recordResult(
                 context, PolicyReconciliationCoordinator.PROVISIONING_COMPLIANCE_REASON, result));
         ReconciliationRecord.Snapshot record = ReconciliationRecord.read(context);
         assertEquals(ReconciliationRecord.Outcome.DEFERRED, record.outcome());
@@ -361,6 +366,59 @@ public class LockdownPolicyApplyTest {
         assertEquals(ReconciliationRecord.Outcome.VERIFIED, ReconciliationRecord.read(context).outcome());
         assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.ReconciliationOutcome.VERIFIED,
                 com.example.lockdowndpc.health.DeviceHealthCollector.read(context).reconciliation().outcome());
+    }
+
+    /**
+     * Issue #177: the stored outcome is decided by the pass result, not by a separate
+     * preference that could be unreadable or stale. A deferring result whose
+     * preference says otherwise is still DEFERRED and not verified, and a clean
+     * result is VERIFIED whatever the preference says.
+     */
+    @Test
+    public void theStoredOutcomeFollowsThePassResultNotTheDeferralPreference() {
+        LockdownPolicyController.PolicyResult deferred =
+                new LockdownPolicyController.PolicyResult(true, true, 1, 1, java.util.List.of(), true);
+        SetupPolicyStore.recordPassDeferredHides(context, false);
+        assertFalse(PolicyReconciliationCoordinator.recordResult(context, "boot", deferred));
+        assertEquals(ReconciliationRecord.Outcome.DEFERRED, ReconciliationRecord.read(context).outcome());
+        assertEquals(SetupPolicyStore.HIDES_DEFERRED_FLAG, ReconciliationRecord.read(context).detail());
+
+        LockdownPolicyController.PolicyResult clean =
+                new LockdownPolicyController.PolicyResult(true, true, 1, 1, java.util.List.of());
+        assertFalse(clean.hidesDeferred());
+        assertTrue(clean.verified());
+        SetupPolicyStore.recordPassDeferredHides(context, true);
+        assertTrue(PolicyReconciliationCoordinator.recordResult(context, "boot", clean));
+        assertEquals(ReconciliationRecord.Outcome.VERIFIED, ReconciliationRecord.read(context).outcome());
+
+        LockdownPolicyController.PolicyResult failed =
+                new LockdownPolicyController.PolicyResult(true, false, 0, 0, java.util.List.of("x"), true);
+        assertFalse(failed.verified());
+        assertFalse(PolicyReconciliationCoordinator.recordResult(context, "boot", failed));
+        assertEquals(ReconciliationRecord.Outcome.FAILED, ReconciliationRecord.read(context).outcome());
+    }
+
+    /**
+     * Issue #177: the verification callback of an unattended pass gives the same
+     * answer as the stored record: a pass that deferred hides is not verified.
+     */
+    @Test
+    public void theVerificationCallbackReportsADeferringPassAsNotVerified() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        // The first pass records protection as enabled, as provisioning does.
+        assertTrue(LockdownPolicyController.apply(context).applied());
+        java.util.concurrent.atomic.AtomicReference<Boolean> verified =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        PolicyReconciliationCoordinator.reconcileAsyncVerified(context, "boot", verified::set);
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        assertEquals(Boolean.FALSE, verified.get());
+        assertEquals(ReconciliationRecord.Outcome.DEFERRED, ReconciliationRecord.read(context).outcome());
+
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        PolicyReconciliationCoordinator.reconcileAsyncVerified(context, "user-setup-complete", verified::set);
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        assertEquals(Boolean.TRUE, verified.get());
+        assertEquals(ReconciliationRecord.Outcome.VERIFIED, ReconciliationRecord.read(context).outcome());
     }
 
     /** Issue #177: a user_setup_complete that cannot be read as a number does not defer. */

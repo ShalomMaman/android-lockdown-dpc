@@ -1,11 +1,15 @@
 package com.example.lockdowndpc.policy;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -24,11 +28,21 @@ import android.util.Log;
  * deferral from saved values and, once it has ended, runs a pass, so the deferred
  * hides apply even if Android never reports setup complete. Android may run a
  * checkpoint late; that only delays when the hides apply, never what is counted.
- * A checkpoint that cannot be scheduled ends the deferral.
+ *
+ * <p>Because Android may run that job late, an alarm is set as well, independent
+ * of the job, for the time the cap falls due ({@link #scheduleCapAlarm}): exact
+ * while idle when exact alarms are permitted, otherwise allowed while idle. It wakes
+ * {@link SetupDeferralAlarmReceiver}, which counts the deferral the same way and runs
+ * a pass once it has ended. Only when neither the checkpoint job nor the alarm can
+ * be scheduled does the deferral end at once (fail closed). The alarm is cancelled
+ * once the deferral no longer holds.
  */
 public final class SetupCompleteJobService extends JobService {
     static final int JOB_ID = 0x53555743;
     static final int CAP_JOB_ID = 0x53554350;
+    /** The broadcast the cap alarm sends to {@link SetupDeferralAlarmReceiver}. */
+    static final String ACTION_CAP_ALARM = "com.example.lockdowndpc.action.SETUP_DEFERRAL_CAP";
+    private static final int CAP_ALARM_REQUEST_CODE = 0x53554341;
     /** The deadline requested for a checkpoint after its delay; Android may still run it later. */
     static final long CAP_JOB_SLACK_MILLIS = SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS;
     private static final String TAG = "SetupCompleteJob";
@@ -83,6 +97,61 @@ public final class SetupCompleteJobService extends JobService {
         }
     }
 
+    /**
+     * Sets the cap alarm for {@code atElapsedRealtime} (the {@code elapsedRealtime}
+     * at which the cap falls due), replacing an earlier one. Exact while idle when
+     * exact alarms are permitted, else allowed while idle (Android may still batch
+     * it, but it fires in Doze). Returns whether an alarm is set: false when there is
+     * no alarm service or setting it threw.
+     */
+    static boolean scheduleCapAlarm(Context context, long atElapsedRealtime) {
+        try {
+            AlarmManager alarms = context.getSystemService(AlarmManager.class);
+            if (alarms == null) {
+                Log.w(TAG, "setup-cap-alarm-not-scheduled:no-alarm-service");
+                return false;
+            }
+            long at = Math.max(0L, atElapsedRealtime);
+            PendingIntent operation = capAlarmOperation(context, PendingIntent.FLAG_UPDATE_CURRENT);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()) {
+                try {
+                    alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, operation);
+                    return true;
+                } catch (SecurityException revoked) {
+                    // Revoked since the check: the inexact alarm below.
+                }
+            }
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, operation);
+            return true;
+        } catch (RuntimeException refused) {
+            Log.w(TAG, "setup-cap-alarm-not-scheduled:" + refused.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** Cancels the cap alarm; a device that never set one is left untouched. */
+    static void cancelCapAlarm(Context context) {
+        try {
+            PendingIntent existing = capAlarmOperation(context, PendingIntent.FLAG_NO_CREATE);
+            if (existing == null) {
+                return;
+            }
+            AlarmManager alarms = context.getSystemService(AlarmManager.class);
+            if (alarms != null) {
+                alarms.cancel(existing);
+            }
+            existing.cancel();
+        } catch (RuntimeException refused) {
+            Log.w(TAG, "setup-cap-alarm-not-cancelled:" + refused.getClass().getSimpleName());
+        }
+    }
+
+    private static PendingIntent capAlarmOperation(Context context, int flags) {
+        Intent intent = new Intent(context, SetupDeferralAlarmReceiver.class).setAction(ACTION_CAP_ALARM);
+        return PendingIntent.getBroadcast(context, CAP_ALARM_REQUEST_CODE, intent,
+                flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     @Override
     public boolean onStartJob(JobParameters params) {
         Context context = getApplicationContext();
@@ -92,10 +161,12 @@ public final class SetupCompleteJobService extends JobService {
             // (the cap, or setup complete), a pass applies the hides.
             if (LockdownPolicyController.checkpointSetupDeferral(context)) {
                 // This job is still the armed one while it runs: replace it. If the
-                // next checkpoint cannot be armed, end the deferral and run the pass.
+                // next checkpoint cannot be armed and the cap alarm cannot be set
+                // either, end the deferral and run the pass.
                 SetupPolicyStore.Deferral deferral = SetupPolicyStore.readDeferral(context);
                 long remaining = deferral == null ? 0L : deferral.remainingMillis();
-                if (scheduleCap(context, Math.min(remaining, SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), true)) {
+                boolean job = scheduleCap(context, Math.min(remaining, SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), true);
+                if (job || scheduleCapAlarm(context, android.os.SystemClock.elapsedRealtime() + remaining)) {
                     return false;
                 }
                 SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_NOT_SCHEDULED);
@@ -111,13 +182,17 @@ public final class SetupCompleteJobService extends JobService {
     }
 
     private boolean runPass(Context context, JobParameters params, String trigger) {
-        Runnable done = () -> jobFinished(params, false);
+        runPass(context, trigger, () -> jobFinished(params, false));
+        return true;
+    }
+
+    /** Queues the pass that applies what the deferral held back; {@code done} runs when it ends. */
+    static void runPass(Context context, String trigger, Runnable done) {
         if (!ManagementModeStore.read(context).usesLocalPolicy() || AllowedAppsStore.isProtectionEnabled(context)) {
             PolicyReconciliationCoordinator.reconcileAsync(context, trigger, done);
         } else {
             PolicyReconciliationCoordinator.pauseAsync(context, trigger, done);
         }
-        return true;
     }
 
     @Override

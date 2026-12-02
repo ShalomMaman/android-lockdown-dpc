@@ -52,10 +52,10 @@ public final class LockdownPolicyController {
         }
         beginPassDeferralRecord();
         try {
-            if (LightProfileStore.isEnabled(context)) {
-                return applyLight(context);
-            }
-            return applyProtectionOn(context, true, new ArrayList<>(), null, null);
+            PolicyResult result = LightProfileStore.isEnabled(context)
+                    ? applyLight(context)
+                    : applyProtectionOn(context, true, new ArrayList<>(), null, null);
+            return result.withHidesDeferred(passDeferredHides);
         } finally {
             endPassDeferralRecord(context);
         }
@@ -155,7 +155,7 @@ public final class LockdownPolicyController {
         }
         beginPassDeferralRecord();
         try {
-            return applyProtectionOn(context, false, errors, null, null);
+            return applyProtectionOn(context, false, errors, null, null).withHidesDeferred(passDeferredHides);
         } finally {
             endPassDeferralRecord(context);
         }
@@ -177,7 +177,8 @@ public final class LockdownPolicyController {
         if (!localeVerified) errors.add("remote-locale-unverified");
         beginPassDeferralRecord();
         try {
-            return applyProtectionOn(context, false, errors, stillCurrent, recordReleases);
+            return applyProtectionOn(context, false, errors, stillCurrent, recordReleases)
+                    .withHidesDeferred(passDeferredHides);
         } finally {
             endPassDeferralRecord(context);
         }
@@ -1799,8 +1800,10 @@ public final class LockdownPolicyController {
      * has not ended ({@link SetupPolicyStore#advance}: the saved count reaching
      * {@link SetupPolicyStore#SETUP_DEFERRAL_CAP_MILLIS}, a reboot, or the permanent
      * marker). Counts the deferral from saved values, notes it for the pass being run
-     * and arms the end-of-setup job and the next checkpoint; a checkpoint that cannot
-     * be armed ends the deferral.
+     * and arms the end-of-setup job, the next checkpoint and the cap alarm (two
+     * independent triggers at the cap); only when neither the checkpoint nor the
+     * alarm can be armed does the deferral end at once. Once the deferral no longer
+     * holds, the cap alarm is cancelled.
      */
     static boolean deferringHides(Context context) {
         return deferringHides(context, System.currentTimeMillis(),
@@ -1808,7 +1811,15 @@ public final class LockdownPolicyController {
     }
 
     static boolean deferringHides(Context context, long nowWall, long nowRealtime, long boot) {
-        if (!setupReportedIncomplete(context) || !SetupPolicyStore.readDeferHides(context)) {
+        boolean deferring = deferralHolds(context, nowWall, nowRealtime, boot);
+        if (!deferring) {
+            SetupCompleteJobService.cancelCapAlarm(context);
+        }
+        return deferring;
+    }
+
+    private static boolean deferralHolds(Context context, long nowWall, long nowRealtime, long boot) {
+        if (!setupReportedIncomplete(context) || !ownerDefersHides(context)) {
             return false;
         }
         if (SetupPolicyStore.deferralCapReached(context)) {
@@ -1822,16 +1833,30 @@ public final class LockdownPolicyController {
             return false;
         }
         SetupCompleteJobService.schedule(context);
-        // Without an armed checkpoint nothing would count the deferral on an idle
-        // device: end it now (fail closed) rather than defer without a bound.
-        if (!SetupCompleteJobService.scheduleCap(context,
-                Math.min(deferral.remainingMillis(), SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), false)) {
+        // Two independent triggers at the cap: the checkpoint job (which Android may
+        // run late) and an alarm for the time the cap falls due. Both are attempted.
+        // With neither armed nothing would count the deferral on an idle device: end
+        // it now (fail closed) rather than defer without a bound.
+        boolean checkpoint = SetupCompleteJobService.scheduleCap(context,
+                Math.min(deferral.remainingMillis(), SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), false);
+        boolean alarm = SetupCompleteJobService.scheduleCapAlarm(context,
+                Math.max(0L, nowRealtime) + deferral.remainingMillis());
+        if (!checkpoint && !alarm) {
             SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_NOT_SCHEDULED);
             return false;
         }
         passDeferredHides = true;
         Log.w(TAG, SetupPolicyStore.HIDES_DEFERRED_FLAG);
         return true;
+    }
+
+    /** The owner's {@code setup.deferHides}; a switch that cannot be read does not defer. */
+    private static boolean ownerDefersHides(Context context) {
+        try {
+            return SetupPolicyStore.readDeferHides(context);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
     }
 
     /**
@@ -2692,18 +2717,42 @@ public final class LockdownPolicyController {
         return errors.size() == 1 ? first : first + " (and " + (errors.size() - 1) + " more)";
     }
 
+    /**
+     * What a pass did. {@code applied}: the pass read back clean, which is what
+     * provisioning reports. {@code hidesDeferred}: the pass held hides back for setup
+     * ({@code setup.deferHides}), so what it deferred is not in force; carried here,
+     * with the pass, so that the stored reconciliation outcome and every verification
+     * callback read the same answer ({@link #verified}).
+     */
     public record PolicyResult(
             boolean deviceOwner,
             boolean applied,
             int blockedPackages,
             int allowedPackages,
-            List<String> errors
+            List<String> errors,
+            boolean hidesDeferred
     ) {
         public PolicyResult {
             errors = List.copyOf(errors);
             if (applied && (!deviceOwner || !errors.isEmpty())) {
                 throw new IllegalArgumentException("Applied policy must be owner-verified and error-free");
             }
+        }
+
+        /** A pass that deferred nothing. */
+        public PolicyResult(boolean deviceOwner, boolean applied, int blockedPackages,
+                            int allowedPackages, List<String> errors) {
+            this(deviceOwner, applied, blockedPackages, allowedPackages, errors, false);
+        }
+
+        /** Applied and nothing held back: everything the pass was asked for is in force. */
+        public boolean verified() {
+            return applied && !hidesDeferred;
+        }
+
+        PolicyResult withHidesDeferred(boolean deferred) {
+            return deferred == hidesDeferred ? this
+                    : new PolicyResult(deviceOwner, applied, blockedPackages, allowedPackages, errors, deferred);
         }
     }
 }

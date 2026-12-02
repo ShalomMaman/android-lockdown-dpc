@@ -63,6 +63,18 @@ class ManifestPermissionsTest(unittest.TestCase):
         ):
             self.assertIn(action, actions)
 
+    def test_setup_deferral_cap_alarm_receiver_is_unexported(self):
+        manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
+        receivers = [
+            receiver
+            for receiver in manifest.findall("application/receiver")
+            if receiver.get(ANDROID_NAME) == ".policy.SetupDeferralAlarmReceiver"
+        ]
+        self.assertEqual(1, len(receivers))
+        # Only the explicit alarm intent reaches it: no filter, not exported.
+        self.assertEqual("false", receivers[0].get(f"{ANDROID}exported"))
+        self.assertEqual([], receivers[0].findall("intent-filter"))
+
     def test_provisioning_mode_activity_is_protected(self):
         self.assert_provisioning_activity(
             ".admin.ProvisioningModeActivity", "android.app.action.GET_PROVISIONING_MODE"

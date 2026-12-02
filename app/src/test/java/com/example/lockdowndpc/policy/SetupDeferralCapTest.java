@@ -6,9 +6,13 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.app.AlarmManager;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.provider.Settings;
 
 import com.example.lockdowndpc.health.DeviceHealthCollector;
@@ -20,6 +24,10 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlarmManager;
+
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Issue #177 item 1: the setup.deferHides deferral is capped on the monotonic clock,
@@ -161,28 +169,288 @@ public class SetupDeferralCapTest {
     }
 
     @Test
-    public void aCheckpointThatCannotBeScheduledEndsTheDeferral() {
+    public void neitherACheckpointNorTheCapAlarmEndsTheDeferral() {
         setupValue("0");
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         Shadows.shadowOf(scheduler).failOnJob(SetupCompleteJobService.CAP_JOB_ID);
         assertFalse(SetupCompleteJobService.scheduleCap(context, MINUTE, true));
+        Context noAlarms = new NoAlarmContext(context);
+        assertFalse(SetupCompleteJobService.scheduleCapAlarm(noAlarms, CAP));
 
-        // No checkpoint would count it on an idle device: fail closed, for good.
-        assertFalse(deferring(T0, 0L, BOOT));
+        // Nothing would count it on an idle device: fail closed, for good.
+        assertFalse(LockdownPolicyController.deferringHides(noAlarms, T0, 0L, BOOT));
         assertTrue(SetupPolicyStore.deferralCapReached(context));
         assertEquals(SetupPolicyStore.END_NOT_SCHEDULED, SetupPolicyStore.readDeferralEndReason(context));
         assertFalse(deferring(T0, 1_000L, BOOT));
     }
 
     @Test
-    public void aCheckpointThatCannotBeScheduledEndsADeferralAlreadyHolding() {
+    public void neitherACheckpointNorTheCapAlarmEndsADeferralAlreadyHolding() {
         setupValue("0");
         assertTrue(deferring(T0, 0L, BOOT));
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         scheduler.cancel(SetupCompleteJobService.CAP_JOB_ID);
         Shadows.shadowOf(scheduler).failOnJob(SetupCompleteJobService.CAP_JOB_ID);
-        assertFalse(deferring(T0, MINUTE, BOOT));
+        assertFalse(LockdownPolicyController.deferringHides(new NoAlarmContext(context), T0, MINUTE, BOOT));
         assertEquals(SetupPolicyStore.END_NOT_SCHEDULED, SetupPolicyStore.readDeferralEndReason(context));
+    }
+
+    /** Issue #177: the checkpoint job and the cap alarm are independent; either one keeps it bounded. */
+    @Test
+    public void aCheckpointThatCannotBeScheduledStillDefersWhileTheCapAlarmIsSet() {
+        setupValue("0");
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        Shadows.shadowOf(scheduler).failOnJob(SetupCompleteJobService.CAP_JOB_ID);
+        assertTrue(deferring(T0, 0L, BOOT));
+        assertFalse(SetupPolicyStore.deferralCapReached(context));
+        ShadowAlarmManager.ScheduledAlarm alarm = capAlarm();
+        assertNotNull(alarm);
+        assertEquals(CAP, alarm.getTriggerAtMs());
+    }
+
+    @Test
+    public void anAlarmThatCannotBeSetStillDefersWhileTheCheckpointIsArmed() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(new NoAlarmContext(context), T0, 0L, BOOT));
+        assertNotNull(context.getSystemService(JobScheduler.class)
+                .getPendingJob(SetupCompleteJobService.CAP_JOB_ID));
+    }
+
+    /**
+     * Issue #177: a deferring pass sets an alarm, independent of the checkpoint job,
+     * for the monotonic time at which the cap falls due, allowed while idle.
+     */
+    @Test
+    public void aDeferringPassSetsTheCapAlarmForWhenTheCapFallsDue() {
+        setupValue("0");
+        assertTrue(deferring(T0, 1_000L, BOOT));
+        ShadowAlarmManager.ScheduledAlarm alarm = capAlarm();
+        assertNotNull(alarm);
+        assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP, alarm.getType());
+        assertEquals(1_000L + CAP, alarm.getTriggerAtMs());
+        assertTrue(alarm.isAllowWhileIdle());
+
+        // A later check re-sets it for the same moment (what is left of the cap).
+        assertTrue(deferring(T0, 1_000L + 5L * MINUTE, BOOT));
+        assertEquals(1, capAlarms());
+        assertEquals(1_000L + CAP, capAlarm().getTriggerAtMs());
+    }
+
+    @Test
+    public void theCapAlarmIsExactWhenExactAlarmsArePermitted() {
+        setupValue("0");
+        ShadowAlarmManager.setCanScheduleExactAlarms(true);
+        try {
+            assertTrue(deferring(T0, 0L, BOOT));
+            assertEquals(CAP, capAlarm().getTriggerAtMs());
+            assertTrue(capAlarm().isAllowWhileIdle());
+        } finally {
+            ShadowAlarmManager.setCanScheduleExactAlarms(false);
+        }
+    }
+
+    @Test
+    public void theCapAlarmIsCancelledOnceTheDeferralEnds() {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        assertNotNull(capAlarm());
+        assertFalse(deferring(T0 + CAP, CAP, BOOT));
+        assertNull(capAlarm());
+    }
+
+    @Test
+    public void theCapAlarmIsCancelledWhenSetupCompletes() {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        setupValue("1");
+        assertFalse(deferring(T0, MINUTE, BOOT));
+        assertNull(capAlarm());
+    }
+
+    @Test
+    public void theCapAlarmReachesTheUnexportedReceiver() {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        Intent sent = Shadows.shadowOf(capAlarm().operation).getSavedIntent();
+        assertEquals(SetupCompleteJobService.ACTION_CAP_ALARM, sent.getAction());
+        assertEquals(SetupDeferralAlarmReceiver.class.getName(), sent.getComponent().getClassName());
+    }
+
+    @Test
+    public void theAlarmReceiverIgnoresOtherIntentsAndEndsNothingWhileTheDeferralHolds() {
+        setupValue("0");
+        // The device clocks, as the receiver reads them.
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        new SetupDeferralAlarmReceiver().onReceive(context, new Intent("other"));
+        assertFalse(SetupPolicyStore.deferralCapReached(context));
+        assertNotNull(capAlarm());
+        // The alarm itself, while the deferral still holds: it counts and re-arms only.
+        new SetupDeferralAlarmReceiver().onReceive(context,
+                new Intent(SetupCompleteJobService.ACTION_CAP_ALARM));
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        assertFalse(SetupPolicyStore.deferralCapReached(context));
+        assertNotNull(capAlarm());
+    }
+
+    @Test
+    public void theAlarmReceiverAfterTheCapCancelsTheAlarmAndRunsAPass() {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_CAP);
+        new SetupDeferralAlarmReceiver().onReceive(context,
+                new Intent(SetupCompleteJobService.ACTION_CAP_ALARM));
+        // The pass it queued runs on the policy thread; let it finish.
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        assertNull(capAlarm());
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
+    }
+
+    /**
+     * Issue #177: the cap marker is saved with a checked commit. When the write
+     * fails the deferral is still over for this process, and a later read that
+     * fails counts as the cap reached.
+     */
+    @Test
+    public void aCapMarkerThatCannotBeSavedStillEndsTheDeferralInThisProcess() {
+        setupValue("0");
+        FailingCommitContext failing = new FailingCommitContext(context);
+        assertFalse(SetupPolicyStore.markCapReached(failing, SetupPolicyStore.END_NOT_SCHEDULED));
+        assertFalse(context.getSharedPreferences("setup_policy", Context.MODE_PRIVATE)
+                .getBoolean("deferral_cap_reached", false));
+
+        assertTrue(SetupPolicyStore.deferralCapReached(failing));
+        assertTrue(SetupPolicyStore.readDeferral(failing).capReached());
+        assertEquals(SetupPolicyStore.END_NOT_SCHEDULED, SetupPolicyStore.readDeferralEndReason(failing));
+        assertFalse(LockdownPolicyController.deferringHides(failing, T0, MINUTE, BOOT));
+        assertFalse(LockdownPolicyController.deferringHides(failing, T0, 2L * MINUTE, BOOT));
+    }
+
+    @Test
+    public void aCountThatCannotBeSavedEndsTheDeferralForThisProcess() {
+        setupValue("0");
+        FailingCommitContext failing = new FailingCommitContext(context);
+        SetupPolicyStore.Deferral counted = SetupPolicyStore.countDeferral(failing, T0, 0L, BOOT);
+        assertTrue(counted.capReached());
+        assertEquals(SetupPolicyStore.END_STORAGE, counted.endReason());
+        assertFalse(LockdownPolicyController.deferringHides(failing, T0, MINUTE, BOOT));
+    }
+
+    @Test
+    public void anUnreadableMarkerCountsAsTheCapReached() {
+        setupValue("0");
+        UnreadableContext unreadable = new UnreadableContext(context);
+        assertTrue(SetupPolicyStore.deferralCapReached(unreadable));
+        assertFalse(LockdownPolicyController.deferringHides(unreadable, T0, 0L, BOOT));
+    }
+
+    private ShadowAlarmManager.ScheduledAlarm capAlarm() {
+        for (ShadowAlarmManager.ScheduledAlarm alarm : Shadows.shadowOf(
+                context.getSystemService(AlarmManager.class)).getScheduledAlarms()) {
+            if (alarm.operation != null && SetupCompleteJobService.ACTION_CAP_ALARM.equals(
+                    Shadows.shadowOf(alarm.operation).getSavedIntent().getAction())) {
+                return alarm;
+            }
+        }
+        return null;
+    }
+
+    private int capAlarms() {
+        int count = 0;
+        for (ShadowAlarmManager.ScheduledAlarm alarm : Shadows.shadowOf(
+                context.getSystemService(AlarmManager.class)).getScheduledAlarms()) {
+            if (alarm.operation != null && SetupCompleteJobService.ACTION_CAP_ALARM.equals(
+                    Shadows.shadowOf(alarm.operation).getSavedIntent().getAction())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** A context without an alarm service. */
+    private static final class NoAlarmContext extends ContextWrapper {
+        NoAlarmContext(Context base) {
+            super(base);
+        }
+
+        @Override
+        public Object getSystemService(String name) {
+            return Context.ALARM_SERVICE.equals(name) ? null : super.getSystemService(name);
+        }
+    }
+
+    /** Its own application context, whose setup preferences never commit a write. */
+    private static final class FailingCommitContext extends ContextWrapper {
+        FailingCommitContext(Context base) {
+            super(base);
+        }
+
+        @Override
+        public Context getApplicationContext() {
+            return this;
+        }
+
+        @Override
+        public SharedPreferences getSharedPreferences(String name, int mode) {
+            SharedPreferences real = super.getSharedPreferences(name, mode);
+            return "setup_policy".equals(name) ? new FailingCommitPreferences(real) : real;
+        }
+    }
+
+    /** Its own application context, whose setup preferences cannot be read. */
+    private static final class UnreadableContext extends ContextWrapper {
+        UnreadableContext(Context base) {
+            super(base);
+        }
+
+        @Override
+        public Context getApplicationContext() {
+            return this;
+        }
+
+        @Override
+        public SharedPreferences getSharedPreferences(String name, int mode) {
+            if ("setup_policy".equals(name)) {
+                throw new IllegalStateException("unreadable");
+            }
+            return super.getSharedPreferences(name, mode);
+        }
+    }
+
+    /** Reads from the real file; every write is dropped and commit() reports failure. */
+    private static final class FailingCommitPreferences implements SharedPreferences {
+        private final SharedPreferences real;
+
+        FailingCommitPreferences(SharedPreferences real) {
+            this.real = real;
+        }
+
+        @Override public Map<String, ?> getAll() { return real.getAll(); }
+        @Override public String getString(String key, String fallback) { return real.getString(key, fallback); }
+        @Override public Set<String> getStringSet(String key, Set<String> fallback) { return real.getStringSet(key, fallback); }
+        @Override public int getInt(String key, int fallback) { return real.getInt(key, fallback); }
+        @Override public long getLong(String key, long fallback) { return real.getLong(key, fallback); }
+        @Override public float getFloat(String key, float fallback) { return real.getFloat(key, fallback); }
+        @Override public boolean getBoolean(String key, boolean fallback) { return real.getBoolean(key, fallback); }
+        @Override public boolean contains(String key) { return real.contains(key); }
+        @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) { }
+        @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) { }
+
+        @Override
+        public Editor edit() {
+            return new Editor() {
+                @Override public Editor putString(String key, String value) { return this; }
+                @Override public Editor putStringSet(String key, Set<String> values) { return this; }
+                @Override public Editor putInt(String key, int value) { return this; }
+                @Override public Editor putLong(String key, long value) { return this; }
+                @Override public Editor putFloat(String key, float value) { return this; }
+                @Override public Editor putBoolean(String key, boolean value) { return this; }
+                @Override public Editor remove(String key) { return this; }
+                @Override public Editor clear() { return this; }
+                @Override public boolean commit() { return false; }
+                @Override public void apply() { }
+            };
+        }
     }
 
     @Test
