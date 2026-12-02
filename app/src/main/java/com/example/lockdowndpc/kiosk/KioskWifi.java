@@ -348,7 +348,7 @@ public final class KioskWifi {
                             && existing.security() != spec.security()
                             && existing.networkId() >= 0 && existing.networkId() != result.networkId()) {
                         // Another security is another platform configuration: drop the old one.
-                        WifiNetworkInstaller.uninstall(gateway, existing.networkId());
+                        WifiNetworkInstaller.uninstall(gateway, existing.ssid(), existing.networkId());
                     }
                 }
                 if (result.state() == WifiNetworkInstaller.State.FAILED

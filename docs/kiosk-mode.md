@@ -219,6 +219,9 @@ under a local PIN (`LOCAL_PIN` mode with a PIN set) and only while
 
 Brightness and volume are stored as `kiosk.brightness` and `kiosk.volume`, the
 same fields a policy document sets, so `get-policy` shows what the sheet chose.
+These three fields (`adminControls`, `brightness`, `volume`) are local-only: a
+signed fleet policy that carries any of them is refused, and a remote pass keeps
+the values the tablet already has.
 The Wi-Fi picker goes through one seam, `kiosk/KioskWifi`, whose `Adder` saves
 through the Wi-Fi store's Device Owner gateway (`wifi/WifiNetworks.save`), the
 same path as `localPolicy.wifi.networks`: owned by the DPC and auto-joining. A

@@ -11,6 +11,7 @@ import java.io.File
 import java.lang.reflect.Modifier
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -125,7 +126,29 @@ class ConsoleParityTest {
             assertTrue(key, entry.headless().startsWith("doc:kiosk"))
         }
         val fleetBody = schemaDefs["policy"].asObject()["properties"].asObject()
-        assertEquals(mapOf("\$ref" to "#/\$defs/kiosk"), fleetBody["kiosk"])
+        assertEquals(mapOf("\$ref" to "#/\$defs/fleetKiosk"), fleetBody["kiosk"])
+    }
+
+    /** #177: the kiosk sheet and the device levels are local-only, never fleet policy fields. */
+    @Test fun kioskAdminControlsAndLevelsAreLocalOnly() {
+        for (key in listOf(ConsoleParity.KIOSK_ADMIN_CONTROLS, ConsoleParity.KIOSK_BRIGHTNESS,
+                ConsoleParity.KIOSK_VOLUME)) {
+            assertEquals(key, ConsoleParity.Kind.LATER, ConsoleParity.lookup(key)!!.kind())
+        }
+        val fleetKiosk = resolve(schemaDefs["fleetKiosk"].asObject())
+        val localKiosk = resolve(schemaDefs["kiosk"].asObject())
+        val fleetFields = fleetKiosk["properties"].asObject().keys
+        for (field in listOf("adminControls", "brightness", "volume")) {
+            assertFalse(field, field in fleetFields)
+            (fleetKiosk["oneOf"] as List<*>).forEach { branch ->
+                assertFalse(field, field in branch.asObject()["properties"]?.asObject().orEmpty().keys)
+            }
+        }
+        // Everything else the fleet kiosk carries is exactly the local kiosk field.
+        assertEquals(localKiosk["properties"].asObject() - listOf("adminControls", "brightness", "volume"),
+            fleetKiosk["properties"].asObject())
+        assertEquals(com.example.lockdowndpc.policy.RemotePolicyProjection.LOCAL_ONLY_KIOSK_FIELDS.toSet(),
+            setOf("adminControls", "brightness", "volume"))
     }
 
     private val schemaDefs: Map<String, Any?> by lazy {

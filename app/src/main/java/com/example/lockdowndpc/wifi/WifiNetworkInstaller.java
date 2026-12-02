@@ -131,10 +131,29 @@ public final class WifiNetworkInstaller {
         return new Result(readBack(gateway, spec.ssid(), id), id, code);
     }
 
-    /** Removes a network this app saved; true when it is gone. */
-    public static boolean uninstall(Gateway gateway, int networkId) {
+    /**
+     * Removes the network {@code ssid} this app saved as {@code networkId}; true when
+     * it is gone. The platform may have reused the id for another network since it
+     * was stored, so the id is removed only while it still maps to {@code ssid}.
+     */
+    public static boolean uninstall(Gateway gateway, String ssid, int networkId) {
         if (networkId < 0) {
             return true;
+        }
+        Map<Integer, String> visible = visibleNetworks(gateway);
+        if (visible == null) {
+            // Cannot tell what the id names now: remove nothing.
+            return false;
+        }
+        int found = find(visible, ssid, networkId);
+        if (found < 0) {
+            // None of this app's networks carries the SSID: already gone.
+            return true;
+        }
+        if (found != networkId) {
+            // The id names another network now, and this SSID lives under another id:
+            // never guess which configuration to delete.
+            return false;
         }
         try {
             if (gateway.remove(networkId)) {
@@ -143,8 +162,8 @@ public final class WifiNetworkInstaller {
         } catch (RuntimeException refused) {
             // Reported below from the read-back.
         }
-        Map<Integer, String> visible = visibleNetworks(gateway);
-        return visible != null && !visible.containsKey(networkId);
+        Map<Integer, String> after = visibleNetworks(gateway);
+        return after != null && !ssid.equals(after.get(networkId));
     }
 
     /** Where the network with {@code ssid} stands now; {@code networkId} is the last known id. */

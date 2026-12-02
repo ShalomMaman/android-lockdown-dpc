@@ -101,14 +101,18 @@ public final class ConsoleParity {
         put(r, AUDIT_VIEW, Kind.READ, "audit tail as event codes (7.2)", "shell:audit");
         put(r, UPDATE_CHECK, Kind.LATER, "update and self-update windows, 14.5", "shell:update-check");
         put(r, LOCALE_SET, Kind.FLEET_POLICY, "locale", "doc:locale");
-        put(r, KIOSK_ADMIN_CONTROLS, Kind.FLEET_POLICY, "kiosk.adminControls: the settings icon in the kiosk",
-                "doc:kiosk.adminControls");
+        // The kiosk sheet and the device levels stay local: the local document (localPolicy
+        // over ADB) sets them, and a fleet policy carrying them is refused.
+        put(r, KIOSK_ADMIN_CONTROLS, Kind.LATER, "kiosk.adminControls: the settings icon in the kiosk; "
+                + "localPolicy only, not in the v1 fleet body", "doc:kiosk.adminControls");
         // The kiosk sheet saves a network through the same Device Owner gateway as
         // wifi.networks; headless, the owner lists the network in the document.
         put(r, KIOSK_WIFI, Kind.LATER, "kiosk Wi-Fi picker; headless, the network goes in wifi.networks, "
                 + "which stays local (no Wi-Fi password in a fleet policy)", "doc:wifi.networks");
-        put(r, KIOSK_BRIGHTNESS, Kind.FLEET_POLICY, "kiosk.brightness", "doc:kiosk.brightness");
-        put(r, KIOSK_VOLUME, Kind.FLEET_POLICY, "kiosk.volume", "doc:kiosk.volume");
+        put(r, KIOSK_BRIGHTNESS, Kind.LATER, "kiosk.brightness: localPolicy only, not in the v1 fleet body",
+                "doc:kiosk.brightness");
+        put(r, KIOSK_VOLUME, Kind.LATER, "kiosk.volume: localPolicy only, not in the v1 fleet body",
+                "doc:kiosk.volume");
         // "End lesson" at the tablet; headless, the PIN-guarded shell method clears the same data.
         put(r, SESSION_CLEAR, Kind.LATER,
                 "end the lesson now (clears kiosk site data); no remote command in v1, the nightly clear covers it",

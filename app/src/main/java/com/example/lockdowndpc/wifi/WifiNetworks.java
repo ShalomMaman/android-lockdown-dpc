@@ -126,7 +126,7 @@ public final class WifiNetworks {
                             && previous.security() != network.spec().security()
                             && previous.networkId() != result.networkId()) {
                         // Another security is another platform configuration: drop the old one.
-                        WifiNetworkInstaller.uninstall(gateway, previous.networkId());
+                        WifiNetworkInstaller.uninstall(gateway, previous.ssid(), previous.networkId());
                     }
                 }
             }
@@ -138,7 +138,7 @@ public final class WifiNetworks {
             List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
             boolean removed = false;
             for (WifiNetworkStore.Entry entry : plan.remove) {
-                if (!WifiNetworkInstaller.uninstall(gateway, entry.networkId())) {
+                if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId())) {
                     first = first == null ? "wifi:remove-failed" : first;
                     continue;
                 }

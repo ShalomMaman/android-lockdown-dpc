@@ -180,6 +180,53 @@ public final class WifiNetworkInstallerTest {
         assertTrue(wifi.calls.isEmpty());
     }
 
+    /** The stored id now names another network: removing by id alone would delete that one. */
+    @Test
+    public void uninstallLeavesAnotherNetworkThatNowHoldsTheStoredId() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ssids.put(12, "Library");
+        wifi.creators.put(12, FakeWifi.US);
+        // No network of this app carries "School" any more, so it is already gone.
+        assertTrue(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertEquals("Library", wifi.ssids.get(12));
+        assertFalse(wifi.calls.contains("remove"));
+    }
+
+    /** The stored id now names another network while this SSID lives under a new id: neither is removed. */
+    @Test
+    public void uninstallNeverGuessesWhenTheSsidMovedToAnotherId() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ssids.put(12, "Library");
+        wifi.creators.put(12, FakeWifi.US);
+        wifi.ssids.put(13, "School");
+        wifi.creators.put(13, FakeWifi.US);
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertEquals("Library", wifi.ssids.get(12));
+        assertEquals("School", wifi.ssids.get(13));
+        assertFalse(wifi.calls.contains("remove"));
+    }
+
+    @Test
+    public void uninstallRemovesTheNetworkWhileTheIdStillNamesIt() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ssids.put(12, "School");
+        wifi.creators.put(12, FakeWifi.US);
+        assertTrue(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertFalse(wifi.ssids.containsKey(12));
+        assertEquals(List.of("remove"), wifi.calls);
+    }
+
+    /** Before Android 12 the creator is unknowable: the saved list still has to confirm the SSID. */
+    @Test
+    public void uninstallChecksTheSavedListWhereTheCreatorIsUnknown() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.ssids.put(12, "Library");
+        assertTrue(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertEquals("Library", wifi.ssids.get(12));
+        assertTrue(wifi.calls.isEmpty());
+    }
+
     @Test
     public void readBackFindsTheNetworkByNameEvenUnderANewId() {
         Map<Integer, String> own = Map.of(42, "School");

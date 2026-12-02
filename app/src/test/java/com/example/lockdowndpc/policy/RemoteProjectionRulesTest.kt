@@ -181,6 +181,45 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         assertVerified()
     }
 
+    /**
+     * #177: the kiosk sheet and the device levels are local-only. A fleet policy
+     * carrying any of them is refused by the schema and by the projection, and a
+     * remote pass keeps what the tablet already has.
+     */
+    @Test fun fleetPolicyCarryingLocalOnlyKioskFieldsIsRefused() {
+        val schema = com.example.lockdowndpc.remote.RemoteSchema(File("src/main/assets/v1.schema.json").readBytes())
+        for ((field, value) in listOf("adminControls" to false, "brightness" to 10L, "volume" to 0L)) {
+            val carrying = policy(extra = mapOf("kiosk" to school + (field to value)))
+            val expected = RemoteFailure("doc-field-unknown", "/policy/kiosk/$field")
+            assertEquals(field, expected, try {
+                schema.requireValid("policy", carrying)
+                null
+            } catch (refused: Refused) {
+                refused.failure
+            })
+            assertEquals(field, expected, try {
+                projection.validate(carrying)
+                null
+            } catch (refused: Refused) {
+                refused.failure
+            })
+            assertEquals(field, expected, f.harness(JournalState(), projection).engine.commitBaseline(carrying))
+        }
+        // The local document still takes them.
+        schema.requireValid("localPolicy", mapOf("kiosk" to school + mapOf(
+            "adminControls" to false, "brightness" to "auto", "volume" to 30L)))
+    }
+
+    @Test fun remotePassKeepsTheLocalKioskControls() {
+        hostResolvesHome()
+        val local = com.example.lockdowndpc.kiosk.KioskPresentation.Controls(false, 40, 25)
+        assertTrue(KioskConfigStore.writePresentation(context,
+            KioskConfigStore.readPresentation(context).withControls(local)))
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
+        assertEquals(local, KioskConfigStore.readPresentation(context).controls())
+    }
+
     /** P1-1: kiosk-off needs a verifier, so a kiosk policy is refused before commit while none is held. */
     @Test fun kioskPolicyNeedsARecoveryVerifier() {
         val kioskPolicy = policy(extra = mapOf("kiosk" to school))
