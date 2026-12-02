@@ -1440,6 +1440,27 @@ not list it. Listing its SSID with a password replaces it and moves it into the
 set. Saves run before removals, and when a network fails to save nothing is
 removed, so the tablet never loses the networks it can reach.
 
+A removal checks that the stored network id still names the same SSID before
+deleting it, and leaves both alone when the id now names another network. That
+check needs the saved list. On Android 12 and later the DPC reads its own
+networks; if that read fails, it removes nothing and reports the removal as
+failed, to retry on the next pass. Only on Android 8 to 11, which have no way to
+tell which app created a network, and only where the saved list is unreadable
+(Android 10 and 11 without location access), does the DPC remove the stored id
+without that check and then read back what it can. The same rule applies when
+a network changes security type: the old configuration is recorded until its
+removal is confirmed, every later pass retries it, and that pending removal is
+reported without holding up the document's other removals. Android may hand out
+network ids again when it reloads its saved networks after a reboot, so a pending
+removal is retried by its stored id alone only in the boot that recorded it.
+After a reboot (or when the boot it was recorded in is unknown) it is removed
+only when the Android 12+ list of the DPC's own networks shows that exact network:
+its stored id, SSID and security type. It is never matched by SSID and security
+alone, and a network missing from the list never clears the record: it stays
+pending and reported.
+A replacement the platform refuses to save keeps the old network and its pending
+record as they were.
+
 **A network a teacher adds on the tablet stays outside the set too.** The kiosk
 settings sheet (⚙, after the administrator PIN) saves a network through the same
 Device Owner gateway: owned by the DPC, enabled for auto-join, read back by SSID,

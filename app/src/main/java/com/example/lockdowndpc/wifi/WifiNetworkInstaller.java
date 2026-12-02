@@ -51,12 +51,30 @@ public final class WifiNetworkInstaller {
         Map<Integer, String> ownNetworks();
 
         /**
+         * Whether this platform release can say which app created a network (Android 12,
+         * API 31, and later). Where it can, a failed {@link #ownNetworks} read is a
+         * failure, never a reason to fall back to the full saved list or the stored id.
+         */
+        default boolean ownershipKnowable() {
+            return true;
+        }
+
+        /**
          * Every saved network this app may see, id to unquoted SSID; null when the
          * list is unreadable (Android 10 and 11 return nothing without location access).
          * Used for read-back only where {@link #ownNetworks} is null.
          */
         default Map<Integer, String> savedNetworks() {
             return ownNetworks();
+        }
+
+        /**
+         * The security type of each network in the list {@link #visibleNetworks}
+         * reads, id to type; a network whose type cannot be told apart is left out.
+         * Null when the list is unreadable or this gateway cannot tell.
+         */
+        default Map<Integer, WifiNetworkSpec.Security> securities() {
+            return null;
         }
     }
 
@@ -131,9 +149,90 @@ public final class WifiNetworkInstaller {
         return new Result(readBack(gateway, spec.ssid(), id), id, code);
     }
 
-    /** Removes a network this app saved; true when it is gone. */
-    public static boolean uninstall(Gateway gateway, int networkId) {
+    /**
+     * Removes the network {@code ssid} this app saved as {@code networkId}; true when
+     * it is gone.
+     *
+     * <p>Where the list is readable (this app's networks on Android 12 and later,
+     * or every saved network where the platform shows them), the id is removed only
+     * while it still maps to {@code ssid}: the platform may have reused the id for
+     * another network since it was stored.
+     *
+     * <p>On Android 12 and later, if this app's networks cannot be read, nothing is
+     * removed and false is returned: the platform can tell which app created a
+     * network, so an unchecked id is never removed there.
+     *
+     * <p>Only on Android 8 to 11 (API 26 to 30), where no ownership API exists and
+     * the saved list is unreadable (Android 10 and 11 without location access), the
+     * stored id is removed unchecked and the result read back as far as the platform
+     * allows. Removing nothing there would leave a network the documents dropped
+     * saved for good. The trade-off: on those releases a reused id is not caught
+     * before removal.
+     *
+     * <p>An empty list is never proof: Android returns one when the read times out.
+     * While a stored id is held, an empty list leaves everything untouched and
+     * returns false, so the caller keeps its record and a later pass retries.
+     */
+    public static boolean uninstall(Gateway gateway, String ssid, int networkId) {
         if (networkId < 0) {
+            return true;
+        }
+        Map<Integer, String> visible = visibleNetworks(gateway);
+        if (visible == null) {
+            if (ownershipKnowable(gateway)) {
+                // This app's networks could not be read: leave everything untouched.
+                return false;
+            }
+            return removeById(gateway, networkId);
+        }
+        if (visible.isEmpty()) {
+            // Possibly a timed-out read: not evidence that the network is gone.
+            return false;
+        }
+        int found = find(visible, ssid, networkId);
+        if (found < 0) {
+            // None of this app's networks carries the SSID: already gone.
+            return true;
+        }
+        if (found != networkId) {
+            // The id names another network now, and this SSID lives under another id:
+            // never guess which configuration to delete.
+            return false;
+        }
+        try {
+            if (gateway.remove(networkId)) {
+                return true;
+            }
+        } catch (RuntimeException refused) {
+            // Reported below from the read-back.
+        }
+        return goneAfterRemove(gateway, ssid, networkId);
+    }
+
+    /**
+     * Removes the configuration this app saved as {@code networkId} for {@code ssid}
+     * under a security type it no longer uses; true once it is gone. Unlike
+     * {@link #uninstall}, the same SSID under another id (its replacement) is not
+     * a reason to refuse: only the stored id is checked, and removed while it still
+     * names {@code ssid}. A list that is unreadable or empty is ambiguous and
+     * returns false, except on Android 8 to 11 with no readable list, where the
+     * stored id is removed as {@link #uninstall} does. Ids are only stable within a
+     * boot, so call this for the save that replaced the configuration and for
+     * retries in the same boot; after a reboot use {@link #uninstallReplacedAfterReboot}.
+     */
+    public static boolean uninstallReplaced(Gateway gateway, String ssid, int networkId) {
+        if (networkId < 0) {
+            return true;
+        }
+        Map<Integer, String> visible = visibleNetworks(gateway);
+        if (visible == null) {
+            return !ownershipKnowable(gateway) && removeById(gateway, networkId);
+        }
+        if (visible.isEmpty()) {
+            return false;
+        }
+        if (!ssid.equals(visible.get(networkId))) {
+            // The stored id no longer names this SSID: that configuration is gone.
             return true;
         }
         try {
@@ -143,8 +242,67 @@ public final class WifiNetworkInstaller {
         } catch (RuntimeException refused) {
             // Reported below from the read-back.
         }
-        Map<Integer, String> visible = visibleNetworks(gateway);
-        return visible != null && !visible.containsKey(networkId);
+        return goneAfterRemove(gateway, ssid, networkId);
+    }
+
+    /**
+     * {@link #uninstallReplaced} for a configuration recorded pending removal in an
+     * earlier (or unknown) boot. Android may hand out ids again when it reloads its
+     * saved configurations, so nothing is matched by SSID or security alone: only
+     * on Android 12 and later, where the ownership read lists this app's networks,
+     * and only while that read lists {@code networkId} as this app's {@code ssid}
+     * with {@code security}, is that network removed. True only once the platform
+     * confirms that removal; anything else (an unreadable, empty or legacy list, an
+     * id that names something else now, or no listing at all) returns false and the
+     * record stays pending. A network that is not listed is never proof it is gone.
+     */
+    public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid, int networkId,
+                                                       WifiNetworkSpec.Security security) {
+        if (networkId < 0 || security == null || !ownershipKnowable(gateway)) {
+            return false;
+        }
+        Map<Integer, String> own = ownNetworks(gateway);
+        if (own == null || own.isEmpty() || !ssid.equals(own.get(networkId))) {
+            return false;
+        }
+        Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
+        if (securities == null || securities.get(networkId) != security) {
+            return false;
+        }
+        try {
+            // Only a removal the platform confirms clears the record; a refused one
+            // is not followed by a read-back, since a missing listing proves nothing.
+            return gateway.remove(networkId);
+        } catch (RuntimeException refused) {
+            return false;
+        }
+    }
+
+    private static Map<Integer, WifiNetworkSpec.Security> securities(Gateway gateway) {
+        try {
+            return gateway.securities();
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    /** After a refused remove: gone only when a non-empty list no longer maps the id to the SSID. */
+    private static boolean goneAfterRemove(Gateway gateway, String ssid, int networkId) {
+        Map<Integer, String> after = visibleNetworks(gateway);
+        return after != null && !after.isEmpty() && !ssid.equals(after.get(networkId));
+    }
+
+    /** The unreadable-list path: remove by the stored id, then read back what is possible. */
+    private static boolean removeById(Gateway gateway, int networkId) {
+        try {
+            if (gateway.remove(networkId)) {
+                return true;
+            }
+        } catch (RuntimeException refused) {
+            // Reported below from the read-back.
+        }
+        Map<Integer, String> after = visibleNetworks(gateway);
+        return after != null && !after.isEmpty() && !after.containsKey(networkId);
     }
 
     /** Where the network with {@code ssid} stands now; {@code networkId} is the last known id. */
@@ -156,10 +314,13 @@ public final class WifiNetworkInstaller {
         return find(visible, ssid, networkId) >= 0 ? State.CONFIGURED : State.MISSING;
     }
 
-    /** This app's networks, or every readable saved network where the creator is unknowable. */
+    /**
+     * This app's networks, or every readable saved network where the creator is
+     * unknowable (before Android 12). Null when the list that applies is unreadable.
+     */
     public static Map<Integer, String> visibleNetworks(Gateway gateway) {
         Map<Integer, String> own = ownNetworks(gateway);
-        if (own != null) {
+        if (own != null || ownershipKnowable(gateway)) {
             return own;
         }
         try {
@@ -190,6 +351,15 @@ public final class WifiNetworkInstaller {
             return gateway.ownNetworks();
         } catch (RuntimeException unreadable) {
             return null;
+        }
+    }
+
+    private static boolean ownershipKnowable(Gateway gateway) {
+        try {
+            return gateway.ownershipKnowable();
+        } catch (RuntimeException unknown) {
+            // Fail closed: treat it as a release that can tell, so nothing unchecked is removed.
+            return true;
         }
     }
 

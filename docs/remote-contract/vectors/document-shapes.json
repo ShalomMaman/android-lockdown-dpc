@@ -703,6 +703,45 @@
       }
     },
     {
+      "id": "kiosk-adminControls-local-only",
+      "section": "5.1",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk/adminControls",
+      "value": false,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-unknown",
+        "path": "/policy/kiosk/adminControls"
+      }
+    },
+    {
+      "id": "kiosk-brightness-local-only",
+      "section": "5.1",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk/brightness",
+      "value": 10,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-unknown",
+        "path": "/policy/kiosk/brightness"
+      }
+    },
+    {
+      "id": "kiosk-volume-local-only",
+      "section": "5.1",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk/volume",
+      "value": 0,
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-unknown",
+        "path": "/policy/kiosk/volume"
+      }
+    },
+    {
       "id": "sync-nested-field",
       "section": "5.1",
       "document": "policy-5",

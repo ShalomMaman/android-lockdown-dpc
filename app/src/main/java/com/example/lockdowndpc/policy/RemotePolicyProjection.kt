@@ -3,6 +3,7 @@ package com.example.lockdowndpc.policy
 import android.content.Context
 import android.os.Build
 import com.example.lockdowndpc.kiosk.KioskConfig
+import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskPresentation
 import com.example.lockdowndpc.remote.Generation
@@ -128,7 +129,9 @@ internal class RemotePolicyProjection(
                 AuthorizedPolicyWriter.projectFamilyFilter(context, authority, plan.familyDns) &&
                 AuthorizedPolicyWriter.projectLightProfile(context, authority, false) &&
                 AuthorizedPolicyWriter.projectManagementPins(context, authority, plan.pins) &&
-                KioskController.projectRemote(context, authority, plan.kiosk.config, plan.kiosk.presentation,
+                KioskController.projectRemote(context, authority, plan.kiosk.config,
+                    // Local-only kiosk controls keep what the tablet has; the fleet policy never carries them.
+                    plan.kiosk.presentation.withControls(KioskConfigStore.readPresentation(context).controls()),
                     plan.kiosk.locked != false) &&
                 projectLocale(authority, plan.locale)
         }
@@ -191,6 +194,10 @@ internal class RemotePolicyProjection(
         val section = kiosk ?: mapOf("mode" to "OFF")
         // A mode this build does not know is refused, never read as OFF.
         if (section["mode"] !in KIOSK_MODES) refuse("doc-field-invalid", "/policy/kiosk/mode")
+        // The administrator sheet and the device levels are local-only: a fleet policy never sets them.
+        LOCAL_ONLY_KIOSK_FIELDS.firstOrNull { section.containsKey(it) }?.let {
+            refuse("doc-field-unknown", "/policy/kiosk/$it")
+        }
         val errors = mutableListOf<String>()
         val plan = LocalPolicyDocument.kioskPlan(context, section, errors)
         if (plan != null && errors.isEmpty()) return plan
@@ -242,6 +249,9 @@ internal class RemotePolicyProjection(
         const val LOCALE_UNSUPPORTED = "remote-locale-sdk-unsupported"
         const val FILTER_CLEANUP_LIMIT = "remote-filter-cleanup-limit"
         const val LIGHT_UNSUPPORTED = "remote-light-unsupported"
+
+        /** Kiosk fields only the local document and the kiosk sheet set; never in a fleet policy. */
+        val LOCAL_ONLY_KIOSK_FIELDS = listOf("adminControls", "brightness", "volume")
         private val KIOSK_MODES = setOf("OFF", "SINGLE_APP", "SINGLE_SITE", "MULTI_SITE")
         private const val LOCALE_PREFS = "remote_policy_locale"
         private const val LOCALE = "choice"

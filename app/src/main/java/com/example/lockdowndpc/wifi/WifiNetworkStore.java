@@ -2,6 +2,7 @@ package com.example.lockdowndpc.wifi;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.provider.Settings;
 
 import com.example.lockdowndpc.wifi.WifiNetworkInstaller.State;
 
@@ -10,7 +11,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The Wi-Fi networks this Device Owner saved: name, security, hidden flag, where
@@ -25,6 +28,7 @@ import java.util.List;
 public final class WifiNetworkStore {
     private static final String PREFS = "wifi_networks";
     private static final String KEY_NETWORKS = "networks";
+    private static final String KEY_PENDING_REMOVALS = "pending_removals";
 
     /** Where a saved network came from. */
     public enum Source {
@@ -72,6 +76,122 @@ public final class WifiNetworkStore {
         entries.removeIf(existing -> existing.ssid().equals(entry.ssid()));
         entries.add(entry);
         return write(context, entries);
+    }
+
+    /**
+     * A configuration pending removal, with the boot it was recorded in
+     * ({@link Settings.Global#BOOT_COUNT}; -1 when unknown). Android may hand out
+     * network ids again when it reloads its saved configurations at boot, so the
+     * stored id alone identifies the old configuration only within that boot.
+     */
+    public record Pending(Entry entry, int boot) {}
+
+    /**
+     * Configurations this app saved for an SSID under a security type it has since
+     * replaced. Each keeps its old id until its removal is confirmed, so a removal
+     * that fails is retried on a later pass rather than leaving the old
+     * configuration saved and forgotten.
+     */
+    public static synchronized List<Entry> readPendingRemovals(Context context) {
+        List<Entry> entries = new ArrayList<>();
+        for (Pending pending : readPending(context)) {
+            entries.add(pending.entry());
+        }
+        return entries;
+    }
+
+    /** The pending removals with the boot each was recorded in. */
+    public static synchronized List<Pending> readPending(Context context) {
+        String stored = prefs(context).getString(KEY_PENDING_REMOVALS, "");
+        List<Entry> entries = decode(stored);
+        List<Pending> pending = new ArrayList<>();
+        Map<String, Integer> boots = decodeBoots(stored);
+        for (Entry entry : entries) {
+            Integer boot = boots.get(pendingKey(entry));
+            pending.add(new Pending(entry, boot == null ? -1 : boot));
+        }
+        return pending;
+    }
+
+    static synchronized boolean writePendingRemovals(Context context, List<Pending> pending) {
+        return prefs(context).edit().putString(KEY_PENDING_REMOVALS, encodePending(pending)).commit();
+    }
+
+    /** Records {@code entry} (by SSID and id) as pending removal, in this boot. */
+    static synchronized boolean addPendingRemoval(Context context, Entry entry) {
+        List<Pending> pending = new ArrayList<>(readPending(context));
+        pending.removeIf(existing -> samePending(existing.entry(), entry));
+        pending.add(new Pending(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"),
+                currentBoot(context)));
+        return writePendingRemovals(context, pending);
+    }
+
+    /** Forgets {@code entry} (by SSID and id) once its configuration is gone. */
+    static synchronized boolean dropPendingRemoval(Context context, Entry entry) {
+        List<Pending> pending = new ArrayList<>(readPending(context));
+        return !pending.removeIf(existing -> samePending(existing.entry(), entry))
+                || writePendingRemovals(context, pending);
+    }
+
+    /** This boot's {@link Settings.Global#BOOT_COUNT}, or -1 when it cannot be read. */
+    static int currentBoot(Context context) {
+        try {
+            int boot = Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+            return boot < 0 ? -1 : boot;
+        } catch (RuntimeException unreadable) {
+            return -1;
+        }
+    }
+
+    /** Whether {@code pending} was recorded in this boot; an unknown boot on either side is not. */
+    static boolean sameBoot(Context context, Pending pending) {
+        int now = currentBoot(context);
+        return now >= 0 && pending.boot() == now;
+    }
+
+    private static boolean samePending(Entry a, Entry b) {
+        return a.ssid().equals(b.ssid()) && a.networkId() == b.networkId();
+    }
+
+    private static String pendingKey(Entry entry) {
+        return entry.networkId() + ":" + entry.ssid();
+    }
+
+    static String encodePending(List<Pending> pending) {
+        List<Entry> entries = new ArrayList<>();
+        for (Pending item : pending) {
+            entries.add(item.entry());
+        }
+        JSONArray array;
+        try {
+            array = new JSONArray(encode(entries));
+            for (int index = 0; index < pending.size(); index++) {
+                array.getJSONObject(index).put("boot", pending.get(index).boot());
+            }
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        return array.toString();
+    }
+
+    /** SSID and id to the recorded boot; a record without one (older builds) has none. */
+    private static Map<String, Integer> decodeBoots(String stored) {
+        Map<String, Integer> boots = new HashMap<>();
+        if (stored == null || stored.isEmpty()) {
+            return boots;
+        }
+        try {
+            JSONArray array = new JSONArray(stored);
+            for (int index = 0; index < array.length(); index++) {
+                JSONObject item = array.optJSONObject(index);
+                if (item != null && item.has("boot") && item.has("ssid")) {
+                    boots.put(item.optInt("id", -1) + ":" + item.optString("ssid"), item.optInt("boot", -1));
+                }
+            }
+        } catch (JSONException unreadable) {
+            // No boots: every record is treated as from another boot.
+        }
+        return boots;
     }
 
     static String encode(List<Entry> entries) {

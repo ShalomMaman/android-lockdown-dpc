@@ -18,6 +18,7 @@ import com.example.lockdowndpc.wifi.WifiNetworkInstaller;
 import com.example.lockdowndpc.wifi.WifiNetworkSpec;
 import com.example.lockdowndpc.wifi.WifiNetworkStore;
 import com.example.lockdowndpc.wifi.WifiNetworks;
+import com.example.lockdowndpc.wifi.WifiNetworks.Saved;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -80,6 +81,8 @@ public final class KioskWifi {
     public static final String SSID_INVALID = "wifi-ssid-invalid";
     /** The SSID is managed by the policy document or the QR code with another security type. */
     public static final String MANAGED_NETWORK = "wifi-managed-network";
+    /** Saved, but the configuration it replaced (another security type) is still pending removal. */
+    public static final String REPLACED_PENDING = "wifi-replaced-removal-pending";
     private static final int MAX_SSID_BYTES = 32;
     private static final Pattern HEX_PSK = Pattern.compile("^[0-9A-Fa-f]{64}$");
 
@@ -371,32 +374,11 @@ public final class KioskWifi {
             char[] secret = spec.security().needsPassphrase() ? passphrase.toCharArray() : null;
             AndroidWifiGateway gateway = new AndroidWifiGateway(context);
             try {
-                WifiNetworkInstaller.Result result;
-                synchronized (WifiNetworkStore.class) {
-                    WifiNetworkStore.Entry existing = null;
-                    for (WifiNetworkStore.Entry entry : WifiNetworkStore.read(context)) {
-                        if (entry.ssid().equals(spec.ssid())) {
-                            existing = entry;
-                        }
-                    }
-                    WifiNetworkStore.Source source = WifiNetworkStore.Source.DEVICE;
-                    if (existing != null && existing.source() != WifiNetworkStore.Source.DEVICE) {
-                        // The document or the QR code manages this SSID: the sheet may
-                        // re-enter its password, never change what the document set.
-                        if (existing.security() != spec.security()) {
-                            return Outcome.failed(MANAGED_NETWORK);
-                        }
-                        source = existing.source();
-                        spec = existing.spec();
-                    }
-                    result = WifiNetworks.save(context, spec, secret, source);
-                    if (result.state() != WifiNetworkInstaller.State.FAILED && existing != null
-                            && existing.security() != spec.security()
-                            && existing.networkId() >= 0 && existing.networkId() != result.networkId()) {
-                        // Another security is another platform configuration: drop the old one.
-                        WifiNetworkInstaller.uninstall(gateway, existing.networkId());
-                    }
+                Saved saved = saveFromSheet(context, gateway, spec, secret);
+                if (saved == null) {
+                    return Outcome.failed(MANAGED_NETWORK);
                 }
+                WifiNetworkInstaller.Result result = saved.result();
                 if (result.state() == WifiNetworkInstaller.State.FAILED
                         || result.state() == WifiNetworkInstaller.State.MISSING) {
                     return Outcome.failed(result.code());
@@ -406,10 +388,37 @@ public final class KioskWifi {
                 if (result.networkId() >= 0) {
                     gateway.enable(result.networkId(), true);
                 }
-                return new Outcome(true, result.code());
+                // A replaced configuration that could not be removed yet stays recorded
+                // and is retried on later passes; the code says so.
+                return new Outcome(true, saved.replacedRemoved() ? result.code() : REPLACED_PENDING);
             } finally {
                 WifiNetworkSpec.wipe(secret);
             }
+        }
+    }
+
+    /**
+     * The sheet's save under the store lock: a network the document or the QR code
+     * manages keeps its source and security (null when the sheet asks for another
+     * security), and one the sheet added before is replaced through
+     * {@link WifiNetworks#saveReplacing}, which keeps the old configuration's id
+     * pending removal until it is gone.
+     */
+    static Saved saveFromSheet(Context context, WifiNetworkInstaller.Saving gateway,
+                               WifiNetworkSpec spec, char[] secret) {
+        synchronized (WifiNetworkStore.class) {
+            WifiNetworkStore.Entry existing = WifiNetworks.tracked(WifiNetworkStore.read(context), spec.ssid());
+            WifiNetworkStore.Source source = WifiNetworkStore.Source.DEVICE;
+            if (existing != null && existing.source() != WifiNetworkStore.Source.DEVICE) {
+                // The document or the QR code manages this SSID: the sheet may
+                // re-enter its password, never change what the document set.
+                if (existing.security() != spec.security()) {
+                    return null;
+                }
+                source = existing.source();
+                spec = existing.spec();
+            }
+            return WifiNetworks.saveReplacing(context, gateway, existing, spec, secret, source);
         }
     }
 }

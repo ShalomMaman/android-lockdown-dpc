@@ -42,6 +42,10 @@ internal object RemoteSchemaSamples {
         "/\$defs/kiosk/properties/sites/items/properties/color" to (listOf("#0b6e4f", "#ABCDEF") to listOf("#0b6e4", "0b6e4f")),
         "/\$defs/kiosk/properties/allowedOrigins/items" to (listOf("https://kvofzfquirmrvuvmyceu.supabase.co", "https://a.example/") to
             listOf("https://a.example/path", "https://a.example?x", "http://a.example")),
+        // #177: the fleet kiosk is the local kiosk without the local-only fields; same patterns.
+        "/\$defs/fleetKiosk/properties/sites/items/properties/color" to (listOf("#0b6e4f", "#ABCDEF") to listOf("#0b6e4", "0b6e4f")),
+        "/\$defs/fleetKiosk/properties/allowedOrigins/items" to (listOf("https://kvofzfquirmrvuvmyceu.supabase.co", "https://a.example/") to
+            listOf("https://a.example/path", "https://a.example?x", "http://a.example")),
         "/\$defs/localFilter/properties/familyDns/properties/macDns" to (listOf("100.101.102.103", "100.64.0.1") to
             listOf("192.168.1.177", "100.128.0.1", "100.101.102.256")),
         "/\$defs/localFilter/properties/familyDns/properties/tailscale/properties/tailnet" to (listOf("T123456CNTRL") to listOf("123456")),
