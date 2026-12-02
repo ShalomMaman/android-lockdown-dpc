@@ -223,13 +223,20 @@ school **already approved**, and nothing else:
 
 - **Offered** only while all of these hold: the device is `REMOTE` (or has a
   committed remote intent), the kiosk is configured to hold the device and lock
-  task is active, there is no working network (no default network with validated
-  internet access), at least one approved profile is saved, and
+  task is active, the device is known to have no working network (no default
+  network with validated internet access; connectivity that cannot be read counts
+  as online, so the button fails closed), at least one approved profile is still
+  saved exactly as approved (below), and
   `kiosk.adminControls` is not `false`. It replaces the read-only network status
   and also shows on the offline screen.
 - **Approved profiles** are the networks a policy document (`wifi.networks`) or
-  the provisioning QR code saved: owned by this Device Owner, with their stored
-  credentials. A network added from the PIN sheet is not one of them.
+  the provisioning QR code saved, with their stored credentials. A network added
+  from the PIN sheet is not one of them. A profile is offered and enabled only
+  when the platform still lists it exactly: the same SSID **and** security type
+  under the stored network id, and that id is owned by this Device Owner (Android
+  12+, from the caller-configured list) or, on Android 8-11, was recorded in the
+  current boot (the same boot-bound rule removals use). A profile found under
+  another id or another security type is never offered or enabled.
 - **The sheet** lists the approved networks by name and offers one action,
   "Try now", which enables them (one is joined at once; several are enabled for
   auto-join and the platform is asked to reconnect). It needs no scan results, so
@@ -238,12 +245,16 @@ school **already approved**, and nothing else:
 - **It never writes credentials**: no new network, and no changed password or
   security type on any profile. Adding a network or changing a password still
   needs an administrator: the local PIN, or a network delivered in policy.
-- **Re-checked at the moment of use**: every tap re-reads lock task, management
-  mode and the network; when the offer no longer holds, nothing is done and the
-  sheet closes. It also closes as soon as the network works.
-- **Audited** as `kiosk.wifi.reconnect`, coalesced: repeated attempts within 24
-  hours rewrite one row with a count and the last result, so they cannot push
-  earlier security events out of the bounded audit log.
+- **Re-checked at the moment of use**: every tap takes the Wi-Fi store's lock and
+  then, immediately before acting, re-reads lock task, management mode (or the
+  committed remote intent), the network and the approved profiles; when the offer
+  no longer holds, nothing is done and the sheet closes. It also closes as soon as
+  the network works. Android may still auto-join other networks that were already
+  saved once Wi-Fi is on; those auto-join without the button anyway.
+- **Audited** as `kiosk.wifi.reconnect` in a separate, small buffer of per-day
+  counter rows (attempt count and last result, updated in place, at most 14
+  rows), never in the shared security log, so no number of attempts can push a
+  security event out of that log.
 
 Without the button, a remote kiosk that loses its network can be reached again
 only by spending an emergency recovery code. A fleet-policy switch for the button
@@ -606,7 +617,7 @@ Kiosk writes to the same `AuditLog` as the rest of the console:
 | `audit_kiosk_admin_controls_opened` / `_refused` | The settings icon's PIN matched / was wrong |
 | `audit_kiosk_brightness` / `audit_kiosk_volume` | The sheet changed the brightness / media volume |
 | `audit_kiosk_wifi_added` / `_failed` | The sheet added a Wi-Fi network (SSID and security type; never the password) |
-| `audit_kiosk_wifi_reconnect_offline` | "Connect to Wi-Fi" (no PIN) asked to reconnect to the approved networks; event `kiosk.wifi.reconnect`, one row per 24-hour window with the attempt count and last result |
+| `audit_kiosk_wifi_reconnect_offline` | "Connect to Wi-Fi" (no PIN) asked to reconnect to the approved networks; event `kiosk.wifi.reconnect`, kept in its own per-day counter buffer (attempt count and last result), shown after the security log |
 
 What is deliberately **not** logged: administrator PINs and recovery codes (they
 never reach this layer at all), and the path, query and fragment of a single-site

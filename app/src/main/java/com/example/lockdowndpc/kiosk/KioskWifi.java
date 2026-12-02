@@ -270,6 +270,32 @@ public final class KioskWifi {
         }
     }
 
+    /**
+     * Whether the device is known to be offline now: connectivity was read and there
+     * is no default network, or one without validated internet access. Fails closed
+     * for the PIN-less offline button: when connectivity cannot be read (no service,
+     * a refusal, or capabilities withheld for the active network) this is false, so
+     * the button is not offered and does nothing.
+     */
+    public static boolean offline(Context context) {
+        try {
+            ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
+            if (connectivity == null) {
+                return false;
+            }
+            android.net.Network active = connectivity.getActiveNetwork();
+            if (active == null) {
+                return true;
+            }
+            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(active);
+            return OfflineWifi.offline(capabilities != null,
+                    capabilities != null && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
     // ------------------------------------------------------------ reconnect
 
     /** Brings back the approved saved profiles. Replaced in tests with {@link #installReconnector}. */
@@ -284,13 +310,24 @@ public final class KioskWifi {
         reconnector = replacement == null ? new StoreReconnector() : replacement;
     }
 
-    /** The approved profiles stored on this device now ({@link OfflineWifi#approved}). */
+    /**
+     * The approved profiles stored on this device that the platform still holds
+     * exactly as approved now ({@link OfflineWifi#verified}): same SSID, security
+     * type and id, owned by this Device Owner (Android 12 and later) or with an id
+     * recorded in the current boot (Android 8 to 11). Empty when anything is unreadable.
+     */
     public static List<OfflineWifi.Approved> approved(Context context) {
         try {
-            return OfflineWifi.approved(WifiNetworkStore.read(context));
+            return OfflineWifi.verified(new AndroidWifiGateway(context), stored(context));
         } catch (RuntimeException unreadable) {
             return List.of();
         }
+    }
+
+    /** The approved profiles in the Wi-Fi store, not yet checked against the platform. */
+    private static List<OfflineWifi.Approved> stored(Context context) {
+        return OfflineWifi.approved(WifiNetworkStore.read(context),
+                entry -> WifiNetworkStore.idFromThisBoot(context, entry));
     }
 
     /**
@@ -310,7 +347,11 @@ public final class KioskWifi {
     /**
      * The platform reconnector: as the Device Owner, turns the radio on and
      * enables the approved profiles through the Wi-Fi store's gateway
-     * ({@link OfflineWifi#reconnect}).
+     * ({@link OfflineWifi#reconnect}). Everything happens under the Wi-Fi store's
+     * lock, so the store cannot change between reading the approved profiles,
+     * verifying them against the platform and enabling them; the caller
+     * ({@link KioskAdminControls#reconnectOffline}) re-checks eligibility under the
+     * same lock before calling.
      */
     static final class StoreReconnector implements Reconnector {
         @Override
@@ -320,20 +361,20 @@ public final class KioskWifi {
             if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
                 return Outcome.failed("not-device-owner");
             }
-            List<OfflineWifi.Approved> approved = approved(context);
-            if (approved.isEmpty()) {
-                return Outcome.failed(OfflineWifi.NO_APPROVED_NETWORK);
-            }
-            WifiManager wifi = wifi(context);
-            if (wifi != null && !wifi.isWifiEnabled() && !wifi.setWifiEnabled(true)) {
-                return Outcome.failed("wifi-off");
-            }
-            String code;
             synchronized (WifiNetworkStore.class) {
-                code = OfflineWifi.reconnect(new AndroidWifiGateway(context), approved,
-                        wifi == null ? null : wifi::reconnect);
+                AndroidWifiGateway gateway = new AndroidWifiGateway(context);
+                List<OfflineWifi.Approved> approved = OfflineWifi.verified(gateway, stored(context));
+                if (approved.isEmpty()) {
+                    return Outcome.failed(OfflineWifi.NO_APPROVED_NETWORK);
+                }
+                WifiManager wifi = wifi(context);
+                if (wifi != null && !wifi.isWifiEnabled() && !wifi.setWifiEnabled(true)) {
+                    return Outcome.failed("wifi-off");
+                }
+                // Verified again by reconnect itself, immediately before each enable.
+                String code = OfflineWifi.reconnect(gateway, approved, wifi == null ? null : wifi::reconnect);
+                return new Outcome(OfflineWifi.RECONNECTING.equals(code), code);
             }
-            return new Outcome(OfflineWifi.RECONNECTING.equals(code), code);
         }
     }
 

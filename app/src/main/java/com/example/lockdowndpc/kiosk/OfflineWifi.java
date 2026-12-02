@@ -2,30 +2,39 @@ package com.example.lockdowndpc.kiosk;
 
 import com.example.lockdowndpc.policy.ManagementMode;
 import com.example.lockdowndpc.wifi.WifiNetworkInstaller;
+import com.example.lockdowndpc.wifi.WifiNetworkSpec;
 import com.example.lockdowndpc.wifi.WifiNetworkStore;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * The rules of the PIN-less "Connect to Wi-Fi" button on a remotely managed
  * kiosk with no network, free of Android types so they can be tested on their own.
  *
- * <p>Without a PIN the button may only bring back networks an administrator
- * already approved: profiles a policy document ({@code wifi.networks}) or the
- * provisioning QR code saved, owned by this Device Owner, with their stored
- * credentials. It takes no network name and no password, and the only platform
- * call it makes is {@link WifiNetworkInstaller.Gateway#enable}: it never adds,
- * updates or removes a configuration. Choosing a new network or a password stays
- * an administrator decision (the local PIN, or a network in signed policy).
+ * <p>Without a PIN the button may only bring back the exact profiles an
+ * administrator already approved: profiles a policy document ({@code wifi.networks})
+ * or the provisioning QR code saved, with their stored credentials, that the
+ * platform still lists under the stored id with the same SSID and security type
+ * ({@link WifiNetworkInstaller#savedExactly}). It takes no network name and no
+ * password, and the only platform call it makes is
+ * {@link WifiNetworkInstaller.Gateway#enable}: it never adds, updates or removes a
+ * configuration. Choosing a new network or a password stays an administrator
+ * decision (the local PIN, or a network in signed policy).
  */
 public final class OfflineWifi {
 
-    /** A saved, approved profile and its last known platform id. */
-    public record Approved(String ssid, int networkId) {}
+    /**
+     * A saved, approved profile: its SSID, security type, the platform id it was
+     * saved under, and whether that id was recorded in the current boot.
+     */
+    public record Approved(String ssid, WifiNetworkSpec.Security security, int networkId,
+                           boolean idFromThisBoot) {}
 
-    /** No approved profile is saved, or none is still listed under its name. */
+    /** No approved profile is saved, or none is still exactly the profile that was approved. */
     public static final String NO_APPROVED_NETWORK = "wifi-no-approved-network";
     /** The platform accepted the request to (re)join at least one approved profile. */
     public static final String RECONNECTING = "wifi-reconnecting";
@@ -36,67 +45,90 @@ public final class OfflineWifi {
 
     /**
      * Whether the button is offered: kiosk controls not turned off, the kiosk
-     * configured to hold the device and lock task active now, no working network,
-     * an approved profile saved, and a remotely managed device (or a committed
+     * configured to hold the device and lock task active now, the device known to be
+     * offline ({@code offline} is false when connectivity could not be read), a
+     * verified approved profile saved, and a remotely managed device (or a committed
      * remote intent), which has no local PIN.
      */
     public static boolean offered(boolean controlsEnabled, ManagementMode mode, boolean remoteIntent,
-                                  boolean contained, boolean lockTask, boolean online, boolean approvedSaved) {
-        return controlsEnabled && contained && lockTask && !online && approvedSaved
+                                  boolean contained, boolean lockTask, boolean offline, boolean approvedSaved) {
+        return controlsEnabled && contained && lockTask && offline && approvedSaved
                 && (mode == ManagementMode.REMOTE || remoteIntent);
     }
 
     /**
-     * The approved profiles among the stored entries, in store order: source
-     * {@code POLICY} or {@code PROVISIONING}, a known platform id, and a save that
-     * did not fail or go missing. A network added from the kiosk sheet
-     * ({@code DEVICE}) is not approved here.
+     * Whether the active network's state counts as offline: only a readable state
+     * without validated internet access does. Unreadable connectivity is never
+     * offline, so the PIN-less button fails closed.
      */
-    public static List<Approved> approved(List<WifiNetworkStore.Entry> entries) {
+    public static boolean offline(boolean readable, boolean validatedInternet) {
+        return readable && !validatedInternet;
+    }
+
+    /**
+     * The approved profiles among the stored entries, in store order: source
+     * {@code POLICY} or {@code PROVISIONING}, a known SSID, security type and platform
+     * id, and a save that did not fail or go missing. A network added from the kiosk
+     * sheet ({@code DEVICE}) is not approved here. {@code idFromThisBoot} says whether
+     * an entry's id was recorded in the current boot; a throw counts as not.
+     */
+    public static List<Approved> approved(List<WifiNetworkStore.Entry> entries,
+                                          Predicate<WifiNetworkStore.Entry> idFromThisBoot) {
         List<Approved> approved = new ArrayList<>();
         for (WifiNetworkStore.Entry entry : entries == null ? List.<WifiNetworkStore.Entry>of() : entries) {
+            if (entry == null) {
+                continue;
+            }
             boolean approvedSource = entry.source() == WifiNetworkStore.Source.POLICY
                     || entry.source() == WifiNetworkStore.Source.PROVISIONING;
             boolean saved = entry.state() == WifiNetworkInstaller.State.CONFIGURED
                     || entry.state() == WifiNetworkInstaller.State.UNVERIFIED;
-            if (approvedSource && saved && entry.networkId() >= 0) {
-                approved.add(new Approved(entry.ssid(), entry.networkId()));
+            if (approvedSource && saved && entry.networkId() >= 0 && entry.ssid() != null
+                    && entry.security() != null) {
+                approved.add(new Approved(entry.ssid(), entry.security(), entry.networkId(),
+                        thisBoot(idFromThisBoot, entry)));
             }
         }
         return List.copyOf(approved);
     }
 
     /**
-     * Enables each approved profile that the platform still lists under its SSID
-     * as this app's own (Android 12 and later), or as saved where the creator is
-     * unknowable (before Android 12). Where that list cannot be read at all before
-     * Android 12 (Android 10 and 11 without location access), the stored id is
-     * used. On Android 12 and later an unreadable ownership list enables nothing.
-     * One profile is joined now; several are enabled for auto-join and
+     * The approved profiles the platform still holds exactly as approved
+     * ({@link WifiNetworkInstaller#savedExactly}): the stored id, SSID and security
+     * type, owned by this Device Owner (Android 12 and later) or with an id recorded
+     * in the current boot (Android 8 to 11). One profile per id. Anything else is
+     * never offered and never enabled.
+     */
+    public static List<Approved> verified(WifiNetworkInstaller.Gateway gateway, List<Approved> approved) {
+        List<Approved> verified = new ArrayList<>();
+        Set<Integer> ids = new HashSet<>();
+        for (Approved network : approved == null ? List.<Approved>of() : approved) {
+            if (network != null && !ids.contains(network.networkId())
+                    && WifiNetworkInstaller.savedExactly(gateway, network.ssid(), network.networkId(),
+                            network.security(), network.idFromThisBoot())) {
+                ids.add(network.networkId());
+                verified.add(network);
+            }
+        }
+        return List.copyOf(verified);
+    }
+
+    /**
+     * Enables exactly the approved profiles that {@link #verified} confirms now, by
+     * their stored ids; never a profile found under another id or another security
+     * type. One profile is joined now; several are enabled for auto-join and
      * {@code kick} asks the platform to reconnect. Returns a stable code.
      */
     public static String reconnect(WifiNetworkInstaller.Gateway gateway, List<Approved> approved, Runnable kick) {
-        if (approved == null || approved.isEmpty()) {
+        List<Approved> verified = verified(gateway, approved);
+        if (verified.isEmpty()) {
             return NO_APPROVED_NETWORK;
         }
-        Map<Integer, String> listed = WifiNetworkInstaller.visibleNetworks(gateway);
-        boolean storedIds = listed == null && !ownershipKnowable(gateway);
-        List<Integer> ids = new ArrayList<>();
-        for (Approved network : approved) {
-            int id = storedIds ? network.networkId()
-                    : WifiNetworkInstaller.find(listed, network.ssid(), network.networkId());
-            if (id >= 0 && !ids.contains(id)) {
-                ids.add(id);
-            }
-        }
-        if (ids.isEmpty()) {
-            return NO_APPROVED_NETWORK;
-        }
-        boolean single = ids.size() == 1;
+        boolean single = verified.size() == 1;
         int enabled = 0;
-        for (int id : ids) {
+        for (Approved network : verified) {
             try {
-                if (gateway.enable(id, single)) {
+                if (gateway.enable(network.networkId(), single)) {
                     enabled++;
                 }
             } catch (RuntimeException refused) {
@@ -116,12 +148,11 @@ public final class OfflineWifi {
         return RECONNECTING;
     }
 
-    private static boolean ownershipKnowable(WifiNetworkInstaller.Gateway gateway) {
+    private static boolean thisBoot(Predicate<WifiNetworkStore.Entry> idFromThisBoot, WifiNetworkStore.Entry entry) {
         try {
-            return gateway.ownershipKnowable();
+            return idFromThisBoot != null && idFromThisBoot.test(entry);
         } catch (RuntimeException unknown) {
-            // Fail closed: never fall back to a stored id that cannot be checked.
-            return true;
+            return false;
         }
     }
 }

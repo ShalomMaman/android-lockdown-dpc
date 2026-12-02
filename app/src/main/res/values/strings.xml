@@ -492,7 +492,7 @@
     <string name="audit_kiosk_volume">Kiosk media volume set to %1$d%%</string>
     <string name="audit_kiosk_wifi_added">Wi-Fi network %1$s (%2$s) was added from the kiosk settings</string>
     <string name="audit_kiosk_wifi_failed">Adding Wi-Fi network %1$s (%2$s) from the kiosk settings failed: %3$s</string>
-    <string name="audit_kiosk_wifi_reconnect_offline">\"Connect to Wi-Fi\" without a PIN asked to reconnect to the approved networks (attempts in this window: %1$d; last result: %2$s)</string>
+    <string name="audit_kiosk_wifi_reconnect_offline">\"Connect to Wi-Fi\" without a PIN asked to reconnect to the approved networks (attempts that day: %1$d; last result: %2$s)</string>
     <string name="audit_pin_set">The administrator PIN was set</string>
     <string name="audit_pin_replaced">The administrator PIN was replaced</string>
     <string name="audit_pin_set_shell">The administrator PIN was set from a computer (ADB)</string>

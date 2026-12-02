@@ -244,7 +244,7 @@ public class KioskAdminControlsTest {
             assertNull(added.get());
             assertFalse(AdminSession.isUnlocked());
             assertFalse(auditCodes().contains(AuditEvent.KIOSK_WIFI_ADDED.code()));
-            assertTrue(auditCodes().contains(AuditEvent.KIOSK_WIFI_RECONNECT.code()));
+            assertTrue(AuditLog.formatted(context).contains(OfflineWifi.RECONNECTING));
         } finally {
             KioskWifi.installReconnector(null);
         }
@@ -281,22 +281,38 @@ public class KioskAdminControlsTest {
     }
 
     @Test
-    public void repeatedOfflineAttemptsFoldIntoOneAuditRowAndKeepEarlierEvents() {
+    public void repeatedOfflineAttemptsStayOutOfTheSecurityLog() {
         KioskWifi.installReconnector(ignored -> new KioskWifi.Outcome(false, OfflineWifi.NO_APPROVED_NETWORK));
         try {
-            AuditLog.append(context, AuditEvent.KIOSK_ADMIN_CONTROLS_REFUSED, "earlier security event");
-            int before = AuditLog.codes(context).size();
+            AuditLog.append(context, AuditEvent.PIN_SET, "earlier PIN event");
+            List<AuditLog.CodeEntry> before = AuditLog.codes(context);
             for (int attempt = 0; attempt < 120; attempt++) {
                 KioskAdminControls.reconnectOffline(context, true);
             }
-            List<String> codes = auditCodes();
-            assertEquals(before + 1, codes.size());
-            assertEquals(1, codes.stream().filter(AuditEvent.KIOSK_WIFI_RECONNECT.code()::equals).count());
-            assertTrue(codes.contains(AuditEvent.KIOSK_ADMIN_CONTROLS_REFUSED.code()));
+            // The security log is untouched: nothing appended, nothing evicted.
+            assertEquals(before, AuditLog.codes(context));
+            assertFalse(auditCodes().contains(AuditEvent.KIOSK_WIFI_RECONNECT.code()));
             String audit = AuditLog.formatted(context);
-            assertTrue(audit, audit.contains("earlier security event"));
+            assertTrue(audit, audit.contains("earlier PIN event"));
             assertTrue(audit, audit.contains("120"));
             assertTrue(audit, audit.contains(OfflineWifi.NO_APPROVED_NETWORK));
+        } finally {
+            KioskWifi.installReconnector(null);
+        }
+    }
+
+    @Test
+    public void theFullOfflineActionRechecksEligibilityAndFailsClosed() {
+        AtomicInteger reconnects = new AtomicInteger();
+        KioskWifi.installReconnector(ignored -> {
+            reconnects.incrementAndGet();
+            return new KioskWifi.Outcome(true, OfflineWifi.RECONNECTING);
+        });
+        try {
+            // Not in lock task, not remote, connectivity not known to be offline:
+            // re-checked under the store lock, so the reconnector never runs.
+            assertEquals(KioskAdminControls.OFFLINE_WIFI_CLOSED, KioskAdminControls.reconnectOffline(context).code());
+            assertEquals(0, reconnects.get());
         } finally {
             KioskWifi.installReconnector(null);
         }

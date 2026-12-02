@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -25,26 +26,37 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class OfflineWifiTest {
 
+    private static final WifiNetworkSpec.Security WPA = WifiNetworkSpec.Security.WPA;
+    private static final WifiNetworkSpec.Security SAE = WifiNetworkSpec.Security.SAE;
+
     @Test
     public void offerMatrix() {
         ManagementMode remote = ManagementMode.REMOTE;
-        assertTrue(OfflineWifi.offered(true, remote, false, true, true, false, true));
+        assertTrue(OfflineWifi.offered(true, remote, false, true, true, true, true));
         // An enrolling device that committed to remote management has no PIN either.
-        assertTrue(OfflineWifi.offered(true, ManagementMode.ENROLLING, true, true, true, false, true));
-        // The network works.
-        assertFalse(OfflineWifi.offered(true, remote, true, true, true, true, true));
+        assertTrue(OfflineWifi.offered(true, ManagementMode.ENROLLING, true, true, true, true, true));
+        // The network works, or connectivity could not be read (fails closed).
+        assertFalse(OfflineWifi.offered(true, remote, true, true, true, false, true));
         // The kiosk is not configured to hold the device.
-        assertFalse(OfflineWifi.offered(true, remote, true, false, true, false, true));
+        assertFalse(OfflineWifi.offered(true, remote, true, false, true, true, true));
         // Lock task is not active at the moment of use.
-        assertFalse(OfflineWifi.offered(true, remote, true, true, false, false, true));
-        // No approved network is saved: there is nothing to reconnect to.
-        assertFalse(OfflineWifi.offered(true, remote, true, true, true, false, false));
+        assertFalse(OfflineWifi.offered(true, remote, true, true, false, true, true));
+        // No approved profile is saved exactly as approved: there is nothing to reconnect to.
+        assertFalse(OfflineWifi.offered(true, remote, true, true, true, true, false));
         // kiosk.adminControls: false turns it off with the icon.
-        assertFalse(OfflineWifi.offered(false, remote, true, true, true, false, true));
+        assertFalse(OfflineWifi.offered(false, remote, true, true, true, true, true));
         // Local-PIN and undecided devices keep their PIN gate.
-        assertFalse(OfflineWifi.offered(true, ManagementMode.LOCAL_PIN, false, true, true, false, true));
-        assertFalse(OfflineWifi.offered(true, ManagementMode.UNDECIDED, false, true, true, false, true));
-        assertFalse(OfflineWifi.offered(true, ManagementMode.ENROLLING, false, true, true, false, true));
+        assertFalse(OfflineWifi.offered(true, ManagementMode.LOCAL_PIN, false, true, true, true, true));
+        assertFalse(OfflineWifi.offered(true, ManagementMode.UNDECIDED, false, true, true, true, true));
+        assertFalse(OfflineWifi.offered(true, ManagementMode.ENROLLING, false, true, true, true, true));
+    }
+
+    @Test
+    public void unreadableConnectivityIsNeverOffline() {
+        assertTrue(OfflineWifi.offline(true, false));
+        assertFalse(OfflineWifi.offline(true, true));
+        assertFalse(OfflineWifi.offline(false, false));
+        assertFalse(OfflineWifi.offline(false, true));
     }
 
     @Test
@@ -56,76 +68,133 @@ public final class OfflineWifiTest {
                 entry("Failed", WifiNetworkStore.Source.POLICY, -1, WifiNetworkInstaller.State.FAILED),
                 entry("Gone", WifiNetworkStore.Source.POLICY, 7, WifiNetworkInstaller.State.MISSING),
                 entry("NoId", WifiNetworkStore.Source.POLICY, -1, WifiNetworkInstaller.State.UNVERIFIED));
-        assertEquals(List.of(new OfflineWifi.Approved("Policy", 3), new OfflineWifi.Approved("QR", 4)),
-                OfflineWifi.approved(entries));
-        assertEquals(List.of(), OfflineWifi.approved(null));
+        assertEquals(List.of(new OfflineWifi.Approved("Policy", WPA, 3, true),
+                        new OfflineWifi.Approved("QR", WPA, 4, false)),
+                OfflineWifi.approved(entries, entry -> entry.networkId() == 3));
+        // A boot check that throws counts as another boot.
+        assertEquals(List.of(new OfflineWifi.Approved("Policy", WPA, 3, false),
+                        new OfflineWifi.Approved("QR", WPA, 4, false)),
+                OfflineWifi.approved(entries, entry -> {
+                    throw new IllegalStateException();
+                }));
+        assertEquals(List.of(), OfflineWifi.approved(null, null));
     }
 
     @Test
-    public void oneApprovedProfileIsJoinedNowWithOnlyAnEnableCall() {
-        Gateway gateway = new Gateway();
-        gateway.own.put(3, "Policy");
+    public void oneExactProfileIsJoinedNowWithOnlyAnEnableCall() {
+        Gateway gateway = Gateway.android12();
+        gateway.list(3, "Policy", WPA);
         AtomicInteger kicks = new AtomicInteger();
         assertEquals(OfflineWifi.RECONNECTING, OfflineWifi.reconnect(gateway,
-                List.of(new OfflineWifi.Approved("Policy", 3)), kicks::incrementAndGet));
+                List.of(approved("Policy", WPA, 3, false)), kicks::incrementAndGet));
         assertEquals(List.of("connect:3"), gateway.calls);
         assertEquals(0, kicks.get());
     }
 
     @Test
-    public void severalApprovedProfilesAreEnabledAndThePlatformAskedToReconnect() {
-        Gateway gateway = new Gateway();
-        gateway.own.put(3, "Policy");
-        // The QR network's id changed since it was stored: found again by name.
-        gateway.own.put(9, "QR");
-        // Another app's or the sheet's network is never touched.
-        gateway.own.put(4, "Sheet");
+    public void severalExactProfilesAreEnabledAndThePlatformAskedToReconnect() {
+        Gateway gateway = Gateway.android12();
+        gateway.list(3, "Policy", WPA);
+        gateway.list(4, "QR", SAE);
+        gateway.list(5, "Sheet", WPA);
         AtomicInteger kicks = new AtomicInteger();
         assertEquals(OfflineWifi.RECONNECTING, OfflineWifi.reconnect(gateway, List.of(
-                new OfflineWifi.Approved("Policy", 3), new OfflineWifi.Approved("QR", 4)), kicks::incrementAndGet));
-        assertEquals(List.of("enable:3", "enable:9"), gateway.calls);
+                approved("Policy", WPA, 3, false), approved("QR", SAE, 4, false)), kicks::incrementAndGet));
+        assertEquals(List.of("enable:3", "enable:4"), gateway.calls);
         assertEquals(1, kicks.get());
     }
 
     @Test
-    public void onAndroid12AnUnreadableOwnershipListEnablesNothing() {
-        Gateway gateway = new Gateway();
-        gateway.own = null;
-        assertEquals(OfflineWifi.NO_APPROVED_NETWORK,
-                OfflineWifi.reconnect(gateway, List.of(new OfflineWifi.Approved("Policy", 3)), null));
-        assertEquals(List.of(), gateway.calls);
+    public void aProfileUnderAnotherIdOrSecurityTypeIsNeitherOfferedNorEnabled() {
+        // The approved SSID is now listed under another id: never followed by name.
+        Gateway moved = Gateway.android12();
+        moved.list(9, "Policy", WPA);
+        List<OfflineWifi.Approved> policy = List.of(approved("Policy", WPA, 3, true));
+        assertEquals(List.of(), OfflineWifi.verified(moved, policy));
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK, OfflineWifi.reconnect(moved, policy, null));
+
+        // Same SSID and id, another security type (for example an open twin).
+        Gateway open = Gateway.android12();
+        open.list(3, "Policy", WifiNetworkSpec.Security.NONE);
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK, OfflineWifi.reconnect(open, policy, null));
+
+        // Same id, another SSID.
+        Gateway renamed = Gateway.android12();
+        renamed.list(3, "Other", WPA);
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK, OfflineWifi.reconnect(renamed, policy, null));
+
+        // Listed twice: ambiguous, so nothing.
+        Gateway twice = Gateway.android12();
+        twice.list(3, "Policy", WPA);
+        twice.list(8, "Policy", WPA);
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK, OfflineWifi.reconnect(twice, policy, null));
+
+        assertEquals(List.of(), moved.calls);
+        assertEquals(List.of(), open.calls);
+        assertEquals(List.of(), renamed.calls);
+        assertEquals(List.of(), twice.calls);
     }
 
     @Test
-    public void beforeAndroid12WithNoReadableListTheStoredIdIsUsed() {
-        Gateway gateway = new Gateway();
-        gateway.knowable = false;
-        gateway.own = null;
-        gateway.saved = null;
-        assertEquals(OfflineWifi.RECONNECTING,
-                OfflineWifi.reconnect(gateway, List.of(new OfflineWifi.Approved("Policy", 3)), null));
-        assertEquals(List.of("connect:3"), gateway.calls);
-
-        // Where the saved list is readable, it decides.
-        Gateway listed = new Gateway();
-        listed.knowable = false;
-        listed.own = null;
-        listed.saved = new HashMap<>(Map.of(8, "Other"));
+    public void onAndroid12AnUnreadableOwnershipListEnablesNothing() {
+        Gateway gateway = Gateway.android12();
+        gateway.listing = null;
         assertEquals(OfflineWifi.NO_APPROVED_NETWORK,
-                OfflineWifi.reconnect(listed, List.of(new OfflineWifi.Approved("Policy", 3)), null));
+                OfflineWifi.reconnect(gateway, List.of(approved("Policy", WPA, 3, true)), null));
+        assertEquals(List.of(), gateway.calls);
+        // A listing that throws is unreadable too.
+        gateway.throwing = true;
+        assertEquals(List.of(), OfflineWifi.verified(gateway, List.of(approved("Policy", WPA, 3, true))));
+    }
+
+    @Test
+    public void beforeAndroid12OnlyAnIdRecordedInThisBootIsTrusted() {
+        // Readable listing of every app's networks: exact match AND an id from this boot.
+        Gateway legacy = Gateway.legacy();
+        legacy.list(3, "Policy", WPA);
+        assertEquals(OfflineWifi.RECONNECTING,
+                OfflineWifi.reconnect(legacy, List.of(approved("Policy", WPA, 3, true)), null));
+        assertEquals(List.of("connect:3"), legacy.calls);
+
+        // The same listing with an id from another (or an unknown) boot: ids may have been reissued.
+        Gateway otherBoot = Gateway.legacy();
+        otherBoot.list(3, "Policy", WPA);
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK,
+                OfflineWifi.reconnect(otherBoot, List.of(approved("Policy", WPA, 3, false)), null));
+        assertEquals(List.of(), otherBoot.calls);
+
+        // No readable listing (Android 10 and 11 without location access): the
+        // current-boot id alone, the same rule removals use.
+        Gateway unreadable = Gateway.legacy();
+        unreadable.listing = null;
+        assertEquals(OfflineWifi.RECONNECTING,
+                OfflineWifi.reconnect(unreadable, List.of(approved("Policy", WPA, 3, true)), null));
+        assertEquals(List.of("connect:3"), unreadable.calls);
+        Gateway unreadableOtherBoot = Gateway.legacy();
+        unreadableOtherBoot.listing = null;
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK,
+                OfflineWifi.reconnect(unreadableOtherBoot, List.of(approved("Policy", WPA, 3, false)), null));
+        assertEquals(List.of(), unreadableOtherBoot.calls);
+
+        // A readable listing that disagrees decides, even with a current-boot id.
+        Gateway listed = Gateway.legacy();
+        listed.list(3, "Other", WPA);
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK,
+                OfflineWifi.reconnect(listed, List.of(approved("Policy", WPA, 3, true)), null));
         assertEquals(List.of(), listed.calls);
     }
 
     @Test
     public void noApprovedProfileOrARefusedEnableIsReported() {
-        Gateway gateway = new Gateway();
+        Gateway gateway = Gateway.android12();
         assertEquals(OfflineWifi.NO_APPROVED_NETWORK, OfflineWifi.reconnect(gateway, List.of(), null));
+        assertEquals(OfflineWifi.NO_APPROVED_NETWORK, OfflineWifi.reconnect(gateway, null, null));
         assertEquals(List.of(), gateway.calls);
 
-        gateway.own.put(3, "Policy");
+        gateway.list(3, "Policy", WPA);
         gateway.refuse = true;
         assertEquals(OfflineWifi.REFUSED,
-                OfflineWifi.reconnect(gateway, List.of(new OfflineWifi.Approved("Policy", 3)), null));
+                OfflineWifi.reconnect(gateway, List.of(approved("Policy", WPA, 3, false)), null));
     }
 
     @Test
@@ -141,18 +210,37 @@ public final class OfflineWifiTest {
         }
     }
 
+    private static OfflineWifi.Approved approved(String ssid, WifiNetworkSpec.Security security, int id,
+                                                 boolean thisBoot) {
+        return new OfflineWifi.Approved(ssid, security, id, thisBoot);
+    }
+
     private static WifiNetworkStore.Entry entry(String ssid, WifiNetworkStore.Source source, int id,
                                                 WifiNetworkInstaller.State state) {
-        return new WifiNetworkStore.Entry(ssid, WifiNetworkSpec.Security.WPA, false, source, id, state, "");
+        return new WifiNetworkStore.Entry(ssid, WPA, false, source, id, state, "");
     }
 
     /** A platform that fails the test on any call that could write a configuration. */
     private static final class Gateway implements WifiNetworkInstaller.Gateway {
         final List<String> calls = new ArrayList<>();
-        Map<Integer, String> own = new HashMap<>();
-        Map<Integer, String> saved = new HashMap<>();
-        boolean knowable = true;
+        Map<Integer, WifiNetworkInstaller.Listed> listing = new HashMap<>();
+        boolean knowable;
         boolean refuse;
+        boolean throwing;
+
+        static Gateway android12() {
+            Gateway gateway = new Gateway();
+            gateway.knowable = true;
+            return gateway;
+        }
+
+        static Gateway legacy() {
+            return new Gateway();
+        }
+
+        void list(int id, String ssid, WifiNetworkSpec.Security security) {
+            listing.put(id, new WifiNetworkInstaller.Listed(ssid, Set.of(security), false));
+        }
 
         @Override
         public int add(WifiNetworkSpec spec, char[] secret) {
@@ -177,12 +265,20 @@ public final class OfflineWifiTest {
 
         @Override
         public Map<Integer, String> ownNetworks() {
-            return own;
+            throw new AssertionError("the offline button reads only the single listing");
         }
 
         @Override
-        public Map<Integer, String> savedNetworks() {
-            return saved;
+        public Map<Integer, WifiNetworkInstaller.Listed> listing() {
+            if (throwing) {
+                throw new SecurityException("refused");
+            }
+            return listing;
+        }
+
+        @Override
+        public boolean listingComplete() {
+            return knowable;
         }
     }
 }

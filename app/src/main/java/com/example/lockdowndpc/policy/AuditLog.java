@@ -16,8 +16,8 @@ public final class AuditLog {
     private static final String KEY_ENTRIES = "entries";
     private static final String KEY_HAS_CODES = "entries_have_codes";
     private static final int MAX_ENTRIES = 50;
-    /** Per event code: "atMillis:count" of the entry that repeated attempts fold into. */
-    private static final String KEY_COALESCED_PREFIX = "coalesced:";
+    /** Per-day counters of PIN-less actions ({@link PinlessAttempts}), apart from {@link #KEY_ENTRIES}. */
+    private static final String KEY_PINLESS = "pinless_attempts";
 
     private AuditLog() {}
 
@@ -44,36 +44,25 @@ public final class AuditLog {
     }
 
     /**
-     * Appends an entry for an action anyone can repeat without a PIN, folding
-     * repeats into one entry per window so they can never push earlier security
-     * events out of the bounded log. The first attempt in a window appends a row
-     * (timestamped then); every later one within {@code windowMillis} of it
-     * rewrites that row in place with the new count instead of adding a row.
-     * {@code text} receives the number of attempts in the window so far.
-     *
-     * @return how many attempts the window's entry now records
+     * Counts one attempt at an action anyone can repeat without a PIN (the kiosk's
+     * offline "Connect to Wi-Fi"). Attempts go to their own small bounded buffer of
+     * per-day counter rows ({@link PinlessAttempts}), never to the security log, so
+     * however often the action is repeated no security log entry is displaced.
+     * {@code outcome} is a stable machine code, never a value.
      */
-    public static synchronized int appendCoalesced(Context context, AuditEvent event, long windowMillis,
-                                                   java.util.function.IntFunction<String> text) {
-        SharedPreferences prefs = preferences(context);
-        Coalesced result = coalesce(prefs, event, windowMillis, System.currentTimeMillis(), text);
-        result.editor().apply();
-        return result.count();
+    public static synchronized void recordPinless(Context context, AuditEvent event, String outcome) {
+        recordPinless(preferences(context), event, outcome, System.currentTimeMillis()).apply();
     }
 
-    record Coalesced(SharedPreferences.Editor editor, int count) {}
+    static SharedPreferences.Editor recordPinless(SharedPreferences prefs, AuditEvent event, String outcome,
+                                                  long now) {
+        return prefs.edit().putString(KEY_PINLESS,
+                PinlessAttempts.record(prefs.getString(KEY_PINLESS, ""), event.code(), outcome, now));
+    }
 
-    static Coalesced coalesce(SharedPreferences prefs, AuditEvent event, long windowMillis, long now,
-                              java.util.function.IntFunction<String> text) {
-        String key = KEY_COALESCED_PREFIX + event.code();
-        // Before the code migration the rows cannot be matched: start a new window.
-        List<String> entries = prefs.getBoolean(KEY_HAS_CODES, false) ? rawEntries(prefs) : null;
-        AuditCoalescer.Result result = AuditCoalescer.coalesce(
-                entries, prefs.getString(key, ""), event.code(), windowMillis, now, text);
-        SharedPreferences.Editor editor = result.appended()
-                ? edit(prefs, event, List.of(result.text()), result.windowStart())
-                : prefs.edit().putString(KEY_ENTRIES, String.join("\n", result.entries()));
-        return new Coalesced(editor.putString(key, result.marker()), result.count());
+    /** The PIN-less attempt counters, oldest update first. */
+    static List<PinlessAttempts.Row> pinlessRows(SharedPreferences prefs) {
+        return PinlessAttempts.decode(prefs.getString(KEY_PINLESS, ""));
     }
 
     /** Writes all rows of one transition together, so the caller can retry the whole transition. */
@@ -90,11 +79,6 @@ public final class AuditLog {
     }
 
     private static SharedPreferences.Editor edit(SharedPreferences prefs, AuditEvent event, List<String> lines) {
-        return edit(prefs, event, lines, System.currentTimeMillis());
-    }
-
-    private static SharedPreferences.Editor edit(SharedPreferences prefs, AuditEvent event, List<String> lines,
-                                                 long now) {
         ArrayList<String> entries = new ArrayList<>(rawEntries(prefs));
         // Old text could begin with a code and a pipe. Migrate using the
         // preference marker, and write the marker and all rows in one edit.
@@ -105,7 +89,7 @@ public final class AuditLog {
             });
         }
         for (String line : lines) {
-            entries.add(new Entry(now, event.code(), line).encode());
+            entries.add(new Entry(System.currentTimeMillis(), event.code(), line).encode());
         }
         int first = Math.max(0, entries.size() - MAX_ENTRIES);
         return prefs.edit()
@@ -116,11 +100,21 @@ public final class AuditLog {
     public static synchronized String formatted(Context context) {
         SharedPreferences prefs = preferences(context);
         List<String> entries = rawEntries(prefs);
-        if (entries.isEmpty()) {
+        List<PinlessAttempts.Row> pinless = pinlessRows(prefs);
+        if (entries.isEmpty() && pinless.isEmpty()) {
             return context.getString(R.string.audit_empty);
         }
-        return format(entries, prefs.getBoolean(KEY_HAS_CODES, false),
-                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT));
+        DateFormat formatter = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
+        String log = format(entries, prefs.getBoolean(KEY_HAS_CODES, false), formatter);
+        StringBuilder counters = new StringBuilder();
+        for (int index = pinless.size() - 1; index >= 0; index--) {
+            PinlessAttempts.Row row = pinless.get(index);
+            String text = AuditEvent.KIOSK_WIFI_RECONNECT.code().equals(row.code())
+                    ? context.getString(R.string.audit_kiosk_wifi_reconnect_offline, row.count(), row.outcome())
+                    : row.code() + " ×" + row.count() + " (" + row.outcome() + ")";
+            counters.append(formatter.format(new Date(row.lastMillis()))).append(" — ").append(text).append('\n');
+        }
+        return (log + "\n" + counters).trim();
     }
 
     static String format(List<String> entries, boolean hasCodes, DateFormat formatter) {

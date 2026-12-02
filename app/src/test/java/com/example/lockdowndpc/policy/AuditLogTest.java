@@ -88,32 +88,42 @@ public final class AuditLogTest {
     }
 
     @Test
-    public void coalescedAttemptsTakeOneRowPerWindowAndPushNothingOut() {
+    public void pinlessAttemptsNeverDisplaceAnOlderPinEvent() {
         Map<String, Object> stored = new HashMap<>();
         stored.put("entries_have_codes", true);
-        stored.put("entries", IntStream.rangeClosed(1, 49)
-                .mapToObj(time -> time + "|pin.set|security event " + time)
+        // A full security log whose oldest entry is a PIN event.
+        stored.put("entries", IntStream.rangeClosed(1, 50)
+                .mapToObj(time -> time + (time == 1 ? "|pin.set|the oldest PIN event" : "|pin.replaced|event " + time))
                 .collect(Collectors.joining("\n")));
+        String before = (String) stored.get("entries");
         SharedPreferences prefs = preferences(stored);
 
-        for (int attempt = 1; attempt <= 300; attempt++) {
-            AuditLog.Coalesced result = AuditLog.coalesce(prefs, AuditEvent.KIOSK_WIFI_RECONNECT, 10_000L,
-                    1_000L + attempt, count -> "attempts " + count);
-            assertEquals(attempt, result.count());
-            assertTrue(result.editor().commit());
+        // Thousands of PIN-less attempts across many days.
+        for (int attempt = 0; attempt < 3_000; attempt++) {
+            long now = attempt * (PinlessAttempts.DAY_MILLIS / 100);
+            assertTrue(AuditLog.recordPinless(prefs, AuditEvent.KIOSK_WIFI_RECONNECT, "wifi-reconnecting", now)
+                    .commit());
         }
+
+        // The security log is byte-for-byte what it was: nothing appended, nothing evicted.
+        assertEquals(before, stored.get("entries"));
         List<AuditLog.CodeEntry> codes = AuditLog.readCodes(prefs);
         assertEquals(50, codes.size());
         assertEquals(new AuditLog.CodeEntry(1, "pin.set"), codes.get(0));
-        assertEquals(new AuditLog.CodeEntry(1_001L, "kiosk.wifi.reconnect"), codes.get(49));
-        assertTrue(((String) stored.get("entries")).endsWith("|kiosk.wifi.reconnect|attempts 300"));
+        assertFalse(codes.stream().anyMatch(code -> code.code().equals("kiosk.wifi.reconnect")));
 
-        // A new window adds exactly one row.
-        assertTrue(AuditLog.coalesce(prefs, AuditEvent.KIOSK_WIFI_RECONNECT, 10_000L, 20_000L,
-                count -> "attempts " + count).editor().commit());
+        // The attempts live in their own bounded buffer, one row per day.
+        List<PinlessAttempts.Row> rows = AuditLog.pinlessRows(prefs);
+        assertEquals(PinlessAttempts.MAX_ROWS, rows.size());
+        assertEquals(100, rows.get(0).count());
+        assertEquals("kiosk.wifi.reconnect", rows.get(rows.size() - 1).code());
+
+        // A later security event still trims only the security log's own oldest row.
+        AuditLog.edit(prefs, AuditEvent.PIN_SET, "new PIN").apply();
         codes = AuditLog.readCodes(prefs);
-        assertEquals(new AuditLog.CodeEntry(2, "pin.set"), codes.get(0));
-        assertEquals(new AuditLog.CodeEntry(20_000L, "kiosk.wifi.reconnect"), codes.get(49));
+        assertEquals(50, codes.size());
+        assertEquals(new AuditLog.CodeEntry(2, "pin.replaced"), codes.get(0));
+        assertEquals(PinlessAttempts.MAX_ROWS, AuditLog.pinlessRows(prefs).size());
     }
 
     private static SharedPreferences preferences(Map<String, Object> stored) {

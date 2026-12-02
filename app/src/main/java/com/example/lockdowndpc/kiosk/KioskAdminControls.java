@@ -10,6 +10,7 @@ import com.example.lockdowndpc.policy.ManagementMode;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AdminPinStore;
 import com.example.lockdowndpc.security.AdminSession;
+import com.example.lockdowndpc.wifi.WifiNetworkStore;
 
 /**
  * The rules behind the kiosk administrator sheet: the small settings icon next
@@ -167,20 +168,15 @@ public final class KioskAdminControls {
     public static final String OFFLINE_WIFI_CLOSED = "offline-wifi-not-offered";
 
     /**
-     * Repeated PIN-less reconnect attempts fold into one audit row per window
-     * ({@link AuditLog#appendCoalesced}), so a child tapping the button cannot push
-     * earlier security events out of the bounded log.
-     */
-    static final long OFFLINE_AUDIT_WINDOW_MILLIS = 24L * 60L * 60L * 1_000L;
-
-    /**
      * Whether the kiosk offers "Connect to Wi-Fi" without a PIN. The button only
      * reconnects to networks an administrator already approved (saved by a policy
      * document or the provisioning QR code, with their stored credentials); it can
      * never add a network or change a password. Offered only on a remotely managed
      * device (it has no local PIN, so the settings icon is never offered there),
-     * only while the kiosk holds the device in lock task, only while the device has
-     * no working network, and only where an approved network is saved. Without it a
+     * only while the kiosk holds the device in lock task, only while the device is
+     * known to have no working network (unreadable connectivity counts as online),
+     * and only where an approved profile is still saved exactly as approved
+     * ({@link KioskWifi#approved}). Without it a
      * remote kiosk that loses its network can only be reached again by spending an
      * emergency recovery code. {@code kiosk.adminControls: false} turns this off
      * together with the icon.
@@ -189,7 +185,7 @@ public final class KioskAdminControls {
         return OfflineWifi.offered(presentation.controls().adminControlsEnabled(),
                 ManagementModeStore.read(context), ManagementModeStore.hasCommittedRemoteIntent(context),
                 KioskConfigStore.requiresContainment(context), lockTaskActive(context),
-                KioskWifi.online(context), !KioskWifi.approved(context).isEmpty());
+                KioskWifi.offline(context), !KioskWifi.approved(context).isEmpty());
     }
 
     /** Whether this task is in lock task now (pinned or locked); false when unreadable. */
@@ -207,13 +203,19 @@ public final class KioskAdminControls {
      * The offline button's only action: asks the platform to reconnect to the
      * approved saved networks ({@link KioskWifi#reconnect}). It takes no network
      * name and no password, so nothing it does can save a network or change a
-     * credential. Re-checks {@link #offlineWifiAvailable} (lock task, remote,
-     * offline) at the moment of use; when that no longer holds it does nothing and
-     * returns {@link #OFFLINE_WIFI_CLOSED}. Each attempt is audited, coalesced per
-     * window.
+     * credential. Eligibility ({@link #offlineWifiAvailable}: lock task, remote or a
+     * committed remote intent, known offline, a profile still saved exactly as
+     * approved) is re-checked under the Wi-Fi store's lock, after any wait for it and
+     * immediately before acting; when it no longer holds nothing is done and
+     * {@link #OFFLINE_WIFI_CLOSED} is returned. Each attempt is counted in the
+     * PIN-less audit buffer ({@link AuditLog#recordPinless}), which never displaces
+     * an entry of the security log.
      */
     public static KioskWifi.Outcome reconnectOffline(Context context) {
-        return reconnectOffline(context, offlineWifiAvailable(context, KioskConfigStore.readPresentation(context)));
+        synchronized (WifiNetworkStore.class) {
+            return reconnectOffline(context,
+                    offlineWifiAvailable(context, KioskConfigStore.readPresentation(context)));
+        }
     }
 
     static KioskWifi.Outcome reconnectOffline(Context context, boolean offered) {
@@ -221,8 +223,7 @@ public final class KioskAdminControls {
             return new KioskWifi.Outcome(false, OFFLINE_WIFI_CLOSED);
         }
         KioskWifi.Outcome outcome = KioskWifi.reconnect(context);
-        AuditLog.appendCoalesced(context, AuditEvent.KIOSK_WIFI_RECONNECT, OFFLINE_AUDIT_WINDOW_MILLIS,
-                count -> context.getString(R.string.audit_kiosk_wifi_reconnect_offline, count, outcome.code()));
+        AuditLog.recordPinless(context, AuditEvent.KIOSK_WIFI_RECONNECT, outcome.code());
         return outcome;
     }
 

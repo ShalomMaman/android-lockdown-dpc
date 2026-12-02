@@ -505,7 +505,7 @@
     <string name="audit_kiosk_volume">עוצמת הקול בקיוסק נקבעה ל-%1$d%%</string>
     <string name="audit_kiosk_wifi_added">רשת ה-Wi-Fi %1$s (%2$s) נוספה מהגדרות הקיוסק</string>
     <string name="audit_kiosk_wifi_failed">הוספת רשת ה-Wi-Fi %1$s (%2$s) מהגדרות הקיוסק נכשלה: %3$s</string>
-    <string name="audit_kiosk_wifi_reconnect_offline">„התחברות ל-Wi-Fi” ללא קוד מנהל ביקשה חיבור מחדש לרשתות המאושרות (ניסיונות בחלון זה: %1$d; תוצאה אחרונה: %2$s)</string>
+    <string name="audit_kiosk_wifi_reconnect_offline">„התחברות ל-Wi-Fi” ללא קוד מנהל ביקשה חיבור מחדש לרשתות המאושרות (ניסיונות באותו יום: %1$d; תוצאה אחרונה: %2$s)</string>
     <string name="audit_pin_set">קוד המנהל הוגדר</string>
     <string name="audit_pin_replaced">קוד המנהל הוחלף</string>
     <string name="audit_pin_set_shell">קוד המנהל הוגדר ממחשב (⁦ADB⁩)</string>
