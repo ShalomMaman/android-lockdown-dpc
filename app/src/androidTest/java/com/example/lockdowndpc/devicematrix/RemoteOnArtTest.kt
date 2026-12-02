@@ -216,7 +216,7 @@ class RemoteOnArtTest {
         )
 
         private fun engineFor(journal: RemoteJournal) =
-            RemoteEngine(journal, vectors.schema, vectors.noProjection, runtimeMac("recoveryMac"))
+            RemoteEngine(journal, vectors.schema, vectors.noProjection, runtimeMac("keystoreRecoveryMac"))
 
         private fun absent(prefs: String): Boolean {
             val base = File(context.dataDir, "shared_prefs/$prefs.xml")
@@ -272,7 +272,7 @@ class RemoteOnArtTest {
     private companion object {
         /** The private RemotePolicyRuntime functions and the Keystore aliases they own. */
         val RUNTIME_MACS = mapOf(
-            "recoveryMac" to "remote_recovery_hmac",
+            "keystoreRecoveryMac" to "remote_recovery_hmac",
             "keystoreGuardMac" to "remote_journal_guard_hmac",
             "keystorePinMac" to "remote_reanchor_pin_hmac",
         )
