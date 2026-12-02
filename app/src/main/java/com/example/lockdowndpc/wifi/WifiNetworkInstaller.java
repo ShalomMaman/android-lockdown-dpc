@@ -406,6 +406,34 @@ public final class WifiNetworkInstaller {
     }
 
     /**
+     * Whether the configuration this app saved as {@code networkId}, for {@code ssid}
+     * with {@code security}, is still exactly that profile, so it may be enabled
+     * without an administrator. Read-only; never throws.
+     *
+     * <p>True on {@link Presence#PRESENT}: listed once, under that id, with that SSID
+     * and one matching security type. On Android 12 and later the listing is this
+     * app's own networks and complete, so the id is owned by this Device Owner. On
+     * Android 8 to 11 PRESENT needs an id recorded in the current boot. The same
+     * current-boot rule as {@link #uninstall(Gateway, String, int, WifiNetworkSpec.Security,
+     * boolean)} covers an unreadable listing there (Android 10 and 11 without
+     * location access): that id alone still names this app's configuration. Anything
+     * else (another id, another security type, an id from another or an unknown
+     * boot, or an unreadable listing on Android 12 and later) is false.
+     */
+    public static boolean savedExactly(Gateway gateway, String ssid, int networkId,
+                                       WifiNetworkSpec.Security security, boolean idFromThisBoot) {
+        if (gateway == null || networkId < 0 || ssid == null || security == null) {
+            return false;
+        }
+        Assessment assessment = assess(gateway, ssid, networkId, security, idFromThisBoot);
+        if (assessment.presence() == Presence.PRESENT) {
+            return true;
+        }
+        return assessment.presence() == Presence.UNKNOWN && assessment.unreadable()
+                && idFromThisBoot && !ownershipKnowable(gateway);
+    }
+
+    /**
      * Whether the Android 12+ ownership read lists {@code networkId} as this app's
      * {@code ssid} with {@code security} among possibly several types. Used only to confirm a still-tracked network
      * (a warning), never to delete one.

@@ -433,6 +433,12 @@
     <string name="kiosk_admin_failed">The change was not saved.</string>
     <string name="kiosk_network_online">Connected</string>
     <string name="kiosk_network_offline">No network</string>
+    <string name="kiosk_offline_wifi_open">Connect to Wi-Fi</string>
+    <string name="kiosk_offline_wifi_explain">The tablet can reconnect to the networks your school already approved, with their saved passwords. A new network or a new password needs an administrator.</string>
+    <string name="kiosk_offline_wifi_try">Try now</string>
+    <string name="kiosk_offline_wifi_trying">Reconnecting…</string>
+    <string name="kiosk_offline_wifi_requested">Reconnecting to the approved networks. This can take up to a minute.</string>
+    <string name="kiosk_offline_wifi_not_requested">Could not reconnect right now (%1$s). Try again in a moment, or call an administrator.</string>
     <string name="kiosk_glyph_admin" translatable="false">⚙</string>
     <string name="kiosk_admin_open_labeled" translatable="false">%1$s %2$s</string>
     <string name="kiosk_level_percent" translatable="false">%1$d%%</string>
@@ -486,6 +492,7 @@
     <string name="audit_kiosk_volume">Kiosk media volume set to %1$d%%</string>
     <string name="audit_kiosk_wifi_added">Wi-Fi network %1$s (%2$s) was added from the kiosk settings</string>
     <string name="audit_kiosk_wifi_failed">Adding Wi-Fi network %1$s (%2$s) from the kiosk settings failed: %3$s</string>
+    <string name="audit_kiosk_wifi_reconnect_offline">\"Connect to Wi-Fi\" without a PIN asked to reconnect to the approved networks (attempts that day: %1$d; last result: %2$s)</string>
     <string name="audit_pin_set">The administrator PIN was set</string>
     <string name="audit_pin_replaced">The administrator PIN was replaced</string>
     <string name="audit_pin_set_shell">The administrator PIN was set from a computer (ADB)</string>

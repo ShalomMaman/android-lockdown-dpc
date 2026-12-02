@@ -55,6 +55,8 @@ final class KioskAdminSheet {
     private TextView wifiStatus;
     private LinearLayout wifiList;
     private TextView sheetMessage;
+    /** The sheet was opened by the offline Wi-Fi button: reconnect only, no PIN, no session. */
+    private boolean offline;
 
     KioskAdminSheet(Activity activity, Context strings, int direction, Consumer<String> notice,
                     Runnable openConsole) {
@@ -89,9 +91,47 @@ final class KioskAdminSheet {
         pinDialog = null;
         if (sheet != null) {
             sheet = null;
-            KioskAdminControls.close();
+            if (!offline) {
+                KioskAdminControls.close();
+            }
         }
+        offline = false;
         resetWindowBrightness();
+    }
+
+    // -------------------------------------------------------------- offline
+
+    /**
+     * Opens the reconnect-only sheet without a PIN, where
+     * {@link KioskAdminControls#offlineWifiAvailable} offers it: a remotely managed
+     * kiosk in lock task with no working network and an approved network saved.
+     */
+    void openOfflineWifi() {
+        if (showing() || !offlineOffered()) {
+            return;
+        }
+        offline = true;
+        showSheet();
+    }
+
+    boolean offlineShowing() {
+        return offline && sheet != null && sheet.isShowing();
+    }
+
+    /** Closes the offline Wi-Fi sheet once it is no longer offered (for example, the network works again). */
+    void closeOffline() {
+        if (offlineShowing()) {
+            dismiss();
+        }
+    }
+
+    private boolean offlineOffered() {
+        return KioskAdminControls.offlineWifiAvailable(activity, KioskConfigStore.readPresentation(activity));
+    }
+
+    /** Whether what opened the sheet still holds: the administrator session, or the offline offer. */
+    private boolean live() {
+        return offline ? offlineOffered() : KioskAdminControls.sessionLive(activity);
     }
 
     // ------------------------------------------------------------------ PIN
@@ -166,6 +206,10 @@ final class KioskAdminSheet {
     // ---------------------------------------------------------------- sheet
 
     private void showSheet() {
+        if (offline) {
+            showOfflineSheet();
+            return;
+        }
         LinearLayout content = column();
 
         content.addView(heading(str(R.string.kiosk_admin_wifi)));
@@ -188,6 +232,105 @@ final class KioskAdminSheet {
         wifiButtons.addView(add);
         content.addView(wifiButtons, matchWrap());
 
+        addLevels(content);
+
+        sheetMessage = body("");
+        sheetMessage.setVisibility(View.GONE);
+        sheetMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(sheetMessage);
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(content);
+        sheet = new AlertDialog.Builder(activity)
+                .setTitle(str(R.string.kiosk_admin_title))
+                .setView(scroll)
+                .setNegativeButton(str(R.string.kiosk_admin_close), (dialog, which) -> dismiss())
+                .setOnCancelListener(dialog -> dismiss())
+                .create();
+        secure(sheet);
+        sheet.show();
+        direct(sheet);
+        listenForScans();
+        refreshWifi();
+        scroll.postDelayed(sessionCheck, SESSION_CHECK_MILLIS);
+    }
+
+    /**
+     * The PIN-less sheet: the approved saved networks by name and one "Try now"
+     * button that asks the platform to reconnect to them with their stored
+     * credentials. No scan list, no "Add a network", no name or password field:
+     * choosing a new network or a password stays an administrator decision. It
+     * works without scan results (API 26-32 lists nothing here).
+     */
+    private void showOfflineSheet() {
+        LinearLayout content = column();
+        content.addView(heading(str(R.string.kiosk_admin_wifi)));
+        List<OfflineWifi.Approved> approved = KioskWifi.approved(activity);
+        wifiStatus = body(str(R.string.kiosk_offline_wifi_explain));
+        content.addView(wifiStatus);
+        wifiList = new LinearLayout(activity);
+        wifiList.setOrientation(LinearLayout.VERTICAL);
+        for (OfflineWifi.Approved network : approved) {
+            wifiList.addView(body(BidiText.bidiIsolated(network.ssid())), matchWrap());
+        }
+        content.addView(wifiList, matchWrap());
+        Button tryNow = new Button(activity);
+        tryNow.setText(str(R.string.kiosk_offline_wifi_try));
+        tryNow.setAllCaps(false);
+        tryNow.setOnClickListener(view -> guarded(() -> {
+            // One request at a time; the platform needs a few seconds to join.
+            tryNow.setEnabled(false);
+            tryNow.postDelayed(() -> tryNow.setEnabled(true), TRY_AGAIN_MILLIS);
+            reconnectOffline();
+        }));
+        content.addView(tryNow, matchWrap());
+
+        sheetMessage = body("");
+        sheetMessage.setVisibility(View.GONE);
+        sheetMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(sheetMessage);
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(content);
+        sheet = new AlertDialog.Builder(activity)
+                .setTitle(str(R.string.kiosk_offline_wifi_open))
+                .setView(scroll)
+                .setNegativeButton(str(R.string.kiosk_admin_close), (dialog, which) -> dismiss())
+                .setOnCancelListener(dialog -> dismiss())
+                .create();
+        secure(sheet);
+        sheet.show();
+        direct(sheet);
+        scroll.postDelayed(sessionCheck, SESSION_CHECK_MILLIS);
+    }
+
+    private static final long TRY_AGAIN_MILLIS = 5_000L;
+
+    /** The offline sheet's only action; re-checked by {@link KioskAdminControls#reconnectOffline}. */
+    private void reconnectOffline() {
+        if (!offline) {
+            return;
+        }
+        message(str(R.string.kiosk_offline_wifi_trying));
+        Context app = activity.getApplicationContext();
+        new Thread(() -> {
+            KioskWifi.Outcome outcome = KioskAdminControls.reconnectOffline(app);
+            activity.runOnUiThread(() -> {
+                if (KioskAdminControls.OFFLINE_WIFI_CLOSED.equals(outcome.code())) {
+                    // Online again, or no longer a locked remote kiosk: close quietly.
+                    closeOffline();
+                    return;
+                }
+                if (sheet != null) {
+                    message(outcome.added() ? str(R.string.kiosk_offline_wifi_requested)
+                            : str(R.string.kiosk_offline_wifi_not_requested, outcome.code()));
+                }
+            });
+        }).start();
+    }
+
+    /** Brightness and media volume: only behind the administrator PIN. */
+    private void addLevels(LinearLayout content) {
         content.addView(heading(str(R.string.kiosk_admin_brightness)));
         int brightness = KioskDeviceControls.currentBrightness(activity);
         CheckBox automatic = new CheckBox(activity);
@@ -243,26 +386,6 @@ final class KioskAdminSheet {
                 save(() -> KioskAdminControls.setVolume(activity, progress));
             }
         });
-
-        sheetMessage = body("");
-        sheetMessage.setVisibility(View.GONE);
-        sheetMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        content.addView(sheetMessage);
-
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(content);
-        sheet = new AlertDialog.Builder(activity)
-                .setTitle(str(R.string.kiosk_admin_title))
-                .setView(scroll)
-                .setNegativeButton(str(R.string.kiosk_admin_close), (dialog, which) -> dismiss())
-                .setOnCancelListener(dialog -> dismiss())
-                .create();
-        secure(sheet);
-        sheet.show();
-        direct(sheet);
-        listenForScans();
-        refreshWifi();
-        scroll.postDelayed(sessionCheck, SESSION_CHECK_MILLIS);
     }
 
     private final Runnable sessionCheck = new Runnable() {
@@ -271,7 +394,7 @@ final class KioskAdminSheet {
             if (sheet == null || !sheet.isShowing()) {
                 return;
             }
-            if (!KioskAdminControls.sessionLive(activity)) {
+            if (!live()) {
                 endSession();
                 return;
             }
@@ -279,9 +402,9 @@ final class KioskAdminSheet {
         }
     };
 
-    /** Runs {@code action} only while the administrator session is live; else closes the sheet. */
+    /** Runs {@code action} only while the sheet is still {@link #live}; else closes it. */
     private void guarded(Runnable action) {
-        if (!KioskAdminControls.sessionLive(activity)) {
+        if (!live()) {
             endSession();
             return;
         }
@@ -289,8 +412,12 @@ final class KioskAdminSheet {
     }
 
     private void endSession() {
+        boolean wasOffline = offline;
         dismiss();
-        notice.accept(str(R.string.kiosk_admin_session_ended));
+        if (!wasOffline) {
+            // The offline sheet closes quietly: it is no longer offered.
+            notice.accept(str(R.string.kiosk_admin_session_ended));
+        }
     }
 
     /**
@@ -453,6 +580,10 @@ final class KioskAdminSheet {
      * security, password) when {@code visible} is null.
      */
     private void askNetwork(KioskWifi.Visible visible) {
+        if (offline) {
+            // Never without the PIN: a new network or password is an administrator decision.
+            return;
+        }
         LinearLayout content = column();
         EditText name = new EditText(activity);
         name.setSingleLine(true);
@@ -515,6 +646,10 @@ final class KioskAdminSheet {
     }
 
     private void join(KioskWifi.Network network, String passphrase) {
+        if (offline) {
+            // The PIN-less sheet only reconnects; see reconnectOffline.
+            return;
+        }
         message(str(R.string.kiosk_admin_wifi_joining, BidiText.bidiIsolated(network.ssid())));
         Context app = activity.getApplicationContext();
         new Thread(() -> {

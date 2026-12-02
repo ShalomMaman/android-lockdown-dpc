@@ -16,6 +16,8 @@ public final class AuditLog {
     private static final String KEY_ENTRIES = "entries";
     private static final String KEY_HAS_CODES = "entries_have_codes";
     private static final int MAX_ENTRIES = 50;
+    /** Per-day counters of PIN-less actions ({@link PinlessAttempts}), apart from {@link #KEY_ENTRIES}. */
+    private static final String KEY_PINLESS = "pinless_attempts";
 
     private AuditLog() {}
 
@@ -39,6 +41,28 @@ public final class AuditLog {
      */
     public static synchronized boolean appendCommitted(Context context, AuditEvent event, String text) {
         return edit(preferences(context), event, text).commit();
+    }
+
+    /**
+     * Counts one attempt at an action anyone can repeat without a PIN (the kiosk's
+     * offline "Connect to Wi-Fi"). Attempts go to their own small bounded buffer of
+     * per-day counter rows ({@link PinlessAttempts}), never to the security log, so
+     * however often the action is repeated no security log entry is displaced.
+     * {@code outcome} is a stable machine code, never a value.
+     */
+    public static synchronized void recordPinless(Context context, AuditEvent event, String outcome) {
+        recordPinless(preferences(context), event, outcome, System.currentTimeMillis()).apply();
+    }
+
+    static SharedPreferences.Editor recordPinless(SharedPreferences prefs, AuditEvent event, String outcome,
+                                                  long now) {
+        return prefs.edit().putString(KEY_PINLESS,
+                PinlessAttempts.record(prefs.getString(KEY_PINLESS, ""), event.code(), outcome, now));
+    }
+
+    /** The PIN-less attempt counters, oldest update first. */
+    static List<PinlessAttempts.Row> pinlessRows(SharedPreferences prefs) {
+        return PinlessAttempts.decode(prefs.getString(KEY_PINLESS, ""));
     }
 
     /** Writes all rows of one transition together, so the caller can retry the whole transition. */
@@ -76,11 +100,21 @@ public final class AuditLog {
     public static synchronized String formatted(Context context) {
         SharedPreferences prefs = preferences(context);
         List<String> entries = rawEntries(prefs);
-        if (entries.isEmpty()) {
+        List<PinlessAttempts.Row> pinless = pinlessRows(prefs);
+        if (entries.isEmpty() && pinless.isEmpty()) {
             return context.getString(R.string.audit_empty);
         }
-        return format(entries, prefs.getBoolean(KEY_HAS_CODES, false),
-                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT));
+        DateFormat formatter = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
+        String log = format(entries, prefs.getBoolean(KEY_HAS_CODES, false), formatter);
+        StringBuilder counters = new StringBuilder();
+        for (int index = pinless.size() - 1; index >= 0; index--) {
+            PinlessAttempts.Row row = pinless.get(index);
+            String text = AuditEvent.KIOSK_WIFI_RECONNECT.code().equals(row.code())
+                    ? context.getString(R.string.audit_kiosk_wifi_reconnect_offline, row.count(), row.outcome())
+                    : row.code() + " ×" + row.count() + " (" + row.outcome() + ")";
+            counters.append(formatter.format(new Date(row.lastMillis()))).append(" — ").append(text).append('\n');
+        }
+        return (log + "\n" + counters).trim();
     }
 
     static String format(List<String> entries, boolean hasCodes, DateFormat formatter) {

@@ -150,8 +150,14 @@ public final class KioskHostActivity extends AppCompatActivity {
     private ScrollView launcherView;
     TextView launcherTitle;
     private TextView battery;
-    /** Read-only network status next to the battery: what a student may see. */
+    /**
+     * Network status next to the battery. Read-only, except where
+     * {@link KioskAdminControls#offlineWifiAvailable} turns it into the
+     * "Connect to Wi-Fi" button.
+     */
     TextView networkStatus;
+    /** The same button on the offline screen; hidden unless it is offered. */
+    TextView offlineWifiButton;
     /** Every settings icon on the screen; shown only where {@link KioskAdminControls#available}. */
     final List<TextView> adminIcons = new ArrayList<>();
     KioskAdminSheet adminSheet;
@@ -792,6 +798,15 @@ public final class KioskHostActivity extends AppCompatActivity {
         homeParams.topMargin = dp(16);
         offlineView.addView(offlineHome, homeParams);
         offlineView.addView(adminIcon(28f, mutedColor(), true), adminIconParams());
+        offlineWifiButton = text(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
+                str(R.string.kiosk_offline_wifi_open)), 20f, mutedColor(), false);
+        offlineWifiButton.setGravity(Gravity.CENTER);
+        offlineWifiButton.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
+        offlineWifiButton.setMinHeight(dp(48));
+        offlineWifiButton.setBackground(outline(mutedColor()));
+        offlineWifiButton.setVisibility(View.GONE);
+        offlineWifiButton.setOnClickListener(view -> openOfflineWifi());
+        offlineView.addView(offlineWifiButton, adminIconParams());
         siteView.addView(offlineView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -920,9 +935,14 @@ public final class KioskHostActivity extends AppCompatActivity {
         header.addView(settings, settingsParams);
         header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         networkStatus = text("", 20f, mutedColor(), false);
-        networkStatus.setPaddingRelative(0, 0, dp(20), 0);
-        header.addView(networkStatus, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        networkStatus.setGravity(Gravity.CENTER);
+        networkStatus.setOnClickListener(view -> openOfflineWifi());
+        networkStatus.setClickable(false);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.gravity = Gravity.CENTER_VERTICAL;
+        statusParams.setMarginEnd(dp(20));
+        header.addView(networkStatus, statusParams);
         battery = text("", 20f, mutedColor(), false);
         battery.setVisibility(View.GONE);
         header.addView(battery, new LinearLayout.LayoutParams(
@@ -1111,10 +1131,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         icon.setGravity(Gravity.CENTER);
         if (labeled) {
             icon.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
-            GradientDrawable outline = new GradientDrawable();
-            outline.setCornerRadius(dp(24));
-            outline.setStroke(dp(1), color);
-            icon.setBackground(outline);
+            icon.setBackground(outline(color));
         }
         icon.setMinWidth(dp(48));
         icon.setMinHeight(dp(48));
@@ -1136,9 +1153,10 @@ public final class KioskHostActivity extends AppCompatActivity {
         for (TextView icon : adminIcons) {
             icon.setVisibility(visibility);
         }
-        if (visibility == View.GONE) {
+        if (visibility == View.GONE && !adminSheet.offlineShowing()) {
             adminSheet.dismiss();
         }
+        showNetworkStatus();
     }
 
     /** Asks for the administrator PIN; the sheet opens only after a match. */
@@ -1146,6 +1164,18 @@ public final class KioskHostActivity extends AppCompatActivity {
         if (KioskAdminControls.available(this, presentation)) {
             adminSheet.askPin();
         }
+    }
+
+    /** Opens the reconnect-only Wi-Fi sheet without a PIN, only where the offline button is offered. */
+    void openOfflineWifi() {
+        adminSheet.openOfflineWifi();
+    }
+
+    private GradientDrawable outline(int color) {
+        GradientDrawable outline = new GradientDrawable();
+        outline.setCornerRadius(dp(24));
+        outline.setStroke(dp(1), color);
+        return outline;
     }
 
     /**
@@ -1254,12 +1284,27 @@ public final class KioskHostActivity extends AppCompatActivity {
     };
 
     private void showNetworkStatus() {
-        if (networkStatus == null) {
+        if (networkStatus == null || adminSheet == null || presentation == null) {
             return;
         }
+        // On a remotely managed kiosk with no working network the status is the way
+        // back online: it becomes a button. Otherwise it only reports.
+        boolean offered = KioskAdminControls.offlineWifiAvailable(this, presentation);
         boolean online = hasNetwork();
         networkStatus.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
-                str(online ? R.string.kiosk_network_online : R.string.kiosk_network_offline)));
+                str(offered ? R.string.kiosk_offline_wifi_open
+                        : online ? R.string.kiosk_network_online : R.string.kiosk_network_offline)));
+        networkStatus.setClickable(offered);
+        networkStatus.setBackground(offered ? outline(mutedColor()) : null);
+        int inset = offered ? dp(16) : 0;
+        networkStatus.setPaddingRelative(inset, offered ? dp(8) : 0, inset, offered ? dp(8) : 0);
+        networkStatus.setMinHeight(offered ? dp(48) : 0);
+        if (offlineWifiButton != null) {
+            offlineWifiButton.setVisibility(offered ? View.VISIBLE : View.GONE);
+        }
+        if (!offered) {
+            adminSheet.closeOffline();
+        }
     }
 
     /** Shows {@code view} with a short fade. */
