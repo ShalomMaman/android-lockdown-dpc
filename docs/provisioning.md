@@ -317,6 +317,37 @@ the sites now for one hour", behind the PIN); the resting screen's
 ends by itself after an hour, or with "Close the sites again now". A
 single-app kiosk is not affected: its pinned app runs on its own.
 
+An app tile that is open at closing time is closed then: an alarm at each
+opening, closing and end of an opening takes the app tiles out of lock task,
+checks that they are gone, and brings the resting screen to the front; the
+tiles come back at opening time. The alarm is exact when Android allows exact
+alarms (always before Android 12; on Android 14 and later only after **Alarms
+and reminders** is allowed for Device Guard in Settings). Otherwise Android may
+deliver it several minutes late, and the kiosk status readback says so
+(`kiosk-school-hours:alarm-inexact`). The permission is checked again on every
+policy pass and kiosk restore, because Android cancels an exact alarm without
+telling the app when the permission is taken away.
+
+A closing counts as done only when the lock task allowlist reads back exactly
+as written and the kiosk shows its resting (or safe error) screen in front,
+with nothing over it: a dialog that was open at closing time (such as the End
+lesson confirmation) is dismissed, and a dialog or window opened over the
+resting screen afterwards keeps the closing unconfirmed until it is gone. A
+screen that is off does not count: when lock task already holds Device Guard
+alone the kiosk does not wake it, but the confirmation stays pending until the
+screen comes on and shows the resting screen. Until then the status readback
+shows `kiosk-school-hours:close-host-unconfirmed` (or `close-unverified`,
+`open-unverified`, `open-withheld`, `readback-failed`) and the kiosk tries
+again a minute later. An opening that the kiosk holds back because it is in
+its safe error state (a configured app tile no longer passes the checks, for
+example after an app update) shows `kiosk-school-hours:open-fault` followed by
+the first reason, such as `open-fault:app:not-installed`; it is retried after
+one minute, then less often, at most every 15 minutes, until an administrator
+fixes the tiles. Openings and closings follow the wall clock across
+daylight-saving changes: a start time that falls in the skipped hour opens when
+the clock jumps, and one that falls in the repeated hour opens, closes and
+reopens with the wall clock.
+
 **End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
 an "End lesson" button below the tiles; a kiosk without a tiles screen (one
 site) shows a small "End lesson" pill in the bottom corner instead. A tap only
@@ -1382,7 +1413,7 @@ its stored value.
 | `schedule.enabled` | boolean | keep | Night and work hours, both on or both off (the console's switch). |
 | `builtInExemptions` | `chrome` (boolean), optional `social[]` (`package`, `signerSha256`) | keep | Built-in block exemptions, with the console's rules (Chrome only through a ready home filter; social apps signer-pinned). Only while protection is on, in a document that does not also change `protection`. |
 | `locale` | `system`, `he`, `en` | keep | The console language. |
-| `setup.deferHides` | boolean | `true` | While Android reports setup incomplete (`user_setup_complete`), a policy pass hides nothing: not the setup wizard, the Play Store, the Google app, the kiosk escape surfaces, the LIGHT selection, social apps or link handlers. Everything is hidden in the first pass after setup completes (a content-triggered job). `false` hides during setup as before, except the setup wizard, which is always left alone until setup completes. The same switch is a row on the console's system policy screen, and in a QR code it rides in `dg.policy` (`--policy`). Local only. |
+| `setup.deferHides` | boolean | `true` | While Android reports setup incomplete (`user_setup_complete`), a policy pass hides nothing: not the setup wizard, the Play Store, the Google app, the kiosk escape surfaces, the LIGHT selection, social apps or link handlers. Everything is hidden in the first pass after setup completes (a content-triggered job), or once 30 minutes of deferral have been counted from the first deferring pass (normally the provisioning pass) if setup has not completed by then. Every check (each pass, and a checkpoint job requested every minute) decides from saved values only: it adds the device's monotonic time since the last saved check to a saved count that never goes down. Android may run a checkpoint later than requested (for example on an idle device in Doze); that never shortens what is counted. A second, independent trigger is an alarm set for the moment the cap falls due on the monotonic clock (exact and allowed while idle when exact alarms are permitted, otherwise allowed while idle, which Android may still delay by some minutes); it counts the deferral the same way and runs a pass once it has ended. The alarm is cancelled when the deferral ends. Anything the count cannot see ends the deferral at once (fails closed): a reboot during the deferral (the gap before the shutdown is unknown, so it counts as reaching the cap), a boot count that cannot be read, a wall clock set earlier than the start, a count or end marker that cannot be saved or read (an end marker that cannot be saved still holds in the running app), or neither the checkpoint job nor the alarm can be scheduled; an end other than the cap is logged and written to the audit log (`setup-deferral-ended:<reason>`). Once ended, the deferral never resumes on that enrolment, and every pass hides as if setup were complete, except the setup wizard. A `user_setup_complete` that cannot be read or is not a number counts as complete for this deferral (an absent value still means setup is running). A pass that deferred is stored as not verified: health reports `REQUESTED_NOT_VERIFIED` (never `VERIFIED`), with `hides-deferred:setup` in the pass errors (`passErrors` in the remote report) and the finding `policy.hides-deferred-setup` (unverified), until a pass applies the hides. Its reconciliation record is `DEFERRED` (finding `reconciliation.deferred-setup`, unverified), never `VERIFIED`, and callers waiting for that pass (a kiosk change, a policy document) are told it is not verified; both answers come from the pass result itself. The provisioning pass itself still succeeds. `false` hides during setup as before, except the setup wizard, which is always left alone until setup completes. The same switch is a row on the console's system policy screen, and in a QR code it rides in `dg.policy` (`--policy`). Local only. |
 | `wifi.networks` | up to 3 of `ssid`, `security` (`NONE`, `WPA`, `SAE`), optional `hidden`, write-only `password` | keep | The Device Owner's Wi-Fi networks, the whole set; see [Pre-configured Wi-Fi networks](#pre-configured-wi-fi-networks). Local only: a fleet policy never carries it. |
 
 | `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |

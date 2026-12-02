@@ -147,31 +147,59 @@ public final class KioskWifi {
     }
 
     /**
+     * What a scan read returned: the networks, and whether the platform let
+     * this DPC read scan results at all. {@code permitted == false} means the
+     * list is empty because results are withheld, not because nothing is near.
+     */
+    public record Scan(List<Visible> networks, boolean permitted) {
+        static Scan withheld() {
+            return new Scan(List.of(), false);
+        }
+    }
+
+    /**
      * The networks the device sees now, one entry per SSID, strongest first.
      * Empty when the platform withholds scan results (no permission, or location
      * off on API 28-32); the sheet then still offers "add a network".
+     */
+    public static List<Visible> visible(Context context) {
+        return scan(context, true).networks();
+    }
+
+    /**
+     * Reads the platform's latest scan results, first asking for a new scan when
+     * {@code startScan} is set. A new scan completes seconds later and announces
+     * itself with {@link WifiManager#SCAN_RESULTS_AVAILABLE_ACTION}; the caller
+     * reads again then with {@code startScan == false}, so a fresh device whose
+     * cache is still empty does not show an empty list for good.
      */
     // getScanResults is annotated with fine location, which this DPC never declares.
     // From API 33 an app targeting 33+ that holds NEARBY_WIFI_DEVICES declared
     // neverForLocation may read scan results; ensureScanPermission returns false
     // before API 33 and unless that permission is granted.
     @android.annotation.SuppressLint("MissingPermission")
-    public static List<Visible> visible(Context context) {
+    public static Scan scan(Context context, boolean startScan) {
         WifiManager wifi = wifi(context);
         if (wifi == null || !ensureScanPermission(context)) {
-            return List.of();
+            return Scan.withheld();
         }
         List<ScanResult> results;
         try {
-            @SuppressWarnings("deprecation")
-            boolean ignored = wifi.startScan();
+            if (startScan) {
+                @SuppressWarnings("deprecation")
+                boolean ignored = wifi.startScan();
+            }
             results = wifi.getScanResults();
         } catch (SecurityException withheld) {
             // The grant above was refused or revoked: no list, "add a network" still works.
-            return List.of();
+            return Scan.withheld();
         } catch (RuntimeException unavailable) {
-            return List.of();
+            return Scan.withheld();
         }
+        return new Scan(rank(results), true);
+    }
+
+    private static List<Visible> rank(List<ScanResult> results) {
         Map<String, Visible> bySsid = new LinkedHashMap<>();
         for (ScanResult result : results == null ? List.<ScanResult>of() : results) {
             String ssid = ssidOf(result);
@@ -234,6 +262,24 @@ public final class KioskWifi {
             return info == null ? "" : unquote(info.getSSID());
         } catch (RuntimeException withheld) {
             return "";
+        }
+    }
+
+    /**
+     * Turns the Wi-Fi radio on as the Device Owner, for the administrator sheet:
+     * with the radio off there is nothing to scan and no network to join. True
+     * when it is on afterwards (or was already).
+     */
+    @SuppressWarnings("deprecation")
+    public static boolean enableWifi(Context context) {
+        WifiManager wifi = wifi(context);
+        if (wifi == null) {
+            return false;
+        }
+        try {
+            return wifi.isWifiEnabled() || wifi.setWifiEnabled(true);
+        } catch (RuntimeException refused) {
+            return false;
         }
     }
 

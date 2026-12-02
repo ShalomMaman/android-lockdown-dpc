@@ -1,8 +1,12 @@
 package com.example.lockdowndpc.kiosk;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Typeface;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -75,6 +79,7 @@ final class KioskAdminSheet {
 
     /** Closes everything and ends the administrator session the sheet opened. */
     void dismiss() {
+        stopListeningForScans();
         for (AlertDialog dialog : new AlertDialog[]{wifiDialog, pinDialog, sheet}) {
             if (dialog != null && dialog.isShowing()) {
                 dialog.dismiss();
@@ -255,6 +260,7 @@ final class KioskAdminSheet {
         secure(sheet);
         sheet.show();
         direct(sheet);
+        listenForScans();
         refreshWifi();
         scroll.postDelayed(sessionCheck, SESSION_CHECK_MILLIS);
     }
@@ -339,28 +345,89 @@ final class KioskAdminSheet {
 
     // ------------------------------------------------------------------ Wi-Fi
 
+    /** Asks for a new scan and shows what the platform has now. */
     private void refreshWifi() {
+        refreshWifi(true);
+    }
+
+    /**
+     * Reads the Wi-Fi state off the main thread. With the radio off the sheet
+     * turns it on first: the administrator has entered the PIN, and with the
+     * radio off nothing can be listed or joined. A new scan finishes seconds
+     * later; {@link #scanResults} redraws the list then, and one delayed re-read
+     * covers a platform that does not announce it.
+     */
+    private void refreshWifi(boolean startScan) {
         Context app = activity.getApplicationContext();
         new Thread(() -> {
-            boolean enabled = KioskWifi.wifiEnabled(app);
+            boolean enabled = KioskWifi.wifiEnabled(app) || KioskWifi.enableWifi(app);
             boolean onWifi = KioskWifi.onWifi(app);
             String ssid = KioskWifi.currentSsid(app);
-            List<KioskWifi.Visible> visible = enabled ? KioskWifi.visible(app) : List.of();
-            activity.runOnUiThread(() -> showWifi(enabled, onWifi, ssid, visible));
+            KioskWifi.Scan scan = enabled ? KioskWifi.scan(app, startScan) : new KioskWifi.Scan(List.of(), true);
+            activity.runOnUiThread(() -> {
+                showWifi(enabled, onWifi, ssid, scan);
+                if (startScan && enabled && scan.permitted() && scan.networks().isEmpty() && wifiList != null) {
+                    wifiList.postDelayed(() -> refreshWifi(false), RESCAN_READ_MILLIS);
+                }
+            });
         }).start();
     }
 
-    private void showWifi(boolean enabled, boolean onWifi, String ssid, List<KioskWifi.Visible> visible) {
+    private static final long RESCAN_READ_MILLIS = 4_000L;
+
+    /** Redraws the list when a scan this sheet asked for (or any other) completes. */
+    private final BroadcastReceiver scanResults = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (sheet != null && sheet.isShowing()) {
+                refreshWifi(false);
+            }
+        }
+    };
+    private boolean scanReceiverRegistered;
+
+    private void listenForScans() {
+        if (scanReceiverRegistered) {
+            return;
+        }
+        try {
+            IntentFilter filter = new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                activity.registerReceiver(scanResults, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                activity.registerReceiver(scanResults, filter);
+            }
+            scanReceiverRegistered = true;
+        } catch (RuntimeException refused) {
+            // The delayed re-read in refreshWifi still covers this.
+        }
+    }
+
+    private void stopListeningForScans() {
+        if (!scanReceiverRegistered) {
+            return;
+        }
+        scanReceiverRegistered = false;
+        try {
+            activity.unregisterReceiver(scanResults);
+        } catch (RuntimeException alreadyGone) {
+            // Nothing to undo.
+        }
+    }
+
+    private void showWifi(boolean enabled, boolean onWifi, String ssid, KioskWifi.Scan scan) {
         if (sheet == null || !sheet.isShowing()) {
             return;
         }
+        List<KioskWifi.Visible> visible = scan.networks();
         wifiStatus.setText(!enabled ? str(R.string.kiosk_admin_wifi_off)
                 : !onWifi ? str(R.string.kiosk_admin_wifi_disconnected)
                 : ssid.isEmpty() ? str(R.string.kiosk_admin_wifi_connected_unnamed)
                 : str(R.string.kiosk_admin_wifi_connected, BidiText.bidiIsolated(ssid)));
         wifiList.removeAllViews();
         if (enabled && visible.isEmpty()) {
-            wifiList.addView(body(str(R.string.kiosk_admin_wifi_none)));
+            wifiList.addView(body(str(scan.permitted()
+                    ? R.string.kiosk_admin_wifi_none : R.string.kiosk_admin_wifi_scan_withheld)));
         }
         for (KioskWifi.Visible network : visible) {
             Button row = new Button(activity);

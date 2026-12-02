@@ -210,7 +210,23 @@ public final class DeviceHealthCollector {
                 case FAILED -> DeviceHealthSnapshot.PolicyVerification.FAILED;
             };
             String error = AllowedAppsStore.getPolicyError(context);
-            List<String> errors = error == null || error.isBlank() ? List.of() : List.of(error);
+            List<String> errors = new java.util.ArrayList<>();
+            if (error != null && !error.isBlank()) {
+                errors.add(error);
+            }
+            // From the stored pass, like the verification: a pass that held hides back
+            // for setup is stored with this flag (and, under local policy, as not
+            // verified), and the flag clears with the first pass that applies them.
+            String deferred = com.example.lockdowndpc.policy.SetupPolicyStore.HIDES_DEFERRED_FLAG;
+            if (com.example.lockdowndpc.policy.SetupPolicyStore.readLastPassDeferredHides(context)) {
+                if (!errors.contains(deferred)) {
+                    errors.add(deferred);
+                }
+                // A pass that held hides back did not put them in force: never verified.
+                if (verification == DeviceHealthSnapshot.PolicyVerification.VERIFIED) {
+                    verification = DeviceHealthSnapshot.PolicyVerification.REQUESTED_NOT_VERIFIED;
+                }
+            }
             return new DeviceHealthSnapshot.Policy(
                     verification,
                     readOwnership(context),
@@ -443,9 +459,17 @@ public final class DeviceHealthCollector {
             DeviceHealthSnapshot.ReconciliationOutcome outcome = switch (record.outcome()) {
                 case NEVER_RUN -> DeviceHealthSnapshot.ReconciliationOutcome.NEVER_RUN;
                 case VERIFIED -> DeviceHealthSnapshot.ReconciliationOutcome.VERIFIED;
+                case DEFERRED -> DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED;
                 case FAILED -> DeviceHealthSnapshot.ReconciliationOutcome.FAILED;
                 case CRASHED -> DeviceHealthSnapshot.ReconciliationOutcome.CRASHED;
             };
+            // Like the policy section: while the last pass held hides back for setup,
+            // a stored "verified" (an older record, or one written by another path)
+            // is not shown as verified.
+            if (outcome == DeviceHealthSnapshot.ReconciliationOutcome.VERIFIED
+                    && com.example.lockdowndpc.policy.SetupPolicyStore.readLastPassDeferredHides(context)) {
+                outcome = DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED;
+            }
             return new DeviceHealthSnapshot.Reconciliation(
                     outcome, record.atMillis(), record.trigger(), record.detail());
         } catch (RuntimeException exception) {

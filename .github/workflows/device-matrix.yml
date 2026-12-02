@@ -112,7 +112,7 @@ jobs:
           {
             echo "### API ${{ matrix.api-level }}"
             cat device-matrix-output/timing.txt 2>/dev/null || echo "no timing recorded"
-            grep -E '^(OK|FAILURES|Tests run)' device-matrix-output/instrument.txt 2>/dev/null || true
+            grep -hE '^(OK|FAILURES|Tests run)' device-matrix-output/instrument.txt device-matrix-output/instrument-tile.txt 2>/dev/null || true
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload device output

@@ -38,6 +38,12 @@ tools/check.sh
 Opt-in pre-push hook: `tools/check.sh --install-hook` or
 `tools\check.ps1 -InstallHook`. Skip it once with `git push --no-verify`.
 
+On macOS, `tools/check.sh` exits with code 3 before Gradle unless
+`DG_ALLOW_MAC_GRADLE=1` is set, because the project's Mac is a shared machine.
+The pre-push hook treats that skip as a pass and prints a note, so the push goes
+through and CI runs the checks. Re-run `tools/check.sh --install-hook` to
+refresh a hook installed before this change.
+
 On Windows, the script finds JDK 17 and the Android SDK when `JAVA_HOME` and
 `ANDROID_HOME` are unset. It also provides the `python3` command that the
 Gradle verification tasks call, through a private venv under
@@ -67,9 +73,9 @@ Windows notes:
 ## The required check: `local-verified`
 
 Since 2026-12-01, by the owner's decision, the only required status check on
-`main` is **`local-verified`**. It is posted by the local check, not by
-GitHub Actions. `verify` from Actions still runs on every PR, but it does not
-block merging. `strict` is off, and linear history and conversation
+`main` is **`local-verified`**. It is posted by the local check, or by
+GitHub Actions when `verify` passes on a pull request from this repository
+(not from a fork). `verify` itself does not block merging. `strict` is off, and linear history and conversation
 resolution stay required.
 
 Before merging a PR, run on its branch:

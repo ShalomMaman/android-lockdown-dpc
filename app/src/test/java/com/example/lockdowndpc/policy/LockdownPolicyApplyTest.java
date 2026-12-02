@@ -63,6 +63,9 @@ public class LockdownPolicyApplyTest {
         context = RuntimeEnvironment.getApplication();
         // A device past Android's setup: setup.deferHides holds no hide back here.
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        // The setup deferral needs a readable boot count (issue #177); a real device has one.
+        android.provider.Settings.Global.putInt(
+                context.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT, 1);
         admin = LockdownAdminReceiver.componentName(context);
         dpm = context.getSystemService(DevicePolicyManager.class);
         devicePolicy = Shadow.extract(dpm);
@@ -260,6 +263,262 @@ public class LockdownPolicyApplyTest {
         android.content.IntentFilter main = new android.content.IntentFilter(android.content.Intent.ACTION_MAIN);
         main.addCategory(android.content.Intent.CATEGORY_APP_BROWSER);
         packages.addIntentFilterForActivity(browser, main);
+    }
+
+    /** Issue #177: the deferral holds before its cap, counted from the first deferring pass. */
+    @Test
+    public void deferHidesStillHoldsBeforeTheCap() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        LockdownPolicyController.apply(context);
+        assertFalse(dpm.isApplicationHidden(admin, BLOCKED));
+        assertFalse(SetupPolicyStore.deferralCapReached(context));
+    }
+
+    /** Issue #177: past the cap the hides apply although Android still reports setup incomplete. */
+    @Test
+    public void hidesApplyAfterTheDeferralCapEvenIfSetupNeverCompletes() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        long now = System.currentTimeMillis();
+        SetupPolicyStore.countDeferral(context, now, 0L, 1L);
+        assertTrue(SetupPolicyStore.countDeferral(
+                context, now, SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS, 1L).capReached());
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+        assertEquals(AllowedAppsStore.PolicyState.ACTIVE, AllowedAppsStore.getPolicyState(context));
+        assertFalse(SetupPolicyStore.readLastPassDeferredHides(context));
+    }
+
+    /**
+     * Issue #177: when the cap falls due part-way through a pass, after earlier steps
+     * already held hides back, those hides apply in this process before the pass
+     * returns, and the cap alarm is cancelled only once they have. Nothing depends on
+     * a later job or alarm being delivered.
+     */
+    @Test
+    public void aCapReachedMidPassAppliesTheHidesHeldBackEarlierInThatPass() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        java.util.function.LongSupplier realClock = LockdownPolicyController.elapsedRealtime;
+        long[] checks = {0L};
+        // The first deferral check of the pass starts the deferral; every later check
+        // reads the monotonic clock at the cap.
+        LockdownPolicyController.elapsedRealtime =
+                () -> checks[0]++ == 0L ? 1_000L : 1_000L + SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS;
+        try {
+            LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+            assertTrue(checks[0] > 1L);
+            assertTrue(SetupPolicyStore.deferralCapReached(context));
+            assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+            assertFalse(result.hidesDeferred());
+            assertFalse(SetupPolicyStore.readLastPassDeferredHides(context));
+            assertEquals(AllowedAppsStore.PolicyState.ACTIVE, AllowedAppsStore.getPolicyState(context));
+            for (org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm : org.robolectric.Shadows.shadowOf(
+                    context.getSystemService(android.app.AlarmManager.class)).getScheduledAlarms()) {
+                assertFalse(alarm.operation != null && SetupCompleteJobService.ACTION_CAP_ALARM.equals(
+                        org.robolectric.Shadows.shadowOf(alarm.operation).getSavedIntent().getAction()));
+            }
+        } finally {
+            LockdownPolicyController.elapsedRealtime = realClock;
+        }
+    }
+
+    /**
+     * Issue #177: the cap falls due after the pass's last deferral check (here: once
+     * the pass stores its outcome). The hides held back in that pass still apply in
+     * this process before it returns, and the cap alarm is cancelled after them.
+     */
+    @Test
+    public void aCapReachedAfterTheLastDeferralCheckAppliesTheHidesBeforeReturning() throws Exception {
+        assertHidesApplyWhenTheCapFallsAfterTheLastCheck();
+    }
+
+    /** Issue #177: the same in the LIGHT profile, whose pass checks the deferral once. */
+    @Test
+    public void lightProfileCapReachedAfterTheLastDeferralCheckAppliesTheSelectionBeforeReturning()
+            throws Exception {
+        assertTrue(LightProfileStore.write(context, true));
+        assertTrue(AllowedAppsStore.setProtectionMode(context, AllowedAppsStore.ProtectionMode.BLOCK_SELECTED));
+        assertTrue(AllowedAppsStore.setAllowedPackages(
+                context, Set.of(BLOCKED), Set.of(ALLOWED, BLOCKED, VPN), Set.of()));
+        assertHidesApplyWhenTheCapFallsAfterTheLastCheck();
+    }
+
+    private void assertHidesApplyWhenTheCapFallsAfterTheLastCheck() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        java.util.function.LongSupplier realClock = LockdownPolicyController.elapsedRealtime;
+        boolean[] passStoredOutcome = {false};
+        // The pass stores its outcome (deferred, or failed) after every step that
+        // hides, so after its last deferral check; from then on the monotonic clock
+        // reads the cap. The start marker written early in the pass is not an outcome.
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener atPassEnd =
+                (preferences, key) -> {
+                    if (SetupPolicyStore.HIDES_DEFERRED_FLAG.equals(preferences.getString("policy_error", null))
+                            || AllowedAppsStore.PolicyState.FAILED.name().equals(
+                                    preferences.getString("policy_state", null))) {
+                        passStoredOutcome[0] = true;
+                    }
+                };
+        android.content.SharedPreferences outcome =
+                context.getSharedPreferences("lockdown_policy", Context.MODE_PRIVATE);
+        outcome.registerOnSharedPreferenceChangeListener(atPassEnd);
+        LockdownPolicyController.elapsedRealtime = () -> passStoredOutcome[0]
+                ? 1_000L + SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS : 1_000L;
+        try {
+            LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+            assertTrue(passStoredOutcome[0]);
+            assertTrue(SetupPolicyStore.deferralCapReached(context));
+            assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+            assertFalse(result.hidesDeferred());
+            assertFalse(SetupPolicyStore.readLastPassDeferredHides(context));
+            for (org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm : org.robolectric.Shadows.shadowOf(
+                    context.getSystemService(android.app.AlarmManager.class)).getScheduledAlarms()) {
+                assertFalse(alarm.operation != null && SetupCompleteJobService.ACTION_CAP_ALARM.equals(
+                        org.robolectric.Shadows.shadowOf(alarm.operation).getSavedIntent().getAction()));
+            }
+        } finally {
+            outcome.unregisterOnSharedPreferenceChangeListener(atPassEnd);
+            LockdownPolicyController.elapsedRealtime = realClock;
+        }
+    }
+
+    /**
+     * Issue #177: a pass that held hides back is stored as not verified, with the
+     * deferral as its error, and health never reads it as verified. The provisioning
+     * result is unchanged: the pass itself read back clean.
+     */
+    @Test
+    public void aDeferringPassIsNotStoredOrReportedAsVerified() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+
+        assertTrue(result.errors().toString(), result.applied());
+        assertFalse(dpm.isApplicationHidden(admin, BLOCKED));
+        assertEquals(AllowedAppsStore.PolicyState.APPLYING, AllowedAppsStore.getPolicyState(context));
+        assertEquals(SetupPolicyStore.HIDES_DEFERRED_FLAG, AllowedAppsStore.getPolicyError(context));
+        assertEquals(0L, AllowedAppsStore.getPolicyVerifiedAt(context));
+
+        com.example.lockdowndpc.health.DeviceHealthSnapshot.Policy health =
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context).policy();
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.PolicyVerification.REQUESTED_NOT_VERIFIED,
+                health.verification());
+        assertEquals(java.util.List.of(SetupPolicyStore.HIDES_DEFERRED_FLAG), health.verificationErrors());
+
+        // The pass after setup completes applies the hides and verifies; the flag clears.
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+        assertEquals(AllowedAppsStore.PolicyState.ACTIVE, AllowedAppsStore.getPolicyState(context));
+        health = com.example.lockdowndpc.health.DeviceHealthCollector.read(context).policy();
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.PolicyVerification.VERIFIED,
+                health.verification());
+        assertFalse(health.verificationErrors().contains(SetupPolicyStore.HIDES_DEFERRED_FLAG));
+    }
+
+    /**
+     * Issue #177: the reconciliation record of a deferring pass (what the provisioning
+     * pass and every lifecycle pass write) is DEFERRED, never VERIFIED, and health
+     * shows it as such; the pass result, and so provisioning success, is unchanged.
+     */
+    @Test
+    public void aDeferringPassIsRecordedAsDeferredNotVerified() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+        // Provisioning keeps its own success: the pass read back clean.
+        assertTrue(result.errors().toString(), result.applied());
+        // The deferral travels with the pass result: not verified.
+        assertTrue(result.hidesDeferred());
+        assertFalse(result.verified());
+
+        // The stored outcome and the verification answer agree: DEFERRED, not verified.
+        assertFalse(PolicyReconciliationCoordinator.recordResult(
+                context, PolicyReconciliationCoordinator.PROVISIONING_COMPLIANCE_REASON, result));
+        ReconciliationRecord.Snapshot record = ReconciliationRecord.read(context);
+        assertEquals(ReconciliationRecord.Outcome.DEFERRED, record.outcome());
+        assertEquals(SetupPolicyStore.HIDES_DEFERRED_FLAG, record.detail());
+        com.example.lockdowndpc.health.DeviceHealthSnapshot snapshot =
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context);
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED,
+                snapshot.reconciliation().outcome());
+        com.example.lockdowndpc.health.DeviceHealthAssessor.Assessment assessment =
+                com.example.lockdowndpc.health.DeviceHealthAssessor.assess(snapshot, System.currentTimeMillis());
+        assertFalse(assessment.has(
+                com.example.lockdowndpc.health.DeviceHealthAssessor.Finding.RECONCILIATION_VERIFIED));
+        assertTrue(assessment.has(
+                com.example.lockdowndpc.health.DeviceHealthAssessor.Finding.RECONCILIATION_DEFERRED));
+
+        // A stored VERIFIED (an older record) is still not shown as verified while
+        // the last pass deferred.
+        ReconciliationRecord.record(context, ReconciliationRecord.Outcome.VERIFIED, "boot", "");
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED,
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context).reconciliation().outcome());
+
+        // Once setup completes, the pass that applies the hides is recorded as verified.
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        assertTrue(PolicyReconciliationCoordinator.recordResult(
+                context, "user-setup-complete", LockdownPolicyController.apply(context)));
+        assertEquals(ReconciliationRecord.Outcome.VERIFIED, ReconciliationRecord.read(context).outcome());
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.ReconciliationOutcome.VERIFIED,
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context).reconciliation().outcome());
+    }
+
+    /**
+     * Issue #177: the stored outcome is decided by the pass result, not by a separate
+     * preference that could be unreadable or stale. A deferring result whose
+     * preference says otherwise is still DEFERRED and not verified, and a clean
+     * result is VERIFIED whatever the preference says.
+     */
+    @Test
+    public void theStoredOutcomeFollowsThePassResultNotTheDeferralPreference() {
+        LockdownPolicyController.PolicyResult deferred =
+                new LockdownPolicyController.PolicyResult(true, true, 1, 1, java.util.List.of(), true);
+        SetupPolicyStore.recordPassDeferredHides(context, false);
+        assertFalse(PolicyReconciliationCoordinator.recordResult(context, "boot", deferred));
+        assertEquals(ReconciliationRecord.Outcome.DEFERRED, ReconciliationRecord.read(context).outcome());
+        assertEquals(SetupPolicyStore.HIDES_DEFERRED_FLAG, ReconciliationRecord.read(context).detail());
+
+        LockdownPolicyController.PolicyResult clean =
+                new LockdownPolicyController.PolicyResult(true, true, 1, 1, java.util.List.of());
+        assertFalse(clean.hidesDeferred());
+        assertTrue(clean.verified());
+        SetupPolicyStore.recordPassDeferredHides(context, true);
+        assertTrue(PolicyReconciliationCoordinator.recordResult(context, "boot", clean));
+        assertEquals(ReconciliationRecord.Outcome.VERIFIED, ReconciliationRecord.read(context).outcome());
+
+        LockdownPolicyController.PolicyResult failed =
+                new LockdownPolicyController.PolicyResult(true, false, 0, 0, java.util.List.of("x"), true);
+        assertFalse(failed.verified());
+        assertFalse(PolicyReconciliationCoordinator.recordResult(context, "boot", failed));
+        assertEquals(ReconciliationRecord.Outcome.FAILED, ReconciliationRecord.read(context).outcome());
+    }
+
+    /**
+     * Issue #177: the verification callback of an unattended pass gives the same
+     * answer as the stored record: a pass that deferred hides is not verified.
+     */
+    @Test
+    public void theVerificationCallbackReportsADeferringPassAsNotVerified() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        // The first pass records protection as enabled, as provisioning does.
+        assertTrue(LockdownPolicyController.apply(context).applied());
+        java.util.concurrent.atomic.AtomicReference<Boolean> verified =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        PolicyReconciliationCoordinator.reconcileAsyncVerified(context, "boot", verified::set);
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        assertEquals(Boolean.FALSE, verified.get());
+        assertEquals(ReconciliationRecord.Outcome.DEFERRED, ReconciliationRecord.read(context).outcome());
+
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        PolicyReconciliationCoordinator.reconcileAsyncVerified(context, "user-setup-complete", verified::set);
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        assertEquals(Boolean.TRUE, verified.get());
+        assertEquals(ReconciliationRecord.Outcome.VERIFIED, ReconciliationRecord.read(context).outcome());
+    }
+
+    /** Issue #177: a user_setup_complete that cannot be read as a number does not defer. */
+    @Test
+    public void anUnreadableSetupValueDoesNotDeferHides() throws Exception {
+        android.provider.Settings.Secure.putString(context.getContentResolver(), "user_setup_complete", "x");
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
     }
 
     @Test

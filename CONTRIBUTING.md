@@ -30,6 +30,9 @@ tasks as the required CI check `verify`, with the Gradle build cache and
 configuration cache on. Run one before you push. To run it on every push,
 install the opt-in hook with `tools/check.sh --install-hook` or
 `tools\check.ps1 -InstallHook`; `git push --no-verify` skips it once.
+On macOS, `tools/check.sh` does not run the Gradle build unless
+`DG_ALLOW_MAC_GRADLE=1` is set; the pre-push hook then lets the push through,
+and a green CI `verify` on a same-repository pull request posts `local-verified`.
 
 See [docs/ci.md](docs/ci.md) for the CI layout, the `local-verified` fallback and the release-fallback ADR.
 

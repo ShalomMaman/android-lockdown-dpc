@@ -84,8 +84,8 @@ android {
         targetSdk = 36
         // Every published pilot increments this identity so Android and the
         // signed update channel can perform an in-place, replay-safe update.
-        versionCode = 26
-        versionName = "0.7.4"
+        versionCode = 27
+        versionName = "0.7.5"
         // Device-matrix smoke suite (src/androidTest). CI runs it on emulators with
         // this app provisioned as device owner; see .github/workflows/device-matrix.yml.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -299,14 +299,14 @@ tasks.matching { it.name == "validateSigningRelease" }.configureEach {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.08.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.16.0")
     // Per-app display language on API 26+. AppCompatDelegate.setApplicationLocales
     // forwards to the platform LocaleManager on API 33+ and persists the choice
     // itself below that; see AndroidManifest.xml and ui/AppLocales.kt.
-    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 

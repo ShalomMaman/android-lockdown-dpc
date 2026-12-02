@@ -249,6 +249,11 @@
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- The setup deferral's cap alarm; only AlarmManager sends it (explicit intent). -->
+        <receiver
+            android:name=".policy.SetupDeferralAlarmReceiver"
+            android:exported="false" />
+
         <!-- Watches the Mac's DNS filter over Tailscale for the light profile's fallback. -->
         <service
             android:name=".policy.MacDnsWatchJobService"

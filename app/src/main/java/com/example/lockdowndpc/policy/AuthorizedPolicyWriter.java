@@ -245,11 +245,14 @@ public final class AuthorizedPolicyWriter {
     /**
      * Opens the kiosk outside school hours until {@code untilMillis} (wall
      * clock), or with 0 ends such an opening. The administrator PIN at the
-     * tablet only: an opening is for the person standing in front of it.
+     * tablet only: an opening is for the person standing in front of it. One
+     * opening lasts at most {@link com.example.lockdowndpc.classroom.SchoolHours#OVERRIDE_MINUTES}.
      */
     public static boolean openOutsideSchoolHours(Context context, AdminAuthority authority, long untilMillis) {
         return AdminAuthority.permitsLocal(context, authority)
-                && ClassroomStore.setOverrideUntil(context, Math.max(0L, untilMillis));
+                && ClassroomStore.setOverrideUntil(context, com.example.lockdowndpc.classroom.SchoolHours
+                        .capOverrideUntil(untilMillis,
+                                com.example.lockdowndpc.classroom.SchoolClock.now().toEpochMilli()));
     }
 
     /**

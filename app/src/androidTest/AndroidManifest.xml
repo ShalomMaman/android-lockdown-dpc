@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The test APK only. A launchable stand-in for an ordinary school app, so the
+  device-matrix suite can open a real app tile (its own package and task) in
+  lock task and watch school hours close it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.example.lockdowndpc.devicematrix.TileStandInActivity"
+            android:exported="true"
+            android:label="Tile stand-in">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

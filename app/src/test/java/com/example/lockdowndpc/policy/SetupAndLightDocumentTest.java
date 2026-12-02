@@ -32,6 +32,8 @@ public class SetupAndLightDocumentTest {
     }
 
     private void setupComplete(boolean complete) {
+        // The deferral needs a readable boot count (issue #177); a real device has one.
+        Settings.Global.putInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, 1);
         Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", complete ? 1 : 0);
     }
 

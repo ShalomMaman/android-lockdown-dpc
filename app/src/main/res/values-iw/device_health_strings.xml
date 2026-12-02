@@ -124,6 +124,7 @@
     <!-- Reconciliation outcome -->
     <string name="health_reconciliation_never_run">מעולם לא רצה</string>
     <string name="health_reconciliation_verified">אומתה</string>
+    <string name="health_reconciliation_deferred">הוחלה, הסתרות ממתינות לסיום ההגדרה</string>
     <string name="health_reconciliation_failed">נכשלה</string>
     <string name="health_reconciliation_crashed">קרסה</string>
     <string name="health_reconciliation_unknown">לא ניתן לקריאה</string>
@@ -138,6 +139,7 @@
     <string name="health_finding_policy_not_requested">ההגנה כבויה. שום דבר אינו נאכף במכשיר הזה.</string>
     <string name="health_finding_policy_verification_stale">מעבר המדיניות המאומת האחרון ישן דיו כדי שלא יתאר עוד את המכשיר הזה.</string>
     <string name="health_finding_policy_verified">המדיניות הוחלה ונקראה בחזרה מהפלטפורמה.</string>
+    <string name="health_finding_policy_hides_deferred_setup">ההגדרה הראשונית עדיין רצה, ולכן אפליקציות שאמורות להיות מוסתרות עוד לא הוסתרו. הן יוסתרו כשההגדרה תסתיים, או אחרי שנספרו כ-30 דקות של הגדרה, או בבדיקה הראשונה אחרי הפעלה מחדש. במכשיר שלא נמצא בשימוש ⁦Android⁩ עשויה להריץ את הבדיקה הזאת מאוחר יותר, ולכן ההסתרה יכולה לקרות זמן מה אחרי כן.</string>
     <string name="health_finding_system_control_faulted">בקרת מערכת קריטית שמנהל ביקש אינה נאכפת.</string>
     <string name="health_finding_system_control_advisory_failed">בקרת מערכת נדחתה. היא ברמת התראה, ולכן אינה מכשילה את ההגנה.</string>
     <string name="health_finding_system_control_unsupported">גרסת ⁦Android⁩ הזאת אינה מממשת את כל הבקרות שהתבקשו. מכשיר ישן אינו מכשיר תקול.</string>
@@ -150,6 +152,7 @@
     <string name="health_finding_reconciliation_failed">מעבר ההתאמה האחרון לא אומת.</string>
     <string name="health_finding_reconciliation_unknown">לא ניתן היה לקרוא את תוצאת מעבר ההתאמה האחרון.</string>
     <string name="health_finding_reconciliation_never_run">אף מעבר התאמה לא רץ במכשיר הזה.</string>
+    <string name="health_finding_reconciliation_deferred">מעבר ההתאמה האחרון החיל את המדיניות אבל השהה הסתרות בזמן שההגדרה רצה, ולכן הוא עוד לא אומת.</string>
     <string name="health_finding_reconciliation_verified">מעבר ההתאמה האחרון אימת את המדיניות המלאה.</string>
     <string name="health_finding_kiosk_faulted">הקיוסק היה פעיל אבל אי אפשר לקיים אותו במכשיר הזה.</string>
     <string name="health_finding_kiosk_target_unresolved">יעד הקיוסק המוגדר אינו נפתר במכשיר הזה.</string>

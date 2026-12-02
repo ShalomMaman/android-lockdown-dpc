@@ -15,16 +15,20 @@ import android.util.Log;
 
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
+import com.example.lockdowndpc.classroom.SchoolClock;
+import com.example.lockdowndpc.classroom.SchoolHoursScheduler;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskAction;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
 import com.example.lockdowndpc.policy.BuiltInExemptionsController;
+import com.example.lockdowndpc.policy.ClassroomStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
 import com.example.lockdowndpc.policy.AdminAuthority;
 import com.example.lockdowndpc.policy.AuthorizedPolicyWriter;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,6 +53,20 @@ public final class KioskController {
 
     /** The reason every kiosk transition gives the serialized policy pass. */
     public static final String RECONCILE_REASON = "kiosk-state-change";
+    /** A closing whose host and resting screen are not yet confirmed in front. */
+    static final String CLOSE_HOST_UNCONFIRMED = "close-host-unconfirmed";
+    /** An opening held back because the kiosk is in FAULT; followed by the first fault reason. */
+    static final String OPEN_FAULT = "open-fault";
+
+    /** {@link #OPEN_FAULT} with the first validation error, as a status-safe token. */
+    static String openFaultProblem(String faultReason) {
+        String first = faultReason == null ? "" : faultReason.split(",", 2)[0].trim();
+        String token = first.replaceAll("[^A-Za-z0-9._:-]", "");
+        if (token.length() > 64) {
+            token = token.substring(0, 64);
+        }
+        return token.isEmpty() ? OPEN_FAULT : OPEN_FAULT + ":" + token;
+    }
 
     /**
      * Package queries include hidden and disabled entries. A package this DPC
@@ -270,6 +288,7 @@ public final class KioskController {
 
     public static synchronized Result restoreAfterBoot(Context context) {
         Context app = context.getApplicationContext();
+        SchoolHoursScheduler.recheckExactAlarm(app);
         KioskConfigStore.Settings settings = KioskConfigStore.read(app);
         if (settings.state() == KioskState.OFF) {
             return Result.denied(KioskState.OFF, "kiosk-off");
@@ -611,6 +630,9 @@ public final class KioskController {
             ComponentName admin,
             List<String> errors
     ) {
+        // Android cancels an exact alarm when its permission is revoked, silently:
+        // every pass re-checks it rather than trusting the recorded mode.
+        SchoolHoursScheduler.recheckExactAlarm(context);
         KioskConfigStore.Settings settings = KioskConfigStore.read(context);
         // Before lock task changes: an app tile is never permitted while the
         // browsers it could open in its own task are still available.
@@ -620,7 +642,7 @@ public final class KioskController {
                     && settings.config().mode() == KioskMode.OFF;
             return disableKiosk(context, dpm, admin, kioskOff, errors);
         }
-        applyLockTaskPackages(context, dpm, admin, settings, errors);
+        applyLockTaskPackages(context, dpm, admin, settings, SchoolClock.now(), errors);
         // Order matters: the HOME component and the kiosk HOME preference are
         // installed before the feature set that depends on them. The platform
         // refuses LOCK_TASK_FEATURE_HOME when no launcher is available to it, and
@@ -687,13 +709,24 @@ public final class KioskController {
         Set<String> owned = new LinkedHashSet<>(recorded);
         boolean verified = required && errors.stream().noneMatch(
                 error -> error.startsWith("kiosk-tile-containment"));
-        for (String packageName : plan.suspend()) {
+        for (String packageName : suspendOrder(plan.suspend())) {
+            boolean claimed = false;
             try {
                 boolean already = dpm.isPackageSuspended(admin, packageName);
                 if (!already) {
+                    // Recorded as owned before the call: suspending the active
+                    // WebView provider (Chrome on many Android 8/9 builds)
+                    // force-stops it, and Android kills every process that has
+                    // loaded it, this one included. A pass cut short there must
+                    // not leave a suspension nobody releases.
+                    claimed = owned.add(packageName);
+                    if (!KioskConfigStore.writeTileContainment(context, owned, false)) {
+                        errors.add("kiosk-tile-containment-save-failed");
+                        verified = false;
+                    }
                     String[] failed = dpm.setPackagesSuspended(admin, new String[]{packageName}, true);
-                    if (failed == null || failed.length == 0) {
-                        owned.add(packageName);
+                    if (failed != null && failed.length > 0) {
+                        owned.remove(packageName);
                     }
                 }
                 if (!dpm.isPackageSuspended(admin, packageName)) {
@@ -705,6 +738,9 @@ public final class KioskController {
             } catch (RuntimeException exception) {
                 errors.add("kiosk-tile-containment:" + packageName + ":" + exception.getClass().getSimpleName());
                 verified = false;
+                if (claimed && !isSuspendedQuietly(dpm, admin, packageName)) {
+                    owned.remove(packageName);
+                }
             }
         }
         for (String packageName : plan.release()) {
@@ -810,10 +846,29 @@ public final class KioskController {
             return null;
         }
         try {
-            return readBack(app, dpm, LockdownAdminReceiver.componentName(app));
+            List<String> problems = new ArrayList<>(readBack(app, dpm, LockdownAdminReceiver.componentName(app)));
+            problems.addAll(schoolHoursStatus(app));
+            return problems;
         } catch (RuntimeException unreadable) {
             return null;
         }
+    }
+
+    /**
+     * For an active multi-site kiosk whose app tiles follow school hours: an
+     * alarm that may fire late (exact alarms not permitted) and a closing or
+     * opening that did not verify. Status only; a pass is not failed by it.
+     */
+    static List<String> schoolHoursStatus(Context context) {
+        KioskConfigStore.Settings settings = KioskConfigStore.read(context);
+        // A FAULT kiosk is applied too: its tiles stay closed, and an opening
+        // it holds back keeps its retry armed rather than waiting for the next
+        // school-hours change.
+        if (!KioskConfigStore.isContainmentState(settings.state()) || settings.config().mode() != KioskMode.MULTI_SITE
+                || !ClassroomStore.readSchoolHours(context).enabled()) {
+            return List.of();
+        }
+        return SchoolHoursScheduler.statusProblems(context);
     }
 
     /** The {@link KioskReadback} mismatches between the device and the stored profile. */
@@ -852,9 +907,11 @@ public final class KioskController {
                 expectedFeatures = DevicePolicyManager.LOCK_TASK_FEATURE_NONE;
             }
         }
+        boolean tilesClosed = KioskSchoolHours.tilesClosed(settings.config().mode(),
+                ClassroomStore.readSchoolHours(context), SchoolClock.now(), ClassroomStore.readOverrideUntil(context));
         return KioskReadback.check(settings.state(), settings.config(), validation.valid(),
                 context.getPackageName(), new KioskReadback.Observed(
-                        lockTask, hostEnabled, homeIsHost, actualFeatures, expectedFeatures));
+                        lockTask, hostEnabled, homeIsHost, actualFeatures, expectedFeatures), tilesClosed);
     }
 
     /**
@@ -979,14 +1036,48 @@ public final class KioskController {
         if (activities == null || activities.getLockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE) {
             return;
         }
+        startHost(context);
+    }
+
+    /**
+     * Applies school hours to an active multi-site kiosk's app tiles now: the
+     * school-hours alarm, a change of the hours, or an override. Run it on the
+     * policy thread. Only the lock task allowlist is re-applied; the rest of
+     * the kiosk waits for the next full policy pass.
+     */
+    public static void reconcileSchoolHours(Context context) {
+        // One instant for the allowlist and the next alarm.
+        Instant now = SchoolClock.now();
+        KioskConfigStore.Settings settings = KioskConfigStore.read(context);
+        DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+        // ACTIVE or FAULT, as in reconcile(): a faulted kiosk still holds lock
+        // task, and its held-back opening is reported and retried there.
+        if (!KioskConfigStore.isContainmentState(settings.state())
+                || settings.config().mode() != KioskMode.MULTI_SITE
+                || dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
+            SchoolHoursScheduler.armAfterPass(context, now);
+            return;
+        }
+        List<String> errors = new ArrayList<>();
+        applyLockTaskPackages(context, dpm, LockdownAdminReceiver.componentName(context), settings, now, errors);
+        if (!errors.isEmpty()) {
+            Log.w(TAG, "School hours lock task: " + String.join(", ", errors));
+        }
+    }
+
+    /** Brings the kiosk host to the front. A device owner may start an activity from the background. */
+    /** @return false when Android refused the start (HOME still resolves to the host) */
+    private static boolean startHost(Context context) {
         try {
             context.startActivity(new Intent(Intent.ACTION_MAIN)
                     .addCategory(Intent.CATEGORY_HOME)
                     .setComponent(new ComponentName(context.getPackageName(), HOST_ACTIVITY))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+            return true;
         } catch (RuntimeException refused) {
             // HOME already resolves to the host, so the next HOME press or boot shows it.
             Log.w(TAG, "Kiosk host start refused: " + refused.getClass().getSimpleName());
+            return false;
         }
     }
 
@@ -1074,6 +1165,7 @@ public final class KioskController {
             DevicePolicyManager dpm,
             ComponentName admin,
             KioskConfigStore.Settings settings,
+            Instant now,
             List<String> errors
     ) {
         LinkedHashSet<String> packages = new LinkedHashSet<>();
@@ -1084,24 +1176,225 @@ public final class KioskController {
         // kiosk. Lock task refuses any other package as a new task; within an
         // app tile's own task, reconcileTileContainment is what keeps browsers,
         // stores and social apps out. Tiles are permitted only once that holds.
+        // Outside school hours the app tiles are closed: lock task stops
+        // permitting them, which ends a tile that is open in its own task.
+        // The allowlist and the next school-hours alarm come from the same
+        // instant, so a pass that straddles closing time cannot leave the
+        // tiles open while its alarm moves on to the next opening.
+        boolean tilesClosed = KioskSchoolHours.tilesClosed(settings.config().mode(),
+                ClassroomStore.readSchoolHours(context), now, ClassroomStore.readOverrideUntil(context));
         List<String> apps = allowedLockTaskApps(context, settings);
         if (settings.config().mode() != KioskMode.MULTI_SITE
                 || KioskConfigStore.isTileContainmentVerified(context)) {
-            packages.addAll(apps);
+            packages.addAll(KioskSchoolHours.permittedTiles(apps, tilesClosed));
         } else if (!apps.isEmpty()) {
             errors.add("kiosk-app-tiles-withheld:containment-unverified");
         }
         String[] allowlist = packages.toArray(new String[0]);
+        String[] before = null;
+        try {
+            before = dpm.getLockTaskPackages(admin);
+        } catch (RuntimeException unreadable) {
+            // Unknown: every configured tile is still read back as withdrawn below,
+            // and the host's return is confirmed as if a tile had been open.
+        }
+        boolean multiSite = settings.config().mode() == KioskMode.MULTI_SITE;
+        // The first school-hours problem of this pass; null only when the
+        // allowlist reads back exactly as written and, at a closing, the host
+        // and its resting screen are confirmed in front.
+        String problem = null;
+        boolean written = false;
         try {
             dpm.setLockTaskPackages(admin, allowlist);
+            written = true;
         } catch (RuntimeException exception) {
             errors.add("kiosk-lock-task-packages:" + exception.getClass().getSimpleName());
-            return;
+            problem = tilesClosed ? "close-failed" : "lock-task-write-failed";
         }
-        for (String packageName : allowlist) {
-            if (!dpm.isLockTaskPermitted(packageName)) {
-                errors.add("kiosk-lock-task-not-permitted:" + packageName);
+        if (written) {
+            problem = verifyLockTaskPackages(context, dpm, admin, settings, packages, before, tilesClosed, errors);
+        }
+        if (multiSite && !tilesClosed && problem == null) {
+            // Open (school hours or an administrator override): every configured
+            // tile must be back, not only the ones that survived filtering. The
+            // status readback expects the configured list, so a tile withheld
+            // (containment unverified) or refused before the write is reported
+            // and the retry stays armed rather than recorded as applied.
+            List<String> notOpened = KioskSchoolHours.notOpened(
+                    settings.config().pinnedPackages(), packages, tilesClosed);
+            if (!notOpened.isEmpty()) {
+                for (String packageName : notOpened) {
+                    errors.add("kiosk-school-hours-tile-not-opened:" + packageName);
+                }
+                problem = "open-withheld";
             }
+        }
+        if (multiSite && !tilesClosed && settings.state() == KioskState.FAULT
+                && (problem == null || "open-withheld".equals(problem))) {
+            // The kiosk is in its safe error state (a configured tile failed
+            // validation, such as after an app update): the opening is held
+            // back, and the reason is what the status readback reports.
+            problem = openFaultProblem(settings.faultReason());
+        }
+        // A closing that may have ended an open tile counts only once the host
+        // reports its resting (or safe error) screen shown. Nothing else
+        // confirms it: another Device Guard screen in front, the host still on
+        // the sites, or a screen that is off all keep the retry armed.
+        boolean tileMayHaveBeenOpen = !settings.config().apps().isEmpty() || before == null
+                || KioskSchoolHours.withdrawsTile(before, packages, context.getPackageName());
+        if (tilesClosed && tileMayHaveBeenOpen && problem == null && !KioskHostActivity.closedScreenInFront()) {
+            problem = CLOSE_HOST_UNCONFIRMED;
+        }
+        boolean startHostNow = tilesClosed && problem != null && !KioskHostActivity.closedScreenInFront()
+                && !(CLOSE_HOST_UNCONFIRMED.equals(problem) && hostStartDeferred(context, dpm, admin, packages));
+        if (multiSite) {
+            // A problem is reported in the status readback and retried shortly.
+            // Recorded before the host is started, so the host's resume sees it
+            // pending and confirms the closing at once.
+            if (problem != null && problem.startsWith(OPEN_FAULT)) {
+                SchoolHoursScheduler.recordOpeningFaulted(context, now, problem);
+            } else {
+                SchoolHoursScheduler.recordApplied(context, now, problem);
+            }
+            if (CLOSE_HOST_UNCONFIRMED.equals(problem) && KioskHostActivity.closedScreenInFront()) {
+                // The host showed its resting screen while this pass ran, and its
+                // resume may have looked before the problem above was recorded.
+                startHostNow = false;
+                SchoolHoursScheduler.recordApplied(context, now, null);
+            }
+        }
+        if (startHostNow) {
+            // An app tile may still be open, or the resting screen is not yet
+            // confirmed shown: bring the host and its resting screen forward.
+            // Its resume re-runs this check, and the retry alarm runs it again.
+            if (!startHost(context)) {
+                errors.add("kiosk-school-hours-host-start-refused");
+            }
+        }
+        // Every kiosk pass re-arms the next opening or closing, from the same instant.
+        SchoolHoursScheduler.armAfterPass(context, now);
+    }
+
+    /**
+     * The packages to suspend, with the active WebView provider last: when it
+     * is a browser (Chrome on many Android 8/9 builds) its suspension
+     * force-stops it and Android kills this process too if it has loaded the
+     * WebView, so everything else is contained (and recorded) first. The
+     * restarted kiosk host runs the pass again and finds it suspended.
+     */
+    private static List<String> suspendOrder(Set<String> suspend) {
+        List<String> order = new ArrayList<>(new java.util.TreeSet<>(suspend));
+        String provider = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                android.content.pm.PackageInfo current = android.webkit.WebView.getCurrentWebViewPackage();
+                provider = current == null ? null : current.packageName;
+            } catch (RuntimeException unknown) {
+                // Unknown provider: the plain order.
+            }
+        }
+        if (provider != null && order.remove(provider)) {
+            order.add(provider);
+        }
+        return order;
+    }
+
+    private static boolean isSuspendedQuietly(DevicePolicyManager dpm, ComponentName admin, String packageName) {
+        try {
+            return dpm.isPackageSuspended(admin, packageName);
+        } catch (PackageManager.NameNotFoundException | RuntimeException unknown) {
+            return false;
+        }
+    }
+
+    /**
+     * Reads the lock task allowlist back after it was written: it must equal
+     * {@code expected} exactly (nothing missing, nothing extra) and lock task
+     * must permit each entry; at a closing, every tile and every package of
+     * the previous allowlist must no longer be permitted.
+     *
+     * @return the school-hours problem, or null when it all verified
+     */
+    private static String verifyLockTaskPackages(
+            Context context,
+            DevicePolicyManager dpm,
+            ComponentName admin,
+            KioskConfigStore.Settings settings,
+            Set<String> expected,
+            String[] before,
+            boolean tilesClosed,
+            List<String> errors
+    ) {
+        String failure = tilesClosed ? "close-unverified" : "open-unverified";
+        String problem = null;
+        try {
+            String[] after = dpm.getLockTaskPackages(admin);
+            Set<String> actual = new LinkedHashSet<>(after == null ? List.of() : List.of(after));
+            if (!actual.equals(expected)) {
+                Set<String> missing = new LinkedHashSet<>(expected);
+                missing.removeAll(actual);
+                Set<String> extra = new LinkedHashSet<>(actual);
+                extra.removeAll(expected);
+                for (String packageName : missing) {
+                    errors.add("kiosk-lock-task-missing:" + packageName);
+                }
+                for (String packageName : extra) {
+                    errors.add("kiosk-lock-task-extra:" + packageName);
+                }
+                problem = failure;
+            }
+            for (String packageName : expected) {
+                if (!dpm.isLockTaskPermitted(packageName)) {
+                    errors.add("kiosk-lock-task-not-permitted:" + packageName);
+                    problem = problem == null ? failure : problem;
+                }
+            }
+            if (tilesClosed) {
+                // A closing is read back too: every tile must really be gone from lock task.
+                for (String packageName : KioskSchoolHours.withdrawn(before,
+                        settings.config().pinnedPackages(), expected, context.getPackageName())) {
+                    if (dpm.isLockTaskPermitted(packageName)) {
+                        errors.add("kiosk-school-hours-tile-still-permitted:" + packageName);
+                        problem = problem == null ? failure : problem;
+                    }
+                }
+            }
+        } catch (RuntimeException unreadable) {
+            errors.add("kiosk-lock-task-readback:" + unreadable.getClass().getSimpleName());
+            problem = "readback-failed";
+        }
+        return problem;
+    }
+
+    /**
+     * Whether, at a closing that is not yet confirmed, starting the host is
+     * held back: lock task is LOCKED to an allowlist that holds this app
+     * alone, so no other app's task can be in front, and either the screen is
+     * off (the host renders the resting screen when it comes on, and its
+     * resume confirms the closing) or another Device Guard screen, not the
+     * kiosk host, is resumed (an administrator opened the console from the
+     * resting screen; it is not pulled away). The closing is still not
+     * recorded as applied: its retry stays armed until the resting screen is
+     * shown.
+     */
+    private static boolean hostStartDeferred(
+            Context context, DevicePolicyManager dpm, ComponentName admin, Set<String> allowlist) {
+        if (!allowlist.equals(Set.of(context.getPackageName()))) {
+            return false;
+        }
+        try {
+            android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+            ActivityManager activities = context.getSystemService(ActivityManager.class);
+            return power != null && activities != null
+                    && KioskSchoolHours.hostStartDeferred(
+                            activities.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_LOCKED
+                                    && Set.of(context.getPackageName()).equals(
+                                            Set.of(dpm.getLockTaskPackages(admin))),
+                            power.isInteractive(),
+                            KioskHostActivity.ownScreenInFront(),
+                            KioskHostActivity.hostInFront());
+        } catch (RuntimeException unreadable) {
+            return false;
         }
     }
 
