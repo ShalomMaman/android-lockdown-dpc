@@ -134,7 +134,7 @@ public final class WifiNetworkStore {
     }
 
     /** This boot's {@link Settings.Global#BOOT_COUNT}, or -1 when it cannot be read. */
-    public static int currentBoot(Context context) {
+    static int currentBoot(Context context) {
         try {
             int boot = Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
             return boot < 0 ? -1 : boot;
