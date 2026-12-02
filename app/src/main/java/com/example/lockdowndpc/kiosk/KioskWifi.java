@@ -328,7 +328,7 @@ public final class KioskWifi {
     /** The approved profiles in the Wi-Fi store, not yet checked against the platform. */
     private static List<OfflineWifi.Approved> stored(Context context) {
         return OfflineWifi.approved(WifiNetworkStore.read(context),
-                entry -> WifiNetworkStore.idFromThisBoot(context, entry));
+                entry -> WifiNetworkStore.wasIdRecordedThisBoot(context, entry));
     }
 
     /**

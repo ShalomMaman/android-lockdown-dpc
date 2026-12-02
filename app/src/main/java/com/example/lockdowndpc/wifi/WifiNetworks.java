@@ -138,7 +138,7 @@ public final class WifiNetworks {
             List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
             boolean removed = false;
             for (WifiNetworkStore.Entry entry : plan.remove) {
-                boolean idFromThisBoot = WifiNetworkStore.idFromThisBoot(context, entry);
+                boolean idFromThisBoot = WifiNetworkStore.wasIdRecordedThisBoot(context, entry);
                 if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId(), entry.security(),
                         idFromThisBoot)) {
                     first = first == null ? "wifi:remove-failed" : first;
@@ -283,7 +283,7 @@ public final class WifiNetworks {
             // A tracked entry under the same number names the same configuration only
             // when both ids were issued in this boot.
             boolean idTracked = sameBoot && current.stream().anyMatch(entry ->
-                    entry.networkId() == old.networkId() && WifiNetworkStore.idFromThisBoot(context, entry));
+                    entry.networkId() == old.networkId() && WifiNetworkStore.wasIdRecordedThisBoot(context, entry));
             boolean numberTracked = current.stream().anyMatch(entry ->
                     entry.networkId() >= 0 && entry.networkId() == old.networkId());
             if (sameBoot && trackedAgain == null && !idTracked && numberTracked) {

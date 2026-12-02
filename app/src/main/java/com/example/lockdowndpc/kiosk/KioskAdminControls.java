@@ -213,7 +213,7 @@ public final class KioskAdminControls {
      */
     public static KioskWifi.Outcome reconnectOffline(Context context) {
         synchronized (WifiNetworkStore.class) {
-            return reconnectOffline(context, () -> offlineWifiAvailable(context,
+            return reconnectWhileEligible(context, () -> offlineWifiAvailable(context,
                     KioskConfigStore.readPresentation(context)));
         }
     }
@@ -222,8 +222,10 @@ public final class KioskAdminControls {
      * {@code eligible} is the full eligibility check. It runs before the action and
      * again immediately before each Wi-Fi action the reconnector takes (radio, each
      * profile), so a change during a wait stops the rest; the sheet is then closed.
+     * Deliberately not named "offline": the offline-named entry points take no
+     * eligibility object (see KioskAdminControlsTest).
      */
-    static KioskWifi.Outcome reconnectOffline(Context context, java.util.function.BooleanSupplier eligible) {
+    static KioskWifi.Outcome reconnectWhileEligible(Context context, java.util.function.BooleanSupplier eligible) {
         if (!OfflineWifi.stillEligible(eligible)) {
             return new KioskWifi.Outcome(false, OFFLINE_WIFI_CLOSED);
         }
@@ -233,7 +235,7 @@ public final class KioskAdminControls {
     }
 
     static KioskWifi.Outcome reconnectOffline(Context context, boolean offered) {
-        return reconnectOffline(context, () -> offered);
+        return reconnectWhileEligible(context, () -> offered);
     }
 
     private static Change store(Context context,

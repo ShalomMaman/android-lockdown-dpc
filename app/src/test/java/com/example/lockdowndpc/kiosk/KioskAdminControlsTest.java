@@ -319,7 +319,7 @@ public class KioskAdminControlsTest {
         });
         try {
             // Eligible for the entry check and the first step only.
-            KioskWifi.Outcome outcome = KioskAdminControls.reconnectOffline(context,
+            KioskWifi.Outcome outcome = KioskAdminControls.reconnectWhileEligible(context,
                     () -> checks.incrementAndGet() <= 2);
             assertEquals(KioskAdminControls.OFFLINE_WIFI_CLOSED, outcome.code());
             assertFalse(outcome.added());
