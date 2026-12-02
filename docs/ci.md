@@ -56,6 +56,10 @@ Windows notes:
   APIs (`os.fchmod`, `O_NOFOLLOW`) on purpose, so `check.ps1` skips them with a
   warning, and its `local-verified` description says so. CI, and
   `tools/check.sh` on macOS or Linux, run them.
+- **macOS opt-in.** On macOS `tools/check.sh` exits with code 3 before
+  Gradle unless `DG_ALLOW_MAC_GRADLE=1` is set: the project's Mac is a shared
+  machine. Leave unit tests and lint to CI there; its green `verify` posts
+  `local-verified`.
 - **Encoding and dexdump.** The script sets `PYTHONUTF8=1`, because Python
   otherwise decodes `aapt2` output with the ANSI code page, for example cp1255.
   The Windows `dexdump.exe` in build-tools 36 and 37 cannot read a DEX inside an
