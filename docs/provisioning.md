@@ -1489,19 +1489,31 @@ counts as the same, still wanted network only when its id was also issued in the
 current boot; a number match with any other tracked network keeps the removal
 pending and reported.
 
-Each pending removal is its own record with the boot its id was issued in. A
-later removal for the same SSID and id from another boot (or one whose boot is
-unknown) never replaces an earlier record: both stay, and each is removed only
-by its own evidence (its own listing match, or its own current-boot id).
+Each pending removal is its own record, with its own identity (a sequence
+number handed out once) and the boot its id was issued in. A new removal is
+only ever appended: it never replaces or merges with an earlier record, even
+one with the same SSID, id and security (the only exception is an exact copy
+from the same known boot, which is that record). Each record is removed only by
+its own evidence (its own listing match, or its own current-boot id), and
+forgotten by its identity alone. Records written by an earlier build are given
+an identity each the first time they are read.
 
 A tracked network that went missing and is listed again on Android 8 to 11,
 where its id was not recorded in the current boot, is not proven the DPC's: it
-is recorded `unverified` with the code `wifi:readback-unproven`. Unlike
-`wifi:owned-elsewhere` this is not final. A later read that proves it (the id
+is recorded `unverified` with the code `wifi:readback-unproven`. This is not
+final. A later read that proves it (the id
 recorded in the current boot, or the Android 12+ list of the DPC's own networks,
 for example after an OS upgrade) records it saved again. It is never removed on
 that basis: when a document drops it, it becomes a pending removal that only the
-Android 12+ list can confirm, and it is reported until then.
+Android 12+ list can confirm, and it is reported until then. An unreadable list
+proves nothing either way, so a network that was missing or unproven stays
+`wifi:readback-unproven` through it: a later Android 8 to 11 list showing the SSID
+under another id never turns it into `wifi:owned-elsewhere`.
+
+Nor is `wifi:owned-elsewhere` final against conclusive evidence: on Android 12 and
+later, when the DPC's own list shows the SSID, the network is the DPC's and is
+recorded saved under that id. On Android 8 to 11 it stays `wifi:owned-elsewhere`
+and is never removed.
 
 A replacement the platform refuses to save keeps the old network and its pending
 record as they were. No removal path ever touches a configuration the DPC did not

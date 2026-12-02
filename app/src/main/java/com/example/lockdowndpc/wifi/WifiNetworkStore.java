@@ -31,6 +31,8 @@ public final class WifiNetworkStore {
     private static final String KEY_PENDING_REMOVALS = "pending_removals";
     /** SSID and id of a tracked entry to the boot its id came from the platform in. */
     private static final String KEY_ID_BOOTS = "id_boots";
+    /** The next {@link Pending#seq} to hand out; never reused. */
+    private static final String KEY_PENDING_NEXT_SEQ = "pending_next_seq";
 
     /** Where a saved network came from. */
     public enum Source {
@@ -170,13 +172,31 @@ public final class WifiNetworkStore {
      * provenance: it is removed only on a listing that confirms it
      * ({@link WifiNetworkInstaller#presence}), never by its id alone, and otherwise
      * stays pending and reported.
+     *
+     * <p>{@code seq}: the record's own identity ({@value #SEQ_FIELD}), handed out once
+     * from a counter that only grows. Two records with the same SSID, id, security,
+     * id boot and provenance are still two records: each is dropped by its own
+     * {@code seq} ({@link #dropPending}), never by matching its fields. -1: not yet
+     * stored; {@link #writePendingRemovals} assigns one.
      */
-    public record Pending(Entry entry, int idBoot, boolean ownProven) {
-        /** A record without ownership provenance. */
+    public record Pending(Entry entry, int idBoot, boolean ownProven, long seq) {
+        /** A record without ownership provenance, not yet stored. */
         public Pending(Entry entry, int idBoot) {
-            this(entry, idBoot, false);
+            this(entry, idBoot, false, -1);
+        }
+
+        /** A record not yet stored. */
+        public Pending(Entry entry, int idBoot, boolean ownProven) {
+            this(entry, idBoot, ownProven, -1);
+        }
+
+        Pending withSeq(long newSeq) {
+            return new Pending(entry, idBoot, ownProven, newSeq);
         }
     }
+
+    /** The pending record's field for its own identity. */
+    static final String SEQ_FIELD = "seq";
 
     /** The pending record's field for the boot its id was issued in. */
     static final String ID_BOOT_FIELD = "idBoot";
@@ -200,15 +220,61 @@ public final class WifiNetworkStore {
 
     /**
      * The pending removals with the boot each id was issued in. Each record is read
-     * on its own, so two records for the same SSID and id keep their own id boot and
-     * provenance.
+     * on its own, so two records for the same SSID and id keep their own id boot,
+     * provenance and identity. A record stored without an identity (an earlier
+     * build), or with one another record already holds, is given a new one here and
+     * the store rewritten. The assignment is deterministic, so a rewrite that fails
+     * hands out the same identities on the next read.
      */
     public static synchronized List<Pending> readPending(Context context) {
-        return decodePending(prefs(context).getString(KEY_PENDING_REMOVALS, ""));
+        SharedPreferences prefs = prefs(context);
+        List<Pending> stored = decodePending(prefs.getString(KEY_PENDING_REMOVALS, ""));
+        long next = nextSeq(prefs, stored);
+        List<Pending> read = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        boolean migrated = false;
+        for (Pending record : stored) {
+            if (record.seq() < 0 || !seen.add(record.seq())) {
+                record = record.withSeq(next++);
+                seen.add(record.seq());
+                migrated = true;
+            }
+            read.add(record);
+        }
+        if (migrated) {
+            prefs.edit().putString(KEY_PENDING_REMOVALS, encodePending(read))
+                    .putLong(KEY_PENDING_NEXT_SEQ, next).commit();
+        }
+        return read;
     }
 
+    /**
+     * Stores exactly {@code pending}. A record without an identity yet is given a new
+     * one; a record that has one keeps it.
+     */
     static synchronized boolean writePendingRemovals(Context context, List<Pending> pending) {
-        return prefs(context).edit().putString(KEY_PENDING_REMOVALS, encodePending(pending)).commit();
+        SharedPreferences prefs = prefs(context);
+        long next = nextSeq(prefs, pending);
+        List<Pending> written = new ArrayList<>();
+        for (Pending record : pending) {
+            written.add(record.seq() < 0 ? record.withSeq(next++) : record);
+        }
+        return prefs.edit().putString(KEY_PENDING_REMOVALS, encodePending(written))
+                .putLong(KEY_PENDING_NEXT_SEQ, next).commit();
+    }
+
+    /** The next identity: past the stored counter and every identity in {@code records}. */
+    private static long nextSeq(SharedPreferences prefs, List<Pending> records) {
+        long next;
+        try {
+            next = Math.max(0, prefs.getLong(KEY_PENDING_NEXT_SEQ, 0));
+        } catch (ClassCastException unreadable) {
+            next = 0;
+        }
+        for (Pending record : records) {
+            next = Math.max(next, record.seq() + 1);
+        }
+        return next;
     }
 
     /**
@@ -224,10 +290,12 @@ public final class WifiNetworkStore {
      * provenance and without an id boot, so only a listing that confirms it (the
      * Android 12+ ownership read) ever removes it.
      *
-     * <p>A new record never replaces an older one for the same SSID and id unless
-     * both carry the same known id boot (the same configuration: ids are not handed
-     * out again within a boot), or it is an exact copy of it. Otherwise both are
-     * kept, each removed only by its own evidence.
+     * <p>Only ever appends: an existing record is never replaced or merged. The one
+     * exception is an exact copy (same SSID, id, security, provenance and the same
+     * <em>known</em> id boot) of a record already stored, which is that record and is
+     * returned as it is. Every other record, an unknown id boot included, is a record
+     * of its own with its own identity ({@link Pending#seq}), removed only by its own
+     * evidence.
      */
     static synchronized boolean addPendingRemoval(Context context, Entry entry) {
         return recordPendingRemoval(context, entry) != null;
@@ -243,10 +311,18 @@ public final class WifiNetworkStore {
         Pending added = new Pending(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"),
                 unproven ? -1 : idBoot(context, entry), !unproven);
         List<Pending> pending = new ArrayList<>(readPending(context));
-        pending.removeIf(existing -> samePending(existing.entry(), added.entry())
-                && (sameRecord(existing, added) || (added.idBoot() >= 0 && existing.idBoot() == added.idBoot())));
-        pending.add(added);
-        return writePendingRemovals(context, pending) ? added : null;
+        for (Pending existing : pending) {
+            if (added.idBoot() >= 0 && existing.idBoot() == added.idBoot()
+                    && existing.ownProven() == added.ownProven()
+                    && existing.entry().equals(added.entry())) {
+                return existing;
+            }
+        }
+        long next = nextSeq(prefs(context), pending);
+        Pending stored = added.withSeq(next);
+        pending.add(stored);
+        return prefs(context).edit().putString(KEY_PENDING_REMOVALS, encodePending(pending))
+                .putLong(KEY_PENDING_NEXT_SEQ, next + 1).commit() ? stored : null;
     }
 
     /** Whether {@code entry} may enter a removal record: saved, and proven this app's creation. */
@@ -263,23 +339,30 @@ public final class WifiNetworkStore {
     }
 
     /**
-     * Forgets the one pending {@code record} (SSID, id, security, id boot and
-     * provenance) once its configuration is gone; another record for the same SSID
-     * and id stays. Null or absent: nothing to forget.
+     * Forgets the one pending {@code record}, by its identity ({@link Pending#seq})
+     * alone, once its configuration is gone. Every other record stays, including one
+     * with exactly the same fields. Null, never stored or absent: nothing to forget.
      */
     static synchronized boolean dropPending(Context context, Pending record) {
-        if (record == null) {
+        if (record == null || record.seq() < 0) {
             return true;
         }
         List<Pending> pending = new ArrayList<>(readPending(context));
-        return !pending.removeIf(existing -> sameRecord(existing, record))
+        return !pending.removeIf(existing -> existing.seq() == record.seq())
                 || writePendingRemovals(context, pending);
     }
 
-    /** Whether two pending records name the same configuration in the same id boot, with the same provenance. */
-    static boolean sameRecord(Pending a, Pending b) {
-        return samePending(a.entry(), b.entry()) && a.entry().security() == b.entry().security()
-                && a.idBoot() == b.idBoot() && a.ownProven() == b.ownProven();
+    /** The stored record with {@code seq}, or null when there is none (or {@code seq} is unassigned). */
+    static synchronized Pending pendingBySeq(Context context, long seq) {
+        if (seq < 0) {
+            return null;
+        }
+        for (Pending pending : readPending(context)) {
+            if (pending.seq() == seq) {
+                return pending;
+            }
+        }
+        return null;
     }
 
     /** This boot's {@link Settings.Global#BOOT_COUNT}, or -1 when it cannot be read. */
@@ -298,10 +381,6 @@ public final class WifiNetworkStore {
         return now >= 0 && pending.idBoot() == now;
     }
 
-    private static boolean samePending(Entry a, Entry b) {
-        return a.ssid().equals(b.ssid()) && a.networkId() == b.networkId();
-    }
-
     private static String pendingKey(Entry entry) {
         return entry.networkId() + ":" + entry.ssid();
     }
@@ -316,6 +395,9 @@ public final class WifiNetworkStore {
             array = new JSONArray(encode(entries));
             for (int index = 0; index < pending.size(); index++) {
                 array.getJSONObject(index).put(ID_BOOT_FIELD, pending.get(index).idBoot());
+                if (pending.get(index).seq() >= 0) {
+                    array.getJSONObject(index).put(SEQ_FIELD, pending.get(index).seq());
+                }
                 if (pending.get(index).ownProven()) {
                     array.getJSONObject(index).put(OWN_PROVEN_FIELD, true);
                 }
@@ -330,7 +412,9 @@ public final class WifiNetworkStore {
      * The pending records, each with its own id boot and provenance. Only
      * {@value #ID_BOOT_FIELD} counts as the id boot: the {@code boot} field of older
      * builds is the queueing boot, not the id's, so a record carrying only that has
-     * none. An unreadable record is skipped; the others are kept.
+     * none. A record without {@value #SEQ_FIELD} (an earlier build) has none yet
+     * (-1); {@link #readPending} assigns it one. An unreadable record is skipped; the
+     * others are kept.
      */
     static List<Pending> decodePending(String stored) {
         List<Pending> pending = new ArrayList<>();
@@ -350,7 +434,9 @@ public final class WifiNetworkStore {
                 continue;
             }
             int boot = item.has(ID_BOOT_FIELD) ? item.optInt(ID_BOOT_FIELD, -1) : -1;
-            pending.add(new Pending(entry, boot < 0 ? -1 : boot, item.optBoolean(OWN_PROVEN_FIELD, false)));
+            long seq = item.has(SEQ_FIELD) ? item.optLong(SEQ_FIELD, -1) : -1;
+            pending.add(new Pending(entry, boot < 0 ? -1 : boot, item.optBoolean(OWN_PROVEN_FIELD, false),
+                    seq < 0 ? -1 : seq));
         }
         return pending;
     }

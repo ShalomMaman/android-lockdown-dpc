@@ -167,8 +167,6 @@ public final class WifiNetworks {
         List<WifiNetworkStore.Pending> replaced = new ArrayList<>();
         for (WifiPolicyPlan.Save network : plan.save) {
             WifiNetworkStore.Entry previous = tracked(before, network.spec().ssid());
-            // Read before the save: the record the save writes for the replaced id.
-            WifiNetworkStore.Pending replacedRecord = previous == null ? null : pendingRecordOf(context, previous);
             Saved saved = saveReplacing(context, gateway, previous,
                     network.spec(), network.secret(), WifiNetworkStore.Source.POLICY, false);
             WifiNetworkInstaller.Result result = saved.result();
@@ -178,7 +176,8 @@ public final class WifiNetworks {
                 addOnce(warnings, result.code());
             }
             if (saved.replacedDeferred()) {
-                replaced.add(replacedRecord);
+                // The one record the save wrote for the replaced id, by its identity.
+                replaced.add(saved.replacedRecord());
             }
         }
         if (!errors.isEmpty()) {
@@ -247,10 +246,13 @@ public final class WifiNetworks {
      * A save, and whether the configuration it replaced (if any) is gone.
      * {@code replacedDeferred}: a configuration of another security type was replaced
      * and its removal was left to the caller (it stays pending until then).
+     * {@code replacedRecord}: the pending record written for it (with its identity),
+     * or null.
      */
-    public record Saved(WifiNetworkInstaller.Result result, boolean replacedRemoved, boolean replacedDeferred) {
+    public record Saved(WifiNetworkInstaller.Result result, boolean replacedRemoved, boolean replacedDeferred,
+                        WifiNetworkStore.Pending replacedRecord) {
         public Saved(WifiNetworkInstaller.Result result, boolean replacedRemoved) {
-            this(result, replacedRemoved, false);
+            this(result, replacedRemoved, false, null);
         }
     }
 
@@ -332,7 +334,7 @@ public final class WifiNetworks {
             return new Saved(result, true);
         }
         if (!removeNow) {
-            return new Saved(result, false, true);
+            return new Saved(result, false, true, recorded);
         }
         return new Saved(result, removeReplaced(context, gateway, recorded));
     }
@@ -360,27 +362,14 @@ public final class WifiNetworks {
     }
 
     /**
-     * The pending record {@link WifiNetworkStore#addPendingRemoval} would write for
-     * the tracked {@code entry} now (read before a save changes its id boot).
-     */
-    private static WifiNetworkStore.Pending pendingRecordOf(Context context, WifiNetworkStore.Entry entry) {
-        boolean unproven = READBACK_UNPROVEN.equals(entry.code());
-        return new WifiNetworkStore.Pending(entry, unproven ? -1 : WifiNetworkStore.idBoot(context, entry),
-                !unproven);
-    }
-
-    /**
-     * The stored pending record that is {@code key} (SSID, id, security, id boot and
-     * provenance), or {@code key} itself with an unknown boot and no provenance, so
-     * only a confirming listing may remove it.
+     * The stored pending record with {@code key}'s identity ({@link WifiNetworkStore.Pending#seq}),
+     * never one found by matching fields. Without one: {@code key} with an unknown
+     * boot and no provenance, so only a confirming listing may remove it (and
+     * dropping it forgets nothing else).
      */
     private static WifiNetworkStore.Pending storedRecord(Context context, WifiNetworkStore.Pending key) {
-        for (WifiNetworkStore.Pending pending : WifiNetworkStore.readPending(context)) {
-            if (WifiNetworkStore.sameRecord(pending, key)) {
-                return pending;
-            }
-        }
-        return new WifiNetworkStore.Pending(key.entry(), -1);
+        WifiNetworkStore.Pending stored = WifiNetworkStore.pendingBySeq(context, key.seq());
+        return stored != null ? stored : new WifiNetworkStore.Pending(key.entry(), -1, false, key.seq());
     }
 
     /**
@@ -620,16 +609,41 @@ public final class WifiNetworks {
      * was missing (or already {@link #READBACK_UNPROVEN}) is recorded
      * {@link #READBACK_UNPROVEN}: uncertain, not another app's, so a later conclusive
      * read can still confirm it.
+     *
+     * <p>No recorded code is final against conclusive evidence. On Android 12+ a
+     * readable own list that shows the SSID makes the entry this app's
+     * ({@link State#CONFIGURED}, {@code wifi:saved}, under the listed id), whatever it
+     * was recorded as, {@link WifiNetworkInstaller#OWNED_ELSEWHERE} included; one that
+     * lacks it leaves an entry recorded as another app's as it is. On Android 8 to 11
+     * an entry recorded as another app's stays so, and an entry whose ownership is
+     * unproven (missing, or {@link #READBACK_UNPROVEN}) stays unproven through an
+     * unreadable read: it is recorded {@link #READBACK_UNPROVEN}, never the plain
+     * {@code wifi:readback-unavailable} that a later read under another id would turn
+     * into {@link WifiNetworkInstaller#OWNED_ELSEWHERE}. Nothing here makes another
+     * app's configuration this app's on Android 8 to 11.
      */
     static WifiNetworkStore.Entry readBack(WifiNetworkStore.Entry entry, Map<Integer, String> visible,
                                            boolean ownList, boolean idFromThisBoot) {
-        if (entry.state() == State.FAILED || WifiNetworkInstaller.ownershipUnproven(entry.code())) {
-            // Never saved: nothing to read back until the owner sends it again. Or
-            // another app's configuration, which this app's own list (Android 12+)
-            // never shows: kept as recorded, so the warning and the setup guard stay.
+        if (entry.state() == State.FAILED) {
+            // Never saved: nothing to read back until the owner sends it again.
             return entry;
         }
+        if (WifiNetworkInstaller.ownershipUnproven(entry.code())) {
+            // Recorded as another app's (or not proven this app's). Only this app's own
+            // list (Android 12+), readable and showing the SSID, is conclusive: it never
+            // shows another app's network. Anything else keeps the entry as recorded,
+            // so the warning and the setup guard stay.
+            int own = ownList && visible != null ? WifiNetworkInstaller.find(visible, entry.ssid(),
+                    entry.networkId()) : -1;
+            return own < 0 ? entry : entry.withState(State.CONFIGURED, own, "wifi:saved");
+        }
         if (visible == null) {
+            if (entry.state() == State.MISSING || READBACK_UNPROVEN.equals(entry.code())) {
+                // Ownership unproven before this read: an unreadable list proves nothing,
+                // so the entry stays unproven until a conclusive read.
+                return entry.state() == State.UNVERIFIED && READBACK_UNPROVEN.equals(entry.code()) ? entry
+                        : entry.withState(State.UNVERIFIED, entry.networkId(), READBACK_UNPROVEN);
+            }
             return entry.state() == State.UNVERIFIED ? entry : entry.withState(State.UNVERIFIED,
                     entry.networkId(), "wifi:readback-unavailable");
         }

@@ -255,10 +255,12 @@ public final class WifiNetworkInstaller {
     /**
      * A tracked network that went missing and is listed again on Android 8 to 11
      * where nothing proves the listed configuration is this app's
-     * ({@code WifiNetworks#readBack}). Uncertain, not final: unlike
-     * {@link #OWNED_ELSEWHERE} a later conclusive read (the id recorded in the current
-     * boot, or this app's own list on Android 12+) resolves it. Never proven this
-     * app's ({@link #provenOwn} is false), so it is never removed on that basis.
+     * ({@code WifiNetworks#readBack}), or one whose ownership was unproven when the
+     * list was unreadable. Uncertain, not final: a later conclusive read (the id
+     * recorded in the current boot, or this app's own list on Android 12+) resolves
+     * it, unlike {@link #OWNED_ELSEWHERE}, which only the Android 12+ own list
+     * resolves. Never proven this app's ({@link #provenOwn} is false), so it is never
+     * removed on that basis.
      */
     public static final String READBACK_UNPROVEN = "wifi:readback-unproven";
 
