@@ -214,11 +214,18 @@ public final class DeviceHealthCollector {
             if (error != null && !error.isBlank()) {
                 errors.add(error);
             }
-            // Read live, not from the last pass: the flag clears the moment setup
-            // completes or the deferral reaches its cap.
-            if (com.example.lockdowndpc.policy.LockdownPolicyController.hidesDeferredForSetup(
-                    context, System.currentTimeMillis())) {
-                errors.add(com.example.lockdowndpc.policy.SetupPolicyStore.HIDES_DEFERRED_FLAG);
+            // From the stored pass, like the verification: a pass that held hides back
+            // for setup is stored with this flag (and, under local policy, as not
+            // verified), and the flag clears with the first pass that applies them.
+            String deferred = com.example.lockdowndpc.policy.SetupPolicyStore.HIDES_DEFERRED_FLAG;
+            if (com.example.lockdowndpc.policy.SetupPolicyStore.lastPassDeferredHides(context)) {
+                if (!errors.contains(deferred)) {
+                    errors.add(deferred);
+                }
+                // A pass that held hides back did not put them in force: never verified.
+                if (verification == DeviceHealthSnapshot.PolicyVerification.VERIFIED) {
+                    verification = DeviceHealthSnapshot.PolicyVerification.REQUESTED_NOT_VERIFIED;
+                }
             }
             return new DeviceHealthSnapshot.Policy(
                     verification,

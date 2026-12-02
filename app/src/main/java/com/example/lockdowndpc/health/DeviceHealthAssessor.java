@@ -305,8 +305,8 @@ public final class DeviceHealthAssessor {
         }
 
         // A hides-deferred flag is a state, not a pass error: setup is still holding
-        // the hides back. It never makes a stored "verified" contradictory, and it is
-        // reported as unverified below, since what is deferred is not in force.
+        // the hides back. It is reported as unverified, since what is deferred is not
+        // in force, and a pass that carries it is never reported as verified.
         boolean hidesDeferred = false;
         boolean otherErrors = false;
         for (String error : policy.verificationErrors()) {
@@ -320,6 +320,12 @@ public final class DeviceHealthAssessor {
             findings.add(unverified(Finding.POLICY_HIDES_DEFERRED_SETUP));
         }
         boolean contradictory = policy.verification() == PolicyVerification.VERIFIED && otherErrors;
+        if (hidesDeferred && !otherErrors && (policy.verification() == PolicyVerification.VERIFIED
+                || policy.verification() == PolicyVerification.REQUESTED_NOT_VERIFIED)) {
+            // The pass read back clean apart from the deferral, which is already
+            // reported above; it is neither verified nor a fault.
+            return;
+        }
         if (policy.verification() == PolicyVerification.FAILED || contradictory) {
             // A stored "verified" that still carries errors is not evidence of
             // anything; the stricter of the two readings wins.

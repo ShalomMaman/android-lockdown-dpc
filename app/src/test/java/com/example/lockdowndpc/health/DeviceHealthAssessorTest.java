@@ -120,6 +120,22 @@ public final class DeviceHealthAssessorTest {
         assertEquals(DeviceHealthStatus.UNVERIFIED, assessment.status());
         assertTrue(assessment.has(Finding.POLICY_HIDES_DEFERRED_SETUP));
         assertFalse(assessment.has(Finding.POLICY_VERIFICATION_FAILED));
+        assertFalse(assessment.has(Finding.POLICY_VERIFIED));
+    }
+
+    @Test
+    public void aDeferringPassIsNeverReportedAsVerified() {
+        // What a deferring pass stores: requested, not verified, the deferral as its error.
+        DeviceHealthSnapshot snapshot = withPolicy(proven(), policy(
+                PolicyVerification.REQUESTED_NOT_VERIFIED, Ownership.DEVICE_OWNER, NOW - HOUR,
+                List.of("hides-deferred:setup")));
+
+        Assessment assessment = assess(snapshot);
+
+        assertEquals(DeviceHealthStatus.UNVERIFIED, assessment.status());
+        assertTrue(assessment.has(Finding.POLICY_HIDES_DEFERRED_SETUP));
+        assertFalse(assessment.has(Finding.POLICY_VERIFIED));
+        assertFalse(assessment.has(Finding.POLICY_VERIFICATION_FAILED));
     }
 
     @Test

@@ -262,24 +262,60 @@ public class LockdownPolicyApplyTest {
         packages.addIntentFilterForActivity(browser, main);
     }
 
-    /** Issue #177: the deferral holds before its cap, measured from the first deferring pass. */
+    /** Issue #177: the deferral holds before its cap, counted from the first deferring pass. */
     @Test
     public void deferHidesStillHoldsBeforeTheCap() throws Exception {
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
-        long started = System.currentTimeMillis() - SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS / 2;
-        assertEquals(started, SetupPolicyStore.startDeferralIfAbsent(context, started));
         LockdownPolicyController.apply(context);
         assertFalse(dpm.isApplicationHidden(admin, BLOCKED));
+        assertFalse(SetupPolicyStore.deferralCapReached(context));
     }
 
     /** Issue #177: past the cap the hides apply although Android still reports setup incomplete. */
     @Test
     public void hidesApplyAfterTheDeferralCapEvenIfSetupNeverCompletes() throws Exception {
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
-        long started = System.currentTimeMillis() - SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS - 1_000L;
-        assertEquals(started, SetupPolicyStore.startDeferralIfAbsent(context, started));
+        long now = System.currentTimeMillis();
+        SetupPolicyStore.countDeferral(context, now, 0L, 1L);
+        assertTrue(SetupPolicyStore.countDeferral(
+                context, now, SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS, 1L).capReached());
         LockdownPolicyController.apply(context);
         assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+        assertEquals(AllowedAppsStore.PolicyState.ACTIVE, AllowedAppsStore.getPolicyState(context));
+        assertFalse(SetupPolicyStore.lastPassDeferredHides(context));
+    }
+
+    /**
+     * Issue #177: a pass that held hides back is stored as not verified, with the
+     * deferral as its error, and health never reads it as verified. The provisioning
+     * result is unchanged: the pass itself read back clean.
+     */
+    @Test
+    public void aDeferringPassIsNotStoredOrReportedAsVerified() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+
+        assertTrue(result.errors().toString(), result.applied());
+        assertFalse(dpm.isApplicationHidden(admin, BLOCKED));
+        assertEquals(AllowedAppsStore.PolicyState.APPLYING, AllowedAppsStore.getPolicyState(context));
+        assertEquals(SetupPolicyStore.HIDES_DEFERRED_FLAG, AllowedAppsStore.getPolicyError(context));
+        assertEquals(0L, AllowedAppsStore.getPolicyVerifiedAt(context));
+
+        com.example.lockdowndpc.health.DeviceHealthSnapshot.Policy health =
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context).policy();
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.PolicyVerification.REQUESTED_NOT_VERIFIED,
+                health.verification());
+        assertEquals(java.util.List.of(SetupPolicyStore.HIDES_DEFERRED_FLAG), health.verificationErrors());
+
+        // The pass after setup completes applies the hides and verifies; the flag clears.
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+        assertEquals(AllowedAppsStore.PolicyState.ACTIVE, AllowedAppsStore.getPolicyState(context));
+        health = com.example.lockdowndpc.health.DeviceHealthCollector.read(context).policy();
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.PolicyVerification.VERIFIED,
+                health.verification());
+        assertFalse(health.verificationErrors().contains(SetupPolicyStore.HIDES_DEFERRED_FLAG));
     }
 
     /** Issue #177: a user_setup_complete that cannot be read as a number does not defer. */

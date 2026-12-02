@@ -50,10 +50,15 @@ public final class LockdownPolicyController {
         if (!ManagementModeStore.read(context).usesLocalPolicy()) {
             return RemotePolicyApplier.refusedLegacyPass();
         }
-        if (LightProfileStore.isEnabled(context)) {
-            return applyLight(context);
+        beginPassDeferralRecord();
+        try {
+            if (LightProfileStore.isEnabled(context)) {
+                return applyLight(context);
+            }
+            return applyProtectionOn(context, true, new ArrayList<>(), null, null);
+        } finally {
+            endPassDeferralRecord(context);
         }
-        return applyProtectionOn(context, true, new ArrayList<>(), null, null);
     }
 
     /**
@@ -86,7 +91,7 @@ public final class LockdownPolicyController {
         reconcileCredentialsLock(context, dpm, admin, errors);
         boolean verified = errors.isEmpty();
         if (verified) {
-            AllowedAppsStore.markApplySucceeded(context);
+            markLocalPassClean(context);
             Log.i(TAG, "Light policy verified; visible=" + visible + ", hidden=" + hidden);
         } else {
             String summary = summarizeErrors(errors);
@@ -148,7 +153,12 @@ public final class LockdownPolicyController {
         } catch (RuntimeException exception) {
             errors.add("maintenance-restore:" + exception.getClass().getSimpleName());
         }
-        return applyProtectionOn(context, false, errors, null, null);
+        beginPassDeferralRecord();
+        try {
+            return applyProtectionOn(context, false, errors, null, null);
+        } finally {
+            endPassDeferralRecord(context);
+        }
     }
 
     /**
@@ -165,7 +175,12 @@ public final class LockdownPolicyController {
         }
         ArrayList<String> errors = new ArrayList<>();
         if (!localeVerified) errors.add("remote-locale-unverified");
-        return applyProtectionOn(context, false, errors, stillCurrent, recordReleases);
+        beginPassDeferralRecord();
+        try {
+            return applyProtectionOn(context, false, errors, stillCurrent, recordReleases);
+        } finally {
+            endPassDeferralRecord(context);
+        }
     }
 
     /**
@@ -510,7 +525,7 @@ public final class LockdownPolicyController {
                 clearMaintenanceWindow(context, "home-filter");
             }
             if (local) {
-                AllowedAppsStore.markApplySucceeded(context);
+                markLocalPassClean(context);
             }
             // The next pass may keep an allowed Chrome as it is only while it
             // continues this one: same boot, same home filter settings.
@@ -532,6 +547,9 @@ public final class LockdownPolicyController {
         if (!ManagementModeStore.read(context).usesLocalPolicy()) {
             return RemotePolicyApplier.refusedLegacyPass();
         }
+        // A pause hides nothing, so nothing is held back for setup either.
+        beginPassDeferralRecord();
+        endPassDeferralRecord(context);
         HomeFilterPolicy.Settings homeFilter = HomeFilterController.readStored(context);
         if (homeFilter == null) return corruptHomeFilter();
         // Before anything changes: remove the continuation evidence, durably,
@@ -1778,42 +1796,87 @@ public final class LockdownPolicyController {
     /**
      * Whether this pass must hide nothing: Android reports setup incomplete, the
      * owner's {@code setup.deferHides} switch is on (the default) and the deferral
-     * has not run past {@link SetupPolicyStore#SETUP_DEFERRAL_CAP_MILLIS}. Starts the
-     * deferral clock on the first such pass and arms the end-of-setup and cap passes.
+     * has not reached its cap ({@link SetupPolicyStore#SETUP_DEFERRAL_CAP_MILLIS} of
+     * monotonic time, or the permanent cap marker). Counts the deferral, notes it for
+     * the pass being run and arms the end-of-setup and cap passes.
      */
     static boolean deferringHides(Context context) {
-        return deferringHides(context, System.currentTimeMillis());
+        return deferringHides(context, System.currentTimeMillis(),
+                android.os.SystemClock.elapsedRealtime(), bootCount(context));
     }
 
-    static boolean deferringHides(Context context, long nowMillis) {
+    static boolean deferringHides(Context context, long nowWall, long nowRealtime, long boot) {
         if (!setupReportedIncomplete(context) || !SetupPolicyStore.readDeferHides(context)) {
             return false;
         }
-        long startedAt = SetupPolicyStore.startDeferralIfAbsent(context, nowMillis);
-        if (startedAt <= 0L || !SetupPolicyStore.withinDeferralCap(startedAt, nowMillis)) {
-            // Past the cap, or a start that could not be saved: hide as if setup were
-            // complete rather than defer without a bound.
+        if (SetupPolicyStore.deferralCapReached(context)) {
             return false;
         }
+        SetupPolicyStore.Deferral deferral = SetupPolicyStore.countDeferral(context, nowWall, nowRealtime, boot);
+        if (!deferral.holds()) {
+            // Past the cap, a clock set back, or a count that could not be saved:
+            // hide as if setup were complete rather than defer without a bound.
+            return false;
+        }
+        passDeferredHides = true;
         SetupCompleteJobService.schedule(context);
         SetupCompleteJobService.scheduleCap(context,
-                startedAt + SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS - nowMillis);
+                Math.min(deferral.remainingMillis(), SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), false);
         Log.w(TAG, SetupPolicyStore.HIDES_DEFERRED_FLAG);
         return true;
     }
 
     /**
-     * Whether hides are deferred for setup right now, for health. Writes nothing and
-     * schedules nothing; a deferral no pass has started yet counts as holding, since
-     * the next pass would start it.
+     * A deferral checkpoint outside a pass ({@link SetupCompleteJobService}): counts
+     * the deferral and says whether it still holds. Holds the class lock so it never
+     * runs inside a pass, and leaves the pass record alone.
      */
-    public static boolean hidesDeferredForSetup(Context context, long nowMillis) {
+    static synchronized boolean checkpointSetupDeferral(Context context) {
+        boolean saved = passDeferredHides;
         try {
-            return setupReportedIncomplete(context) && SetupPolicyStore.readDeferHides(context)
-                    && SetupPolicyStore.withinDeferralCap(
-                            SetupPolicyStore.readDeferralStartedAt(context), nowMillis);
+            return deferringHides(context);
+        } finally {
+            passDeferredHides = saved;
+        }
+    }
+
+    /** Whether any deferral check in the pass being run held hides back. Guarded by the class lock. */
+    private static boolean passDeferredHides;
+
+    private static void beginPassDeferralRecord() {
+        passDeferredHides = false;
+    }
+
+    /**
+     * Saves whether this pass deferred, for health. A pass that deferred while the
+     * deferral has since ended (the cap fell mid-pass) asks for another pass now.
+     */
+    private static void endPassDeferralRecord(Context context) {
+        try {
+            SetupPolicyStore.recordPassDeferredHides(context, passDeferredHides);
+        } catch (RuntimeException unsaved) {
+            Log.w(TAG, "setup-deferral-record-not-saved:" + unsaved.getClass().getSimpleName());
+        }
+        if (passDeferredHides && SetupPolicyStore.deferralCapReached(context)) {
+            SetupCompleteJobService.scheduleCap(context, 0L, true);
+        }
+    }
+
+    private static long bootCount(Context context) {
+        try {
+            return android.provider.Settings.Global.getInt(
+                    context.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT, -1);
         } catch (RuntimeException unreadable) {
-            return false;
+            return -1L;
+        }
+    }
+
+    /** Stores a local pass that read back clean: verified, or pending while hides are deferred. */
+    private static void markLocalPassClean(Context context) {
+        if (passDeferredHides) {
+            AllowedAppsStore.markApplyDeferred(context, SetupPolicyStore.HIDES_DEFERRED_FLAG);
+        } else {
+            AllowedAppsStore.markApplySucceeded(context);
         }
     }
 
