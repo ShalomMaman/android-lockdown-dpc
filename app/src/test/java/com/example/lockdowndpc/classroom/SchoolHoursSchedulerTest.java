@@ -117,4 +117,32 @@ public class SchoolHoursSchedulerTest {
         SchoolHoursScheduler.recordApplied(context, now, null);
         assertEquals(List.of(), SchoolHoursScheduler.statusProblems(context));
     }
+
+    @Test
+    public void anOpeningHeldBackByAFaultBacksOffButStaysArmed() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true);
+        assertEquals(60_000L, SchoolHoursScheduler.faultRetryDelayMillis(0));
+        assertEquals(120_000L, SchoolHoursScheduler.faultRetryDelayMillis(1));
+        assertEquals(480_000L, SchoolHoursScheduler.faultRetryDelayMillis(3));
+        assertEquals(SchoolHoursScheduler.MAX_FAULT_RETRY_MILLIS, SchoolHoursScheduler.faultRetryDelayMillis(4));
+        assertEquals(SchoolHoursScheduler.MAX_FAULT_RETRY_MILLIS, SchoolHoursScheduler.faultRetryDelayMillis(1_000));
+
+        Instant now = at("2026-12-02T07:30");
+        SchoolHoursScheduler.armAfterPass(context, now);
+        SchoolHoursScheduler.recordOpeningFaulted(context, now, "open-fault:app:not-installed");
+        assertEquals(now.toEpochMilli() + 60_000L, SchoolHoursScheduler.pendingRetryMillis(context));
+        SchoolHoursScheduler.recordOpeningFaulted(context, now, "open-fault:app:not-installed");
+        assertEquals(now.toEpochMilli() + 120_000L, SchoolHoursScheduler.pendingRetryMillis(context));
+        assertEquals(List.of("kiosk-school-hours:open-fault:app:not-installed"),
+                SchoolHoursScheduler.statusProblems(context));
+        // Any other outcome resets the backoff.
+        SchoolHoursScheduler.recordApplied(context, now, "open-withheld");
+        assertEquals(now.toEpochMilli() + SchoolHoursScheduler.RETRY_MILLIS,
+                SchoolHoursScheduler.pendingRetryMillis(context));
+        SchoolHoursScheduler.recordOpeningFaulted(context, now, "open-fault");
+        assertEquals(now.toEpochMilli() + 60_000L, SchoolHoursScheduler.pendingRetryMillis(context));
+        SchoolHoursScheduler.recordApplied(context, now, null);
+        assertEquals(-1L, SchoolHoursScheduler.pendingRetryMillis(context));
+        assertEquals(List.of(), SchoolHoursScheduler.statusProblems(context));
+    }
 }

@@ -213,6 +213,49 @@ public final class KioskSchoolHoursDeviceTest {
     }
 
     @Test
+    public void anOpeningHeldBackByAFaultKeepsItsRetryArmedWithBackoff() {
+        KioskController.reconcile(context, dpm, admin, new ArrayList<>());
+        clock("2026-12-01T16:00");
+        KioskHostActivity.setScreensForTesting(true, true, 1);
+        KioskController.reconcileSchoolHours(context);
+        assertFalse(SchoolHoursScheduler.applyProblemPending(context));
+        // An app update overnight: the tile no longer passes the checks, and the
+        // host faults the kiosk when it re-validates.
+        Shadows.shadowOf(context.getPackageManager()).deletePackage(READER);
+        assertTrue(KioskController.reportFault(context, "app:not-installed").allowed());
+
+        Instant opening = at("2026-12-02T07:30");
+        clock("2026-12-02T07:30");
+        KioskController.reconcileSchoolHours(context);
+        assertFalse(dpm.isLockTaskPermitted(READER));
+        assertEquals(List.of("kiosk-school-hours:open-fault:app:not-installed"),
+                SchoolHoursScheduler.statusProblems(context));
+        assertTrue("an opening held back by a fault waits for the next boundary only",
+                SchoolHoursScheduler.applyProblemPending(context));
+        assertEquals(opening.toEpochMilli() + 60_000L, SchoolHoursScheduler.pendingRetryMillis(context));
+        // The next school-hours change is still armed as well.
+        assertEquals(at("2026-12-02T16:00").toEpochMilli(), SchoolHoursScheduler.lastArmed(context).triggerMillis());
+
+        // The retry fires and the kiosk is still faulted: armed again, later.
+        clock("2026-12-02T07:31");
+        KioskController.reconcileSchoolHours(context);
+        assertTrue(SchoolHoursScheduler.applyProblemPending(context));
+        assertEquals(at("2026-12-02T07:31").toEpochMilli() + 120_000L,
+                SchoolHoursScheduler.pendingRetryMillis(context));
+        assertEquals(List.of("kiosk-school-hours:open-fault:app:not-installed"),
+                SchoolHoursScheduler.statusProblems(context));
+    }
+
+    @Test
+    public void openFaultProblemIsAStatusSafeToken() {
+        assertEquals("open-fault", KioskController.openFaultProblem(""));
+        assertEquals("open-fault", KioskController.openFaultProblem(null));
+        assertEquals("open-fault:app:not-installed",
+                KioskController.openFaultProblem("app:not-installed, site:bad host"));
+        assertEquals("open-fault:x", KioskController.openFaultProblem("x \n\u202e"));
+    }
+
+    @Test
     public void aTileDroppedBeforeAnOverrideWriteKeepsTheRetryArmed() {
         clock("2026-12-01T20:00");
         KioskController.reconcile(context, dpm, admin, new ArrayList<>());

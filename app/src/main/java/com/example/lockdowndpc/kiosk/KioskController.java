@@ -55,6 +55,18 @@ public final class KioskController {
     public static final String RECONCILE_REASON = "kiosk-state-change";
     /** A closing whose host and resting screen are not yet confirmed in front. */
     static final String CLOSE_HOST_UNCONFIRMED = "close-host-unconfirmed";
+    /** An opening held back because the kiosk is in FAULT; followed by the first fault reason. */
+    static final String OPEN_FAULT = "open-fault";
+
+    /** {@link #OPEN_FAULT} with the first validation error, as a status-safe token. */
+    static String openFaultProblem(String faultReason) {
+        String first = faultReason == null ? "" : faultReason.split(",", 2)[0].trim();
+        String token = first.replaceAll("[^A-Za-z0-9._:-]", "");
+        if (token.length() > 64) {
+            token = token.substring(0, 64);
+        }
+        return token.isEmpty() ? OPEN_FAULT : OPEN_FAULT + ":" + token;
+    }
 
     /**
      * Package queries include hidden and disabled entries. A package this DPC
@@ -849,7 +861,10 @@ public final class KioskController {
      */
     static List<String> schoolHoursStatus(Context context) {
         KioskConfigStore.Settings settings = KioskConfigStore.read(context);
-        if (settings.state() != KioskState.ACTIVE || settings.config().mode() != KioskMode.MULTI_SITE
+        // A FAULT kiosk is applied too: its tiles stay closed, and an opening
+        // it holds back keeps its retry armed rather than waiting for the next
+        // school-hours change.
+        if (!KioskConfigStore.isContainmentState(settings.state()) || settings.config().mode() != KioskMode.MULTI_SITE
                 || !ClassroomStore.readSchoolHours(context).enabled()) {
             return List.of();
         }
@@ -1211,6 +1226,13 @@ public final class KioskController {
                 problem = "open-withheld";
             }
         }
+        if (multiSite && !tilesClosed && settings.state() == KioskState.FAULT
+                && (problem == null || "open-withheld".equals(problem))) {
+            // The kiosk is in its safe error state (a configured tile failed
+            // validation, such as after an app update): the opening is held
+            // back, and the reason is what the status readback reports.
+            problem = openFaultProblem(settings.faultReason());
+        }
         // A closing that may have ended an open tile counts only once the host
         // reports its resting (or safe error) screen shown. Nothing else
         // confirms it: another Device Guard screen in front, the host still on
@@ -1226,7 +1248,11 @@ public final class KioskController {
             // A problem is reported in the status readback and retried shortly.
             // Recorded before the host is started, so the host's resume sees it
             // pending and confirms the closing at once.
-            SchoolHoursScheduler.recordApplied(context, now, problem);
+            if (problem != null && problem.startsWith(OPEN_FAULT)) {
+                SchoolHoursScheduler.recordOpeningFaulted(context, now, problem);
+            } else {
+                SchoolHoursScheduler.recordApplied(context, now, problem);
+            }
             if (CLOSE_HOST_UNCONFIRMED.equals(problem) && KioskHostActivity.closedScreenInFront()) {
                 // The host showed its resting screen while this pass ran, and its
                 // resume may have looked before the problem above was recorded.

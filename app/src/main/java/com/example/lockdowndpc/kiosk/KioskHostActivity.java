@@ -164,7 +164,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     private TextView homeMessage;
     private TextView notice;
     /** "End lesson" on the tiles screen, and as a small pill over a kiosk with no tiles screen. */
-    private Button endLesson;
+    Button endLesson;
     TextView endLessonPill;
     /** The session reset count the WebView was created under; a newer one drops it. */
     private long webGeneration = -1L;
@@ -218,8 +218,51 @@ public final class KioskHostActivity extends AppCompatActivity {
         OWN_RESUMED.set(ownResumed);
     }
 
+    /** The End Lesson confirmation and a page's confirmation, while they may be showing. */
+    private AlertDialog endLessonDialog;
+    private AlertDialog pageConfirm;
+    /** Whether the last render pass drew the closed (resting or safe error) screen. */
+    private boolean renderedClosed;
+
+    private boolean closedRendered() {
+        return renderedResting || !renderedUsable;
+    }
+
+    /**
+     * Whether a dialog or another window is over this screen: one of its own
+     * dialogs, or anything else that holds the window focus.
+     */
+    boolean screenCovered() {
+        return showing(endLessonDialog) || showing(pageConfirm) || adminSheet.showing() || !hasWindowFocus();
+    }
+
+    private static boolean showing(android.app.Dialog dialog) {
+        return dialog != null && dialog.isShowing();
+    }
+
+    /**
+     * Entering the closed state: nothing opened over the sites (the End
+     * Lesson confirmation, a page's confirmation, the administrator sheet)
+     * stays over the resting screen.
+     */
+    private void dismissOverlays() {
+        for (AlertDialog dialog : new AlertDialog[]{endLessonDialog, pageConfirm}) {
+            if (showing(dialog)) {
+                // Cancelled, not confirmed: a page's confirmation is answered "no".
+                dialog.cancel();
+            }
+        }
+        endLessonDialog = null;
+        pageConfirm = null;
+        adminSheet.dismiss();
+    }
+
+    /**
+     * The closed screen counts as shown only while this host is resumed on it
+     * with nothing over it; otherwise a pending closing keeps its retry armed.
+     */
     private void noteClosedScreen() {
-        closedScreenResumed = resumed && (renderedResting || !renderedUsable);
+        closedScreenResumed = resumed && closedRendered() && !screenCovered();
     }
 
     /**
@@ -441,6 +484,12 @@ public final class KioskHostActivity extends AppCompatActivity {
         if (hasFocus) {
             applySystemBars();
         }
+        // A dialog or another window came or went: the closing is confirmed
+        // only once the closed screen has the focus again.
+        noteClosedScreen();
+        if (hasFocus) {
+            confirmClosingIfPending();
+        }
     }
 
     /** Re-derives the whole screen from stored kiosk state. Safe to call again. */
@@ -473,6 +522,10 @@ public final class KioskHostActivity extends AppCompatActivity {
             } else if (!recoverable) {
                 releaseLockTask();
                 renderedUsable = false;
+                if (!renderedClosed) {
+                    renderedClosed = true;
+                    dismissOverlays();
+                }
                 showError(str(R.string.remote_policy_unavailable));
                 return;
             }
@@ -490,7 +543,11 @@ public final class KioskHostActivity extends AppCompatActivity {
         // was uninstalled, faults the kiosk instead of opening.
         KioskConfigValidator.Validation validation = KioskController.validate(this, settings.config());
         if (!validation.valid()) {
-            KioskController.reportFault(this, String.join(", ", validation.errors()));
+            if (KioskController.reportFault(this, String.join(", ", validation.errors())).allowed()) {
+                // Newly faulted: an opening this holds back is reported, and
+                // its retry stays armed, rather than waiting for the next change.
+                SchoolHoursScheduler.onChange(this, null);
+            }
         }
         if (targetLaunched && !settings.config().targetPackage().equals(launchedTarget)) {
             // The pinned app changed: launch the new one instead of the recovery home.
@@ -503,6 +560,11 @@ public final class KioskHostActivity extends AppCompatActivity {
         applySystemBars();
         applyWindowBrightness();
         renderedResting = usable && restingNow();
+        boolean wasClosed = renderedClosed;
+        renderedClosed = closedRendered();
+        if (renderedClosed && !wasClosed) {
+            dismissOverlays();
+        }
         if (renderedResting) {
             // Outside school hours the sites and app tiles are closed and the
             // screen turns off sooner; an administrator PIN opens an override.
@@ -1544,7 +1606,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             render();
             return;
         }
-        new AlertDialog.Builder(this)
+        endLessonDialog = new AlertDialog.Builder(this)
                 .setTitle(str(R.string.kiosk_end_lesson_confirm_title))
                 .setMessage(str(R.string.kiosk_end_lesson_confirm_body))
                 .setPositiveButton(str(R.string.kiosk_end_lesson_confirm), (dialog, which) -> endLesson())
@@ -1913,11 +1975,10 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         /** A page may show one dialog or notice per interval; a loop cannot cover the screen. */
         private long lastPageDialog;
-        private AlertDialog openConfirm;
 
         private boolean pageDialogAllowed() {
             long now = SystemClock.elapsedRealtime();
-            if ((openConfirm != null && openConfirm.isShowing()) || now - lastPageDialog < PAGE_DIALOG_INTERVAL_MILLIS) {
+            if (showing(pageConfirm) || now - lastPageDialog < PAGE_DIALOG_INTERVAL_MILLIS) {
                 return false;
             }
             lastPageDialog = now;
@@ -1939,7 +2000,12 @@ public final class KioskHostActivity extends AppCompatActivity {
                 result.cancel();
                 return true;
             }
-            openConfirm = new AlertDialog.Builder(KioskHostActivity.this)
+            if (closedRendered()) {
+                // Nothing a page asks for covers the resting screen.
+                result.cancel();
+                return true;
+            }
+            pageConfirm = new AlertDialog.Builder(KioskHostActivity.this)
                     .setMessage(pageMessage(message))
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> result.confirm())
                     .setNegativeButton(android.R.string.cancel, (dialog, which) -> result.cancel())

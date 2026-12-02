@@ -54,6 +54,8 @@ public final class SchoolHoursScheduler {
     static final long WINDOW_MILLIS = 60L * 1_000L;
     /** How soon a closing or opening that did not verify is tried again. */
     public static final long RETRY_MILLIS = 60L * 1_000L;
+    /** The longest wait between retries of an opening held back by a kiosk fault. */
+    public static final long MAX_FAULT_RETRY_MILLIS = 15L * 60L * 1_000L;
     private static final int REQUEST_CODE = 0x53484253;
     private static final int RETRY_REQUEST_CODE = 0x53484254;
     private static final String TAG = "SchoolHours";
@@ -63,6 +65,8 @@ public final class SchoolHoursScheduler {
     private static final String KEY_TRIGGER = "trigger";
     private static final String KEY_EVALUATED_AT = "evaluated_at";
     private static final String KEY_APPLY_ERROR = "apply_error";
+    private static final String KEY_RETRY_ATTEMPTS = "retry_attempts";
+    private static final String KEY_RETRY_AT = "retry_at";
 
     /** How the last school-hours alarm was armed. */
     public enum AlarmMode {
@@ -210,20 +214,54 @@ public final class SchoolHoursScheduler {
      */
     public static void recordApplied(Context context, Instant now, String problem) {
         Context app = context.getApplicationContext();
-        SharedPreferences.Editor editor = prefs(app).edit();
+        SharedPreferences.Editor editor = prefs(app).edit().remove(KEY_RETRY_ATTEMPTS);
         if (problem == null) {
-            editor.remove(KEY_APPLY_ERROR).apply();
+            editor.remove(KEY_APPLY_ERROR).remove(KEY_RETRY_AT).apply();
             AlarmManager alarms = app.getSystemService(AlarmManager.class);
             if (alarms != null) {
                 alarms.cancel(operation(app, RETRY_REQUEST_CODE));
             }
             return;
         }
-        editor.putString(KEY_APPLY_ERROR, problem).apply();
+        armRetry(app, editor, problem, now.toEpochMilli() + RETRY_MILLIS);
+    }
+
+    /**
+     * Records an opening held back because the kiosk is in its safe error
+     * state (a configured tile no longer validates, such as after an app
+     * update). The retry stays armed, backing off from {@link #RETRY_MILLIS}
+     * up to {@link #MAX_FAULT_RETRY_MILLIS}, rather than waiting for the next
+     * school-hours change; a pass without this problem resets the backoff.
+     */
+    public static void recordOpeningFaulted(Context context, Instant now, String problem) {
+        Context app = context.getApplicationContext();
+        int attempts = prefs(app).getInt(KEY_RETRY_ATTEMPTS, 0);
+        SharedPreferences.Editor editor = prefs(app).edit()
+                .putInt(KEY_RETRY_ATTEMPTS, Math.min(attempts + 1, 30));
+        armRetry(app, editor, problem, now.toEpochMilli() + faultRetryDelayMillis(attempts));
+    }
+
+    /** The wait before fault retry number {@code attempts} (0 first): doubling, bounded. */
+    public static long faultRetryDelayMillis(int attempts) {
+        long delay = RETRY_MILLIS;
+        for (int i = 0; i < attempts && delay < MAX_FAULT_RETRY_MILLIS; i++) {
+            delay *= 2L;
+        }
+        return Math.min(delay, MAX_FAULT_RETRY_MILLIS);
+    }
+
+    private static void armRetry(Context app, SharedPreferences.Editor editor, String problem, long trigger) {
+        editor.putString(KEY_APPLY_ERROR, problem).putLong(KEY_RETRY_AT, trigger).apply();
         AlarmManager alarms = app.getSystemService(AlarmManager.class);
         if (alarms != null) {
-            set(alarms, now.toEpochMilli() + RETRY_MILLIS, operation(app, RETRY_REQUEST_CODE));
+            set(alarms, trigger, operation(app, RETRY_REQUEST_CODE));
         }
+    }
+
+    /** When the pending retry is due (wall clock millis), or -1 when none is pending. */
+    public static long pendingRetryMillis(Context context) {
+        SharedPreferences preferences = prefs(context.getApplicationContext());
+        return preferences.getString(KEY_APPLY_ERROR, null) == null ? -1L : preferences.getLong(KEY_RETRY_AT, -1L);
     }
 
     /** The problem of the last closing or opening that did not verify (a retry is armed), or null. */
