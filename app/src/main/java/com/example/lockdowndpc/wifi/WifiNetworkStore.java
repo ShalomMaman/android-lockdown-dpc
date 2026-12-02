@@ -25,6 +25,7 @@ import java.util.List;
 public final class WifiNetworkStore {
     private static final String PREFS = "wifi_networks";
     private static final String KEY_NETWORKS = "networks";
+    private static final String KEY_PENDING_REMOVALS = "pending_removals";
 
     /** Where a saved network came from. */
     public enum Source {
@@ -72,6 +73,38 @@ public final class WifiNetworkStore {
         entries.removeIf(existing -> existing.ssid().equals(entry.ssid()));
         entries.add(entry);
         return write(context, entries);
+    }
+
+    /**
+     * Configurations this app saved for an SSID under a security type it has since
+     * replaced. Each keeps its old id until its removal is confirmed, so a removal
+     * that fails is retried on a later pass rather than leaving the old
+     * configuration saved and forgotten.
+     */
+    public static synchronized List<Entry> pendingRemovals(Context context) {
+        return decode(prefs(context).getString(KEY_PENDING_REMOVALS, ""));
+    }
+
+    static synchronized boolean writePendingRemovals(Context context, List<Entry> entries) {
+        return prefs(context).edit().putString(KEY_PENDING_REMOVALS, encode(entries)).commit();
+    }
+
+    /** Records {@code entry} (by SSID and id) as pending removal. */
+    static synchronized boolean addPendingRemoval(Context context, Entry entry) {
+        List<Entry> entries = new ArrayList<>(pendingRemovals(context));
+        entries.removeIf(existing -> samePending(existing, entry));
+        entries.add(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"));
+        return writePendingRemovals(context, entries);
+    }
+
+    /** Forgets {@code entry} (by SSID and id) once its configuration is gone. */
+    static synchronized boolean dropPendingRemoval(Context context, Entry entry) {
+        List<Entry> entries = new ArrayList<>(pendingRemovals(context));
+        return !entries.removeIf(existing -> samePending(existing, entry)) || writePendingRemovals(context, entries);
+    }
+
+    private static boolean samePending(Entry a, Entry b) {
+        return a.ssid().equals(b.ssid()) && a.networkId() == b.networkId();
     }
 
     static String encode(List<Entry> entries) {

@@ -159,6 +159,10 @@ public final class WifiNetworkInstaller {
      * allows. Removing nothing there would leave a network the documents dropped
      * saved for good. The trade-off: on those releases a reused id is not caught
      * before removal.
+     *
+     * <p>An empty list is never proof: Android returns one when the read times out.
+     * While a stored id is held, an empty list leaves everything untouched and
+     * returns false, so the caller keeps its record and a later pass retries.
      */
     public static boolean uninstall(Gateway gateway, String ssid, int networkId) {
         if (networkId < 0) {
@@ -171,6 +175,10 @@ public final class WifiNetworkInstaller {
                 return false;
             }
             return removeById(gateway, networkId);
+        }
+        if (visible.isEmpty()) {
+            // Possibly a timed-out read: not evidence that the network is gone.
+            return false;
         }
         int found = find(visible, ssid, networkId);
         if (found < 0) {
@@ -189,8 +197,49 @@ public final class WifiNetworkInstaller {
         } catch (RuntimeException refused) {
             // Reported below from the read-back.
         }
+        return goneAfterRemove(gateway, ssid, networkId);
+    }
+
+    /**
+     * Removes the configuration this app saved as {@code networkId} for {@code ssid}
+     * under a security type it no longer uses; true once it is gone. Unlike
+     * {@link #uninstall}, the same SSID under another id (its replacement) is not
+     * a reason to refuse: only the stored id is checked, and removed while it still
+     * names {@code ssid}. A list that is unreadable or empty is ambiguous and
+     * returns false. With {@code legacyFallback}, Android 8 to 11 with no readable
+     * list remove by the stored id as {@link #uninstall} does; a retry on a later
+     * pass passes false, so an id that may have been reused since is never removed
+     * unchecked again.
+     */
+    public static boolean uninstallReplaced(Gateway gateway, String ssid, int networkId, boolean legacyFallback) {
+        if (networkId < 0) {
+            return true;
+        }
+        Map<Integer, String> visible = visibleNetworks(gateway);
+        if (visible == null) {
+            return legacyFallback && !ownershipKnowable(gateway) && removeById(gateway, networkId);
+        }
+        if (visible.isEmpty()) {
+            return false;
+        }
+        if (!ssid.equals(visible.get(networkId))) {
+            // The stored id no longer names this SSID: that configuration is gone.
+            return true;
+        }
+        try {
+            if (gateway.remove(networkId)) {
+                return true;
+            }
+        } catch (RuntimeException refused) {
+            // Reported below from the read-back.
+        }
+        return goneAfterRemove(gateway, ssid, networkId);
+    }
+
+    /** After a refused remove: gone only when a non-empty list no longer maps the id to the SSID. */
+    private static boolean goneAfterRemove(Gateway gateway, String ssid, int networkId) {
         Map<Integer, String> after = visibleNetworks(gateway);
-        return after != null && !ssid.equals(after.get(networkId));
+        return after != null && !after.isEmpty() && !ssid.equals(after.get(networkId));
     }
 
     /** The unreadable-list path: remove by the stored id, then read back what is possible. */
@@ -203,7 +252,7 @@ public final class WifiNetworkInstaller {
             // Reported below from the read-back.
         }
         Map<Integer, String> after = visibleNetworks(gateway);
-        return after != null && !after.containsKey(networkId);
+        return after != null && !after.isEmpty() && !after.containsKey(networkId);
     }
 
     /** Where the network with {@code ssid} stands now; {@code networkId} is the last known id. */

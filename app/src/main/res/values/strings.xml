@@ -507,6 +507,7 @@
     <string name="audit_wifi_missing">A saved Wi-Fi network is no longer on the device: %1$s</string>
     <string name="audit_wifi_restored">A saved Wi-Fi network is back on the device: %1$s</string>
     <string name="audit_wifi_removed">Saved Wi-Fi network removed by the policy document: %1$s</string>
+    <string name="audit_wifi_replaced_pending">The earlier configuration of Wi-Fi network %1$s (another security type) could not be removed yet; it is retried on later passes</string>
     <string name="health_section_wifi">Wi-Fi networks</string>
     <string name="health_wifi_configured">%1$s: saved, joins automatically</string>
     <string name="health_wifi_unverified">%1$s: saved, but this Android version cannot read it back</string>
