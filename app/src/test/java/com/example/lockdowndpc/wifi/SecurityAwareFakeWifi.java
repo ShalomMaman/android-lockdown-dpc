@@ -15,6 +15,13 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     public final Map<Integer, String> ssids = new LinkedHashMap<>();
     public final Map<Integer, Security> securities = new HashMap<>();
     public boolean ownReadEmpty;
+    /**
+     * The listing comes back with no security types confirmed (empty), null, or
+     * throwing, as on a timeout.
+     */
+    public boolean securityReadEmpty;
+    public boolean securityReadNull;
+    public boolean securityReadThrows;
     public boolean refuseRemove;
     /** Refuses this many removals, then removes normally. */
     public int refuseRemovesLeft;
@@ -27,6 +34,10 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     /** Other apps' networks, visible only in the legacy saved list. */
     public final Map<Integer, String> foreignSsids = new LinkedHashMap<>();
     public final Map<Integer, Security> foreignSecurities = new HashMap<>();
+    /** Extra types the platform lists under an id (WPA3 auto-upgrade lists WPA2 and WPA3 together). */
+    public final Map<Integer, Security> alsoListedAs = new HashMap<>();
+    /** Ids the platform also lists with a security type this app cannot classify (WEP, enterprise). */
+    public final java.util.Set<Integer> unclassifiedAlso = new java.util.HashSet<>();
     public int removeCalls;
     private int nextId = 10;
 
@@ -92,8 +103,59 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
         return legacyUnreadable ? null : ownNetworks();
     }
 
+    /** One read, as AndroidWifiGateway#listing does: names and every type together. */
+    @Override
+    public Map<Integer, WifiNetworkInstaller.Listed> listing() {
+        if (securityReadThrows) {
+            throw new IllegalStateException("timeout");
+        }
+        if (securityReadNull || legacyUnreadable) {
+            return null;
+        }
+        Map<Integer, String> names = new LinkedHashMap<>(ssids);
+        Map<Integer, Security> types = new HashMap<>(securities);
+        if (legacyReadable) {
+            names.putAll(foreignSsids);
+            types.putAll(foreignSecurities);
+        } else if (ownReadEmpty) {
+            return new HashMap<>();
+        }
+        Map<Integer, WifiNetworkInstaller.Listed> out = new LinkedHashMap<>();
+        for (Map.Entry<Integer, String> entry : names.entrySet()) {
+            java.util.Set<Security> set = java.util.EnumSet.noneOf(Security.class);
+            if (!securityReadEmpty) {
+                Security type = types.get(entry.getKey());
+                if (type != null) {
+                    set.add(type);
+                }
+                Security extra = alsoListedAs.get(entry.getKey());
+                if (extra != null) {
+                    set.add(extra);
+                }
+            }
+            out.put(entry.getKey(), new WifiNetworkInstaller.Listed(entry.getValue(), set,
+                    unclassifiedAlso.contains(entry.getKey())));
+        }
+        return out;
+    }
+
+    /** Android 12 and later: the ownership read lists every network this app created. */
+    @Override
+    public boolean listingComplete() {
+        return !legacyUnreadable && !legacyReadable;
+    }
+
     @Override
     public Map<Integer, Security> securities() {
+        if (securityReadThrows) {
+            throw new IllegalStateException("timeout");
+        }
+        if (securityReadNull) {
+            return null;
+        }
+        if (securityReadEmpty) {
+            return new HashMap<>();
+        }
         if (legacyUnreadable) {
             return null;
         }
@@ -103,6 +165,24 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
             return all;
         }
         return ownReadEmpty ? new HashMap<>() : new HashMap<>(securities);
+    }
+
+    @Override
+    public Map<Integer, java.util.Set<Security>> securitySets() {
+        Map<Integer, Security> single = securities();
+        if (single == null) {
+            return null;
+        }
+        Map<Integer, java.util.Set<Security>> sets = new HashMap<>();
+        for (Map.Entry<Integer, Security> entry : single.entrySet()) {
+            java.util.Set<Security> all = java.util.EnumSet.of(entry.getValue());
+            Security extra = alsoListedAs.get(entry.getKey());
+            if (extra != null) {
+                all.add(extra);
+            }
+            sets.put(entry.getKey(), all);
+        }
+        return sets;
     }
 
     /** A reboot that reloads the saved configurations and hands {@code a} and {@code b} each other's id. */

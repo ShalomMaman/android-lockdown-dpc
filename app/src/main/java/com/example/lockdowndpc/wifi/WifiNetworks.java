@@ -130,7 +130,7 @@ public final class WifiNetworks {
             }
             // Configurations replaced now or on an earlier pass whose removal is not
             // confirmed yet: try again. Only what is still recorded after that counts.
-            boolean replacedPending = retryPendingRemovals(context, gateway) > 0;
+            boolean replacedPending = retryPending(context, gateway)[1] > 0;
             if (replacedPending) {
                 // Reported, but the document's other removals still go ahead.
                 first = "wifi:remove-failed";
@@ -138,8 +138,18 @@ public final class WifiNetworks {
             List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
             boolean removed = false;
             for (WifiNetworkStore.Entry entry : plan.remove) {
-                if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId())) {
+                boolean idFromThisBoot = WifiNetworkStore.idFromThisBoot(context, entry);
+                if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId(), entry.security(),
+                        idFromThisBoot)) {
                     first = first == null ? "wifi:remove-failed" : first;
+                    // Not confirmed: the document no longer keeps this network, so it
+                    // becomes a pending removal (with the boot its id was issued in)
+                    // that every later pass, the recurring one included, retries and
+                    // reports as wifi:remove-pending, exactly like a replaced
+                    // configuration. Without that record it stays tracked instead.
+                    if (WifiNetworkStore.addPendingRemoval(context, entry)) {
+                        removed |= stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
+                    }
                     continue;
                 }
                 removed |= stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
@@ -198,7 +208,10 @@ public final class WifiNetworks {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
-        if (WifiNetworkInstaller.uninstallReplaced(gateway, previous.ssid(), previous.networkId())) {
+        // The pending record carries the boot the old id was issued in: within it the
+        // id alone may remove where Android 8 to 11 cannot list networks.
+        if (WifiNetworkInstaller.uninstall(gateway, previous.ssid(), previous.networkId(),
+                previous.security(), WifiNetworkStore.sameBoot(context, pendingOf(context, previous)))) {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
@@ -207,47 +220,103 @@ public final class WifiNetworks {
         return new Saved(result, false);
     }
 
+    /** The pending record for {@code entry} (by SSID and id), or one from an unknown boot. */
+    private static WifiNetworkStore.Pending pendingOf(Context context, WifiNetworkStore.Entry entry) {
+        for (WifiNetworkStore.Pending pending : WifiNetworkStore.readPending(context)) {
+            if (pending.entry().ssid().equals(entry.ssid()) && pending.entry().networkId() == entry.networkId()) {
+                return pending;
+            }
+        }
+        return new WifiNetworkStore.Pending(entry, -1);
+    }
+
     /**
-     * Tries again to remove each configuration still pending removal. One the store
-     * tracks again by SSID and security is live and forgotten, never removed. Within
-     * the boot that recorded it the stored id is used, and an entry tracked under the
-     * same id is live too. After a reboot (or where either boot is unknown) ids may
+     * Tries again to remove each configuration still pending removal: one a save
+     * under another security type replaced, and one a document dropped whose
+     * removal was not confirmed. One the store
+     * tracks again by SSID and security is live and never removed; it is forgotten at
+     * once within the recording boot, and after an unknown or changed boot only once
+     * the ownership read confirms the tracked network. Within
+     * the boot that issued its id the stored id is used, and an entry tracked under the
+     * same id is live too when that entry's id was also issued in this boot; a number
+     * match with a tracked entry whose id is not confirmed in this boot keeps the
+     * record pending. After a reboot (or where either boot is unknown) ids may
      * have been handed out again, so an id match alone never clears a record: it is
      * removed only once the Android 12+ ownership read lists that exact id, SSID and
-     * security as this app's, and anything less keeps it pending (and reported).
+     * security as this app's (or forgotten once that complete read no longer carries
+     * the SSID and security at all), and anything less keeps it pending (and
+     * reported). Every decision is {@link WifiNetworkInstaller#presence}, except that
+     * within the recording boot, on Android 8 to 11 with no readable listing, the
+     * stored id alone removes ({@link WifiNetworkInstaller#uninstall(WifiNetworkInstaller.Gateway,
+     * String, int, WifiNetworkSpec.Security, boolean)}); the record goes only when the
+     * platform's remove returns true.
      * Call with the store lock held.
      *
      * @return how many are still pending
      */
     static int retryPendingRemovals(Context context, WifiNetworkInstaller.Gateway gateway) {
+        return retryPending(context, gateway)[0];
+    }
+
+    /**
+     * {@link #retryPendingRemovals} with a second count: {index 0} records still
+     * pending, {index 1} of them whose removal failed. A record only kept because
+     * the network the store tracks again is not confirmed yet (a rejected security
+     * change followed by a reboot, on a release that cannot read ownership) is
+     * a warning, not a failure: the original network is live and later sections go on.
+     */
+    private static int[] retryPending(Context context, WifiNetworkInstaller.Gateway gateway) {
         List<WifiNetworkStore.Pending> pending = WifiNetworkStore.readPending(context);
         if (pending.isEmpty()) {
-            return 0;
+            return new int[] {0, 0};
         }
+        int failed = 0;
         List<WifiNetworkStore.Entry> current = WifiNetworkStore.read(context);
         List<WifiNetworkStore.Pending> left = new ArrayList<>();
         for (WifiNetworkStore.Pending record : pending) {
             WifiNetworkStore.Entry old = record.entry();
-            // Checked first: ids are only comparable within the boot that recorded them.
+            // Checked first: ids are only comparable within the boot that issued them.
             boolean sameBoot = WifiNetworkStore.sameBoot(context, record);
-            boolean live = current.stream().anyMatch(entry ->
-                    (entry.ssid().equals(old.ssid()) && entry.security() == old.security())
-                            || (sameBoot && entry.networkId() == old.networkId()));
+            WifiNetworkStore.Entry trackedAgain = current.stream().filter(entry ->
+                    entry.ssid().equals(old.ssid()) && entry.security() == old.security())
+                    .findFirst().orElse(null);
+            // A tracked entry under the same number names the same configuration only
+            // when both ids were issued in this boot.
+            boolean idTracked = sameBoot && current.stream().anyMatch(entry ->
+                    entry.networkId() == old.networkId() && WifiNetworkStore.idFromThisBoot(context, entry));
+            boolean numberTracked = current.stream().anyMatch(entry ->
+                    entry.networkId() >= 0 && entry.networkId() == old.networkId());
+            if (sameBoot && trackedAgain == null && !idTracked && numberTracked) {
+                // The number matches a tracked entry whose id is not confirmed in this
+                // boot: neither proof the network is still wanted nor safe to remove
+                // by. The record stays pending and reported.
+                left.add(record);
+                continue;
+            }
+            boolean live = trackedAgain != null || idTracked;
             if (live) {
+                // Never removed. After an unknown or changed boot the stored ids cannot
+                // be trusted, so the record (and the warning) stays until the ownership
+                // read lists the tracked network itself.
+                if (!sameBoot && trackedAgain != null && !WifiNetworkInstaller.ownedAsAmong(gateway,
+                        trackedAgain.ssid(), trackedAgain.networkId(), trackedAgain.security())) {
+                    left.add(record);
+                }
                 continue;
             }
             boolean gone = sameBoot
-                    ? WifiNetworkInstaller.uninstallReplaced(gateway, old.ssid(), old.networkId())
+                    ? WifiNetworkInstaller.uninstallReplaced(gateway, old.ssid(), old.networkId(), old.security())
                     : WifiNetworkInstaller.uninstallReplacedAfterReboot(gateway, old.ssid(), old.networkId(),
                             old.security());
             if (!gone) {
                 left.add(record);
+                failed++;
             }
         }
         if (left.size() != pending.size() && !WifiNetworkStore.writePendingRemovals(context, left)) {
-            return pending.size();
+            return new int[] {pending.size(), pending.size()};
         }
-        return left.size();
+        return new int[] {left.size(), failed};
     }
 
     /** Saves one network through the platform, records it (no passphrase) and audits it. */
