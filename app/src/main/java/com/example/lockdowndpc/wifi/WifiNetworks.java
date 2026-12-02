@@ -13,6 +13,7 @@ import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskProvisioningSeed;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.wifi.WifiNetworkInstaller.Presence;
 import com.example.lockdowndpc.wifi.WifiNetworkInstaller.State;
 
 import java.util.ArrayList;
@@ -391,28 +392,13 @@ public final class WifiNetworks {
     }
 
     /**
-     * Tries again to remove each configuration still pending removal: one a save
-     * under another security type replaced, and one a document dropped whose
-     * removal was not confirmed. One the store
-     * tracks again by SSID and security is live and never removed; it is forgotten at
-     * once within the recording boot, and after an unknown or changed boot only once
-     * the ownership read confirms the tracked network. Within
-     * the boot that issued its id the stored id is used, and an entry tracked under the
-     * same id is live too when that entry's id was also issued in this boot; a number
-     * match with a tracked entry whose id is not confirmed in this boot keeps the
-     * record pending. After a reboot (or where either boot is unknown) ids may
-     * have been handed out again, so an id match alone never clears a record: it is
-     * removed only once the Android 12+ ownership read lists that exact id, SSID and
-     * security as this app's (or forgotten once that complete read no longer carries
-     * the SSID and security at all), and anything less keeps it pending (and
-     * reported). Every decision is {@link WifiNetworkInstaller#presence}, except that
-     * within the recording boot, on Android 8 to 11 with no readable listing, the
-     * stored id alone removes a record that carries ownership provenance
-     * ({@link WifiNetworkStore.Pending#ownProven}; a record without it stays pending
-     * and reported) ({@link WifiNetworkInstaller#uninstall(WifiNetworkInstaller.Gateway,
-     * String, int, WifiNetworkSpec.Security, boolean)}); the record goes only when the
-     * platform's remove returns true.
-     * Call with the store lock held.
+     * Retries each pending removal using evidence about that record's configuration.
+     * A tracked id recorded in the same boot as the pending id identifies a
+     * configuration the store wants to keep. With a possible match to a tracked
+     * configuration, a complete own listing can show that the pending configuration
+     * is gone or confirm the exact id, SSID and security of the tracked configuration.
+     * Otherwise the record stays pending and reported. Untracked configurations
+     * follow {@link #removePending}. Call with the store lock held.
      *
      * @return how many are still pending
      */
@@ -421,11 +407,9 @@ public final class WifiNetworks {
     }
 
     /**
-     * {@link #retryPendingRemovals} with a second count: {index 0} records still
-     * pending, {index 1} of them whose removal failed. A record only kept because
-     * the network the store tracks again is not confirmed yet (a rejected security
-     * change followed by a reboot, on a release that cannot read ownership) is
-     * a warning, not a failure: the original network is live and later sections go on.
+     * {@link #retryPendingRemovals} returns the first count, records still pending.
+     * The second counts records whose removal could not be confirmed and that
+     * have no possible tracked match. Possible matches stay pending as a warning.
      */
     private static int[] retryPending(Context context, WifiNetworkInstaller.Gateway gateway) {
         List<WifiNetworkStore.Pending> pending = WifiNetworkStore.readPending(context);
@@ -437,33 +421,27 @@ public final class WifiNetworks {
         List<WifiNetworkStore.Pending> left = new ArrayList<>();
         for (WifiNetworkStore.Pending record : pending) {
             WifiNetworkStore.Entry old = record.entry();
-            // Checked first: ids are only comparable within the boot that issued them.
             boolean sameBoot = WifiNetworkStore.sameBoot(context, record);
-            WifiNetworkStore.Entry trackedAgain = current.stream().filter(entry ->
-                    entry.ssid().equals(old.ssid()) && entry.security() == old.security())
-                    .findFirst().orElse(null);
-            // A tracked entry under the same number names the same configuration only
-            // when both ids were issued in this boot.
-            boolean idTracked = sameBoot && current.stream().anyMatch(entry ->
-                    entry.networkId() == old.networkId() && WifiNetworkStore.wasIdRecordedThisBoot(context, entry));
-            boolean numberTracked = current.stream().anyMatch(entry ->
+            boolean idTracked = current.stream().anyMatch(entry ->
                     entry.networkId() >= 0 && entry.networkId() == old.networkId());
-            if (sameBoot && trackedAgain == null && !idTracked && numberTracked) {
-                // The number matches a tracked entry whose id is not confirmed in this
-                // boot: neither proof the network is still wanted nor safe to remove
-                // by. The record stays pending and reported.
-                left.add(record);
+            if (sameBoot && idTracked && current.stream().anyMatch(entry ->
+                    entry.networkId() == old.networkId() && WifiNetworkStore.wasIdRecordedThisBoot(context, entry))) {
                 continue;
             }
-            boolean live = trackedAgain != null || idTracked;
-            if (live) {
-                // Never removed. After an unknown or changed boot the stored ids cannot
-                // be trusted, so the record (and the warning) stays until the ownership
-                // read lists the tracked network itself.
-                if (!sameBoot && trackedAgain != null && !WifiNetworkInstaller.ownedAsAmong(gateway,
-                        trackedAgain.ssid(), trackedAgain.networkId(), trackedAgain.security())) {
-                    left.add(record);
+
+            WifiNetworkStore.Entry tracked = tracked(current, old.ssid());
+            boolean profileTracked = tracked != null && tracked.security() == old.security();
+            if (idTracked || profileTracked) {
+                // Keep a possibly tracked configuration. The own list can settle this
+                // record only by assessing the pending configuration itself.
+                Presence evidence = WifiNetworkInstaller.presence(gateway, old.ssid(), old.networkId(),
+                        old.security(), false);
+                boolean trackedConfigurationConfirmed = evidence == Presence.PRESENT
+                        && profileTracked && tracked.networkId() == old.networkId();
+                if (evidence == Presence.ABSENT || trackedConfigurationConfirmed) {
+                    continue;
                 }
+                left.add(record);
                 continue;
             }
             // A record without ownership provenance (an older build) never takes the

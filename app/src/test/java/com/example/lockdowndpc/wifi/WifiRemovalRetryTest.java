@@ -563,6 +563,65 @@ public class WifiRemovalRetryTest {
     }
 
     @Test
+    public void trackingTheSameSsidAndSecurityUnderADifferentIdKeepsTheRecord() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        List<WifiNetworkStore.Pending> pending = WifiNetworkStore.readPending(context);
+        int removeCalls = wifi.removeCalls;
+
+        trackStaffWpa(ids[1]);
+        wifi.legacyUnreadable = true;
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(pending, WifiNetworkStore.readPending(context));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[0]));
+        assertTrue(wifi.ssids.containsKey(ids[1]));
+    }
+
+    @Test
+    public void afterARebootConfirmingTheTrackedConfigurationUnderADifferentIdKeepsTheRecord() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        List<WifiNetworkStore.Pending> pending = WifiNetworkStore.readPending(context);
+        int removeCalls = wifi.removeCalls;
+
+        boot(4);
+        wifi.ssids.remove(ids[0]);
+        wifi.securities.remove(ids[0]);
+        wifi.securities.put(ids[1], Security.WPA);
+        trackStaffWpa(ids[1]);
+
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(pending, WifiNetworkStore.readPending(context));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[1]));
+    }
+
+    @Test
+    public void trackingTheSameIdInItsRecordingBootClearsOnlyThatRecord() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        List<WifiNetworkStore.Pending> earlierBoot = WifiNetworkStore.readPending(context);
+        int removeCalls = wifi.removeCalls;
+
+        boot(4);
+        trackStaffWpa(ids[0]);
+        assertTrue(WifiNetworkStore.addPendingRemoval(context, stored("Staff")));
+        assertEquals(2, WifiNetworkStore.readPending(context).size());
+
+        wifi.ownReadEmpty = true;
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(earlierBoot, WifiNetworkStore.readPending(context));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[0]));
+    }
+
+    private void trackStaffWpa(int id) {
+        assertTrue(WifiNetworkStore.put(context, new WifiNetworkStore.Entry("Staff", Security.WPA, false,
+                WifiNetworkStore.Source.POLICY, id, WifiNetworkInstaller.State.CONFIGURED, "wifi:saved")));
+    }
+
+    @Test
     public void afterARebootATrackedNetworkKeepsTheWarningUntilTheOwnershipReadConfirmsIt() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
         int[] ids = replaceWithPendingRemoval(wifi);
@@ -578,7 +637,7 @@ public class WifiRemovalRetryTest {
         assertEquals(List.of(ids[0]), pendingIds());
         assertEquals("a tracked network is never removed", removeCalls, wifi.removeCalls);
 
-        // The ownership read lists the tracked network: confirmed, warning gone.
+        // The complete own list confirms the pending configuration at the tracked id.
         wifi.ownReadEmpty = false;
         assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
         assertTrue(pendingIds().isEmpty());
@@ -612,7 +671,7 @@ public class WifiRemovalRetryTest {
     }
 
     @Test
-    public void aNetworkListedAsWpa2AndWpa3UnderOneIdConfirmsTheWarning() {
+    public void aNetworkListedAsWpa2AndWpa3UnderOneIdKeepsTheWarning() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
         int[] ids = replaceWithPendingRemoval(wifi);
         boot(4);
@@ -622,8 +681,8 @@ public class WifiRemovalRetryTest {
         wifi.securities.put(ids[0], Security.SAE);
         wifi.alsoListedAs.put(ids[0], Security.WPA);
         int removeCalls = wifi.removeCalls;
-        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
-        assertTrue(pendingIds().isEmpty());
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(List.of(ids[0]), pendingIds());
         assertEquals(removeCalls, wifi.removeCalls);
         // Deletion stays strict: the same ambiguous listing never authorises a removal.
         assertEquals(WifiNetworkInstaller.Presence.UNKNOWN,
