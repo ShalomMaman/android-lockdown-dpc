@@ -1892,7 +1892,9 @@ public final class LockdownPolicyController {
     /**
      * Runs one pass and records whether it deferred hides. When the deferral ends
      * part-way through the pass (the cap falls due, or setup completes) after earlier
-     * steps already held hides back, the pass is run again at once, in this process,
+     * steps already held hides back, including after the pass's last deferral check
+     * (a pass that deferred anything checks once more before it returns), the pass
+     * is run again at once, in this process,
      * so those hides apply now rather than depending on a job or alarm being
      * delivered. The cap alarm is cancelled only after a pass has run to the end
      * without deferring anything.
@@ -1902,6 +1904,12 @@ public final class LockdownPolicyController {
         boolean completed = false;
         try {
             PolicyResult result = pass.get();
+            if (passDeferredHides && !passDeferralEnded) {
+                // The cap may have fallen due (or setup completed) after the pass's last
+                // deferral check, in either profile: check once more at the end, so a
+                // deferral that is already over never returns with hides held back.
+                deferringHides(context);
+            }
             if (passDeferredHides && passDeferralEnded) {
                 Log.w(TAG, "setup-deferral-ended-mid-pass: applying the held-back hides now");
                 beginPassDeferralRecord();

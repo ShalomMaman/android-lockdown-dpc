@@ -322,6 +322,65 @@ public class LockdownPolicyApplyTest {
     }
 
     /**
+     * Issue #177: the cap falls due after the pass's last deferral check (here: once
+     * the pass stores its outcome). The hides held back in that pass still apply in
+     * this process before it returns, and the cap alarm is cancelled after them.
+     */
+    @Test
+    public void aCapReachedAfterTheLastDeferralCheckAppliesTheHidesBeforeReturning() throws Exception {
+        assertHidesApplyWhenTheCapFallsAfterTheLastCheck();
+    }
+
+    /** Issue #177: the same in the LIGHT profile, whose pass checks the deferral once. */
+    @Test
+    public void lightProfileCapReachedAfterTheLastDeferralCheckAppliesTheSelectionBeforeReturning()
+            throws Exception {
+        assertTrue(LightProfileStore.write(context, true));
+        assertTrue(AllowedAppsStore.setProtectionMode(context, AllowedAppsStore.ProtectionMode.BLOCK_SELECTED));
+        assertTrue(AllowedAppsStore.setAllowedPackages(
+                context, Set.of(BLOCKED), Set.of(ALLOWED, BLOCKED, VPN), Set.of()));
+        assertHidesApplyWhenTheCapFallsAfterTheLastCheck();
+    }
+
+    private void assertHidesApplyWhenTheCapFallsAfterTheLastCheck() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        java.util.function.LongSupplier realClock = LockdownPolicyController.elapsedRealtime;
+        boolean[] passStoredOutcome = {false};
+        // The pass stores its outcome (deferred, or failed) after every step that
+        // hides, so after its last deferral check; from then on the monotonic clock
+        // reads the cap. The start marker written early in the pass is not an outcome.
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener atPassEnd =
+                (preferences, key) -> {
+                    if (SetupPolicyStore.HIDES_DEFERRED_FLAG.equals(preferences.getString("policy_error", null))
+                            || AllowedAppsStore.PolicyState.FAILED.name().equals(
+                                    preferences.getString("policy_state", null))) {
+                        passStoredOutcome[0] = true;
+                    }
+                };
+        android.content.SharedPreferences outcome =
+                context.getSharedPreferences("lockdown_policy", Context.MODE_PRIVATE);
+        outcome.registerOnSharedPreferenceChangeListener(atPassEnd);
+        LockdownPolicyController.elapsedRealtime = () -> passStoredOutcome[0]
+                ? 1_000L + SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS : 1_000L;
+        try {
+            LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+            assertTrue(passStoredOutcome[0]);
+            assertTrue(SetupPolicyStore.deferralCapReached(context));
+            assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+            assertFalse(result.hidesDeferred());
+            assertFalse(SetupPolicyStore.readLastPassDeferredHides(context));
+            for (org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm : org.robolectric.Shadows.shadowOf(
+                    context.getSystemService(android.app.AlarmManager.class)).getScheduledAlarms()) {
+                assertFalse(alarm.operation != null && SetupCompleteJobService.ACTION_CAP_ALARM.equals(
+                        org.robolectric.Shadows.shadowOf(alarm.operation).getSavedIntent().getAction()));
+            }
+        } finally {
+            outcome.unregisterOnSharedPreferenceChangeListener(atPassEnd);
+            LockdownPolicyController.elapsedRealtime = realClock;
+        }
+    }
+
+    /**
      * Issue #177: a pass that held hides back is stored as not verified, with the
      * deferral as its error, and health never reads it as verified. The provisioning
      * result is unchanged: the pass itself read back clean.
