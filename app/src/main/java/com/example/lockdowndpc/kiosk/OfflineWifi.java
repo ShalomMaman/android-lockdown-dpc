@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 /**
@@ -38,6 +39,8 @@ public final class OfflineWifi {
     public static final String NO_APPROVED_NETWORK = "wifi-no-approved-network";
     /** The platform accepted the request to (re)join at least one approved profile. */
     public static final String RECONNECTING = "wifi-reconnecting";
+    /** Eligibility no longer held when it was re-checked before a platform call; nothing further was done. */
+    public static final String NOT_ELIGIBLE = "offline-wifi-not-offered";
     /** Every enable call was refused. */
     public static final String REFUSED = "wifi-reconnect-refused";
 
@@ -120,6 +123,20 @@ public final class OfflineWifi {
      * {@code kick} asks the platform to reconnect. Returns a stable code.
      */
     public static String reconnect(WifiNetworkInstaller.Gateway gateway, List<Approved> approved, Runnable kick) {
+        return reconnect(gateway, approved, kick, () -> true);
+    }
+
+    /**
+     * As {@link #reconnect(WifiNetworkInstaller.Gateway, List, Runnable)}, but
+     * {@code eligible} is asked immediately before each enable call and before the
+     * reconnect request; once it says no (or throws) nothing further is done and
+     * {@link #NOT_ELIGIBLE} is returned.
+     */
+    public static String reconnect(WifiNetworkInstaller.Gateway gateway, List<Approved> approved, Runnable kick,
+                                   BooleanSupplier eligible) {
+        if (!stillEligible(eligible)) {
+            return NOT_ELIGIBLE;
+        }
         List<Approved> verified = verified(gateway, approved);
         if (verified.isEmpty()) {
             return NO_APPROVED_NETWORK;
@@ -127,6 +144,9 @@ public final class OfflineWifi {
         boolean single = verified.size() == 1;
         int enabled = 0;
         for (Approved network : verified) {
+            if (!stillEligible(eligible)) {
+                return NOT_ELIGIBLE;
+            }
             try {
                 if (gateway.enable(network.networkId(), single)) {
                     enabled++;
@@ -139,6 +159,9 @@ public final class OfflineWifi {
             return REFUSED;
         }
         if (!single && kick != null) {
+            if (!stillEligible(eligible)) {
+                return NOT_ELIGIBLE;
+            }
             try {
                 kick.run();
             } catch (RuntimeException refused) {
@@ -146,6 +169,15 @@ public final class OfflineWifi {
             }
         }
         return RECONNECTING;
+    }
+
+    /** Whether {@code eligible} holds now; a missing or throwing check counts as not eligible. */
+    static boolean stillEligible(BooleanSupplier eligible) {
+        try {
+            return eligible != null && eligible.getAsBoolean();
+        } catch (RuntimeException unknown) {
+            return false;
+        }
     }
 
     private static boolean thisBoot(Predicate<WifiNetworkStore.Entry> idFromThisBoot, WifiNetworkStore.Entry entry) {

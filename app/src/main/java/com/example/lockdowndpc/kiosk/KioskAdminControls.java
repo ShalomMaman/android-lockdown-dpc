@@ -165,7 +165,7 @@ public final class KioskAdminControls {
     }
 
     /** The outcome code when the offline Wi-Fi button is no longer offered (the network is back). */
-    public static final String OFFLINE_WIFI_CLOSED = "offline-wifi-not-offered";
+    public static final String OFFLINE_WIFI_CLOSED = OfflineWifi.NOT_ELIGIBLE;
 
     /**
      * Whether the kiosk offers "Connect to Wi-Fi" without a PIN. The button only
@@ -213,18 +213,27 @@ public final class KioskAdminControls {
      */
     public static KioskWifi.Outcome reconnectOffline(Context context) {
         synchronized (WifiNetworkStore.class) {
-            return reconnectOffline(context,
-                    offlineWifiAvailable(context, KioskConfigStore.readPresentation(context)));
+            return reconnectOffline(context, () -> offlineWifiAvailable(context,
+                    KioskConfigStore.readPresentation(context)));
         }
     }
 
-    static KioskWifi.Outcome reconnectOffline(Context context, boolean offered) {
-        if (!offered) {
+    /**
+     * {@code eligible} is the full eligibility check. It runs before the action and
+     * again immediately before each Wi-Fi action the reconnector takes (radio, each
+     * profile), so a change during a wait stops the rest; the sheet is then closed.
+     */
+    static KioskWifi.Outcome reconnectOffline(Context context, java.util.function.BooleanSupplier eligible) {
+        if (!OfflineWifi.stillEligible(eligible)) {
             return new KioskWifi.Outcome(false, OFFLINE_WIFI_CLOSED);
         }
-        KioskWifi.Outcome outcome = KioskWifi.reconnect(context);
+        KioskWifi.Outcome outcome = KioskWifi.reconnect(context, eligible);
         AuditLog.recordPinless(context, AuditEvent.KIOSK_WIFI_RECONNECT, outcome.code());
         return outcome;
+    }
+
+    static KioskWifi.Outcome reconnectOffline(Context context, boolean offered) {
+        return reconnectOffline(context, () -> offered);
     }
 
     private static Change store(Context context,

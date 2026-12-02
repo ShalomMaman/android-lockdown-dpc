@@ -300,7 +300,8 @@ public final class KioskWifi {
 
     /** Brings back the approved saved profiles. Replaced in tests with {@link #installReconnector}. */
     public interface Reconnector {
-        Outcome reconnect(Context context);
+        /** {@code eligible} is asked immediately before each Wi-Fi action; once false, stop. */
+        Outcome reconnect(Context context, java.util.function.BooleanSupplier eligible);
     }
 
     private static volatile Reconnector reconnector = new StoreReconnector();
@@ -336,9 +337,9 @@ public final class KioskWifi {
      * only enable configurations that are already saved, with their stored
      * credentials. Never adds, updates or removes a configuration.
      */
-    public static Outcome reconnect(Context context) {
+    public static Outcome reconnect(Context context, java.util.function.BooleanSupplier eligible) {
         try {
-            return reconnector.reconnect(context);
+            return reconnector.reconnect(context, eligible);
         } catch (RuntimeException exception) {
             return Outcome.failed("wifi-reconnect:" + exception.getClass().getSimpleName());
         }
@@ -356,7 +357,7 @@ public final class KioskWifi {
     static final class StoreReconnector implements Reconnector {
         @Override
         @SuppressWarnings("deprecation")
-        public Outcome reconnect(Context context) {
+        public Outcome reconnect(Context context, java.util.function.BooleanSupplier eligible) {
             DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
             if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
                 return Outcome.failed("not-device-owner");
@@ -368,11 +369,16 @@ public final class KioskWifi {
                     return Outcome.failed(OfflineWifi.NO_APPROVED_NETWORK);
                 }
                 WifiManager wifi = wifi(context);
+                if (!OfflineWifi.stillEligible(eligible)) {
+                    return Outcome.failed(OfflineWifi.NOT_ELIGIBLE);
+                }
                 if (wifi != null && !wifi.isWifiEnabled() && !wifi.setWifiEnabled(true)) {
                     return Outcome.failed("wifi-off");
                 }
-                // Verified again by reconnect itself, immediately before each enable.
-                String code = OfflineWifi.reconnect(gateway, approved, wifi == null ? null : wifi::reconnect);
+                // Eligibility and the profile are verified again by reconnect itself,
+                // after the radio call and immediately before each enable.
+                String code = OfflineWifi.reconnect(gateway, approved, wifi == null ? null : wifi::reconnect,
+                        eligible);
                 return new Outcome(OfflineWifi.RECONNECTING.equals(code), code);
             }
         }

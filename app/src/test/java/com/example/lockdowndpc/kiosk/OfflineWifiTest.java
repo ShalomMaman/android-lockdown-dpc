@@ -105,6 +105,45 @@ public final class OfflineWifiTest {
     }
 
     @Test
+    public void eligibilityIsRecheckedBeforeEachEnableAndNothingMoreHappensOnceItFails() {
+        Gateway gateway = Gateway.android12();
+        gateway.list(3, "Policy", WPA);
+        gateway.list(4, "QR", SAE);
+        gateway.list(5, "Sheet", WPA);
+        List<OfflineWifi.Approved> three = List.of(approved("Policy", WPA, 3, false),
+                approved("QR", SAE, 4, false), approved("Sheet", WPA, 5, false));
+        // Eligible for the first enable only: the second is never made, nor the kick.
+        AtomicInteger checks = new AtomicInteger();
+        AtomicInteger kicks = new AtomicInteger();
+        assertEquals(OfflineWifi.NOT_ELIGIBLE, OfflineWifi.reconnect(gateway, three, kicks::incrementAndGet,
+                () -> checks.incrementAndGet() <= 2));
+        assertEquals(List.of("enable:3"), gateway.calls);
+        assertEquals(0, kicks.get());
+
+        // Fails only before the reconnect request: all enables done, no kick.
+        Gateway late = Gateway.android12();
+        late.list(3, "Policy", WPA);
+        late.list(4, "QR", SAE);
+        AtomicInteger lateChecks = new AtomicInteger();
+        assertEquals(OfflineWifi.NOT_ELIGIBLE, OfflineWifi.reconnect(late, List.of(
+                approved("Policy", WPA, 3, false), approved("QR", SAE, 4, false)), kicks::incrementAndGet,
+                () -> lateChecks.incrementAndGet() <= 3));
+        assertEquals(List.of("enable:3", "enable:4"), late.calls);
+        assertEquals(0, kicks.get());
+
+        // Not eligible at all, or a check that throws: no platform call.
+        Gateway none = Gateway.android12();
+        none.list(3, "Policy", WPA);
+        assertEquals(OfflineWifi.NOT_ELIGIBLE, OfflineWifi.reconnect(none,
+                List.of(approved("Policy", WPA, 3, false)), null, () -> false));
+        assertEquals(OfflineWifi.NOT_ELIGIBLE, OfflineWifi.reconnect(none,
+                List.of(approved("Policy", WPA, 3, false)), null, () -> {
+                    throw new IllegalStateException();
+                }));
+        assertEquals(List.of(), none.calls);
+    }
+
+    @Test
     public void aProfileUnderAnotherIdOrSecurityTypeIsNeitherOfferedNorEnabled() {
         // The approved SSID is now listed under another id: never followed by name.
         Gateway moved = Gateway.android12();

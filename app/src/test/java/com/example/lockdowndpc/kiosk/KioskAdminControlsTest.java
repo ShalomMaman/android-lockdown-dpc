@@ -220,7 +220,7 @@ public class KioskAdminControlsTest {
     public void offlineWifiOnlyReconnectsAndNeedsTheOfferAtTheMomentOfUse() {
         AtomicInteger reconnects = new AtomicInteger();
         AtomicReference<String> added = new AtomicReference<>();
-        KioskWifi.installReconnector(ignored -> {
+        KioskWifi.installReconnector((ignored, eligible) -> {
             reconnects.incrementAndGet();
             return new KioskWifi.Outcome(true, OfflineWifi.RECONNECTING);
         });
@@ -270,7 +270,7 @@ public class KioskAdminControlsTest {
             }
         }
         assertEquals(1, KioskWifi.Reconnector.class.getDeclaredMethods().length);
-        assertEquals(List.of(Context.class),
+        assertEquals(List.of(Context.class, java.util.function.BooleanSupplier.class),
                 List.of(KioskWifi.Reconnector.class.getDeclaredMethods()[0].getParameterTypes()));
 
         // The only save path needs the administrator session, which only the local
@@ -282,7 +282,7 @@ public class KioskAdminControlsTest {
 
     @Test
     public void repeatedOfflineAttemptsStayOutOfTheSecurityLog() {
-        KioskWifi.installReconnector(ignored -> new KioskWifi.Outcome(false, OfflineWifi.NO_APPROVED_NETWORK));
+        KioskWifi.installReconnector((ignored, eligible) -> new KioskWifi.Outcome(false, OfflineWifi.NO_APPROVED_NETWORK));
         try {
             AuditLog.append(context, AuditEvent.PIN_SET, "earlier PIN event");
             List<AuditLog.CodeEntry> before = AuditLog.codes(context);
@@ -302,9 +302,37 @@ public class KioskAdminControlsTest {
     }
 
     @Test
+    public void eligibilityLostDuringTheActionStopsTheNextWifiStep() {
+        AtomicInteger checks = new AtomicInteger();
+        AtomicInteger steps = new AtomicInteger();
+        KioskWifi.installReconnector((ignored, eligible) -> {
+            // Step one (radio) runs while eligible; the wait flips eligibility.
+            if (!eligible.getAsBoolean()) {
+                return new KioskWifi.Outcome(false, KioskAdminControls.OFFLINE_WIFI_CLOSED);
+            }
+            steps.incrementAndGet();
+            if (!eligible.getAsBoolean()) {
+                return new KioskWifi.Outcome(false, KioskAdminControls.OFFLINE_WIFI_CLOSED);
+            }
+            steps.incrementAndGet();
+            return new KioskWifi.Outcome(true, OfflineWifi.RECONNECTING);
+        });
+        try {
+            // Eligible for the entry check and the first step only.
+            KioskWifi.Outcome outcome = KioskAdminControls.reconnectOffline(context,
+                    () -> checks.incrementAndGet() <= 2);
+            assertEquals(KioskAdminControls.OFFLINE_WIFI_CLOSED, outcome.code());
+            assertFalse(outcome.added());
+            assertEquals(1, steps.get());
+        } finally {
+            KioskWifi.installReconnector(null);
+        }
+    }
+
+    @Test
     public void theFullOfflineActionRechecksEligibilityAndFailsClosed() {
         AtomicInteger reconnects = new AtomicInteger();
-        KioskWifi.installReconnector(ignored -> {
+        KioskWifi.installReconnector((ignored, eligible) -> {
             reconnects.incrementAndGet();
             return new KioskWifi.Outcome(true, OfflineWifi.RECONNECTING);
         });
