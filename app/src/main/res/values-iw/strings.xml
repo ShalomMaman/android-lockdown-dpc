@@ -431,6 +431,7 @@
     <string name="kiosk_admin_wifi_disconnected">לא מחובר לרשת Wi-Fi</string>
     <string name="kiosk_admin_wifi_off">רשת ה-Wi-Fi כבויה. הצטרפות לרשת תפעיל אותה.</string>
     <string name="kiosk_admin_wifi_none">לא נראות רשתות. אפשר עדיין להוסיף רשת לפי שם.</string>
+    <string name="kiosk_admin_wifi_scan_withheld">הטאבלט לא מאפשר לקיוסק להציג רשתות קרובות. אפשר להוסיף את הרשת לפי שם.</string>
     <string name="kiosk_admin_wifi_refresh">רענון</string>
     <string name="kiosk_admin_wifi_add">הוספת רשת</string>
     <string name="kiosk_admin_wifi_name">שם הרשת (SSID)</string>
