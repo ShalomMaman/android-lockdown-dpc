@@ -671,7 +671,7 @@ public class WifiRemovalRetryTest {
     }
 
     @Test
-    public void aNetworkListedAsWpa2AndWpa3UnderOneIdKeepsTheWarning() {
+    public void aNetworkListedAsWpa2AndWpa3UnderOneIdConfirmsTheWarning() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
         int[] ids = replaceWithPendingRemoval(wifi);
         boot(4);
@@ -681,8 +681,8 @@ public class WifiRemovalRetryTest {
         wifi.securities.put(ids[0], Security.SAE);
         wifi.alsoListedAs.put(ids[0], Security.WPA);
         int removeCalls = wifi.removeCalls;
-        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
-        assertEquals(List.of(ids[0]), pendingIds());
+        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertTrue(pendingIds().isEmpty());
         assertEquals(removeCalls, wifi.removeCalls);
         // Deletion stays strict: the same ambiguous listing never authorises a removal.
         assertEquals(WifiNetworkInstaller.Presence.UNKNOWN,

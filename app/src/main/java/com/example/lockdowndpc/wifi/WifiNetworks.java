@@ -436,8 +436,14 @@ public final class WifiNetworks {
                 // record only by assessing the pending configuration itself.
                 Presence evidence = WifiNetworkInstaller.presence(gateway, old.ssid(), old.networkId(),
                         old.security(), false);
-                boolean trackedConfigurationConfirmed = evidence == Presence.PRESENT
-                        && profileTracked && tracked.networkId() == old.networkId();
+                // The complete Android 12+ own list showing this record's exact id, SSID
+                // and security as the tracked configuration also confirms it (a network
+                // listed under two security types gives UNKNOWN above). Only the record
+                // is dropped on this basis; nothing is removed.
+                boolean trackedConfigurationConfirmed = profileTracked
+                        && tracked.networkId() == old.networkId()
+                        && (evidence == Presence.PRESENT || WifiNetworkInstaller.ownedAsAmong(
+                                gateway, old.ssid(), old.networkId(), old.security()));
                 if (evidence == Presence.ABSENT || trackedConfigurationConfirmed) {
                     continue;
                 }
