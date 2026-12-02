@@ -461,8 +461,10 @@ public class WifiRemovalRetryTest {
         boot(4);
         wifi.legacyReadable = true;
         int removeCalls = wifi.removeCalls;
+        // No password: the entry is unchanged, so nothing is saved again and only the
+        // warning path (the pending record for a still-tracked network) runs.
         assertNull("the original network is kept: no failure, later sections run",
-                WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+                WifiNetworks.apply(context, plan(network("Staff", "WPA", null)), wifi));
         assertEquals(before.networkId(), stored("Staff").networkId());
         assertEquals("the warning stays", List.of(before.networkId()), pendingIds());
         assertEquals("a tracked network is never removed", removeCalls, wifi.removeCalls);

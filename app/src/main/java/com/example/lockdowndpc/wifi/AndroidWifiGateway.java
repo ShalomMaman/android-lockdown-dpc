@@ -187,13 +187,36 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
         if (configs == null) {
             return null;
         }
+        return uniqueSecurities(configs);
+    }
+
+    /**
+     * One security type per network id, for the deletion path. An id the platform
+     * lists with more than one type (or with a type this app cannot classify next to
+     * a known one) is ambiguous and left out, whatever the order of the entries.
+     */
+    static Map<Integer, WifiNetworkSpec.Security> uniqueSecurities(List<WifiConfiguration> configs) {
         Map<Integer, WifiNetworkSpec.Security> securities = new HashMap<>();
+        java.util.Set<Integer> unclassified = new java.util.HashSet<>();
+        java.util.Set<Integer> ambiguous = new java.util.HashSet<>();
         for (WifiConfiguration config : configs) {
             WifiNetworkSpec.Security security = securityOf(config);
-            if (security != null) {
-                securities.put(config.networkId, security);
+            int id = config.networkId;
+            if (security == null) {
+                unclassified.add(id);
+                continue;
+            }
+            WifiNetworkSpec.Security previous = securities.put(id, security);
+            if (previous != null && previous != security) {
+                ambiguous.add(id);
             }
         }
+        for (Integer id : unclassified) {
+            if (securities.containsKey(id)) {
+                ambiguous.add(id);
+            }
+        }
+        securities.keySet().removeAll(ambiguous);
         return securities;
     }
 
