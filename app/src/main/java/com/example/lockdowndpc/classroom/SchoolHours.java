@@ -34,6 +34,9 @@ import java.util.regex.Pattern;
  */
 public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start, LocalTime end, ZoneId zone) {
 
+    /** Far enough to reach the occurrence after one lost to a daylight-saving gap. */
+    private static final int LOOKAHEAD_DAYS = 15;
+
     public static final Set<DayOfWeek> DEFAULT_DAYS = Collections.unmodifiableSet(EnumSet.of(
             DayOfWeek.SUNDAY, DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY,
             DayOfWeek.THURSDAY, DayOfWeek.FRIDAY));
@@ -100,7 +103,7 @@ public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start,
         }
         TreeSet<Instant> candidates = new TreeSet<>();
         LocalDate date = now.atZone(zone).toLocalDate();
-        for (int offset = 0; offset <= 8; offset++) {
+        for (int offset = 0; offset <= LOOKAHEAD_DAYS; offset++) {
             LocalDate day = date.plusDays(offset);
             if (days.contains(day.getDayOfWeek())) {
                 candidates.addAll(edgeInstants(day.atTime(start)));
@@ -108,7 +111,7 @@ public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start,
             }
         }
         ZoneRules rules = zone.getRules();
-        Instant horizon = date.plusDays(9).atStartOfDay(zone).toInstant();
+        Instant horizon = date.plusDays(LOOKAHEAD_DAYS + 1L).atStartOfDay(zone).toInstant();
         for (ZoneOffsetTransition transition = rules.nextTransition(now.minusMillis(1));
              transition != null && transition.getInstant().isBefore(horizon);
              transition = rules.nextTransition(transition.getInstant())) {
@@ -152,7 +155,7 @@ public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start,
             }
         }
         ZoneRules rules = zone.getRules();
-        Instant horizon = date.plusDays(9).atStartOfDay(zone).toInstant();
+        Instant horizon = date.plusDays(LOOKAHEAD_DAYS + 1L).atStartOfDay(zone).toInstant();
         for (ZoneOffsetTransition transition = rules.nextTransition(now);
              transition != null && transition.getInstant().isBefore(horizon);
              transition = rules.nextTransition(transition.getInstant())) {

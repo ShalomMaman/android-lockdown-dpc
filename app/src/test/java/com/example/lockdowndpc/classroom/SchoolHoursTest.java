@@ -182,6 +182,17 @@ public class SchoolHoursTest {
     }
 
     @Test
+    public void nextOpeningReachesTheFollowingWeekWhenStartedSeveralDaysBeforeTheGap() {
+        SchoolHours hours = new SchoolHours(true, EnumSet.of(DayOfWeek.FRIDAY),
+                LocalTime.of(2, 10), LocalTime.of(2, 50), JERUSALEM);
+        Instant expected = Instant.parse("2027-04-01T23:10:00Z");
+        for (String from : new String[] {"2027-03-23T10:00:00Z", "2027-03-24T10:00:00Z",
+                "2027-03-26T10:00:00Z", "2027-03-28T10:00:00Z"}) {
+            assertEquals(from, expected, hours.nextOpening(Instant.parse(from)).toInstant());
+        }
+    }
+
+    @Test
     public void nextOpeningFindsTheReopeningWhenTheClockGoesBack() {
         // 00:30-01:30 on Sunday 31 October 2027: closes at the first 01:30,
         // reopens when the clock goes back to 01:00, closes again at the second 01:30.
