@@ -155,12 +155,19 @@ public final class WifiNetworkStore {
     }
 
     /**
-     * A configuration pending removal, with the boot it was recorded in
+     * A configuration pending removal, with the boot Android issued its id in
      * ({@link Settings.Global#BOOT_COUNT}; -1 when unknown). Android may hand out
      * network ids again when it reloads its saved configurations at boot, so the
      * stored id alone identifies the old configuration only within that boot.
+     *
+     * <p>Stored as {@value #ID_BOOT_FIELD}. Older builds wrote a {@code boot} field
+     * meaning the boot the removal was queued in, which says nothing about the id;
+     * it is never read, so such a record has an unknown id boot.
      */
-    public record Pending(Entry entry, int boot) {}
+    public record Pending(Entry entry, int idBoot) {}
+
+    /** The pending record's field for the boot its id was issued in. */
+    static final String ID_BOOT_FIELD = "idBoot";
 
     /**
      * Configurations this app saved for an SSID under a security type it has since
@@ -176,7 +183,7 @@ public final class WifiNetworkStore {
         return entries;
     }
 
-    /** The pending removals with the boot each was recorded in. */
+    /** The pending removals with the boot each id was issued in. */
     public static synchronized List<Pending> readPending(Context context) {
         String stored = prefs(context).getString(KEY_PENDING_REMOVALS, "");
         List<Entry> entries = decode(stored);
@@ -229,10 +236,10 @@ public final class WifiNetworkStore {
         }
     }
 
-    /** Whether {@code pending} was recorded in this boot; an unknown boot on either side is not. */
+    /** Whether {@code pending}'s id was issued in this boot; an unknown boot on either side is not. */
     static boolean sameBoot(Context context, Pending pending) {
         int now = currentBoot(context);
-        return now >= 0 && pending.boot() == now;
+        return now >= 0 && pending.idBoot() == now;
     }
 
     private static boolean samePending(Entry a, Entry b) {
@@ -252,7 +259,7 @@ public final class WifiNetworkStore {
         try {
             array = new JSONArray(encode(entries));
             for (int index = 0; index < pending.size(); index++) {
-                array.getJSONObject(index).put("boot", pending.get(index).boot());
+                array.getJSONObject(index).put(ID_BOOT_FIELD, pending.get(index).idBoot());
             }
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
@@ -260,7 +267,11 @@ public final class WifiNetworkStore {
         return array.toString();
     }
 
-    /** SSID and id to the recorded boot; a record without one (older builds) has none. */
+    /**
+     * SSID and id to the boot the id was issued in. Only {@value #ID_BOOT_FIELD}
+     * counts: the {@code boot} field of older builds is the queueing boot, not the
+     * id's, so a record carrying only that has none.
+     */
     private static Map<String, Integer> decodeBoots(String stored) {
         Map<String, Integer> boots = new HashMap<>();
         if (stored == null || stored.isEmpty()) {
@@ -270,8 +281,8 @@ public final class WifiNetworkStore {
             JSONArray array = new JSONArray(stored);
             for (int index = 0; index < array.length(); index++) {
                 JSONObject item = array.optJSONObject(index);
-                if (item != null && item.has("boot") && item.has("ssid")) {
-                    boots.put(item.optInt("id", -1) + ":" + item.optString("ssid"), item.optInt("boot", -1));
+                if (item != null && item.has(ID_BOOT_FIELD) && item.has("ssid")) {
+                    boots.put(item.optInt("id", -1) + ":" + item.optString("ssid"), item.optInt(ID_BOOT_FIELD, -1));
                 }
             }
         } catch (JSONException unreadable) {

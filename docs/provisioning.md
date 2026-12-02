@@ -1458,8 +1458,11 @@ network id out again within a boot, so that id still names the network the DPC
 saved. The removal counts only when the platform confirms it; otherwise the record
 stays pending. This never applies to a list that is readable but ambiguous or
 conflicting, to Android 12 and later, or to an id from an earlier boot. An id is
-recorded with its boot when the DPC saves the network; a record from an older
-build carries no boot and never qualifies.
+recorded with the boot Android issued it in only when the platform's save returns
+it. Records written by older builds carry no such boot (a pending removal from an
+older build records only when the removal was queued, which says nothing about
+the id), so they never qualify: they stay pending and reported until the
+Android 12+ list confirms them.
 
 A removal that is not done stays recorded as a pending removal and is reported
 (`wifi:remove-failed` from the document apply that tried it, `wifi:remove-pending`
@@ -1471,6 +1474,9 @@ document's other removals. Android may hand out network ids again when it reload
 its saved networks after a reboot. Outside the boot that recorded its id (or when
 that boot is unknown), a pending removal therefore matches its stored id only
 against the Android 12+ list of the DPC's own networks; on Android 8 to 11 it stays
+pending and reported. Within that boot, a tracked network under the same id
+counts as the same, still wanted network only when its id was also issued in the
+current boot; a number match with any other tracked network keeps the removal
 pending and reported.
 
 Taking over a network another app created is outside this list check: right

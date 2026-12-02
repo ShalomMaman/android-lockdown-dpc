@@ -291,7 +291,7 @@ public class WifiRemovalRetryTest {
         assertEquals("wifi:remove-failed", WifiNetworks.apply(context, plan(), wifi));
         assertNull("the document no longer keeps it", stored("Staff"));
         assertEquals(List.of(id), pendingIds());
-        assertEquals(3, WifiNetworkStore.readPending(context).get(0).boot());
+        assertEquals(3, WifiNetworkStore.readPending(context).get(0).idBoot());
         for (int pass = 0; pass < 2; pass++) {
             assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
         }
@@ -319,7 +319,7 @@ public class WifiRemovalRetryTest {
 
         assertEquals("wifi:remove-failed", WifiNetworks.apply(context, plan(), wifi));
         assertEquals(List.of(id), pendingIds());
-        assertEquals(-1, WifiNetworkStore.readPending(context).get(0).boot());
+        assertEquals(-1, WifiNetworkStore.readPending(context).get(0).idBoot());
         assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
         assertEquals(removeCalls, wifi.removeCalls);
         assertTrue(wifi.ssids.containsKey(id));
@@ -482,7 +482,7 @@ public class WifiRemovalRetryTest {
         WifiNetworkStore.Entry old = WifiNetworkStore.readPendingRemovals(context).get(0);
         assertTrue(context.getSharedPreferences("wifi_networks", Context.MODE_PRIVATE).edit()
                 .putString("pending_removals", WifiNetworkStore.encode(List.of(old))).commit());
-        assertEquals(-1, WifiNetworkStore.readPending(context).get(0).boot());
+        assertEquals(-1, WifiNetworkStore.readPending(context).get(0).idBoot());
 
         wifi.ssids.put(ids[0], "Lab");
         wifi.securities.put(ids[0], Security.WPA);
@@ -940,6 +940,86 @@ public class WifiRemovalRetryTest {
                 assertTrue("the replacement stays: " + label, wifi.ssids.containsKey(ids[1]));
             }
         }
+    }
+
+    // ---- Upgrades and id boots -------------------------------------------------
+
+    /**
+     * Earlier builds stored a {@code boot} field meaning the boot the removal was
+     * queued in, not the boot the id was issued in. Upgraded, such a record never
+     * removes by id alone, even when that field equals the current boot.
+     */
+    @Test
+    public void anUpgradedRecordWithOnlyTheQueueingBootIsNeverRemovedByIdAlone() throws Exception {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        WifiNetworkStore.Entry old = WifiNetworkStore.readPendingRemovals(context).get(0);
+        org.json.JSONArray upgraded = new org.json.JSONArray(WifiNetworkStore.encode(List.of(old)));
+        upgraded.getJSONObject(0).put("boot", 3);
+        assertTrue(context.getSharedPreferences("wifi_networks", Context.MODE_PRIVATE).edit()
+                .putString("pending_removals", upgraded.toString()).commit());
+        assertEquals(-1, WifiNetworkStore.readPending(context).get(0).idBoot());
+        int removeCalls = wifi.removeCalls;
+
+        wifi.legacyUnreadable = true;
+        for (int pass = 0; pass < 2; pass++) {
+            assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        }
+        assertEquals(List.of(ids[0]), pendingIds());
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[0]));
+    }
+
+    /** The same record carrying the id's boot as {@code idBoot} = this boot is removed by id. */
+    @Test
+    public void aRecordWhoseIdBootIsThisBootIsRemovedByIdWhereTheListIsUnreadable() throws Exception {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        org.json.JSONObject stored = new org.json.JSONArray(context.getSharedPreferences("wifi_networks",
+                Context.MODE_PRIVATE).getString("pending_removals", "")).getJSONObject(0);
+        assertEquals(3, stored.getInt("idBoot"));
+        assertFalse("never the queueing-boot field of older builds", stored.has("boot"));
+        int removeCalls = wifi.removeCalls;
+
+        wifi.legacyUnreadable = true;
+        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertTrue(pendingIds().isEmpty());
+        assertEquals(removeCalls + 1, wifi.removeCalls);
+        assertFalse(wifi.ssids.containsKey(ids[0]));
+        assertTrue(wifi.ssids.containsKey(ids[1]));
+    }
+
+    /**
+     * A tracked entry whose id matches the pending one by number but was not issued
+     * in this boot proves nothing: the record stays pending and reported, and nothing
+     * is removed. Once the tracked id is confirmed in this boot, it counts as live.
+     */
+    @Test
+    public void aStaleBootTrackedIdMatchingByNumberNeverClearsThePendingRecord() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        boot(2);
+        assertTrue(WifiNetworkStore.put(context, new WifiNetworkStore.Entry("Lab", Security.WPA, false,
+                WifiNetworkStore.Source.POLICY, ids[0], WifiNetworkInstaller.State.CONFIGURED, "wifi:saved")));
+        boot(3);
+        assertEquals(3, WifiNetworkStore.readPending(context).get(0).idBoot());
+        assertEquals(2, WifiNetworkStore.idBoot(context, stored("Lab")));
+        int removeCalls = wifi.removeCalls;
+
+        wifi.legacyUnreadable = true;
+        for (int pass = 0; pass < 2; pass++) {
+            assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        }
+        assertEquals(List.of(ids[0]), pendingIds());
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[0]));
+
+        // The same tracked entry with its id confirmed in this boot is the live network.
+        assertTrue(WifiNetworkStore.put(context, new WifiNetworkStore.Entry("Lab", Security.WPA, false,
+                WifiNetworkStore.Source.POLICY, ids[0], WifiNetworkInstaller.State.CONFIGURED, "wifi:saved")));
+        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertTrue(pendingIds().isEmpty());
+        assertEquals(removeCalls, wifi.removeCalls);
     }
 
     private List<Integer> pendingIds() {

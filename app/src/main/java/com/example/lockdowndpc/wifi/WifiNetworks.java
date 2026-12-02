@@ -143,7 +143,7 @@ public final class WifiNetworks {
                         idFromThisBoot)) {
                     first = first == null ? "wifi:remove-failed" : first;
                     // Not confirmed: the document no longer keeps this network, so it
-                    // becomes a pending removal (with the boot its id was recorded in)
+                    // becomes a pending removal (with the boot its id was issued in)
                     // that every later pass, the recurring one included, retries and
                     // reports as wifi:remove-pending, exactly like a replaced
                     // configuration. Without that record it stays tracked instead.
@@ -208,7 +208,7 @@ public final class WifiNetworks {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
-        // The pending record carries the boot the old id was recorded in: within it the
+        // The pending record carries the boot the old id was issued in: within it the
         // id alone may remove where Android 8 to 11 cannot list networks.
         if (WifiNetworkInstaller.uninstall(gateway, previous.ssid(), previous.networkId(),
                 previous.security(), WifiNetworkStore.sameBoot(context, pendingOf(context, previous)))) {
@@ -237,8 +237,10 @@ public final class WifiNetworks {
      * tracks again by SSID and security is live and never removed; it is forgotten at
      * once within the recording boot, and after an unknown or changed boot only once
      * the ownership read confirms the tracked network. Within
-     * the boot that recorded it the stored id is used, and an entry tracked under the
-     * same id is live too. After a reboot (or where either boot is unknown) ids may
+     * the boot that issued its id the stored id is used, and an entry tracked under the
+     * same id is live too when that entry's id was also issued in this boot; a number
+     * match with a tracked entry whose id is not confirmed in this boot keeps the
+     * record pending. After a reboot (or where either boot is unknown) ids may
      * have been handed out again, so an id match alone never clears a record: it is
      * removed only once the Android 12+ ownership read lists that exact id, SSID and
      * security as this app's (or forgotten once that complete read no longer carries
@@ -273,13 +275,25 @@ public final class WifiNetworks {
         List<WifiNetworkStore.Pending> left = new ArrayList<>();
         for (WifiNetworkStore.Pending record : pending) {
             WifiNetworkStore.Entry old = record.entry();
-            // Checked first: ids are only comparable within the boot that recorded them.
+            // Checked first: ids are only comparable within the boot that issued them.
             boolean sameBoot = WifiNetworkStore.sameBoot(context, record);
             WifiNetworkStore.Entry trackedAgain = current.stream().filter(entry ->
                     entry.ssid().equals(old.ssid()) && entry.security() == old.security())
                     .findFirst().orElse(null);
-            boolean live = trackedAgain != null
-                    || (sameBoot && current.stream().anyMatch(entry -> entry.networkId() == old.networkId()));
+            // A tracked entry under the same number names the same configuration only
+            // when both ids were issued in this boot.
+            boolean idTracked = sameBoot && current.stream().anyMatch(entry ->
+                    entry.networkId() == old.networkId() && WifiNetworkStore.idFromThisBoot(context, entry));
+            boolean numberTracked = current.stream().anyMatch(entry ->
+                    entry.networkId() >= 0 && entry.networkId() == old.networkId());
+            if (sameBoot && trackedAgain == null && !idTracked && numberTracked) {
+                // The number matches a tracked entry whose id is not confirmed in this
+                // boot: neither proof the network is still wanted nor safe to remove
+                // by. The record stays pending and reported.
+                left.add(record);
+                continue;
+            }
+            boolean live = trackedAgain != null || idTracked;
             if (live) {
                 // Never removed. After an unknown or changed boot the stored ids cannot
                 // be trusted, so the record (and the warning) stays until the ownership
