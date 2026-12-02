@@ -289,6 +289,39 @@ public class LockdownPolicyApplyTest {
     }
 
     /**
+     * Issue #177: when the cap falls due part-way through a pass, after earlier steps
+     * already held hides back, those hides apply in this process before the pass
+     * returns, and the cap alarm is cancelled only once they have. Nothing depends on
+     * a later job or alarm being delivered.
+     */
+    @Test
+    public void aCapReachedMidPassAppliesTheHidesHeldBackEarlierInThatPass() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        java.util.function.LongSupplier realClock = LockdownPolicyController.elapsedRealtime;
+        long[] checks = {0L};
+        // The first deferral check of the pass starts the deferral; every later check
+        // reads the monotonic clock at the cap.
+        LockdownPolicyController.elapsedRealtime =
+                () -> checks[0]++ == 0L ? 1_000L : 1_000L + SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS;
+        try {
+            LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+            assertTrue(checks[0] > 1L);
+            assertTrue(SetupPolicyStore.deferralCapReached(context));
+            assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+            assertFalse(result.hidesDeferred());
+            assertFalse(SetupPolicyStore.readLastPassDeferredHides(context));
+            assertEquals(AllowedAppsStore.PolicyState.ACTIVE, AllowedAppsStore.getPolicyState(context));
+            for (org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm alarm : org.robolectric.Shadows.shadowOf(
+                    context.getSystemService(android.app.AlarmManager.class)).getScheduledAlarms()) {
+                assertFalse(alarm.operation != null && SetupCompleteJobService.ACTION_CAP_ALARM.equals(
+                        org.robolectric.Shadows.shadowOf(alarm.operation).getSavedIntent().getAction()));
+            }
+        } finally {
+            LockdownPolicyController.elapsedRealtime = realClock;
+        }
+    }
+
+    /**
      * Issue #177: a pass that held hides back is stored as not verified, with the
      * deferral as its error, and health never reads it as verified. The provisioning
      * result is unchanged: the pass itself read back clean.

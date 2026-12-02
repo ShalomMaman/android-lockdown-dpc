@@ -50,15 +50,9 @@ public final class LockdownPolicyController {
         if (!ManagementModeStore.read(context).usesLocalPolicy()) {
             return RemotePolicyApplier.refusedLegacyPass();
         }
-        beginPassDeferralRecord();
-        try {
-            PolicyResult result = LightProfileStore.isEnabled(context)
-                    ? applyLight(context)
-                    : applyProtectionOn(context, true, new ArrayList<>(), null, null);
-            return result.withHidesDeferred(passDeferredHides);
-        } finally {
-            endPassDeferralRecord(context);
-        }
+        return runRecordedPass(context, () -> LightProfileStore.isEnabled(context)
+                ? applyLight(context)
+                : applyProtectionOn(context, true, new ArrayList<>(), null, null));
     }
 
     /**
@@ -153,12 +147,10 @@ public final class LockdownPolicyController {
         } catch (RuntimeException exception) {
             errors.add("maintenance-restore:" + exception.getClass().getSimpleName());
         }
-        beginPassDeferralRecord();
-        try {
-            return applyProtectionOn(context, false, errors, null, null).withHidesDeferred(passDeferredHides);
-        } finally {
-            endPassDeferralRecord(context);
-        }
+        // A follow-up pass (the cap fell mid-pass) starts from the same errors.
+        List<String> startErrors = List.copyOf(errors);
+        return runRecordedPass(context,
+                () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null));
     }
 
     /**
@@ -175,13 +167,9 @@ public final class LockdownPolicyController {
         }
         ArrayList<String> errors = new ArrayList<>();
         if (!localeVerified) errors.add("remote-locale-unverified");
-        beginPassDeferralRecord();
-        try {
-            return applyProtectionOn(context, false, errors, stillCurrent, recordReleases)
-                    .withHidesDeferred(passDeferredHides);
-        } finally {
-            endPassDeferralRecord(context);
-        }
+        List<String> startErrors = List.copyOf(errors);
+        return runRecordedPass(context, () -> applyProtectionOn(
+                context, false, new ArrayList<>(startErrors), stillCurrent, recordReleases));
     }
 
     /**
@@ -1803,17 +1791,27 @@ public final class LockdownPolicyController {
      * and arms the end-of-setup job, the next checkpoint and the cap alarm (two
      * independent triggers at the cap); only when neither the checkpoint nor the
      * alarm can be armed does the deferral end at once. Once the deferral no longer
-     * holds, the cap alarm is cancelled.
+     * holds, the cap alarm is cancelled: at once outside a pass, and inside a pass
+     * only after it (and any follow-up for hides it held back) has run.
      */
     static boolean deferringHides(Context context) {
         return deferringHides(context, System.currentTimeMillis(),
-                android.os.SystemClock.elapsedRealtime(), bootCount(context));
+                elapsedRealtime.getAsLong(), bootCount(context));
     }
+
+    /** The monotonic clock the deferral is counted on. Package-private so a test can move it mid-pass. */
+    static java.util.function.LongSupplier elapsedRealtime = android.os.SystemClock::elapsedRealtime;
 
     static boolean deferringHides(Context context, long nowWall, long nowRealtime, long boot) {
         boolean deferring = deferralHolds(context, nowWall, nowRealtime, boot);
         if (!deferring) {
-            SetupCompleteJobService.cancelCapAlarm(context);
+            if (passActive) {
+                // Inside a pass the alarm stays set until the pass, and any follow-up
+                // pass for hides held back earlier in it, has run (runRecordedPass).
+                passDeferralEnded = true;
+            } else {
+                SetupCompleteJobService.cancelCapAlarm(context);
+            }
         }
         return deferring;
     }
@@ -1866,32 +1864,81 @@ public final class LockdownPolicyController {
      */
     static synchronized boolean checkpointSetupDeferral(Context context) {
         boolean saved = passDeferredHides;
+        boolean savedActive = passActive;
+        boolean savedEnded = passDeferralEnded;
+        passActive = false;
         try {
             return deferringHides(context);
         } finally {
             passDeferredHides = saved;
+            passActive = savedActive;
+            passDeferralEnded = savedEnded;
         }
     }
 
     /** Whether any deferral check in the pass being run held hides back. Guarded by the class lock. */
     private static boolean passDeferredHides;
+    /** Whether a pass is being run. Guarded by the class lock. */
+    private static boolean passActive;
+    /** Whether a deferral check in the pass being run found the deferral over. Guarded by the class lock. */
+    private static boolean passDeferralEnded;
 
     private static void beginPassDeferralRecord() {
         passDeferredHides = false;
+        passDeferralEnded = false;
+        passActive = true;
     }
 
     /**
-     * Saves whether this pass deferred, for health. A pass that deferred while the
-     * deferral has since ended (the cap fell mid-pass) asks for another pass now.
+     * Runs one pass and records whether it deferred hides. When the deferral ends
+     * part-way through the pass (the cap falls due, or setup completes) after earlier
+     * steps already held hides back, the pass is run again at once, in this process,
+     * so those hides apply now rather than depending on a job or alarm being
+     * delivered. The cap alarm is cancelled only after a pass has run to the end
+     * without deferring anything.
+     */
+    private static PolicyResult runRecordedPass(Context context, java.util.function.Supplier<PolicyResult> pass) {
+        beginPassDeferralRecord();
+        boolean completed = false;
+        try {
+            PolicyResult result = pass.get();
+            if (passDeferredHides && passDeferralEnded) {
+                Log.w(TAG, "setup-deferral-ended-mid-pass: applying the held-back hides now");
+                beginPassDeferralRecord();
+                result = pass.get();
+            }
+            if (passDeferralEnded && !passDeferredHides) {
+                SetupCompleteJobService.cancelCapAlarm(context);
+            }
+            completed = true;
+            return result.withHidesDeferred(passDeferredHides);
+        } finally {
+            // A pass that threw after the deferral ended may have left hides undone:
+            // the alarm stays set, and a follow-up pass is asked for as well.
+            endPassDeferralRecord(context, !completed && passDeferralEnded);
+        }
+    }
+
+    /**
+     * Saves whether this pass deferred, for health. A pass that still deferred
+     * while the deferral has since ended, or one that threw after the deferral
+     * ended ({@code followUp}), asks for another pass now as a backstop; the normal
+     * case is handled in process by {@link #runRecordedPass}.
      */
     private static void endPassDeferralRecord(Context context) {
+        endPassDeferralRecord(context, false);
+    }
+
+    private static void endPassDeferralRecord(Context context, boolean followUp) {
+        passActive = false;
         try {
             SetupPolicyStore.recordPassDeferredHides(context, passDeferredHides);
         } catch (RuntimeException unsaved) {
             Log.w(TAG, "setup-deferral-record-not-saved:" + unsaved.getClass().getSimpleName());
         }
-        if (passDeferredHides && SetupPolicyStore.deferralCapReached(context)
-                && !SetupCompleteJobService.scheduleCap(context, 0L, true)) {
+        boolean again = followUp || (passDeferredHides
+                && (passDeferralEnded || SetupPolicyStore.deferralCapReached(context)));
+        if (again && !SetupCompleteJobService.scheduleCap(context, 0L, true)) {
             // No job to run the follow-up pass: queue it behind this one instead.
             PolicyReconciliationCoordinator.reconcileAsync(context, "setup-deferral-cap", null);
         }

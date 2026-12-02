@@ -344,6 +344,71 @@ public class SetupDeferralCapTest {
         assertFalse(LockdownPolicyController.deferringHides(unreadable, T0, 0L, BOOT));
     }
 
+    /**
+     * Issue #177: preferences that come back empty after a deferral started must not
+     * look like a first run and restart the window. The no-backup sentinel written
+     * when the deferral started tells the two apart.
+     */
+    @Test
+    public void aLostRecordAfterTheDeferralStartedCountsAsTheCapReached() {
+        setupValue("0");
+        assertFalse(SetupPolicyStore.deferralStartedBefore(context));
+        assertTrue(deferring(T0, 0L, BOOT));
+        assertTrue(new java.io.File(context.getNoBackupFilesDir(),
+                SetupPolicyStore.DEFERRAL_STARTED_SENTINEL).exists());
+        // The preferences are damaged and load empty.
+        assertTrue(context.getSharedPreferences("setup_policy", Context.MODE_PRIVATE).edit().clear().commit());
+        assertNull(SetupPolicyStore.readDeferral(context));
+
+        assertFalse(deferring(T0, MINUTE, BOOT));
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
+        assertEquals(SetupPolicyStore.END_STATE_LOST, SetupPolicyStore.readDeferralEndReason(context));
+        assertFalse(deferring(T0, 2L * MINUTE, BOOT));
+    }
+
+    /** Issue #177: a true first run has neither record nor sentinel and defers as before. */
+    @Test
+    public void aFirstRunWithoutTheSentinelStillStartsTheDeferral() {
+        setupValue("0");
+        assertNull(SetupPolicyStore.readDeferral(context));
+        assertFalse(SetupPolicyStore.deferralStartedBefore(context));
+        assertTrue(deferring(T0, 0L, BOOT));
+        assertFalse(SetupPolicyStore.deferralCapReached(context));
+        assertTrue(SetupPolicyStore.deferralStartedBefore(context));
+    }
+
+    /** Issue #177: a sentinel that cannot be written never lets the deferral start. */
+    @Test
+    public void aSentinelThatCannotBeWrittenNeverDefers() throws Exception {
+        setupValue("0");
+        java.io.File notADirectory = new java.io.File(context.getCacheDir(), "not-a-directory");
+        assertTrue(notADirectory.createNewFile());
+        NoBackupUnwritableContext unwritable = new NoBackupUnwritableContext(context, notADirectory);
+        assertFalse(LockdownPolicyController.deferringHides(unwritable, T0, 0L, BOOT));
+        assertTrue(SetupPolicyStore.deferralCapReached(unwritable));
+        assertEquals(SetupPolicyStore.END_STORAGE, SetupPolicyStore.readDeferralEndReason(unwritable));
+    }
+
+    /** Its own application context, whose no-backup directory cannot hold files. */
+    private static final class NoBackupUnwritableContext extends ContextWrapper {
+        private final java.io.File noBackup;
+
+        NoBackupUnwritableContext(Context base, java.io.File noBackup) {
+            super(base);
+            this.noBackup = noBackup;
+        }
+
+        @Override
+        public Context getApplicationContext() {
+            return this;
+        }
+
+        @Override
+        public java.io.File getNoBackupFilesDir() {
+            return noBackup;
+        }
+    }
+
     private ShadowAlarmManager.ScheduledAlarm capAlarm() {
         for (ShadowAlarmManager.ScheduledAlarm alarm : Shadows.shadowOf(
                 context.getSystemService(AlarmManager.class)).getScheduledAlarms()) {

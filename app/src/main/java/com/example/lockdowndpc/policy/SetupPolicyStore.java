@@ -29,7 +29,10 @@ import android.content.Context;
  * time between the last saved check and the shutdown is unknown, so it is taken to
  * reach the cap), a boot count that cannot be read, a wall clock that reads earlier
  * than the recorded start, a count or marker that cannot be saved or read, and
- * neither a checkpoint nor the cap alarm can be scheduled. Once ended, a permanent
+ * neither a checkpoint nor the cap alarm can be scheduled. A deferral record that
+ * is missing although a deferral started before ({@link #DEFERRAL_STARTED_SENTINEL},
+ * a no-backup file written before the first record) also ends it, so damaged
+ * preferences never restart the window; a first run has neither. Once ended, a permanent
  * marker is saved with the reason (a checked {@code commit()}) and never cleared;
  * if that write fails, the end still holds for the rest of this process. After that
  * every pass hides as if setup were complete (the setup wizard itself is still left
@@ -58,6 +61,12 @@ public final class SetupPolicyStore {
     private static final String KEY_DEFERRAL_CAP_REACHED = "deferral_cap_reached";
     private static final String KEY_DEFERRAL_END_REASON = "deferral_end_reason";
     private static final String KEY_LAST_PASS_DEFERRED = "last_pass_deferred_hides";
+    /**
+     * A file in the no-backup directory, written (and synced) before the first
+     * deferral record is saved and never removed. With it present, a missing
+     * deferral record means the saved state was lost, not a first run.
+     */
+    static final String DEFERRAL_STARTED_SENTINEL = "setup_deferral_started";
     public static final boolean DEFAULT_DEFER_HIDES = true;
 
     /**
@@ -86,6 +95,8 @@ public final class SetupPolicyStore {
     static final String END_STORAGE = "storage";
     /** Why the deferral ended: the next checkpoint could not be scheduled. */
     static final String END_NOT_SCHEDULED = "checkpoint-not-scheduled";
+    /** Why the deferral ended: it had started (the sentinel exists) but its record is gone. */
+    static final String END_STATE_LOST = "state-lost";
 
     /** The health and pass-error flag reported while hides are deferred for setup. */
     public static final String HIDES_DEFERRED_FLAG = "hides-deferred:setup";
@@ -269,9 +280,20 @@ public final class SetupPolicyStore {
         }
         try {
             Deferral previous = readDeferral(context);
+            if (previous == null && deferralStartedBefore(context)) {
+                // The deferral started once, yet its record is gone (damaged or
+                // cleared preferences): never start a new window.
+                markCapReached(context, END_STATE_LOST);
+                return endedState(END_STATE_LOST);
+            }
             Deferral next = advance(previous, nowWall, nowRealtime, boot);
             if (next.equals(previous)) {
                 return next;
+            }
+            if (next.holds() && !writeDeferralStarted(context)) {
+                // Without the sentinel a lost record would look like a first run.
+                markCapReached(context, END_STORAGE);
+                return endedState(END_STORAGE);
             }
             android.content.SharedPreferences.Editor edit = prefs(context).edit()
                     .putLong(KEY_DEFERRAL_STARTED_AT, next.startedAtWall())
@@ -329,6 +351,36 @@ public final class SetupPolicyStore {
             reportEnded(context, END_STORAGE + ":marker-not-saved");
         }
         return saved;
+    }
+
+    private static java.io.File deferralStartedFile(Context context) {
+        return new java.io.File(context.getApplicationContext().getNoBackupFilesDir(), DEFERRAL_STARTED_SENTINEL);
+    }
+
+    /** Whether a deferral has ever started on this device. A check that fails says yes (fail closed). */
+    static boolean deferralStartedBefore(Context context) {
+        try {
+            return deferralStartedFile(context).exists();
+        } catch (RuntimeException unreadable) {
+            return true;
+        }
+    }
+
+    /** Writes and syncs the sentinel if it is not there yet. Returns whether it exists afterwards. */
+    private static boolean writeDeferralStarted(Context context) {
+        try {
+            java.io.File file = deferralStartedFile(context);
+            if (file.exists()) {
+                return true;
+            }
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                out.write('1');
+                out.getFD().sync();
+            }
+            return file.exists();
+        } catch (java.io.IOException | RuntimeException unsaved) {
+            return false;
+        }
     }
 
     /** Logs and audits an end of the deferral other than the cap itself. */
