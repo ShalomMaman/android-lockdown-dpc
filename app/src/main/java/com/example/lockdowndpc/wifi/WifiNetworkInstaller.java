@@ -93,6 +93,66 @@ public final class WifiNetworkInstaller {
             }
             return sets;
         }
+
+        /** Whether {@link #securitySets} is meaningful for this gateway. */
+        default boolean listsSecurity() {
+            return false;
+        }
+
+        /**
+         * The name and all security types of each visible network, id to entry, taken
+         * from ONE listing so they cannot disagree; null when the list is unreadable.
+         * This default combines two reads and fails closed: a second read that throws,
+         * is null or empty, or lacks the id leaves that entry unconfirmed.
+         * The Android gateway overrides it with a single read.
+         */
+        default Map<Integer, Listed> listing() {
+            Map<Integer, String> names = WifiNetworkInstaller.visibleNetworks(this);
+            if (names == null) {
+                return null;
+            }
+            Map<Integer, Listed> out = new java.util.HashMap<>();
+            if (!listsSecurity()) {
+                for (Map.Entry<Integer, String> entry : names.entrySet()) {
+                    out.put(entry.getKey(), new Listed(entry.getValue(), null, false));
+                }
+                return out;
+            }
+            Map<Integer, java.util.Set<WifiNetworkSpec.Security>> sets;
+            Map<Integer, WifiNetworkSpec.Security> single;
+            try {
+                sets = securitySets();
+                single = securities();
+            } catch (RuntimeException unreadable) {
+                sets = null;
+                single = null;
+            }
+            for (Map.Entry<Integer, String> entry : names.entrySet()) {
+                java.util.Set<WifiNetworkSpec.Security> listed =
+                        sets == null ? null : sets.get(entry.getKey());
+                if (listed == null || single == null) {
+                    listed = java.util.Collections.emptySet();
+                }
+                boolean unclassified = listed.size() == 1 && !single.containsKey(entry.getKey());
+                out.put(entry.getKey(), new Listed(entry.getValue(), listed, unclassified));
+            }
+            return out;
+        }
+    }
+
+    /**
+     * One entry of a single platform listing: the unquoted SSID and every security
+     * type listed for the id. {@code securities} is null only for a gateway that
+     * cannot classify security at all; an empty set means the types were not
+     * confirmed. {@code unclassified} is set when the id also carries a type this
+     * app cannot classify.
+     */
+    public record Listed(String ssid, java.util.Set<WifiNetworkSpec.Security> securities,
+                         boolean unclassified) {
+        /** Whether this entry names exactly one known security type. */
+        boolean confirmed() {
+            return securities == null || (!unclassified && securities.size() == 1);
+        }
     }
 
     /** A gateway that can also say whether this device saves a security type at all. */
@@ -194,7 +254,8 @@ public final class WifiNetworkInstaller {
         if (networkId < 0) {
             return true;
         }
-        Map<Integer, String> visible = visibleNetworks(gateway);
+        Map<Integer, Listed> listed = listing(gateway);
+        Map<Integer, String> visible = names(listed);
         if (visible == null) {
             if (ownershipKnowable(gateway)) {
                 // This app's networks could not be read: leave everything untouched.
@@ -216,9 +277,9 @@ public final class WifiNetworkInstaller {
             // never guess which configuration to delete.
             return false;
         }
-        if (ambiguousSecurity(gateway, networkId)) {
-            // The id is listed under conflicting security types: nothing proves which
-            // configuration it is, so nothing is removed and the caller keeps its record.
+        if (!confirmedIn(listed, networkId)) {
+            // The same listing does not confirm one security type for this id (several
+            // types, or none confirmed): nothing is removed and the record stays pending.
             return false;
         }
         try {
@@ -246,7 +307,8 @@ public final class WifiNetworkInstaller {
         if (networkId < 0) {
             return true;
         }
-        Map<Integer, String> visible = visibleNetworks(gateway);
+        Map<Integer, Listed> listed = listing(gateway);
+        Map<Integer, String> visible = names(listed);
         if (visible == null) {
             return !ownershipKnowable(gateway) && removeById(gateway, networkId);
         }
@@ -257,8 +319,8 @@ public final class WifiNetworkInstaller {
             // The stored id no longer names this SSID: that configuration is gone.
             return true;
         }
-        if (ambiguousSecurity(gateway, networkId)) {
-            // Conflicting security types under this id: never removed, stays pending.
+        if (!confirmedIn(listed, networkId)) {
+            // Types not confirmed by the same listing: never removed, stays pending.
             return false;
         }
         try {
@@ -312,6 +374,32 @@ public final class WifiNetworkInstaller {
         Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
         return securities != null && securities.get(networkId) == security
                 && !ambiguousSecurity(gateway, networkId);
+    }
+
+    /** One listing, or null when unreadable (a throwing read counts as unreadable). */
+    private static Map<Integer, Listed> listing(Gateway gateway) {
+        try {
+            return gateway.listing();
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    private static Map<Integer, String> names(Map<Integer, Listed> listed) {
+        if (listed == null) {
+            return null;
+        }
+        Map<Integer, String> names = new java.util.HashMap<>();
+        for (Map.Entry<Integer, Listed> entry : listed.entrySet()) {
+            names.put(entry.getKey(), entry.getValue().ssid());
+        }
+        return names;
+    }
+
+    /** Whether this very listing carries {@code networkId} with exactly one known security type. */
+    private static boolean confirmedIn(Map<Integer, Listed> listed, int networkId) {
+        Listed entry = listed == null ? null : listed.get(networkId);
+        return entry != null && entry.confirmed();
     }
 
     /**

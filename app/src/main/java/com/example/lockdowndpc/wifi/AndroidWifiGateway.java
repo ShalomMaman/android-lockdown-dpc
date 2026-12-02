@@ -151,6 +151,39 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
         return sets;
     }
 
+    @Override
+    public boolean listsSecurity() {
+        return true;
+    }
+
+    /** Names and security types from ONE read of the platform's list. */
+    @Override
+    public Map<Integer, WifiNetworkInstaller.Listed> listing() {
+        List<WifiConfiguration> configs = configsForSecurities();
+        if (configs == null) {
+            return null;
+        }
+        Map<Integer, String> names = byId(configs);
+        Map<Integer, java.util.Set<WifiNetworkSpec.Security>> sets = new HashMap<>();
+        java.util.Set<Integer> unclassified = new java.util.HashSet<>();
+        for (WifiConfiguration config : configs) {
+            WifiNetworkSpec.Security security = securityOf(config);
+            java.util.Set<WifiNetworkSpec.Security> set = sets.computeIfAbsent(config.networkId,
+                    id -> java.util.EnumSet.noneOf(WifiNetworkSpec.Security.class));
+            if (security == null) {
+                unclassified.add(config.networkId);
+            } else {
+                set.add(security);
+            }
+        }
+        Map<Integer, WifiNetworkInstaller.Listed> out = new HashMap<>();
+        for (Map.Entry<Integer, String> entry : names.entrySet()) {
+            out.put(entry.getKey(), new WifiNetworkInstaller.Listed(entry.getValue(),
+                    sets.get(entry.getKey()), unclassified.contains(entry.getKey())));
+        }
+        return out;
+    }
+
     private List<WifiConfiguration> configsForSecurities() {
         if (wifi == null) {
             return null;

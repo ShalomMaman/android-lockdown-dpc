@@ -571,6 +571,65 @@ public class WifiRemovalRetryTest {
         assertFalse(wifi.ssids.containsKey(oldId));
     }
 
+    private SecurityAwareFakeWifi staffWithSecurityRead(String mode) {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        wifi.add(new WifiNetworkSpec("Staff", Security.WPA, false), "staff-pass-1".toCharArray());
+        switch (mode) {
+            case "empty" -> wifi.securityReadEmpty = true;
+            case "null" -> wifi.securityReadNull = true;
+            default -> wifi.securityReadThrows = true;
+        }
+        return wifi;
+    }
+
+    @Test
+    public void aSecurityReadThatTimesOutNeverAuthorisesRemovalOnEitherPath() {
+        for (String mode : new String[] {"empty", "null", "throws"}) {
+            SecurityAwareFakeWifi wifi = staffWithSecurityRead(mode);
+            int id = wifi.idOf("Staff", Security.WPA);
+            assertFalse(mode, WifiNetworkInstaller.uninstall(wifi, "Staff", id));
+            assertFalse(mode, WifiNetworkInstaller.uninstallReplaced(wifi, "Staff", id));
+            assertEquals(mode, 0, wifi.removeCalls);
+            assertTrue(mode, wifi.ssids.containsKey(id));
+        }
+    }
+
+    @Test
+    public void aSecurityReadThatTimesOutKeepsTheRecordPendingThenClears() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        int id = stored("Staff").networkId();
+
+        wifi.securityReadEmpty = true;
+        assertEquals("wifi:remove-failed", WifiNetworks.apply(context, plan(), wifi));
+        assertNotNull(stored("Staff"));
+        assertEquals(0, wifi.removeCalls);
+
+        wifi.securityReadEmpty = false;
+        assertNull(WifiNetworks.apply(context, plan(), wifi));
+        assertNull(stored("Staff"));
+        assertFalse(wifi.ssids.containsKey(id));
+    }
+
+    @Test
+    public void aReplacementKeepsItsOldIdPendingWhenTheSecurityReadTimesOut() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        int oldId = stored("Staff").networkId();
+
+        wifi.securityReadEmpty = true;
+        assertEquals("wifi:remove-failed",
+                WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi));
+        assertEquals(List.of(oldId), pendingIds());
+        assertEquals(0, wifi.removeCalls);
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+
+        wifi.securityReadEmpty = false;
+        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertTrue(pendingIds().isEmpty());
+        assertFalse(wifi.ssids.containsKey(oldId));
+    }
+
     private List<Integer> pendingIds() {
         return WifiNetworkStore.readPendingRemovals(context).stream().map(WifiNetworkStore.Entry::networkId).toList();
     }

@@ -15,6 +15,10 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     public final Map<Integer, String> ssids = new LinkedHashMap<>();
     public final Map<Integer, Security> securities = new HashMap<>();
     public boolean ownReadEmpty;
+    /** The security read (a second read) alone comes back empty, null or throwing, as on a timeout. */
+    public boolean securityReadEmpty;
+    public boolean securityReadNull;
+    public boolean securityReadThrows;
     public boolean refuseRemove;
     /** Refuses this many removals, then removes normally. */
     public int refuseRemovesLeft;
@@ -95,7 +99,21 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     }
 
     @Override
+    public boolean listsSecurity() {
+        return true;
+    }
+
+    @Override
     public Map<Integer, Security> securities() {
+        if (securityReadThrows) {
+            throw new IllegalStateException("timeout");
+        }
+        if (securityReadNull) {
+            return null;
+        }
+        if (securityReadEmpty) {
+            return new HashMap<>();
+        }
         if (legacyUnreadable) {
             return null;
         }
