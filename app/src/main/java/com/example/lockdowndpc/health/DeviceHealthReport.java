@@ -497,6 +497,7 @@ public final class DeviceHealthReport {
             case POLICY_NOT_REQUESTED -> R.string.health_finding_policy_not_requested;
             case POLICY_VERIFICATION_STALE -> R.string.health_finding_policy_verification_stale;
             case POLICY_VERIFIED -> R.string.health_finding_policy_verified;
+            case POLICY_HIDES_DEFERRED_SETUP -> R.string.health_finding_policy_hides_deferred_setup;
             case SYSTEM_CONTROL_FAULTED -> R.string.health_finding_system_control_faulted;
             case SYSTEM_CONTROL_ADVISORY_FAILED ->
                     R.string.health_finding_system_control_advisory_failed;
@@ -518,6 +519,7 @@ public final class DeviceHealthReport {
             case RECONCILIATION_FAILED -> R.string.health_finding_reconciliation_failed;
             case RECONCILIATION_UNKNOWN -> R.string.health_finding_reconciliation_unknown;
             case RECONCILIATION_NEVER_RUN -> R.string.health_finding_reconciliation_never_run;
+            case RECONCILIATION_DEFERRED -> R.string.health_finding_reconciliation_deferred;
             case RECONCILIATION_VERIFIED -> R.string.health_finding_reconciliation_verified;
             case KIOSK_FAULTED -> R.string.health_finding_kiosk_faulted;
             case KIOSK_TARGET_UNRESOLVED -> R.string.health_finding_kiosk_target_unresolved;
@@ -627,6 +629,7 @@ public final class DeviceHealthReport {
         return switch (outcome) {
             case NEVER_RUN -> R.string.health_reconciliation_never_run;
             case VERIFIED -> R.string.health_reconciliation_verified;
+            case DEFERRED -> R.string.health_reconciliation_deferred;
             case FAILED -> R.string.health_reconciliation_failed;
             case CRASHED -> R.string.health_reconciliation_crashed;
             case UNKNOWN -> R.string.health_reconciliation_unknown;

@@ -51,6 +51,9 @@ public final class DeviceHealthAssessor {
     /** How long an update check stays current before it is worth reporting. */
     public static final long UPDATE_CHECK_VALID_FOR_MILLIS = 7L * 24L * 60L * 60L * 1000L;
 
+    /** The pass-error prefix of a deferral flag ({@code hides-deferred:setup}). */
+    static final String HIDES_DEFERRED_PREFIX = "hides-deferred:";
+
     private DeviceHealthAssessor() {}
 
     /** The single answer an administrator asked for. */
@@ -132,6 +135,7 @@ public final class DeviceHealthAssessor {
         POLICY_NOT_REQUESTED("policy.not-requested"),
         POLICY_VERIFICATION_STALE("policy.verification-stale"),
         POLICY_VERIFIED("policy.verified"),
+        POLICY_HIDES_DEFERRED_SETUP("policy.hides-deferred-setup"),
 
         SYSTEM_CONTROL_FAULTED("system-control.faulted"),
         SYSTEM_CONTROL_ADVISORY_FAILED("system-control.advisory-failed"),
@@ -153,6 +157,7 @@ public final class DeviceHealthAssessor {
         RECONCILIATION_UNKNOWN("reconciliation.unknown"),
         RECONCILIATION_NEVER_RUN("reconciliation.never-run"),
         RECONCILIATION_VERIFIED("reconciliation.verified"),
+        RECONCILIATION_DEFERRED("reconciliation.deferred-setup"),
 
         KIOSK_FAULTED("kiosk.faulted"),
         KIOSK_TARGET_UNRESOLVED("kiosk.target-unresolved"),
@@ -300,8 +305,28 @@ public final class DeviceHealthAssessor {
             return;
         }
 
-        boolean contradictory = policy.verification() == PolicyVerification.VERIFIED
-                && !policy.verificationErrors().isEmpty();
+        // A hides-deferred flag is a state, not a pass error: setup is still holding
+        // the hides back. It is reported as unverified, since what is deferred is not
+        // in force, and a pass that carries it is never reported as verified.
+        boolean hidesDeferred = false;
+        boolean otherErrors = false;
+        for (String error : policy.verificationErrors()) {
+            if (error != null && error.startsWith(HIDES_DEFERRED_PREFIX)) {
+                hidesDeferred = true;
+            } else {
+                otherErrors = true;
+            }
+        }
+        if (hidesDeferred) {
+            findings.add(unverified(Finding.POLICY_HIDES_DEFERRED_SETUP));
+        }
+        boolean contradictory = policy.verification() == PolicyVerification.VERIFIED && otherErrors;
+        if (hidesDeferred && !otherErrors && (policy.verification() == PolicyVerification.VERIFIED
+                || policy.verification() == PolicyVerification.REQUESTED_NOT_VERIFIED)) {
+            // The pass read back clean apart from the deferral, which is already
+            // reported above; it is neither verified nor a fault.
+            return;
+        }
         if (policy.verification() == PolicyVerification.FAILED || contradictory) {
             // A stored "verified" that still carries errors is not evidence of
             // anything; the stricter of the two readings wins.
@@ -413,6 +438,8 @@ public final class DeviceHealthAssessor {
             case CRASHED -> findings.add(critical(Finding.RECONCILIATION_CRASHED));
             case FAILED -> findings.add(critical(Finding.RECONCILIATION_FAILED));
             case NEVER_RUN -> findings.add(unverified(Finding.RECONCILIATION_NEVER_RUN));
+            // Applied, but hides were held back for setup: not verified, not a fault.
+            case DEFERRED -> findings.add(unverified(Finding.RECONCILIATION_DEFERRED));
             case VERIFIED -> {
                 if (reconciliation.atMillis() <= 0L) {
                     findings.add(unverified(Finding.RECONCILIATION_UNKNOWN));

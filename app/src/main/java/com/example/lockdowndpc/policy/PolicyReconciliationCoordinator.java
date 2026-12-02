@@ -135,7 +135,9 @@ public final class PolicyReconciliationCoordinator {
                         Log.i(TAG, "Skipping reconciliation while protection is paused: " + reason);
                         return false;
                     }
-                    return applyAndRecord(appContext, reason).applied();
+                    // A pass that held hides back is not verified: the same answer
+                    // recordResult stores (DEFERRED), from the same pass result.
+                    return applyAndRecord(appContext, reason).verified();
                 },
                 exception -> recordCrash(appContext, reason, exception),
                 completion
@@ -258,19 +260,30 @@ public final class PolicyReconciliationCoordinator {
         // Recorded, not just logged: an unattended pass is the only
         // evidence a device has that it is still enforcing what it
         // was told to, and the health report reads it back.
+        //
+        // A pass that read back clean while holding hides back for setup is
+        // recorded as DEFERRED, never VERIFIED: what it deferred is not in force.
+        // The deferral is read from the pass result itself, not from a separate
+        // preference, so the stored outcome and the returned verification agree.
+        // Provisioning success (result.applied()) is unchanged.
+        boolean deferred = result.applied() && result.hidesDeferred();
+        ReconciliationRecord.Outcome outcome = !result.applied()
+                ? ReconciliationRecord.Outcome.FAILED
+                : deferred ? ReconciliationRecord.Outcome.DEFERRED : ReconciliationRecord.Outcome.VERIFIED;
         ReconciliationRecord.record(
                 appContext,
-                result.applied()
-                        ? ReconciliationRecord.Outcome.VERIFIED
-                        : ReconciliationRecord.Outcome.FAILED,
+                outcome,
                 reason,
-                result.applied() ? "" : summarize(result));
-        if (result.applied()) {
+                !result.applied() ? summarize(result)
+                        : deferred ? SetupPolicyStore.HIDES_DEFERRED_FLAG : "");
+        if (deferred) {
+            Log.i(TAG, "Reconciliation applied with hides deferred for setup: " + reason);
+        } else if (result.applied()) {
             Log.i(TAG, "Reconciliation verified: " + reason);
         } else {
             Log.e(TAG, "Reconciliation failed: " + reason);
         }
-        return result.applied();
+        return result.verified();
     }
 
     /** Records a pass that threw instead of returning a result. */

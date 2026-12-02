@@ -34,6 +34,12 @@ public final class ReconciliationRecord {
         NEVER_RUN,
         /** The pass applied the policy and read every part of it back. */
         VERIFIED,
+        /**
+         * The pass read back clean but held hides back for setup
+         * ({@code setup.deferHides}): what it deferred is not in force, so it is not
+         * verified. Not a failure either.
+         */
+        DEFERRED,
         /** The pass ran and the device disagreed with what was asked for. */
         FAILED,
         /** The pass threw. Distinguished from a failure: nothing is known. */

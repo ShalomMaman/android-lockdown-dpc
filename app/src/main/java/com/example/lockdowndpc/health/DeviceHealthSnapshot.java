@@ -474,6 +474,8 @@ public record DeviceHealthSnapshot(
     public enum ReconciliationOutcome {
         NEVER_RUN,
         VERIFIED,
+        /** Applied and read back, but hides were held back for setup: not verified. */
+        DEFERRED,
         FAILED,
         CRASHED,
         UNKNOWN

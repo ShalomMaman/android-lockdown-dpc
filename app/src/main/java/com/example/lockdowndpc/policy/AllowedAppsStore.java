@@ -396,6 +396,19 @@ public final class AllowedAppsStore {
     }
 
     /**
+     * A pass that read back clean but held hides back ({@code setup.deferHides}):
+     * stored as requested, not verified, with the deferral as its error. The
+     * verified timestamp is not touched, since what was deferred is not in force.
+     */
+    static synchronized void markApplyDeferred(Context context, String deferral) {
+        prefs(context).edit()
+                .putBoolean(KEY_ENABLED, true)
+                .putString(KEY_POLICY_STATE, PolicyState.APPLYING.name())
+                .putString(KEY_POLICY_ERROR, deferral)
+                .commit();
+    }
+
+    /**
      * When protection was last read back as applied, or 0 when it never has been.
      *
      * <p>Written only here, on the one path that has verified the policy rather
