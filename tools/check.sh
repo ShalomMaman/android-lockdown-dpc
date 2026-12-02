@@ -24,7 +24,13 @@ root="$(git rev-parse --show-toplevel)"
 if [[ "${OS:-}" == "Windows_NT" ]] && command -v powershell.exe >/dev/null 2>&1; then
   exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/tools/check.ps1"
 fi
-exec bash "$root/tools/check.sh"
+status=0
+bash "$root/tools/check.sh" || status=$?
+if [[ $status -eq 3 && "$(uname -s)" == "Darwin" ]]; then
+  echo "pre-push: local Gradle check skipped on macOS; CI verify runs it." >&2
+  exit 0
+fi
+exit $status
 HOOK
   chmod +x "$hook"
   echo "Installed pre-push hook: $hook"
