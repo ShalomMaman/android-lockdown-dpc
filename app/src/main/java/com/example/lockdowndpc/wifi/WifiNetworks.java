@@ -209,7 +209,9 @@ public final class WifiNetworks {
 
     /**
      * Tries again to remove each configuration still pending removal. One the store
-     * tracks again by SSID and security is live and forgotten, never removed. Within
+     * tracks again by SSID and security is live and never removed; it is forgotten at
+     * once within the recording boot, and after an unknown or changed boot only once
+     * the ownership read confirms the tracked network. Within
      * the boot that recorded it the stored id is used, and an entry tracked under the
      * same id is live too. After a reboot (or where either boot is unknown) ids may
      * have been handed out again, so an id match alone never clears a record: it is
@@ -230,10 +232,19 @@ public final class WifiNetworks {
             WifiNetworkStore.Entry old = record.entry();
             // Checked first: ids are only comparable within the boot that recorded them.
             boolean sameBoot = WifiNetworkStore.sameBoot(context, record);
-            boolean live = current.stream().anyMatch(entry ->
-                    (entry.ssid().equals(old.ssid()) && entry.security() == old.security())
-                            || (sameBoot && entry.networkId() == old.networkId()));
+            WifiNetworkStore.Entry trackedAgain = current.stream().filter(entry ->
+                    entry.ssid().equals(old.ssid()) && entry.security() == old.security())
+                    .findFirst().orElse(null);
+            boolean live = trackedAgain != null
+                    || (sameBoot && current.stream().anyMatch(entry -> entry.networkId() == old.networkId()));
             if (live) {
+                // Never removed. After an unknown or changed boot the stored ids cannot
+                // be trusted, so the record (and the warning) stays until the ownership
+                // read lists the tracked network itself.
+                if (!sameBoot && trackedAgain != null && !WifiNetworkInstaller.ownedAs(gateway,
+                        trackedAgain.ssid(), trackedAgain.networkId(), trackedAgain.security())) {
+                    left.add(record);
+                }
                 continue;
             }
             boolean gone = sameBoot

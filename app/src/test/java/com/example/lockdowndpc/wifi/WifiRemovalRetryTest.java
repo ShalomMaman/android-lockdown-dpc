@@ -422,6 +422,30 @@ public class WifiRemovalRetryTest {
         assertTrue(wifi.ssids.containsKey(ids[0]));
     }
 
+    @Test
+    public void afterARebootATrackedNetworkKeepsTheWarningUntilTheOwnershipReadConfirmsIt() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+
+        // Reboot: the store tracks Staff with the old security again, but the
+        // ownership read cannot confirm it (it comes back empty).
+        boot(4);
+        assertTrue(WifiNetworkStore.put(context, new WifiNetworkStore.Entry("Staff", Security.WPA, false,
+                WifiNetworkStore.Source.POLICY, ids[0], WifiNetworkInstaller.State.CONFIGURED, "wifi:saved")));
+        int removeCalls = wifi.removeCalls;
+        wifi.ownReadEmpty = true;
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(List.of(ids[0]), pendingIds());
+        assertEquals("a tracked network is never removed", removeCalls, wifi.removeCalls);
+
+        // The ownership read lists the tracked network: confirmed, warning gone.
+        wifi.ownReadEmpty = false;
+        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertTrue(pendingIds().isEmpty());
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[0]));
+    }
+
     private List<Integer> pendingIds() {
         return WifiNetworkStore.readPendingRemovals(context).stream().map(WifiNetworkStore.Entry::networkId).toList();
     }

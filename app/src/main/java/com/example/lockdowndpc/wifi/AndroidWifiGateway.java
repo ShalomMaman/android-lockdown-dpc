@@ -166,12 +166,13 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
     }
 
     /** The one security type a configuration carries, or null when it carries none or several. */
-    private static WifiNetworkSpec.Security securityOf(WifiConfiguration config) {
+    static WifiNetworkSpec.Security securityOf(WifiConfiguration config) {
         java.util.BitSet keys = config.allowedKeyManagement;
         if (keys == null) {
             return null;
         }
-        boolean none = keys.get(WifiConfiguration.KeyMgmt.NONE);
+        // Android also uses KeyMgmt.NONE for WEP: a WEP configuration is not open.
+        boolean none = keys.get(WifiConfiguration.KeyMgmt.NONE) && !looksLikeWep(config);
         boolean psk = keys.get(WifiConfiguration.KeyMgmt.WPA_PSK);
         boolean sae = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && keys.get(WifiConfiguration.KeyMgmt.SAE);
         int kinds = (none ? 1 : 0) + (psk ? 1 : 0) + (sae ? 1 : 0);
@@ -179,6 +180,19 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
             return null;
         }
         return none ? WifiNetworkSpec.Security.NONE : psk ? WifiNetworkSpec.Security.WPA : WifiNetworkSpec.Security.SAE;
+    }
+
+    /** WEP: key management NONE together with WEP keys or the shared-key authentication algorithm. */
+    private static boolean looksLikeWep(WifiConfiguration config) {
+        if (config.wepKeys != null) {
+            for (String key : config.wepKeys) {
+                if (key != null && !key.isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return config.allowedAuthAlgorithms != null
+                && config.allowedAuthAlgorithms.get(WifiConfiguration.AuthAlgorithm.SHARED);
     }
 
     @android.annotation.SuppressLint("MissingPermission")

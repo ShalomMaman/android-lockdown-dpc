@@ -258,15 +258,7 @@ public final class WifiNetworkInstaller {
      */
     public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid, int networkId,
                                                        WifiNetworkSpec.Security security) {
-        if (networkId < 0 || security == null || !ownershipKnowable(gateway)) {
-            return false;
-        }
-        Map<Integer, String> own = ownNetworks(gateway);
-        if (own == null || own.isEmpty() || !ssid.equals(own.get(networkId))) {
-            return false;
-        }
-        Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
-        if (securities == null || securities.get(networkId) != security) {
+        if (!ownedAs(gateway, ssid, networkId, security)) {
             return false;
         }
         try {
@@ -276,6 +268,23 @@ public final class WifiNetworkInstaller {
         } catch (RuntimeException refused) {
             return false;
         }
+    }
+
+    /**
+     * Whether the Android 12+ ownership read lists exactly {@code networkId} as this
+     * app's network {@code ssid} with {@code security}. False for anything less: an
+     * unreadable, empty or legacy list, or an id that names something else now.
+     */
+    public static boolean ownedAs(Gateway gateway, String ssid, int networkId, WifiNetworkSpec.Security security) {
+        if (networkId < 0 || security == null || !ownershipKnowable(gateway)) {
+            return false;
+        }
+        Map<Integer, String> own = ownNetworks(gateway);
+        if (own == null || own.isEmpty() || !ssid.equals(own.get(networkId))) {
+            return false;
+        }
+        Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
+        return securities != null && securities.get(networkId) == security;
     }
 
     private static Map<Integer, WifiNetworkSpec.Security> securities(Gateway gateway) {
