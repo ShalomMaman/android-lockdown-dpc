@@ -216,6 +216,11 @@ public final class WifiNetworkInstaller {
             // never guess which configuration to delete.
             return false;
         }
+        if (ambiguousSecurity(gateway, networkId)) {
+            // The id is listed under conflicting security types: nothing proves which
+            // configuration it is, so nothing is removed and the caller keeps its record.
+            return false;
+        }
         try {
             if (gateway.remove(networkId)) {
                 return true;
@@ -251,6 +256,10 @@ public final class WifiNetworkInstaller {
         if (!ssid.equals(visible.get(networkId))) {
             // The stored id no longer names this SSID: that configuration is gone.
             return true;
+        }
+        if (ambiguousSecurity(gateway, networkId)) {
+            // Conflicting security types under this id: never removed, stays pending.
+            return false;
         }
         try {
             if (gateway.remove(networkId)) {
@@ -301,7 +310,35 @@ public final class WifiNetworkInstaller {
             return false;
         }
         Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
-        return securities != null && securities.get(networkId) == security;
+        return securities != null && securities.get(networkId) == security
+                && !ambiguousSecurity(gateway, networkId);
+    }
+
+    /**
+     * Whether the listing shows {@code networkId} under more than one security type,
+     * or under a known type next to one that cannot be classified, in whatever order
+     * the entries come. Every removal path refuses such an id. A gateway that cannot
+     * list security types says nothing here.
+     */
+    static boolean ambiguousSecurity(Gateway gateway, int networkId) {
+        try {
+            Map<Integer, java.util.Set<WifiNetworkSpec.Security>> sets = gateway.securitySets();
+            if (sets == null) {
+                return false;
+            }
+            java.util.Set<WifiNetworkSpec.Security> listed = sets.get(networkId);
+            if (listed == null) {
+                return false;
+            }
+            if (listed.size() > 1) {
+                return true;
+            }
+            Map<Integer, WifiNetworkSpec.Security> single = gateway.securities();
+            return single != null && !single.containsKey(networkId);
+        } catch (RuntimeException unreadable) {
+            // Fail closed: a listing that cannot be read twice is not proof of anything.
+            return true;
+        }
     }
 
     /**

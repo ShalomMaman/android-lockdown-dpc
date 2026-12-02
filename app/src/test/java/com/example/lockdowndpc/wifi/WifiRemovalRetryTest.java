@@ -489,6 +489,88 @@ public class WifiRemovalRetryTest {
         assertFalse(WifiNetworkInstaller.ownedAs(wifi, "Staff", ids[0], Security.WPA));
     }
 
+    /** Lists the id under both types, whichever entry the platform returns first. */
+    private int ambiguousStaff(SecurityAwareFakeWifi wifi, Security primary, Security extra) {
+        int id = wifi.add(new WifiNetworkSpec("Staff", primary, false), "staff-pass-1".toCharArray());
+        wifi.alsoListedAs.put(id, extra);
+        return id;
+    }
+
+    @Test
+    public void uninstallNeverRemovesAnIdListedUnderConflictingSecurities() {
+        for (Security[] order : new Security[][] {{Security.WPA, Security.SAE}, {Security.SAE, Security.WPA}}) {
+            SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+            int id = ambiguousStaff(wifi, order[0], order[1]);
+            assertFalse(WifiNetworkInstaller.uninstall(wifi, "Staff", id));
+            assertEquals(0, wifi.removeCalls);
+            assertTrue(wifi.ssids.containsKey(id));
+        }
+    }
+
+    @Test
+    public void uninstallReplacedNeverRemovesAnIdListedUnderConflictingSecurities() {
+        for (Security[] order : new Security[][] {{Security.WPA, Security.SAE}, {Security.SAE, Security.WPA}}) {
+            SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+            int id = ambiguousStaff(wifi, order[0], order[1]);
+            assertFalse(WifiNetworkInstaller.uninstallReplaced(wifi, "Staff", id));
+            assertEquals(0, wifi.removeCalls);
+            assertTrue(wifi.ssids.containsKey(id));
+        }
+    }
+
+    @Test
+    public void afterARebootAnAmbiguousListingNeverAuthorisesRemovalInEitherOrder() {
+        for (Security[] order : new Security[][] {{Security.WPA, Security.SAE}, {Security.SAE, Security.WPA}}) {
+            SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+            int id = ambiguousStaff(wifi, order[0], order[1]);
+            assertFalse(WifiNetworkInstaller.ownedAs(wifi, "Staff", id, Security.WPA));
+            assertFalse(WifiNetworkInstaller.uninstallReplacedAfterReboot(wifi, "Staff", id, Security.WPA));
+            assertEquals(0, wifi.removeCalls);
+        }
+    }
+
+    @Test
+    public void aDocumentRemovalOfAnAmbiguousIdKeepsTheEntryAndReportsFailure() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        int id = stored("Staff").networkId();
+        wifi.alsoListedAs.put(id, Security.SAE);
+        assertEquals("wifi:remove-failed", WifiNetworks.apply(context, plan(), wifi));
+        assertNotNull(stored("Staff"));
+        assertEquals(0, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(id));
+
+        wifi.alsoListedAs.clear();
+        assertNull(WifiNetworks.apply(context, plan(), wifi));
+        assertNull(stored("Staff"));
+        assertFalse(wifi.ssids.containsKey(id));
+    }
+
+    @Test
+    public void aReplacementWhoseOldIdIsAmbiguousStaysPendingThenClearsOnceUnambiguous() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        int oldId = stored("Staff").networkId();
+        wifi.alsoListedAs.put(oldId, Security.SAE);
+
+        assertEquals("wifi:remove-failed",
+                WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi));
+        assertEquals(List.of(oldId), pendingIds());
+        assertEquals(0, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(oldId));
+        // The same boot's retry agrees with the post-reboot retry: still pending.
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        boot(4);
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(0, wifi.removeCalls);
+
+        wifi.alsoListedAs.clear();
+        boot(4);
+        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertTrue(pendingIds().isEmpty());
+        assertFalse(wifi.ssids.containsKey(oldId));
+    }
+
     private List<Integer> pendingIds() {
         return WifiNetworkStore.readPendingRemovals(context).stream().map(WifiNetworkStore.Entry::networkId).toList();
     }
