@@ -134,6 +134,11 @@ public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start,
         return best;
     }
 
+    /** An override end no earlier than 0 and no later than one override from {@code nowMillis}. */
+    public static long capOverrideUntil(long untilMillis, long nowMillis) {
+        return Math.max(0L, Math.min(untilMillis, nowMillis + OVERRIDE_MINUTES * 60_000L));
+    }
+
     /** "sun" ... "sat". */
     public static String dayWire(DayOfWeek day) {
         return day.name().substring(0, 3).toLowerCase(java.util.Locale.ROOT);

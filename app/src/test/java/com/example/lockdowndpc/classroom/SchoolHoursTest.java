@@ -103,4 +103,15 @@ public class SchoolHoursTest {
         // A spent override is ignored.
         assertEquals(at("2026-12-02T07:30"), ON.nextChange(at("2026-12-01T18:00"), until).toInstant());
     }
+
+    @Test
+    public void anOverrideIsCappedAtOneOverrideFromNow() {
+        long now = 1_800_000_000_000L;
+        long longest = SchoolHours.OVERRIDE_MINUTES * 60_000L;
+        assertEquals(now + 60_000L, SchoolHours.capOverrideUntil(now + 60_000L, now));
+        assertEquals(now + longest, SchoolHours.capOverrideUntil(now + longest, now));
+        assertEquals(now + longest, SchoolHours.capOverrideUntil(Long.MAX_VALUE, now));
+        assertEquals(0L, SchoolHours.capOverrideUntil(0L, now));
+        assertEquals(0L, SchoolHours.capOverrideUntil(-5L, now));
+    }
 }
