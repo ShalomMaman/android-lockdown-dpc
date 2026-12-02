@@ -89,23 +89,34 @@ public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start,
 
     /**
      * The next opening at or after {@code now}, or null while the switch is off.
-     * Same local-time rule as {@link #open}: on a daylight-saving gap the
-     * opening is the first instant at or past the start time (the jump), on an
-     * overlap its first occurrence.
+     * An opening is an instant where {@link #open} turns from false to true, so
+     * the answer always agrees with the open/closed rule: on a daylight-saving
+     * gap it is the jump (or nothing, when the whole window lies inside the
+     * skipped hour), and on an overlap it can be the moment the clock goes back.
      */
     public ZonedDateTime nextOpening(Instant now) {
         if (!enabled) {
             return null;
         }
+        TreeSet<Instant> candidates = new TreeSet<>();
         LocalDate date = now.atZone(zone).toLocalDate();
         for (int offset = 0; offset <= 8; offset++) {
             LocalDate day = date.plusDays(offset);
             if (days.contains(day.getDayOfWeek())) {
-                for (Instant opening : edgeInstants(day.atTime(start))) {
-                    if (!opening.isBefore(now)) {
-                        return opening.atZone(zone);
-                    }
-                }
+                candidates.addAll(edgeInstants(day.atTime(start)));
+                candidates.addAll(edgeInstants(day.atTime(end)));
+            }
+        }
+        ZoneRules rules = zone.getRules();
+        Instant horizon = date.plusDays(9).atStartOfDay(zone).toInstant();
+        for (ZoneOffsetTransition transition = rules.nextTransition(now.minusMillis(1));
+             transition != null && transition.getInstant().isBefore(horizon);
+             transition = rules.nextTransition(transition.getInstant())) {
+            candidates.add(transition.getInstant());
+        }
+        for (Instant candidate : candidates.tailSet(now, true)) {
+            if (open(candidate) && !open(candidate.minusMillis(1))) {
+                return candidate.atZone(zone);
             }
         }
         return null;
