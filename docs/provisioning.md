@@ -166,16 +166,14 @@ passphrase), and the DPC saves it as **its own** network in
 `PolicyComplianceActivity`, before the first policy pass:
 
 - `WifiManager.addNetwork` as Device Owner, then `enableNetwork` for auto-join.
+  It persists across reboots like any saved network.
   If the add lands on a configuration another app created (the setup wizard's),
-  the DPC removes it and adds it again with the same IP and proxy settings, so the
-  Device Owner owns it and hiding an app can never delete it; where those settings
-  cannot be read or carried it keeps the original instead and reports
-  `wifi:takeover-skipped`. It persists across reboots like any saved network.
-  See [A takeover never reduces connectivity](#a-takeover-never-reduces-connectivity).
+  or one whose creator the DPC cannot prove, the DPC **never removes it**: it keeps
+  it as it is, enables it, and reports the warning `wifi:owned-elsewhere`. The
+  setup wizard then stays visible so Android does not delete it. See
+  [Another app's network is never removed](#another-apps-network-is-never-removed).
 - It works while the kiosk holds `DISALLOW_CONFIG_WIFI`: the platform refuses that
   restriction only to non-admin apps.
-- If it had to take the network over, it asks Android to rejoin it at once, because
-  the deleted configuration may have been the one the tablet was connected through.
 - The DPC reads the network back by SSID (Android 12 and later:
   `getCallerConfiguredNetworks`, which needs no location access; Android 8–11 can
   report it as unverified). Every policy pass reads it back again, and the health
@@ -205,7 +203,9 @@ escape surface, but a policy pass leaves it exactly as it is until Android repor
 setup complete (`user_setup_complete`); a content-triggered job runs one pass when
 that value changes, so the wizard is hidden as soon as setup ends. Hiding it while
 setup still waits on the compliance step killed the wizard ("Android Setup keeps stopping" when it was later
-shown again) and deleted the network it had saved.
+shown again) and deleted the network it had saved. After setup, it is hidden only
+when that cannot delete a saved network
+([Setup packages that own a network stay visible](#setup-packages-that-own-a-network-stay-visible)).
 
 ### Factory reset protection accounts
 
@@ -1489,72 +1489,73 @@ counts as the same, still wanted network only when its id was also issued in the
 current boot; a number match with any other tracked network keeps the removal
 pending and reported.
 
-Taking over a network another app created is outside this list check: right
-after a save, when the configuration does not belong to the DPC (or the release
-cannot say who created it), the DPC removes the id the platform just returned for
-that save and saves the network again at once, and only after reading its
-settings under that id (see below).
 A replacement the platform refuses to save keeps the old network and its pending
-record as they were.
+record as they were. No removal path ever touches a configuration the DPC did not
+create (see below).
 
-#### A takeover never reduces connectivity
+#### Another app's network is never removed
 
-Android keeps one saved configuration per SSID and security type, so the DPC
-cannot save its own copy first and remove the other app's afterwards: on every
-supported release (Android 8 to 16) a second save with the same values only
-updates the existing configuration and keeps its creator. A takeover has to
-remove first, and removing and saving again also drops what the configuration
-carried beyond name, security and password: its IP and proxy settings. The rule
-is therefore that a takeover must never leave the tablet with less working Wi-Fi
-than it had:
+Android keeps one saved configuration per SSID and security type, and remembers
+which app created it. When the DPC saves a network that the setup wizard (or any
+other app) already saved, the platform updates that configuration in place and
+keeps its creator. Earlier builds then removed it and saved it again so that the
+DPC would own it (a "takeover"). That cannot be made safe: the old configuration
+has to go first, and every way the re-save can fail or differ (a refused save,
+IP or proxy settings the DPC cannot always read) leaves the tablet with less
+working Wi-Fi than it had. So there is no takeover:
 
-1. **Read the original's settings first.** The DPC reads the configuration's IP
-   assignment and proxy by its id. Where it cannot read them (Android 10 and 11
-   without location access, which the DPC does not hold; another app's network
-   on Android 12 and later), or cannot carry them (a static IP: no public API
-   saves one), there is **no takeover**. The original stays as it was (with the
-   document's password), still another app's, reported `wifi:takeover-skipped`.
-2. **Remove only what was read.** A remove that is refused or throws is followed
-   by a fresh read: only when it shows the original unchanged is the remove known
-   not to have taken effect (`wifi:not-owned` for a refusal, `wifi:takeover-skipped`
-   for a throw). Anything else is treated as removed.
-3. **Save it again with the same settings, and prove it.** Up to three attempts,
-   each carrying the original's proxy (`WifiConfiguration.setHttpProxy`); then the
-   new configuration must read back with the same IP assignment and proxy, enable
-   for auto-join, and read back by SSID.
+- **The DPC never removes a configuration it did not create.** Not when saving,
+  not when a document drops the network (it is only no longer tracked), and not
+  when the network changes security type (the other app's old configuration
+  stays).
+- The configuration is kept as it is (with the document's password saved into
+  it), enabled for auto-join, and reported `wifi:owned-elsewhere`. That is a
+  **warning, not a failure**: the network counts as saved, health lists it with
+  that code, and every policy pass's read-back repeats it.
+- **Proof of creation.** Android 12 and later: the DPC's own list
+  (`getCallerConfiguredNetworks`) carries the id. Android 8 to 11 have no such
+  API: a save is the DPC's own when a readable saved list taken just before the
+  add did not carry the returned id and one taken just after does (Android issues
+  a new id only for a new configuration), or when the DPC recorded that SSID and
+  security as its own creation before (an update keeps the creator). Android 10
+  and 11 list nothing without location access, so there a first save of a
+  network another app already saved is always `wifi:owned-elsewhere`.
 
-| What happens | Result |
+What keeps such a network alive is the package side, next.
+
+#### Setup packages that own a network stay visible
+
+Android deletes every network an app saved when that app is hidden, disabled or
+uninstalled (`WifiServiceImpl` drops them with the package). This is what took a
+classroom tablet offline in a drill: its network had been saved by the setup
+wizard, and the kiosk policy hid the wizard as an escape surface after setup.
+
+So a policy pass never hides, disables or suspends a setup or provisioning
+package (the Google setup wizard, managed provisioning, the AOSP setup stub,
+Samsung's setup wizard) while a saved network the DPC did not create may exist.
+It keeps the package visible instead, logs `apps:kept-network-owner` and writes
+it to the audit log when that starts. The decision:
+
+| Android | The setup package may be hidden only when |
 |---|---|
-| Settings unreadable, or a static IP | No takeover; original kept, `wifi:takeover-skipped` (unverified). |
-| The remove is refused, original still there | Original kept, `wifi:not-owned` (unverified). |
-| The remove throws, original still there | Original kept, `wifi:takeover-skipped` (unverified). |
-| Re-saved at the first attempt, settings verified, enabled | `wifi:saved`: the takeover is complete. |
-| A later attempt saved it, settings verified, enabled | `wifi:takeover-restored`. |
-| Saved, but the settings do not read back the same | `wifi:takeover-settings-unverified`. |
-| Saved, but Android refused to enable it | `wifi:takeover-enable-failed`; never `saved`/configured. |
-| Saved and enabled, but the read-back says missing | `wifi:takeover-unconfirmed`. |
-| No attempt saved it | `failed` with `wifi:takeover-lost`: the platform refused three saves in a row, so the network is missing until it is saved again. |
+| 12 and later (API 31+) | The whole saved list (`getConfiguredNetworks`) and the DPC's own list both read, and every saved network is the DPC's own. An unreadable or empty whole list keeps the package visible. |
+| 8 to 11 (API 26–30) | No API names a creator, so it is decided from what the DPC recorded: the policy document has a Wi-Fi section that saved at least one network, and every network the DPC tracks (document, QR code, kiosk sheet) is provably its own creation (not failed, missing or `wifi:owned-elsewhere`). A network the document does not list may then still go with the wizard, but the tablet keeps the document's own networks. |
+| Every release | A tracked network reported `wifi:owned-elsewhere` keeps the package visible. |
 
-**Every result but `wifi:saved` blocks that pass's removals.** A policy document
-apply that sees one removes nothing in that pass: not a network the document
-dropped, not the old configuration of a network that changed security type (it
-stays pending), and no earlier pending removal. A fallback the tablet may now
-depend on therefore stays. The apply result reports the code: a warning
-(`wifi:not-owned`, `wifi:takeover-*`) keeps the document's other steps going and
-appears in the result's `errors` (the `wifi:networks` step still counts);
-`wifi:takeover-lost` is an error and stops the apply, like any failed save. The
-kiosk settings sheet shows a warning for every such code and its own message for
-a lost network, and a sheet save under another security type keeps the old
-configuration (pending) when its takeover is not complete. The provisioning seed
-tries a lost network again from its fallback.
+The cost is containment: in kiosk mode the wizard stays visible (Lock Task still
+keeps it from being navigated to). Connectivity wins because a kiosk the
+administrator can no longer reach cannot be repaired remotely. The next pass
+whose check passes hides the package again; nothing has to be re-sent.
 
-On Android 12 and later only another app's configuration is ever taken over; the
-DPC's own network is updated in place. Android 8 and 9 (and 10 and 11 where the
-saved list is readable) cannot say who created a network, so every save goes
-through the takeover and the rules above. On Android 10 and 11 without location
-access every save is therefore reported `wifi:takeover-skipped` and removes
-nothing in that pass: apply the removals with a document that does not re-send
-any password (no network is saved again, so nothing is taken over).
+#### Every code is reported
+
+A document apply reports every Wi-Fi code in the result's `errors`. A warning
+(`wifi:owned-elsewhere`) keeps the `wifi:networks` step and the document's other
+steps going. An error (`wifi:save-failed`, `wifi:remove-failed`,
+`wifi:store-failed`) stops the apply as before, and the warnings of that pass are
+still listed next to it: a failed save never hides an owned-elsewhere network.
+The kiosk settings sheet saves through the same installer, so it never removes
+another app's configuration either.
 
 **A network a teacher adds on the tablet stays outside the set too.** The kiosk
 settings sheet (⚙, after the administrator PIN) saves a network through the same

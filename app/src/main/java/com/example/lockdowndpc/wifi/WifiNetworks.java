@@ -104,25 +104,51 @@ public final class WifiNetworks {
      * come first and removals last, so a network that fails to save never leaves the
      * tablet without the ones it had; a configuration of another security type is
      * dropped only once every save of the pass is done. Null on success, else the
-     * first error code.
-     *
-     * <p>A save whose takeover did not end in a confirmed, enabled re-save with the
-     * original's settings ({@link WifiNetworkInstaller#isTakeoverWarning}) stops every
-     * removal of the pass: no replaced configuration, no pending record and no network
-     * the document dropped is removed, so a fallback the tablet may now depend on
-     * stays. The pass then returns that warning code ({@code wifi:not-owned} or
-     * {@code wifi:takeover-*}); {@link #isWarning} tells it from an error. A
-     * takeover that lost the network ({@code wifi:takeover-lost}) is an error. The
-     * caller owns the plan and wipes its passphrases.
+     * first error code, else the first warning; {@link #applyAll} returns every code.
+     * The caller owns the plan and wipes its passphrases.
      */
     public static String apply(Context context, WifiPolicyPlan plan) {
         return apply(context, plan, new AndroidWifiGateway(context));
     }
 
+    /** Every code of one {@link #apply} pass, errors first; see {@link Applied}. */
+    public static Applied applyAll(Context context, WifiPolicyPlan plan) {
+        return applyAll(context, plan, new AndroidWifiGateway(context));
+    }
+
     static String apply(Context context, WifiPolicyPlan plan, WifiNetworkInstaller.Saving gateway) {
+        return applyAll(context, plan, gateway).first();
+    }
+
+    /**
+     * The codes of one pass. {@code errors}: a save or removal that did not happen.
+     * {@code warnings}: what was saved but deserves the owner's attention
+     * ({@link #isWarning}, today {@link WifiNetworkInstaller#OWNED_ELSEWHERE}). A
+     * warning is never dropped because an error was found too.
+     */
+    public record Applied(List<String> errors, List<String> warnings) {
+        public Applied {
+            errors = List.copyOf(errors);
+            warnings = List.copyOf(warnings);
+        }
+
+        /** The first error, else the first warning, else null. */
+        public String first() {
+            return !errors.isEmpty() ? errors.get(0) : warnings.isEmpty() ? null : warnings.get(0);
+        }
+
+        /** Every code, errors first. */
+        public List<String> codes() {
+            List<String> all = new ArrayList<>(errors);
+            all.addAll(warnings);
+            return all;
+        }
+    }
+
+    static Applied applyAll(Context context, WifiPolicyPlan plan, WifiNetworkInstaller.Saving gateway) {
         synchronized (WifiNetworkStore.class) {
-            String first = null;
-            String warning = null;
+            List<String> errors = new ArrayList<>();
+            List<String> warnings = new ArrayList<>();
             List<WifiNetworkStore.Entry> before = WifiNetworkStore.read(context);
             List<WifiNetworkStore.Entry> replaced = new ArrayList<>();
             for (WifiPolicyPlan.Save network : plan.save) {
@@ -131,30 +157,21 @@ public final class WifiNetworks {
                         network.spec(), network.secret(), WifiNetworkStore.Source.POLICY, false);
                 WifiNetworkInstaller.Result result = saved.result();
                 if (result.state() == State.FAILED) {
-                    String code = WifiNetworkInstaller.TAKEOVER_LOST.equals(result.code())
-                            ? result.code() : "wifi:save-failed";
-                    first = first == null ? code : first;
-                } else if (WifiNetworkInstaller.isTakeoverWarning(result.code())) {
-                    warning = warning == null ? result.code() : warning;
+                    addOnce(errors, "wifi:save-failed");
+                } else if (isWarning(result.code())) {
+                    addOnce(warnings, result.code());
                 }
                 if (saved.replacedDeferred()) {
                     replaced.add(previous);
                 }
             }
-            if (first != null) {
+            if (!errors.isEmpty()) {
                 // A network failed to save: keep every network the tablet has, so it
                 // stays reachable; the owner re-sends the document once it is fixed.
                 // No cleanup either: a rejected replacement leaves the old entry
                 // tracked, and its pending record stays as the kiosk save leaves it.
-                return first;
-            }
-            if (warning != null) {
-                // A takeover did not end in a confirmed, enabled re-save: the network it
-                // concerns may not be the tablet's for good, so nothing is removed in
-                // this pass. Replaced configurations stay pending (a later pass retries
-                // them) and every dropped network stays tracked; the next apply of the
-                // document tries again.
-                return warning;
+                // The warnings of the saves that did succeed are still reported.
+                return new Applied(errors, warnings);
             }
             for (WifiNetworkStore.Entry previous : replaced) {
                 removeReplaced(context, gateway, previous);
@@ -164,15 +181,22 @@ public final class WifiNetworks {
             boolean replacedPending = retryPending(context, gateway)[1] > 0;
             if (replacedPending) {
                 // Reported, but the document's other removals still go ahead.
-                first = "wifi:remove-failed";
+                addOnce(errors, "wifi:remove-failed");
             }
             List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
             boolean removed = false;
             for (WifiNetworkStore.Entry entry : plan.remove) {
+                if (!WifiNetworkInstaller.provenOwn(State.CONFIGURED, entry.code())) {
+                    // Another app's configuration (or one this app cannot prove it
+                    // created): never removed. The document no longer lists it, so it
+                    // is no longer tracked; the platform keeps it as it is.
+                    removed |= stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
+                    continue;
+                }
                 boolean idFromThisBoot = WifiNetworkStore.idFromThisBoot(context, entry);
                 if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId(), entry.security(),
                         idFromThisBoot)) {
-                    first = first == null ? "wifi:remove-failed" : first;
+                    addOnce(errors, "wifi:remove-failed");
                     // Not confirmed: the document no longer keeps this network, so it
                     // becomes a pending removal (with the boot its id was issued in)
                     // that every later pass, the recurring one included, retries and
@@ -188,9 +212,15 @@ public final class WifiNetworks {
                         context.getString(R.string.audit_wifi_removed, isolate(entry.ssid())));
             }
             if (removed && !WifiNetworkStore.write(context, stored)) {
-                first = first == null ? "wifi:store-failed" : first;
+                addOnce(errors, "wifi:store-failed");
             }
-            return first;
+            return new Applied(errors, warnings);
+        }
+    }
+
+    private static void addOnce(List<String> codes, String code) {
+        if (!codes.contains(code)) {
+            codes.add(code);
         }
     }
 
@@ -205,10 +235,9 @@ public final class WifiNetworks {
         }
     }
 
-    /** Whether a code {@link #apply} returned is a warning (the networks were saved; nothing was removed). */
+    /** Whether a code {@link #apply} returned is a warning: the network was saved and enabled. */
     public static boolean isWarning(String code) {
-        return WifiNetworkInstaller.isTakeoverWarning(code)
-                && !WifiNetworkInstaller.TAKEOVER_LOST.equals(code);
+        return WifiNetworkInstaller.OWNED_ELSEWHERE.equals(code);
     }
 
     /** The store's entry for {@code ssid}, or null. */
@@ -231,9 +260,9 @@ public final class WifiNetworks {
      * ({@link Saved#replacedRemoved} false) and retried on every later pass
      * ({@link #retryPendingRemovals}). A save the platform rejects leaves the
      * store's entry and the pending record as they were: the old configuration is
-     * still the tablet's, and stays tracked. A save whose takeover did not end in a
-     * confirmed, enabled re-save ({@link WifiNetworkInstaller#isTakeoverWarning})
-     * removes nothing: the old configuration stays pending. Call with the store lock held.
+     * still the tablet's, and stays tracked. A replaced configuration this app cannot
+     * prove it created ({@link WifiNetworkInstaller#provenOwn}) is never removed: it
+     * is only no longer tracked. Call with the store lock held.
      */
     public static Saved saveReplacing(Context context, WifiNetworkInstaller.Saving gateway,
                                       WifiNetworkStore.Entry previous, WifiNetworkSpec spec, char[] secret,
@@ -250,14 +279,20 @@ public final class WifiNetworks {
                                WifiNetworkStore.Entry previous, WifiNetworkSpec spec, char[] secret,
                                WifiNetworkStore.Source source, boolean removeNow) {
         boolean held = previous != null && previous.ssid().equals(spec.ssid()) && previous.networkId() >= 0;
-        boolean replacing = held && previous.security() != spec.security();
+        // Another app's configuration under the old security type is left as it is.
+        boolean replacing = held && previous.security() != spec.security()
+                && !WifiNetworkInstaller.ownershipUnproven(previous.code());
+        // Android 8 to 11 cannot name a creator: an update in place of a configuration
+        // this app recorded as its own creation keeps that creator.
+        boolean provenOwnBefore = held && previous.security() == spec.security()
+                && WifiNetworkInstaller.provenOwn(previous.state(), previous.code());
         if (replacing && !WifiNetworkStore.addPendingRemoval(context, previous)) {
             // Without that record the old id would be lost: change nothing.
             return new Saved(WifiNetworkInstaller.Result.failed("wifi:store-failed"), true);
         }
         // A rejected save (no id) never overwrites the entry of a configuration the
         // tablet still has: its id stays tracked, and any pending record stays too.
-        WifiNetworkInstaller.Result result = save(context, gateway, spec, secret, source, held);
+        WifiNetworkInstaller.Result result = save(context, gateway, spec, secret, source, held, provenOwnBefore);
         if (!replacing || result.networkId() < 0) {
             return new Saved(result, true);
         }
@@ -265,13 +300,6 @@ public final class WifiNetworks {
             // The platform updated the old configuration in place.
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
-        }
-        if (WifiNetworkInstaller.isTakeoverWarning(result.code())) {
-            // The new configuration is not confirmed as the tablet's own: the old one
-            // may be what keeps it online. It stays pending, retried by later passes.
-            AuditLog.append(context, AuditEvent.WIFI_NETWORK_UNVERIFIED,
-                    context.getString(R.string.audit_wifi_replaced_pending, isolate(previous.ssid())));
-            return new Saved(result, false);
         }
         if (!removeNow) {
             return new Saved(result, false, true);
@@ -406,15 +434,16 @@ public final class WifiNetworks {
 
     static WifiNetworkInstaller.Result save(Context context, WifiNetworkInstaller.Saving gateway, WifiNetworkSpec spec,
                                             char[] secret, WifiNetworkStore.Source source) {
-        return save(context, gateway, spec, secret, source, false);
+        return save(context, gateway, spec, secret, source, false, false);
     }
 
     /** With {@code keepOnReject}, a save the platform rejected (no id) leaves the stored entry as it was. */
     private static WifiNetworkInstaller.Result save(Context context, WifiNetworkInstaller.Saving gateway,
                                                     WifiNetworkSpec spec, char[] secret,
-                                                    WifiNetworkStore.Source source, boolean keepOnReject) {
+                                                    WifiNetworkStore.Source source, boolean keepOnReject,
+                                                    boolean provenOwnBefore) {
         WifiNetworkInstaller.Result result = gateway.supports(spec.security())
-                ? WifiNetworkInstaller.install(gateway, spec, secret)
+                ? WifiNetworkInstaller.install(gateway, spec, secret, provenOwnBefore)
                 : WifiNetworkInstaller.Result.failed("wifi:security-unsupported-on-device");
         if (!keepOnReject || result.networkId() >= 0) {
             WifiNetworkStore.put(context, new WifiNetworkStore.Entry(spec.ssid(), spec.security(), spec.hidden(),
@@ -474,6 +503,9 @@ public final class WifiNetworks {
             if (now.state() != State.CONFIGURED) {
                 notes.add("wifi:" + now.state().name().toLowerCase(java.util.Locale.ROOT));
             }
+            if (WifiNetworkInstaller.OWNED_ELSEWHERE.equals(now.code())) {
+                notes.add(WifiNetworkInstaller.OWNED_ELSEWHERE);
+            }
         }
         if (changed && !WifiNetworkStore.write(context, updated)) {
             Log.w(TAG, "wifi-state-not-saved");
@@ -483,8 +515,10 @@ public final class WifiNetworks {
 
     /** One entry against the networks the platform shows; null {@code visible}: unreadable. */
     static WifiNetworkStore.Entry readBack(WifiNetworkStore.Entry entry, Map<Integer, String> visible) {
-        if (entry.state() == State.FAILED) {
-            // Never saved: nothing to read back until the owner sends it again.
+        if (entry.state() == State.FAILED || WifiNetworkInstaller.ownershipUnproven(entry.code())) {
+            // Never saved: nothing to read back until the owner sends it again. Or
+            // another app's configuration, which this app's own list (Android 12+)
+            // never shows: kept as recorded, so the warning and the setup guard stay.
             return entry;
         }
         if (visible == null) {
@@ -501,6 +535,54 @@ public final class WifiNetworks {
         }
         return entry.state() == State.CONFIGURED && entry.networkId() == id ? entry
                 : entry.withState(State.CONFIGURED, id, "wifi:saved");
+    }
+
+    private static final String KEY_SETUP_KEPT = "setup_kept_for_network";
+
+    /**
+     * Whether hiding, disabling or suspending a setup or provisioning package may
+     * delete a saved network ({@link SetupNetworkGuard}); true when that cannot be
+     * ruled out, including when anything here fails.
+     */
+    public static boolean setupMayOwnNetwork(Context context) {
+        try {
+            synchronized (WifiNetworkStore.class) {
+                List<SetupNetworkGuard.Tracked> tracked = new ArrayList<>();
+                for (WifiNetworkStore.Entry entry : WifiNetworkStore.read(context)) {
+                    tracked.add(new SetupNetworkGuard.Tracked(entry.source() == WifiNetworkStore.Source.POLICY,
+                            entry.state(), entry.code()));
+                }
+                return SetupNetworkGuard.mayDeleteNetwork(new AndroidWifiGateway(context), tracked);
+            }
+        } catch (RuntimeException unreadable) {
+            return true;
+        }
+    }
+
+    /**
+     * Records whether the last package pass kept a setup or provisioning package
+     * visible for a network ({@link SetupNetworkGuard#KEPT_NETWORK_OWNER}); logged
+     * every pass it applies, audited only when it starts.
+     */
+    public static void recordSetupKept(Context context, boolean kept) {
+        try {
+            SharedPreferences prefs = context.getApplicationContext()
+                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (kept) {
+                Log.w(TAG, SetupNetworkGuard.KEPT_NETWORK_OWNER);
+            }
+            if (prefs.getBoolean(KEY_SETUP_KEPT, false) == kept) {
+                return;
+            }
+            prefs.edit().putBoolean(KEY_SETUP_KEPT, kept).apply();
+            if (kept) {
+                AuditLog.append(context, AuditEvent.WIFI_NETWORK_UNVERIFIED,
+                        context.getString(R.string.audit_setup_kept_for_network,
+                                SetupNetworkGuard.KEPT_NETWORK_OWNER));
+            }
+        } catch (RuntimeException unrecorded) {
+            Log.w(TAG, "setup-kept-not-recorded");
+        }
     }
 
     @SuppressWarnings("deprecation")

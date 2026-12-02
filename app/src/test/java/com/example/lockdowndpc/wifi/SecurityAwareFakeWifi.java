@@ -27,6 +27,8 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     public int refuseRemovesLeft;
     /** Refuses every save (the platform returns -1). */
     public boolean refuseAdd;
+    /** Refuses the saves of these SSIDs only. */
+    public final java.util.Set<String> refuseAddFor = new java.util.HashSet<>();
     /** Android 8 to 11 with no readable saved list: no ownership API, nothing listed. */
     public boolean legacyUnreadable;
     /** Android 8 to 11 with a readable saved list: no ownership API, every saved network listed. */
@@ -39,24 +41,6 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     /** Ids the platform also lists with a security type this app cannot classify (WEP, enterprise). */
     public final java.util.Set<Integer> unclassifiedAlso = new java.util.HashSet<>();
     public int removeCalls;
-    /**
-     * Whether a configuration's IP and proxy settings can be read ({@code carried}).
-     * False: Android 10 and 11 without location access, so a takeover is skipped.
-     * True by default, also with {@link #legacyUnreadable}, so tests about removals
-     * on those releases start from a network this app saved; the takeover-skipped
-     * path itself is covered with this set to false.
-     */
-    public boolean carriedReadable = true;
-    /** The proxy of each configuration (absent: none). */
-    public final Map<Integer, String> proxies = new HashMap<>();
-    /** Configurations with a static IP, which a re-save cannot carry. */
-    public final java.util.Set<Integer> staticIps = new java.util.HashSet<>();
-    /** SSIDs whose settings cannot be read, as {@link #carriedReadable} false for those only. */
-    public final java.util.Set<String> settingsUnreadableFor = new java.util.HashSet<>();
-    /** Refuses every takeover re-save (the add that carries the original's settings). */
-    public boolean refuseCarriedAdd;
-    /** Refuses to enable a network with "connect now", as a takeover asks after its re-save. */
-    public boolean refuseConnect;
     private int nextId = 10;
 
     @Override
@@ -66,7 +50,7 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
 
     @Override
     public int add(WifiNetworkSpec spec, char[] secret) {
-        if (refuseAdd) {
+        if (refuseAdd || refuseAddFor.contains(spec.ssid())) {
             return -1;
         }
         Integer existing = idOf(spec.ssid(), spec.security());
@@ -80,30 +64,6 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     }
 
     @Override
-    public int add(WifiNetworkSpec spec, char[] secret, WifiNetworkInstaller.Carried carried) {
-        if (carried == null || !carried.preservable() || refuseCarriedAdd) {
-            return -1;
-        }
-        int id = add(spec, secret);
-        if (id >= 0 && carried.proxy() != null) {
-            proxies.put(id, (String) carried.proxy());
-        }
-        return id;
-    }
-
-    @Override
-    public WifiNetworkInstaller.Carried carried(int networkId) {
-        // Android 12+ reads this app's settings from the ownership list, so a read that
-        // times out (ownReadEmpty) cannot read them either.
-        if (!carriedReadable || (ownReadEmpty && !legacyReadable && !legacyUnreadable)
-                || (!ssids.containsKey(networkId) && !foreignSsids.containsKey(networkId))
-                || settingsUnreadableFor.contains(ssids.getOrDefault(networkId, foreignSsids.get(networkId)))) {
-            return null;
-        }
-        return new WifiNetworkInstaller.Carried(!staticIps.contains(networkId), proxies.get(networkId));
-    }
-
-    @Override
     public boolean remove(int networkId) {
         removeCalls++;
         if (refuseRemove) {
@@ -114,16 +74,11 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
             return false;
         }
         securities.remove(networkId);
-        proxies.remove(networkId);
-        staticIps.remove(networkId);
         return ssids.remove(networkId) != null;
     }
 
     @Override
     public boolean enable(int networkId, boolean connect) {
-        if (connect && refuseConnect) {
-            return false;
-        }
         return ssids.containsKey(networkId);
     }
 

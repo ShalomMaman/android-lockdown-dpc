@@ -1521,6 +1521,10 @@ public final class LockdownPolicyController {
         // setup.deferHides: nothing in the hide set changes until setup completes or
         // the deferral reaches its cap (SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS).
         boolean deferHides = deferringHides(context);
+        // Read at most once per pass, and only when a setup or provisioning package
+        // is about to be hidden: whether that could delete a saved Wi-Fi network.
+        Boolean[] setupMayOwnNetwork = {null};
+        boolean keptForNetwork = false;
 
         for (String packageName : packageNames) {
             // While the Chrome exemption is in scope, ChromeFilterExemption owns
@@ -1633,6 +1637,22 @@ public final class LockdownPolicyController {
             }
             boolean homeFilterVpn = homeFilter.keepsVpnVisible(packageName);
             shouldBlock = homeFilter.packageShouldBeHidden(packageName, shouldBlock);
+            // Android deletes every Wi-Fi network an app saved when the app is hidden
+            // or disabled. The setup wizard (or managed provisioning) saved the network
+            // the tablet joined during setup, and this app never takes another app's
+            // configuration over, so such a package stays visible while a saved network
+            // it may own exists (WifiNetworks.setupMayOwnNetwork). Containment gives
+            // way to connectivity here; the pass reports apps:kept-network-owner.
+            if (shouldBlock && LockdownPackages.SETUP_AND_PROVISIONING.contains(packageName)
+                    && isInstalled(pm, packageName)) {
+                if (setupMayOwnNetwork[0] == null) {
+                    setupMayOwnNetwork[0] = com.example.lockdowndpc.wifi.WifiNetworks.setupMayOwnNetwork(context);
+                }
+                if (setupMayOwnNetwork[0]) {
+                    shouldBlock = false;
+                    keptForNetwork = true;
+                }
+            }
 
             boolean criticalPackage = shouldBlock
                     || homeFilterVpn
@@ -1688,6 +1708,9 @@ public final class LockdownPolicyController {
                 // holds it, and releases it when the window ends.
                 releaseSuspension(dpm, admin, packageName, errors);
             }
+        }
+        if (!deferHides) {
+            com.example.lockdowndpc.wifi.WifiNetworks.recordSetupKept(context, keptForNetwork);
         }
         // Local reconciliation updates its escape-surface cleanup debt in this pass.
         if (!deferHides && remoteReleases == null && reconcileEscapeSurfaces && (kioskActive || errors.isEmpty())

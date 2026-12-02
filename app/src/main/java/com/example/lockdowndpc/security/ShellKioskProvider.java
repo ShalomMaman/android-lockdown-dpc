@@ -1429,6 +1429,13 @@ public final class ShellKioskProvider extends ContentProvider {
 
         @Override
         public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
+            java.util.List<String> codes = AuthorizedPolicyWriter.setWifiNetworks(context, authority, wifi);
+            return codes.isEmpty() ? null : codes.get(0);
+        }
+
+        @Override
+        public java.util.List<String> saveWifiCodes(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi,
+                                                    AdminAuthority authority) {
             return AuthorizedPolicyWriter.setWifiNetworks(context, authority, wifi);
         }
 

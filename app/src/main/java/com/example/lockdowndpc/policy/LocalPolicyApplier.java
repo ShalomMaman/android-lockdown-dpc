@@ -131,6 +131,17 @@ public final class LocalPolicyApplier {
         }
 
         /**
+         * {@link #saveWifi} with every code of the pass, errors and warnings
+         * ({@code WifiNetworks.isWarning}); empty on success. By default the one code
+         * {@link #saveWifi} returns.
+         */
+        default List<String> saveWifiCodes(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi,
+                                           AdminAuthority authority) {
+            String code = saveWifi(wifi, authority);
+            return code == null ? List.of() : List.of(code);
+        }
+
+        /**
          * Saves the classroom switches that differ from the stored ones. Returns
          * the names of the switches it changed, or throws
          * {@link IllegalStateException} with an error code when a write was refused.
@@ -324,23 +335,29 @@ public final class LocalPolicyApplier {
         }
 
         /**
-         * The Wi-Fi networks. A takeover warning ({@code wifi:not-owned},
-         * {@code wifi:takeover-*} other than {@code wifi:takeover-lost}) means every
-         * network was saved but nothing was removed in that pass: the step counts,
-         * and the code is reported in {@link Outcome#errors}, never dropped.
+         * The Wi-Fi networks. Every code of the pass is reported in
+         * {@link Outcome#errors}: a warning ({@code wifi:owned-elsewhere}, the network
+         * saved and enabled but kept as another app's) never stops the step, and is
+         * never dropped because a save failed too. The first error is the refusal.
          */
         boolean wifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
-            String error;
+            List<String> codes;
             try {
-                error = device.saveWifi(wifi, authority);
+                codes = device.saveWifiCodes(wifi, authority);
             } catch (RuntimeException failed) {
-                error = "wifi:failed:" + failed.getClass().getSimpleName();
+                codes = List.of("wifi:failed:" + failed.getClass().getSimpleName());
             }
-            if (error != null && com.example.lockdowndpc.wifi.WifiNetworkInstaller.isTakeoverWarning(error)
-                    && !com.example.lockdowndpc.wifi.WifiNetworkInstaller.TAKEOVER_LOST.equals(error)) {
-                steps.add("wifi:networks");
-                errors.add(error);
-                return true;
+            String error = null;
+            for (String code : codes) {
+                if (code == null) {
+                    continue;
+                }
+                if (!com.example.lockdowndpc.wifi.WifiNetworks.isWarning(code) && error == null) {
+                    error = code;
+                }
+                if (com.example.lockdowndpc.wifi.WifiNetworks.isWarning(code) && !errors.contains(code)) {
+                    errors.add(code);
+                }
             }
             return simple("wifi:networks", error);
         }

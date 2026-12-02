@@ -217,8 +217,7 @@ public final class LocalPolicySeed {
         // the network it joined.
         if (settings.wifi != null) {
             try {
-                String wifi = com.example.lockdowndpc.wifi.WifiNetworks.apply(app, settings.wifi);
-                if (wifi != null) {
+                for (String wifi : com.example.lockdowndpc.wifi.WifiNetworks.applyAll(app, settings.wifi).codes()) {
                     Log.w(TAG, wifi);
                 }
             } catch (RuntimeException unexpected) {

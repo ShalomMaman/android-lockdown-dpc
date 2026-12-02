@@ -388,13 +388,8 @@ public final class KioskWifi {
                 if (result.networkId() >= 0) {
                     gateway.enable(result.networkId(), true);
                 }
-                // A takeover that did not end in a confirmed, enabled re-save is shown
-                // with its own code (wifi:not-owned, wifi:takeover-*). Otherwise a
-                // replaced configuration that could not be removed yet stays recorded
+                // A replaced configuration that could not be removed yet stays recorded
                 // and is retried on later passes; the code says so.
-                if (WifiNetworkInstaller.isTakeoverWarning(result.code())) {
-                    return new Outcome(true, result.code());
-                }
                 return new Outcome(true, saved.replacedRemoved() ? result.code() : REPLACED_PENDING);
             } finally {
                 WifiNetworkSpec.wipe(secret);
