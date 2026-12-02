@@ -133,8 +133,19 @@ public final class WifiNetworkInstaller {
 
     /**
      * Removes the network {@code ssid} this app saved as {@code networkId}; true when
-     * it is gone. The platform may have reused the id for another network since it
-     * was stored, so the id is removed only while it still maps to {@code ssid}.
+     * it is gone.
+     *
+     * <p>Where the saved list is readable (this app's networks on Android 12 and
+     * later, or every saved network where the platform shows them), the id is
+     * removed only while it still maps to {@code ssid}: the platform may have
+     * reused the id for another network since it was stored.
+     *
+     * <p>Where the list is unreadable (Android 10 and 11 without location access,
+     * and older releases that hide it), the platform gives no way to confirm that
+     * the id still names the same network. Removing nothing there would leave a
+     * network the documents dropped saved for good, so the stored id is removed as
+     * before and the result read back as far as the platform allows. The trade-off:
+     * on those releases a reused id is not caught before removal.
      */
     public static boolean uninstall(Gateway gateway, String ssid, int networkId) {
         if (networkId < 0) {
@@ -142,8 +153,7 @@ public final class WifiNetworkInstaller {
         }
         Map<Integer, String> visible = visibleNetworks(gateway);
         if (visible == null) {
-            // Cannot tell what the id names now: remove nothing.
-            return false;
+            return removeById(gateway, networkId);
         }
         int found = find(visible, ssid, networkId);
         if (found < 0) {
@@ -164,6 +174,19 @@ public final class WifiNetworkInstaller {
         }
         Map<Integer, String> after = visibleNetworks(gateway);
         return after != null && !ssid.equals(after.get(networkId));
+    }
+
+    /** The unreadable-list path: remove by the stored id, then read back what is possible. */
+    private static boolean removeById(Gateway gateway, int networkId) {
+        try {
+            if (gateway.remove(networkId)) {
+                return true;
+            }
+        } catch (RuntimeException refused) {
+            // Reported below from the read-back.
+        }
+        Map<Integer, String> after = visibleNetworks(gateway);
+        return after != null && !after.containsKey(networkId);
     }
 
     /** Where the network with {@code ssid} stands now; {@code networkId} is the last known id. */

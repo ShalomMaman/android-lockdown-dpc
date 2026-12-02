@@ -31,6 +31,7 @@ public final class WifiNetworkInstallerTest {
         final List<String> calls = new ArrayList<>();
         final List<String> secretsSeen = new ArrayList<>();
         boolean creatorKnown = true;
+        boolean savedReadable = true;
         boolean refuseAdd;
         boolean refuseRemove;
         int nextId = 10;
@@ -85,6 +86,9 @@ public final class WifiNetworkInstallerTest {
 
         @Override
         public Map<Integer, String> savedNetworks() {
+            if (!savedReadable) {
+                return null;
+            }
             return new HashMap<>(ssids);
         }
     }
@@ -225,6 +229,47 @@ public final class WifiNetworkInstallerTest {
         assertTrue(WifiNetworkInstaller.uninstall(wifi, "School", 12));
         assertEquals("Library", wifi.ssids.get(12));
         assertTrue(wifi.calls.isEmpty());
+    }
+
+    /**
+     * Android 10 and 11: neither list is readable, so the id cannot be checked. The
+     * stored id is still removed, as before the SSID check existed.
+     */
+    @Test
+    public void uninstallRemovesByIdWhereNoListIsReadable() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.savedReadable = false;
+        wifi.ssids.put(12, "School");
+        assertTrue(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertFalse(wifi.ssids.containsKey(12));
+        assertEquals(List.of("remove"), wifi.calls);
+    }
+
+    /** Unreadable lists and a refused removal: nothing confirms the network is gone. */
+    @Test
+    public void uninstallReportsARefusedRemovalWhereNoListIsReadable() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.savedReadable = false;
+        wifi.refuseRemove = true;
+        wifi.ssids.put(12, "School");
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertEquals("School", wifi.ssids.get(12));
+        assertEquals(List.of("remove"), wifi.calls);
+    }
+
+    /** Before Android 12 with a readable saved list, a mismatched id is still left alone. */
+    @Test
+    public void uninstallLeavesAMismatchedIdWhereOnlyTheSavedListIsReadable() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.ssids.put(12, "Library");
+        wifi.ssids.put(13, "School");
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertEquals("Library", wifi.ssids.get(12));
+        assertEquals("School", wifi.ssids.get(13));
+        assertFalse(wifi.calls.contains("remove"));
     }
 
     @Test
