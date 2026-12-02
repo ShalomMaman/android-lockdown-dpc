@@ -42,6 +42,7 @@ public final class ClassroomStore {
     private static final String KEY_RESET_TIME = "session_reset_time";
     private static final String KEY_LAST_CLEARED = "session_last_cleared";
     private static final String KEY_GENERATION = "session_generation";
+    private static final String KEY_CLEAR_PENDING = "session_clear_pending";
 
     public static final String EXTRA_SCHOOL_HOURS = "dg.class.hours";
     public static final String EXTRA_SCHOOL_HOURS_ZONE = "dg.class.hours.zone";
@@ -170,24 +171,32 @@ public final class ClassroomStore {
         prefs(context).edit().putInt(KEY_SAVED_SCREEN_TIMEOUT, millis).commit();
     }
 
-    /** When the kiosk forgets the last student; {@link SessionReset#DEFAULT} until changed. */
+    /** An install without a stored setting has session reset off until configured. */
     public static synchronized SessionReset readSessionReset(Context context) {
+        return readSessionReset(context, SessionReset.UNCONFIGURED);
+    }
+
+    static synchronized SessionReset readProvisioningSessionReset(Context context) {
+        return readSessionReset(context, SessionReset.PROVISIONING_DEFAULT);
+    }
+
+    private static SessionReset readSessionReset(Context context, SessionReset fallback) {
         SharedPreferences preferences = prefs(context);
         try {
             return new SessionReset(
-                    SessionReset.Mode.fromWire(preferences.getString(KEY_RESET_MODE, SessionReset.DEFAULT.mode().wire)),
-                    SessionReset.parseTime(preferences.getString(KEY_RESET_TIME, SessionReset.DEFAULT.timeText())));
-        } catch (IllegalArgumentException corrupt) {
-            return SessionReset.DEFAULT;
+                    SessionReset.Mode.fromWire(preferences.getString(KEY_RESET_MODE, fallback.mode().wire)),
+                    SessionReset.parseTime(preferences.getString(KEY_RESET_TIME, fallback.timeText())));
+        } catch (IllegalArgumentException | ClassCastException corrupt) {
+            return fallback;
         }
     }
 
     /** Package-private: {@link AuthorizedPolicyWriter#setSessionReset} or provisioning. Re-arms the nightly alarm. */
     static synchronized boolean setSessionReset(Context context, SessionReset reset) {
-        if (reset.equals(readSessionReset(context))) {
+        SharedPreferences preferences = prefs(context);
+        if (preferences.contains(KEY_RESET_MODE) && reset.equals(readSessionReset(context))) {
             return true;
         }
-        SharedPreferences preferences = prefs(context);
         SharedPreferences.Editor editor = preferences.edit()
                 .putString(KEY_RESET_MODE, reset.mode().wire)
                 .putString(KEY_RESET_TIME, reset.timeText());
@@ -206,6 +215,31 @@ public final class ClassroomStore {
         return prefs(context).getLong(KEY_LAST_CLEARED, 0L);
     }
 
+    /** Site entry stays blocked through a failed or interrupted clear. */
+    public static boolean isSessionClearPending(Context context) {
+        return prefs(context).contains(KEY_CLEAR_PENDING);
+    }
+
+    /** Called on the main thread so the live kiosk's listener runs before storage is touched. */
+    public static boolean recordSessionClearStarted(Context context) {
+        SharedPreferences preferences = prefs(context);
+        // A retry must signal the host again even if the previous attempt left it blocked.
+        long attempt = preferences.getLong(KEY_CLEAR_PENDING, 0L) + 1L;
+        return preferences.edit().putLong(KEY_CLEAR_PENDING, attempt).commit();
+    }
+
+    /** Watches the start of a clear for the lifetime of the kiosk's WebView. */
+    public static Runnable watchSessionClearStart(Context context, Runnable onStart) {
+        SharedPreferences preferences = prefs(context);
+        SharedPreferences.OnSharedPreferenceChangeListener listener = (changed, key) -> {
+            if (KEY_CLEAR_PENDING.equals(key) && changed.contains(key)) {
+                onStart.run();
+            }
+        };
+        preferences.registerOnSharedPreferenceChangeListener(listener);
+        return () -> preferences.unregisterOnSharedPreferenceChangeListener(listener);
+    }
+
     /**
      * Counts clears. A kiosk screen that was showing a site when the count
      * changed drops its WebView, so no page from before the clear survives in memory.
@@ -218,14 +252,18 @@ public final class ClassroomStore {
      * Records a clear that already happened. Runtime state, not a policy choice:
      * it changes no setting, and the kiosk and the nightly alarm call it.
      */
-    public static synchronized void recordSessionCleared(Context context, long atMillis, String trigger) {
+    public static synchronized boolean recordSessionCleared(Context context, long atMillis, String trigger) {
         SharedPreferences preferences = prefs(context);
-        preferences.edit()
+        SharedPreferences.Editor editor = preferences.edit()
                 .putLong(KEY_LAST_CLEARED, atMillis)
                 .putLong(KEY_GENERATION, preferences.getLong(KEY_GENERATION, 0L) + 1L)
-                .commit();
+                .remove(KEY_CLEAR_PENDING);
+        if (!DurablePreferences.commit(preferences, editor, KEY_LAST_CLEARED, KEY_GENERATION, KEY_CLEAR_PENDING)) {
+            return false;
+        }
         AuditLog.append(context, AuditEvent.KIOSK_SESSION_CLEARED,
                 context.getString(R.string.audit_kiosk_session_cleared, FactoryResetProtectionLabels.isolate(trigger)));
+        return true;
     }
 
     /** The tablet's name, or {@code ""} when none is set (the default). */
@@ -259,9 +297,7 @@ public final class ClassroomStore {
      */
     public static void recordFromProvisioning(Context context, Intent intent) {
         Values extras = values(intent);
-        if (extras != null) {
-            recordProvisioningValues(context, extras);
-        }
+        recordProvisioningValues(context, extras == null ? key -> null : extras);
     }
 
     /**
@@ -291,16 +327,16 @@ public final class ClassroomStore {
         recordName(context, extras);
         String mode = extras.get(EXTRA_SESSION_RESET);
         String time = extras.get(EXTRA_SESSION_RESET_TIME);
-        if (mode != null || time != null) {
-            SessionReset current = readSessionReset(context);
-            try {
-                setSessionReset(context, new SessionReset(
-                        mode == null ? current.mode() : SessionReset.Mode.fromWire(mode),
-                        time == null ? current.nightlyAt() : SessionReset.parseTime(time)));
-            } catch (IllegalArgumentException invalid) {
-                provisioningInvalid(context, EXTRA_SESSION_RESET);
-            }
+        SessionReset current = readProvisioningSessionReset(context);
+        SessionReset reset = current;
+        try {
+            reset = new SessionReset(
+                    mode == null ? current.mode() : SessionReset.Mode.fromWire(mode),
+                    time == null ? current.nightlyAt() : SessionReset.parseTime(time));
+        } catch (IllegalArgumentException invalid) {
+            provisioningInvalid(context, EXTRA_SESSION_RESET);
         }
+        setSessionReset(context, reset);
         String hours = extras.get(EXTRA_SCHOOL_HOURS);
         String zone = extras.get(EXTRA_SCHOOL_HOURS_ZONE);
         if (hours != null || zone != null) {

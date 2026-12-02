@@ -85,6 +85,7 @@ public final class AuditEventTest {
             entry(AuditEvent.CLASSROOM_PROVISIONING_INVALID, "policy.classroom.provisioning.invalid"),
             entry(AuditEvent.CLASSROOM_SESSION_RESET_CHANGED, "policy.classroom.reset.changed"),
             entry(AuditEvent.KIOSK_SESSION_CLEARED, "kiosk.session.cleared"),
+            entry(AuditEvent.KIOSK_SESSION_CLEAR_FAILED, "kiosk.session.clear.failed"),
             entry(AuditEvent.CLASSROOM_SCHOOL_HOURS_CHANGED, "policy.classroom.hours.changed"),
             entry(AuditEvent.CLASSROOM_SCHOOL_HOURS_OVERRIDE, "policy.classroom.hours.override"),
             entry(AuditEvent.CLASSROOM_UPDATE_RING_CHANGED, "policy.classroom.update.ring.changed"),

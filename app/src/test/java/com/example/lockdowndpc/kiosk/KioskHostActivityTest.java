@@ -1,10 +1,13 @@
 package com.example.lockdowndpc.kiosk;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -13,10 +16,16 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
 import android.widget.FrameLayout;
 
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+
+import com.example.lockdowndpc.classroom.SessionResetScheduler;
+import com.example.lockdowndpc.policy.ClassroomStore;
+import com.example.lockdowndpc.policy.ManagementModeStore;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -27,11 +36,14 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowLooper;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The student kiosk screens, rendered: header modes, the immersive re-apply,
@@ -99,6 +111,72 @@ public class KioskHostActivityTest {
 
     private int dp(int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    @Test
+    @Config(shadows = ResetStorage.class)
+    public void nightlyClearClosesTheLivePageBeforeTouchingStorage() {
+        store(TWO, new KioskPresentation(null, null, KioskPresentation.SiteHeader.COMPACT,
+                KioskPresentation.Corner.BOTTOM_END, "", true, List.of(), ""));
+        assertTrue(ManagementModeStore.selectLocal(context));
+        ClassroomStore.recordFromProvisioning(context, null);
+        try (ActivityController<KioskHostActivity> controller =
+                     Robolectric.buildActivity(KioskHostActivity.class).setup()) {
+            KioskHostActivity host = openFirst(controller.get());
+            WebView previous = host.webView;
+            assertNotNull(previous);
+            assertEquals(0, KioskConfigStore.readLastSite(context));
+            AtomicInteger storageCalls = new AtomicInteger();
+            ResetStorage.beforeDelete = () -> {
+                storageCalls.incrementAndGet();
+                assertNull(previous.getParent());
+                assertNull(host.webView);
+                assertTrue(card(host, 0).isShown());
+            };
+
+            new SessionResetScheduler.SessionResetReceiver().onReceive(context,
+                    new Intent(SessionResetScheduler.ACTION_NIGHTLY));
+
+            assertEquals(1, storageCalls.get());
+            assertEquals(-1, KioskConfigStore.readLastSite(context));
+            card(host, 0).performClick();
+            assertNull(host.webView);
+        } finally {
+            ResetStorage.beforeDelete = null;
+        }
+    }
+
+    @Test
+    public void aPendingClearKeepsASingleSiteClosedWhenTheHostStarts() {
+        assertTrue(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
+                .putString("kiosk_mode", "SINGLE_SITE")
+                .putString("kiosk_state", "ACTIVE")
+                .putString("kiosk_site_url", TWO.get(0).url())
+                .commit());
+        assertTrue(ClassroomStore.recordSessionClearStarted(context));
+        try (ActivityController<KioskHostActivity> controller =
+                     Robolectric.buildActivity(KioskHostActivity.class).setup()) {
+            KioskHostActivity host = controller.get();
+            assertNull(host.webView);
+            assertTrue(card(host, 0).isShown());
+            card(host, 0).performClick();
+            assertNull(host.webView);
+
+            assertTrue(ClassroomStore.recordSessionCleared(context, 123L, "catch-up"));
+            card(host, 0).performClick();
+            assertNotNull(host.webView);
+        }
+    }
+
+    @Implements(WebStorage.class)
+    public static class ResetStorage {
+        static Runnable beforeDelete;
+
+        @Implementation
+        protected static WebStorage getInstance() {
+            beforeDelete.run();
+            throw new IllegalStateException("test provider unavailable");
+        }
     }
 
     @Test

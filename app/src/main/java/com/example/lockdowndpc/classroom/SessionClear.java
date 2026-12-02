@@ -1,6 +1,7 @@
 package com.example.lockdowndpc.classroom;
 
 import android.content.Context;
+import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.webkit.CookieManager;
@@ -8,11 +9,19 @@ import android.webkit.GeolocationPermissions;
 import android.webkit.WebStorage;
 import android.webkit.WebViewDatabase;
 
+import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
+import com.example.lockdowndpc.policy.AuditEvent;
+import com.example.lockdowndpc.policy.AuditLog;
 import com.example.lockdowndpc.policy.ClassroomStore;
+import com.example.lockdowndpc.policy.FactoryResetProtectionLabels;
 
 import java.io.File;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Forgets the last student: every cookie (so every site sign-in), web storage
@@ -36,57 +45,132 @@ public final class SessionClear {
 
     private static final String TAG = "SessionClear";
     private static final long COOKIE_TIMEOUT_MILLIS = 5_000L;
+    /** Main-thread only. Concurrent requests share the result of the clear already underway. */
+    private static ClearAttempt active;
 
     private SessionClear() {}
 
-    /** Clears, records the clear, then runs {@code done} once on the main thread. */
-    public static void clear(Context context, String trigger, Runnable done) {
+    /** Closes the live kiosk page, clears its data, and reports success or failure on the main thread. */
+    public static void clear(Context context, String trigger, Consumer<Boolean> done) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             throw new IllegalStateException("session-clear-off-main-thread");
         }
-        Context app = context.getApplicationContext();
-        AtomicBoolean finished = new AtomicBoolean(false);
-        Runnable finish = () -> {
-            if (finished.compareAndSet(false, true)) {
-                ClassroomStore.recordSessionCleared(app, System.currentTimeMillis(), trigger);
-                if (done != null) {
-                    done.run();
-                }
-            }
-        };
-        try {
-            WebStorage.getInstance().deleteAllData();
-            WebViewDatabase.getInstance(app).clearHttpAuthUsernamePassword();
-            GeolocationPermissions.getInstance().clearAll();
-        } catch (RuntimeException unavailable) {
-            // No WebView provider (being updated, or disabled): nothing of it to clear.
-            Log.w(TAG, "WebView storage unavailable: " + unavailable.getClass().getSimpleName());
+        boolean start = active == null;
+        if (start) {
+            active = new ClearAttempt(context.getApplicationContext(), trigger);
         }
-        deleteRecursively(new File(app.getCacheDir(), "WebView"));
-        KioskConfigStore.writeLastSite(app, -1);
-        try {
-            CookieManager cookies = CookieManager.getInstance();
-            cookies.removeAllCookies(removed -> {
-                cookies.flush();
-                finish.run();
-            });
-            // A provider that never answers must not keep the caller waiting.
-            new android.os.Handler(Looper.getMainLooper()).postDelayed(finish, COOKIE_TIMEOUT_MILLIS);
-        } catch (RuntimeException unavailable) {
-            Log.w(TAG, "Cookies unavailable: " + unavailable.getClass().getSimpleName());
-            finish.run();
+        if (done != null) {
+            active.callbacks.add(done);
+        }
+        if (start) {
+            active.run();
         }
     }
 
-    private static void deleteRecursively(File file) {
+    private static final class ClearAttempt {
+        private final Context app;
+        private final String trigger;
+        private final List<Consumer<Boolean>> callbacks = new ArrayList<>();
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private final Runnable timeout = () -> finish("cookies-timeout");
+
+        ClearAttempt(Context app, String trigger) {
+            this.app = app;
+            this.trigger = trigger;
+        }
+
+        void run() {
+            // SharedPreferences delivers an on-main write to the live host on this call stack.
+            if (!tryClear(() -> ClassroomStore.recordSessionClearStarted(app))) {
+                finish("prepare");
+                return;
+            }
+            // Try the independent deletions even if one fails.
+            boolean cleared = tryClear(() -> {
+                WebStorage.getInstance().deleteAllData();
+                return true;
+            });
+            cleared &= tryClear(() -> {
+                WebViewDatabase.getInstance(app).clearHttpAuthUsernamePassword();
+                return true;
+            });
+            cleared &= tryClear(() -> {
+                GeolocationPermissions.getInstance().clearAll();
+                return true;
+            });
+            cleared &= tryClear(() -> deleteRecursively(new File(app.getCacheDir(), "WebView")));
+            cleared &= tryClear(() -> KioskConfigStore.forgetLastSite(app));
+            boolean storageCleared = cleared;
+            try {
+                CookieManager cookies = CookieManager.getInstance();
+                boolean hadCookies = cookies.hasCookies();
+                main.postDelayed(timeout, COOKIE_TIMEOUT_MILLIS);
+                cookies.removeAllCookies(removed -> {
+                    if (active != this) {
+                        return;
+                    }
+                    boolean cookiesCleared = tryClear(() -> {
+                        cookies.flush();
+                        // Android also returns false for an already-empty jar.
+                        return (Boolean.TRUE.equals(removed) || (Boolean.FALSE.equals(removed) && !hadCookies))
+                                && !cookies.hasCookies();
+                    });
+                    finish(cookiesCleared ? (storageCleared ? null : "web-data") : "cookies");
+                });
+            } catch (RuntimeException unavailable) {
+                finish("cookies");
+            }
+        }
+
+        private void finish(String failure) {
+            if (active != this) {
+                return;
+            }
+            main.removeCallbacks(timeout);
+            if (failure == null && !tryClear(
+                    () -> ClassroomStore.recordSessionCleared(app, Instant.now().toEpochMilli(), trigger))) {
+                failure = "record";
+            }
+            if (failure != null) {
+                try {
+                    boolean audited = AuditLog.appendCommitted(app, AuditEvent.KIOSK_SESSION_CLEAR_FAILED, app.getString(
+                            R.string.audit_kiosk_session_clear_failed, FactoryResetProtectionLabels.isolate(trigger),
+                            FactoryResetProtectionLabels.isolate(failure)));
+                    if (!audited) {
+                        Log.w(TAG, "Could not persist the failed session clear audit: " + failure);
+                    }
+                } catch (RuntimeException auditFailed) {
+                    Log.w(TAG, "Could not audit the failed session clear: " + failure);
+                }
+            }
+            active = null;
+            for (Consumer<Boolean> callback : callbacks) {
+                try {
+                    callback.accept(failure == null);
+                } catch (RuntimeException callbackFailed) {
+                    Log.w(TAG, "Session clear callback failed: " + callbackFailed.getClass().getSimpleName());
+                }
+            }
+        }
+    }
+
+    private static boolean tryClear(BooleanSupplier operation) {
+        try {
+            return operation.getAsBoolean();
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "Session clear step failed: " + unavailable.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static boolean deleteRecursively(File file) {
+        boolean cleared = true;
         File[] children = file.listFiles();
         if (children != null) {
             for (File child : children) {
-                deleteRecursively(child);
+                cleared &= deleteRecursively(child);
             }
         }
-        if (file.exists() && !file.delete()) {
-            Log.w(TAG, "Could not delete a WebView cache file");
-        }
+        return (file.delete() || !file.exists()) && cleared;
     }
 }

@@ -1468,16 +1468,20 @@ public final class ShellKioskProvider extends ContentProvider {
         public boolean clearSession() {
             // SessionClear needs the main thread (WebView storage); the shell call waits for it.
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean cleared = new java.util.concurrent.atomic.AtomicBoolean();
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 try {
                     com.example.lockdowndpc.classroom.SessionClear.clear(context,
-                            com.example.lockdowndpc.classroom.SessionClear.TRIGGER_SHELL, done::countDown);
+                            com.example.lockdowndpc.classroom.SessionClear.TRIGGER_SHELL, success -> {
+                                cleared.set(success);
+                                done.countDown();
+                            });
                 } catch (RuntimeException failed) {
                     done.countDown();
                 }
             });
             try {
-                return done.await(15, java.util.concurrent.TimeUnit.SECONDS);
+                return done.await(15, java.util.concurrent.TimeUnit.SECONDS) && cleared.get();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 return false;

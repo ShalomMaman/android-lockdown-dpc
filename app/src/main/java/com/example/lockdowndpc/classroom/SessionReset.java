@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  *   <li>{@link Mode#BUTTON}: the "End lesson" button on the kiosk (a long press,
  *       then a confirmation);</li>
  *   <li>{@link Mode#NIGHTLY}: every night at {@link #nightlyAt()}, device local time;</li>
- *   <li>{@link Mode#BOTH}, the default; {@link Mode#OFF}: never.</li>
+ *   <li>{@link Mode#BOTH}: both triggers; {@link Mode#OFF}: neither.</li>
  * </ul>
  *
  * <p>Plain JVM code so the console, the local policy document and the QR extra
@@ -44,7 +44,8 @@ public record SessionReset(Mode mode, LocalTime nightlyAt) {
 
     /** 02:30: inside the default OS update window (02:00-04:00), when nobody is in class. */
     public static final LocalTime DEFAULT_TIME = LocalTime.of(2, 30);
-    public static final SessionReset DEFAULT = new SessionReset(Mode.BOTH, DEFAULT_TIME);
+    public static final SessionReset PROVISIONING_DEFAULT = new SessionReset(Mode.BOTH, DEFAULT_TIME);
+    public static final SessionReset UNCONFIGURED = new SessionReset(Mode.OFF, DEFAULT_TIME);
 
     private static final Pattern CLOCK = Pattern.compile("([01][0-9]|2[0-3]):[0-5][0-9]");
     private static final DateTimeFormatter TEXT = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);

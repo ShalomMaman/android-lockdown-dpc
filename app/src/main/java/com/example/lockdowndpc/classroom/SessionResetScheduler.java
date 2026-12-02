@@ -105,17 +105,16 @@ public final class SessionResetScheduler {
                 return;
             }
             PendingResult pending = goAsync();
-            try {
-                SessionClear.clear(context, nightly ? SessionClear.TRIGGER_NIGHTLY : SessionClear.TRIGGER_CATCH_UP,
-                        () -> {
+            SessionClear.clear(context, nightly ? SessionClear.TRIGGER_NIGHTLY : SessionClear.TRIGGER_CATCH_UP,
+                    cleared -> {
+                        try {
                             schedule(context);
-                            pending.finish();
-                        });
-            } catch (RuntimeException failed) {
-                Log.w(TAG, "Nightly reset failed: " + failed.getClass().getSimpleName());
-                schedule(context);
-                pending.finish();
-            }
+                        } finally {
+                            if (pending != null) {
+                                pending.finish();
+                            }
+                        }
+                    });
         }
     }
 }
