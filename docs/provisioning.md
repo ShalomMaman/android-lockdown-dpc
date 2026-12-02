@@ -317,6 +317,37 @@ the sites now for one hour", behind the PIN); the resting screen's
 ends by itself after an hour, or with "Close the sites again now". A
 single-app kiosk is not affected: its pinned app runs on its own.
 
+An app tile that is open at closing time is closed then: an alarm at each
+opening, closing and end of an opening takes the app tiles out of lock task,
+checks that they are gone, and brings the resting screen to the front; the
+tiles come back at opening time. The alarm is exact when Android allows exact
+alarms (always before Android 12; on Android 14 and later only after **Alarms
+and reminders** is allowed for Device Guard in Settings). Otherwise Android may
+deliver it several minutes late, and the kiosk status readback says so
+(`kiosk-school-hours:alarm-inexact`). The permission is checked again on every
+policy pass and kiosk restore, because Android cancels an exact alarm without
+telling the app when the permission is taken away.
+
+A closing counts as done only when the lock task allowlist reads back exactly
+as written and the kiosk shows its resting (or safe error) screen in front,
+with nothing over it: a dialog that was open at closing time (such as the End
+lesson confirmation) is dismissed, and a dialog or window opened over the
+resting screen afterwards keeps the closing unconfirmed until it is gone. A
+screen that is off does not count: when lock task already holds Device Guard
+alone the kiosk does not wake it, but the confirmation stays pending until the
+screen comes on and shows the resting screen. Until then the status readback
+shows `kiosk-school-hours:close-host-unconfirmed` (or `close-unverified`,
+`open-unverified`, `open-withheld`, `readback-failed`) and the kiosk tries
+again a minute later. An opening that the kiosk holds back because it is in
+its safe error state (a configured app tile no longer passes the checks, for
+example after an app update) shows `kiosk-school-hours:open-fault` followed by
+the first reason, such as `open-fault:app:not-installed`; it is retried after
+one minute, then less often, at most every 15 minutes, until an administrator
+fixes the tiles. Openings and closings follow the wall clock across
+daylight-saving changes: a start time that falls in the skipped hour opens when
+the clock jumps, and one that falls in the repeated hour opens, closes and
+reopens with the wall clock.
+
 **End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
 an "End lesson" button below the tiles; a kiosk without a tiles screen (one
 site) shows a small "End lesson" pill in the bottom corner instead. A tap only

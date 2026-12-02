@@ -131,6 +131,8 @@ public final class ClassroomStore {
             AuditLog.append(context, AuditEvent.CLASSROOM_SCHOOL_HOURS_CHANGED,
                     context.getString(R.string.audit_classroom_hours_saved,
                             FactoryResetProtectionLabels.isolate(hours.wireText() + " " + hours.zone().getId())));
+            // An app tile open when the hours change is closed now if the kiosk is closed.
+            com.example.lockdowndpc.classroom.SchoolHoursScheduler.onChange(context, null);
         }
         return committed;
     }
@@ -149,6 +151,8 @@ public final class ClassroomStore {
             AuditLog.append(context, AuditEvent.CLASSROOM_SCHOOL_HOURS_OVERRIDE, untilMillis > 0L
                     ? context.getString(R.string.audit_classroom_hours_override_started)
                     : context.getString(R.string.audit_classroom_hours_override_ended));
+            // Opens the tiles now, and closes them again when the override ends.
+            com.example.lockdowndpc.classroom.SchoolHoursScheduler.onChange(context, null);
         }
         return committed;
     }

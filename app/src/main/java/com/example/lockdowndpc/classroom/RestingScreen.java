@@ -9,8 +9,6 @@ import android.util.Log;
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 import com.example.lockdowndpc.policy.ClassroomStore;
 
-import java.time.Instant;
-
 /**
  * Outside school hours a site kiosk rests: it shows a calm screen instead of
  * its sites and the screen turns off after {@link #RESTING_TIMEOUT_MILLIS}.
@@ -26,7 +24,7 @@ public final class RestingScreen {
     /** Whether a site kiosk rests right now. */
     public static boolean resting(Context context) {
         return ClassroomStore.readSchoolHours(context)
-                .resting(Instant.now(), ClassroomStore.readOverrideUntil(context));
+                .resting(SchoolClock.now(), ClassroomStore.readOverrideUntil(context));
     }
 
     /** Shortens the screen timeout, remembering the one it replaces. */

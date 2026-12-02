@@ -3,15 +3,20 @@ package com.example.lockdowndpc.classroom;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.zone.ZoneOffsetTransition;
+import java.time.zone.ZoneRules;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -82,22 +87,104 @@ public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start,
         return !open(now) && now.toEpochMilli() >= overrideUntilMillis;
     }
 
-    /** The next opening at or after {@code now}, or null while the switch is off. */
+    /**
+     * The next opening at or after {@code now}, or null while the switch is off.
+     * Same local-time rule as {@link #open}: on a daylight-saving gap the
+     * opening is the first instant at or past the start time (the jump), on an
+     * overlap its first occurrence.
+     */
     public ZonedDateTime nextOpening(Instant now) {
         if (!enabled) {
             return null;
         }
         LocalDate date = now.atZone(zone).toLocalDate();
-        for (int offset = 0; offset <= 7; offset++) {
+        for (int offset = 0; offset <= 8; offset++) {
             LocalDate day = date.plusDays(offset);
             if (days.contains(day.getDayOfWeek())) {
-                ZonedDateTime opening = day.atTime(start).atZone(zone);
-                if (!opening.toInstant().isBefore(now)) {
-                    return opening;
+                for (Instant opening : edgeInstants(day.atTime(start))) {
+                    if (!opening.isBefore(now)) {
+                        return opening.atZone(zone);
+                    }
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * The next moment after {@code now} at which {@link #resting} changes: an
+     * opening, a closing or the end of an administrator override. Null while
+     * the switch is off. The kiosk arms its closing alarm here, so an app tile
+     * that is open at closing time is closed then, not when the host next
+     * comes to the front.
+     *
+     * <p>Derived from {@link #resting} itself, so the alarm never disagrees
+     * with the open/closed rule across daylight saving: every instant where a
+     * configured local time is reached (both occurrences on an overlap, the
+     * jump on a gap) and every offset transition is a candidate, and the first
+     * candidate where the rule actually flips is the answer. On a fall-back
+     * overlap that contains an opening, the hours open, close again when the
+     * clock goes back, and reopen when the start time comes round again,
+     * exactly as {@link #open} judges the wall clock.
+     */
+    public ZonedDateTime nextChange(Instant now, long overrideUntilMillis) {
+        if (!enabled) {
+            return null;
+        }
+        TreeSet<Instant> candidates = new TreeSet<>();
+        LocalDate date = now.atZone(zone).toLocalDate();
+        for (int offset = -1; offset <= 8; offset++) {
+            LocalDate day = date.plusDays(offset);
+            if (days.contains(day.getDayOfWeek())) {
+                candidates.addAll(edgeInstants(day.atTime(start)));
+                candidates.addAll(edgeInstants(day.atTime(end)));
+            }
+        }
+        ZoneRules rules = zone.getRules();
+        Instant horizon = date.plusDays(9).atStartOfDay(zone).toInstant();
+        for (ZoneOffsetTransition transition = rules.nextTransition(now);
+             transition != null && transition.getInstant().isBefore(horizon);
+             transition = rules.nextTransition(transition.getInstant())) {
+            candidates.add(transition.getInstant());
+        }
+        if (overrideUntilMillis > now.toEpochMilli()) {
+            candidates.add(Instant.ofEpochMilli(overrideUntilMillis));
+        }
+        for (Instant candidate : candidates.tailSet(now, false)) {
+            if (resting(candidate, overrideUntilMillis) != resting(candidate.minusMillis(1), overrideUntilMillis)) {
+                return candidate.atZone(zone);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The instants at which the wall clock in {@link #zone()} reaches
+     * {@code local}, earliest first: one normally, two on a fall-back overlap,
+     * and on a spring-forward gap the transition itself (the first instant
+     * whose local time is past {@code local}).
+     */
+    private List<Instant> edgeInstants(LocalDateTime local) {
+        ZoneRules rules = zone.getRules();
+        List<ZoneOffset> offsets = rules.getValidOffsets(local);
+        List<Instant> instants = new ArrayList<>();
+        if (offsets.isEmpty()) {
+            ZoneOffsetTransition gap = rules.getTransition(local);
+            if (gap != null) {
+                instants.add(gap.getInstant());
+            }
+            return instants;
+        }
+        for (ZoneOffset offset : offsets) {
+            instants.add(local.toInstant(offset));
+        }
+        instants.sort(null);
+        return instants;
+    }
+
+    /** An override end no earlier than 0 and no later than one override from {@code nowMillis}. */
+    public static long capOverrideUntil(long untilMillis, long nowMillis) {
+        return Math.max(0L, Math.min(untilMillis, nowMillis + OVERRIDE_MINUTES * 60_000L));
     }
 
     /** "sun" ... "sat". */
