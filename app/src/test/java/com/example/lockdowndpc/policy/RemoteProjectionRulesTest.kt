@@ -213,7 +213,7 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
     @Test fun remotePassKeepsTheLocalKioskControls() {
         hostResolvesHome()
         val local = com.example.lockdowndpc.kiosk.KioskPresentation.Controls(false, 40, 25)
-        assertTrue(KioskConfigStore.writePresentation(context,
+        assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context,
             KioskConfigStore.readPresentation(context).withControls(local)))
         commit(policy(extra = mapOf("kiosk" to school)))
         assertVerified()
