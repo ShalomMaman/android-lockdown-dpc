@@ -300,9 +300,12 @@ public final class WifiNetworks {
         // only its own id, and only within the boot it was recorded in: after a reboot
         // the platform may hand that id to another configuration. A save that returns
         // any other id, or an id from an earlier or unknown boot, is not proven ours.
+        // Read before the save: storing the new entry under the same SSID and id
+        // records that id's boot as this one.
+        boolean previousIdFromThisBoot = held && WifiNetworkStore.idFromThisBoot(context, previous);
         int provenOwnId = held && previous.security() == spec.security()
                 && WifiNetworkInstaller.provenOwn(previous.state(), previous.code())
-                && WifiNetworkStore.idFromThisBoot(context, previous) ? previous.networkId() : -1;
+                && previousIdFromThisBoot ? previous.networkId() : -1;
         if (replacing && !WifiNetworkStore.addPendingRemoval(context, previous)) {
             // Without that record the old id would be lost: change nothing.
             return new Saved(WifiNetworkInstaller.Result.failed("wifi:store-failed"), true);
@@ -313,8 +316,11 @@ public final class WifiNetworks {
         if (!replacing || result.networkId() < 0) {
             return new Saved(result, true);
         }
-        if (result.networkId() == previous.networkId()) {
-            // The platform updated the old configuration in place.
+        if (result.networkId() == previous.networkId() && previousIdFromThisBoot) {
+            // The platform updated the old configuration in place. An id equal to one
+            // recorded in an earlier (or unknown) boot proves nothing: ids may be handed
+            // out again at boot, so that record stays pending and only the removal path
+            // ({@link WifiNetworkInstaller#presence}) may clear it.
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
@@ -526,7 +532,8 @@ public final class WifiNetworks {
         List<WifiNetworkStore.Entry> updated = new ArrayList<>();
         boolean changed = false;
         for (WifiNetworkStore.Entry entry : entries) {
-            WifiNetworkStore.Entry now = readBack(entry, visible, ownList);
+            WifiNetworkStore.Entry now = readBack(entry, visible, ownList,
+                    WifiNetworkStore.idFromThisBoot(context, entry));
             if (!now.equals(entry)) {
                 changed = true;
                 if (now.state() == State.MISSING && entry.state() != State.MISSING) {
@@ -566,14 +573,28 @@ public final class WifiNetworks {
     }
 
     /**
+     * {@link #readBack(WifiNetworkStore.Entry, Map, boolean, boolean)} with the
+     * recorded id's boot unknown, so the id is never evidence on Android 8 to 11.
+     */
+    static WifiNetworkStore.Entry readBack(WifiNetworkStore.Entry entry, Map<Integer, String> visible,
+                                           boolean ownList) {
+        return readBack(entry, visible, ownList, false);
+    }
+
+    /**
      * One entry against the networks the platform shows; null {@code visible}:
      * unreadable. {@code ownList}: {@code visible} holds only this app's networks
      * (Android 12+). Where it lists every app's networks (Android 8 to 11), the SSID
      * found under another id than the recorded one is not proven this app's: it is
      * recorded {@link WifiNetworkInstaller#OWNED_ELSEWHERE}, never removed.
+     * {@code idFromThisBoot}: the recorded id was recorded in the current boot
+     * ({@link WifiNetworkStore#idFromThisBoot}). On Android 8 to 11 the SSID under
+     * the recorded id counts as this app's only then: ids may be handed out again at
+     * boot. Otherwise a saved or unverified entry is kept as recorded, and one that
+     * was missing is not proven this app's ({@link WifiNetworkInstaller#OWNED_ELSEWHERE}).
      */
     static WifiNetworkStore.Entry readBack(WifiNetworkStore.Entry entry, Map<Integer, String> visible,
-                                           boolean ownList) {
+                                           boolean ownList, boolean idFromThisBoot) {
         if (entry.state() == State.FAILED || WifiNetworkInstaller.ownershipUnproven(entry.code())) {
             // Never saved: nothing to read back until the owner sends it again. Or
             // another app's configuration, which this app's own list (Android 12+)
@@ -594,6 +615,13 @@ public final class WifiNetworks {
         }
         if (!ownList && id != entry.networkId()) {
             return entry.withState(State.CONFIGURED, id, WifiNetworkInstaller.OWNED_ELSEWHERE);
+        }
+        if (!ownList && !idFromThisBoot) {
+            // The same number from an earlier or unknown boot may name another app's
+            // configuration now: never promoted to this app's on that basis.
+            return entry.state() == State.MISSING
+                    ? entry.withState(State.CONFIGURED, id, WifiNetworkInstaller.OWNED_ELSEWHERE)
+                    : entry;
         }
         return entry.state() == State.CONFIGURED && entry.networkId() == id ? entry
                 : entry.withState(State.CONFIGURED, id, "wifi:saved");
