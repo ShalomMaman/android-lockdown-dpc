@@ -55,6 +55,8 @@ final class KioskAdminSheet {
     private TextView wifiStatus;
     private LinearLayout wifiList;
     private TextView sheetMessage;
+    /** The sheet was opened by the offline Wi-Fi button: Wi-Fi only, no PIN, no session. */
+    private boolean offline;
 
     KioskAdminSheet(Activity activity, Context strings, int direction, Consumer<String> notice,
                     Runnable openConsole) {
@@ -89,9 +91,47 @@ final class KioskAdminSheet {
         pinDialog = null;
         if (sheet != null) {
             sheet = null;
-            KioskAdminControls.close();
+            if (!offline) {
+                KioskAdminControls.close();
+            }
         }
+        offline = false;
         resetWindowBrightness();
+    }
+
+    // -------------------------------------------------------------- offline
+
+    /**
+     * Opens the Wi-Fi part of the sheet without a PIN, where
+     * {@link KioskAdminControls#offlineWifiAvailable} offers it: a remotely managed
+     * kiosk with no working network.
+     */
+    void openOfflineWifi() {
+        if (showing() || !offlineOffered()) {
+            return;
+        }
+        offline = true;
+        showSheet();
+    }
+
+    boolean offlineShowing() {
+        return offline && sheet != null && sheet.isShowing();
+    }
+
+    /** Closes the offline Wi-Fi sheet once the network works again. */
+    void closeOffline() {
+        if (offlineShowing()) {
+            dismiss();
+        }
+    }
+
+    private boolean offlineOffered() {
+        return KioskAdminControls.offlineWifiAvailable(activity, KioskConfigStore.readPresentation(activity));
+    }
+
+    /** Whether what opened the sheet still holds: the administrator session, or the offline offer. */
+    private boolean live() {
+        return offline ? offlineOffered() : KioskAdminControls.sessionLive(activity);
     }
 
     // ------------------------------------------------------------------ PIN
@@ -188,6 +228,33 @@ final class KioskAdminSheet {
         wifiButtons.addView(add);
         content.addView(wifiButtons, matchWrap());
 
+        if (!offline) {
+            addLevels(content);
+        }
+
+        sheetMessage = body("");
+        sheetMessage.setVisibility(View.GONE);
+        sheetMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(sheetMessage);
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(content);
+        sheet = new AlertDialog.Builder(activity)
+                .setTitle(str(offline ? R.string.kiosk_offline_wifi_open : R.string.kiosk_admin_title))
+                .setView(scroll)
+                .setNegativeButton(str(R.string.kiosk_admin_close), (dialog, which) -> dismiss())
+                .setOnCancelListener(dialog -> dismiss())
+                .create();
+        secure(sheet);
+        sheet.show();
+        direct(sheet);
+        listenForScans();
+        refreshWifi();
+        scroll.postDelayed(sessionCheck, SESSION_CHECK_MILLIS);
+    }
+
+    /** Brightness and media volume: only behind the administrator PIN. */
+    private void addLevels(LinearLayout content) {
         content.addView(heading(str(R.string.kiosk_admin_brightness)));
         int brightness = KioskDeviceControls.currentBrightness(activity);
         CheckBox automatic = new CheckBox(activity);
@@ -243,26 +310,6 @@ final class KioskAdminSheet {
                 save(() -> KioskAdminControls.setVolume(activity, progress));
             }
         });
-
-        sheetMessage = body("");
-        sheetMessage.setVisibility(View.GONE);
-        sheetMessage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        content.addView(sheetMessage);
-
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(content);
-        sheet = new AlertDialog.Builder(activity)
-                .setTitle(str(R.string.kiosk_admin_title))
-                .setView(scroll)
-                .setNegativeButton(str(R.string.kiosk_admin_close), (dialog, which) -> dismiss())
-                .setOnCancelListener(dialog -> dismiss())
-                .create();
-        secure(sheet);
-        sheet.show();
-        direct(sheet);
-        listenForScans();
-        refreshWifi();
-        scroll.postDelayed(sessionCheck, SESSION_CHECK_MILLIS);
     }
 
     private final Runnable sessionCheck = new Runnable() {
@@ -271,7 +318,7 @@ final class KioskAdminSheet {
             if (sheet == null || !sheet.isShowing()) {
                 return;
             }
-            if (!KioskAdminControls.sessionLive(activity)) {
+            if (!live()) {
                 endSession();
                 return;
             }
@@ -279,9 +326,9 @@ final class KioskAdminSheet {
         }
     };
 
-    /** Runs {@code action} only while the administrator session is live; else closes the sheet. */
+    /** Runs {@code action} only while the sheet is still {@link #live}; else closes it. */
     private void guarded(Runnable action) {
-        if (!KioskAdminControls.sessionLive(activity)) {
+        if (!live()) {
             endSession();
             return;
         }
@@ -289,8 +336,12 @@ final class KioskAdminSheet {
     }
 
     private void endSession() {
+        boolean wasOffline = offline;
         dismiss();
-        notice.accept(str(R.string.kiosk_admin_session_ended));
+        if (!wasOffline) {
+            // The offline sheet closes quietly: the network is back.
+            notice.accept(str(R.string.kiosk_admin_session_ended));
+        }
     }
 
     /**
@@ -517,9 +568,17 @@ final class KioskAdminSheet {
     private void join(KioskWifi.Network network, String passphrase) {
         message(str(R.string.kiosk_admin_wifi_joining, BidiText.bidiIsolated(network.ssid())));
         Context app = activity.getApplicationContext();
+        boolean viaOffline = offline;
         new Thread(() -> {
-            KioskWifi.Outcome outcome = KioskAdminControls.addWifi(app, network, passphrase);
+            KioskWifi.Outcome outcome = viaOffline
+                    ? KioskAdminControls.addWifiOffline(app, network, passphrase)
+                    : KioskAdminControls.addWifi(app, network, passphrase);
             activity.runOnUiThread(() -> {
+                if (KioskAdminControls.OFFLINE_WIFI_CLOSED.equals(outcome.code())) {
+                    // The network came back while the password was typed: close quietly.
+                    closeOffline();
+                    return;
+                }
                 if (KioskAdminControls.SESSION_REQUIRED.equals(outcome.code())) {
                     endSession();
                     return;

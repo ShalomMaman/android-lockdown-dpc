@@ -217,6 +217,17 @@ power menu; without the PIN the icon shows nothing else. The icon is shown only
 under a local PIN (`LOCAL_PIN` mode with a PIN set) and only while
 `kiosk.adminControls` is not `false`.
 
+A remotely managed tablet has no local PIN, so it never shows the icon. There,
+while the kiosk holds the device and it has no working network (no default
+network with validated internet access), the read-only network status becomes a
+"Connect to Wi-Fi" button, also shown on the offline screen. A tap opens the
+Wi-Fi part of the sheet only, with no PIN: the visible networks and "Add a
+network". Brightness and volume are not offered. The button goes back to a
+read-only status as soon as the network works, and the sheet closes. Without it,
+a remote kiosk that loses its network can be reached again only by spending an
+emergency recovery code. Each add is audited (`kiosk.wifi.added` /
+`kiosk.wifi.failed`) without the passphrase.
+
 Brightness and volume are stored as `kiosk.brightness` and `kiosk.volume`, the
 same fields a policy document sets, so `get-policy` shows what the sheet chose.
 These three fields (`adminControls`, `brightness`, `volume`) are local-only: a
@@ -574,6 +585,7 @@ Kiosk writes to the same `AuditLog` as the rest of the console:
 | `audit_kiosk_admin_controls_opened` / `_refused` | The settings icon's PIN matched / was wrong |
 | `audit_kiosk_brightness` / `audit_kiosk_volume` | The sheet changed the brightness / media volume |
 | `audit_kiosk_wifi_added` / `_failed` | The sheet added a Wi-Fi network (SSID and security type; never the password) |
+| `audit_kiosk_wifi_added_offline` / `_failed_offline` | "Connect to Wi-Fi" added a network on a remotely managed kiosk that had no network (same event codes; no PIN is involved) |
 
 What is deliberately **not** logged: administrator PINs and recovery codes (they
 never reach this layer at all), and the path, query and fragment of a single-site

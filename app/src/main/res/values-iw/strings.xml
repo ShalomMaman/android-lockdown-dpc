@@ -456,6 +456,7 @@
     <string name="kiosk_admin_failed">השינוי לא נשמר.</string>
     <string name="kiosk_network_online">מחובר</string>
     <string name="kiosk_network_offline">אין רשת</string>
+    <string name="kiosk_offline_wifi_open">התחברות ל-Wi-Fi</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">קישוריות ניהול</string>
@@ -499,6 +500,8 @@
     <string name="audit_kiosk_volume">עוצמת הקול בקיוסק נקבעה ל-%1$d%%</string>
     <string name="audit_kiosk_wifi_added">רשת ה-Wi-Fi %1$s (%2$s) נוספה מהגדרות הקיוסק</string>
     <string name="audit_kiosk_wifi_failed">הוספת רשת ה-Wi-Fi %1$s (%2$s) מהגדרות הקיוסק נכשלה: %3$s</string>
+    <string name="audit_kiosk_wifi_added_offline">רשת ה-Wi-Fi %1$s (%2$s) נוספה מהקיוסק כשלא הייתה רשת</string>
+    <string name="audit_kiosk_wifi_failed_offline">הוספת רשת ה-Wi-Fi %1$s (%2$s) מהקיוסק כשלא הייתה רשת נכשלה: %3$s</string>
     <string name="audit_pin_set">קוד המנהל הוגדר</string>
     <string name="audit_pin_replaced">קוד המנהל הוחלף</string>
     <string name="audit_pin_set_shell">קוד המנהל הוגדר ממחשב (⁦ADB⁩)</string>

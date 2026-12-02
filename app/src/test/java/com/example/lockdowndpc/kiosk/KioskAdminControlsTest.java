@@ -11,6 +11,7 @@ import android.provider.Settings;
 
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
+import com.example.lockdowndpc.policy.ManagementMode;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AdminPinStore;
 import com.example.lockdowndpc.security.AdminSession;
@@ -205,6 +206,59 @@ public class KioskAdminControlsTest {
         assertFalse(audit, audit.contains("short"));
         assertFalse(audit, audit.contains(PIN));
         assertFalse(audit, audit.contains(WRONG_PIN));
+    }
+
+    @Test
+    public void theOfflineWifiButtonIsOfferedOnlyToARemoteKioskWithNoWorkingNetwork() {
+        ManagementMode remote = ManagementMode.REMOTE;
+        assertTrue(KioskAdminControls.offlineWifiOffered(true, remote, true, true, false));
+        // An enrolling device has committed to remote management and has no PIN either.
+        assertTrue(KioskAdminControls.offlineWifiOffered(true, ManagementMode.ENROLLING, true, true, false));
+        // The network works: the status is read-only again.
+        assertFalse(KioskAdminControls.offlineWifiOffered(true, remote, true, true, true));
+        // No kiosk holds the device: the ordinary settings are reachable.
+        assertFalse(KioskAdminControls.offlineWifiOffered(true, remote, true, false, false));
+        // kiosk.adminControls: false turns it off with the icon.
+        assertFalse(KioskAdminControls.offlineWifiOffered(false, remote, true, true, false));
+        // A local-PIN device keeps its PIN gate.
+        assertFalse(KioskAdminControls.offlineWifiOffered(true, ManagementMode.LOCAL_PIN, false, true, false));
+        assertFalse(KioskAdminControls.offlineWifiOffered(true, ManagementMode.UNDECIDED, false, true, false));
+
+        // This device is under its local PIN: never offered, whatever the network does.
+        assertFalse(KioskAdminControls.offlineWifiAvailable(context, KioskConfigStore.readPresentation(context)));
+    }
+
+    @Test
+    public void offlineWifiNeedsTheOfferAndIsAuditedWithoutThePassphrase() {
+        AtomicReference<String> received = new AtomicReference<>();
+        KioskWifi.install((ignored, network, passphrase) -> {
+            received.set(network.ssid() + "/" + network.security() + "/" + passphrase);
+            return new KioskWifi.Outcome(true, "added");
+        });
+        KioskWifi.Network school = new KioskWifi.Network("בית ספר", KioskWifi.Security.WPA2, false);
+
+        // Not offered (a local-PIN device): refused before the seam, nothing audited.
+        assertEquals(KioskAdminControls.OFFLINE_WIFI_CLOSED,
+                KioskAdminControls.addWifiOffline(context, school, PASSPHRASE).code());
+        assertNull(received.get());
+        assertFalse(auditCodes().contains(AuditEvent.KIOSK_WIFI_ADDED.code()));
+        assertFalse(auditCodes().contains(AuditEvent.KIOSK_WIFI_FAILED.code()));
+
+        // Offered: saved through the seam with no PIN and no administrator session.
+        assertTrue(KioskAdminControls.addWifiOffline(context, school, PASSPHRASE, true).added());
+        assertEquals("בית ספר/WPA2/" + PASSPHRASE, received.get());
+        assertFalse(AdminSession.isUnlocked());
+        received.set(null);
+        assertEquals("wifi-passphrase-invalid",
+                KioskAdminControls.addWifiOffline(context, school, "short", true).code());
+        assertNull(received.get());
+
+        assertTrue(auditCodes().contains(AuditEvent.KIOSK_WIFI_ADDED.code()));
+        assertTrue(auditCodes().contains(AuditEvent.KIOSK_WIFI_FAILED.code()));
+        String audit = AuditLog.formatted(context);
+        assertTrue(audit, audit.contains("בית ספר"));
+        assertFalse(audit, audit.contains(PASSPHRASE));
+        assertFalse(audit, audit.contains("short"));
     }
 
     @Test

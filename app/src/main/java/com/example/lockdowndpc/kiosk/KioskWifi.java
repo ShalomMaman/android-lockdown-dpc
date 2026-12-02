@@ -250,6 +250,26 @@ public final class KioskWifi {
         }
     }
 
+    /**
+     * Whether the default network has working internet access now: internet
+     * capability that the platform has validated. A Wi-Fi network that is joined
+     * but leads nowhere counts as offline, so the offline button stays offered.
+     */
+    public static boolean online(Context context) {
+        ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
+        if (connectivity == null) {
+            return false;
+        }
+        try {
+            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+            return capabilities != null
+                    && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     /** The SSID of the current Wi-Fi network for the administrator sheet, or "". */
     @SuppressWarnings("deprecation")
     public static String currentSsid(Context context) {
