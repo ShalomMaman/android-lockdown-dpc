@@ -1453,8 +1453,11 @@ removal is confirmed, every later pass retries it, and that pending removal is
 reported without holding up the document's other removals. Android may hand out
 network ids again when it reloads its saved networks after a reboot, so a pending
 removal is retried by its stored id alone only in the boot that recorded it.
-After a reboot it is removed only when a readable saved list shows exactly one
-network with its SSID and security type; otherwise it stays pending and reported.
+After a reboot (or when the boot it was recorded in is unknown) it is removed
+only when the Android 12+ list of the DPC's own networks shows that exact network:
+its stored id, SSID and security type. It is never matched by SSID and security
+alone, and a network missing from the list never clears the record: it stays
+pending and reported.
 A replacement the platform refuses to save keeps the old network and its pending
 record as they were.
 

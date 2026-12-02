@@ -22,6 +22,11 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     public boolean refuseAdd;
     /** Android 8 to 11 with no readable saved list: no ownership API, nothing listed. */
     public boolean legacyUnreadable;
+    /** Android 8 to 11 with a readable saved list: no ownership API, every saved network listed. */
+    public boolean legacyReadable;
+    /** Other apps' networks, visible only in the legacy saved list. */
+    public final Map<Integer, String> foreignSsids = new LinkedHashMap<>();
+    public final Map<Integer, Security> foreignSecurities = new HashMap<>();
     public int removeCalls;
     private int nextId = 10;
 
@@ -66,7 +71,7 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
 
     @Override
     public Map<Integer, String> ownNetworks() {
-        if (legacyUnreadable) {
+        if (legacyUnreadable || legacyReadable) {
             return null;
         }
         return ownReadEmpty ? new HashMap<>() : new HashMap<>(ssids);
@@ -74,11 +79,16 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
 
     @Override
     public boolean ownershipKnowable() {
-        return !legacyUnreadable;
+        return !legacyUnreadable && !legacyReadable;
     }
 
     @Override
     public Map<Integer, String> savedNetworks() {
+        if (legacyReadable) {
+            Map<Integer, String> all = new HashMap<>(ssids);
+            all.putAll(foreignSsids);
+            return all;
+        }
         return legacyUnreadable ? null : ownNetworks();
     }
 
@@ -86,6 +96,11 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     public Map<Integer, Security> securities() {
         if (legacyUnreadable) {
             return null;
+        }
+        if (legacyReadable) {
+            Map<Integer, Security> all = new HashMap<>(securities);
+            all.putAll(foreignSecurities);
+            return all;
         }
         return ownReadEmpty ? new HashMap<>() : new HashMap<>(securities);
     }

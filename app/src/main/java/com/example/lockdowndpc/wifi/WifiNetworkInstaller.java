@@ -247,48 +247,35 @@ public final class WifiNetworkInstaller {
 
     /**
      * {@link #uninstallReplaced} for a configuration recorded pending removal in an
-     * earlier boot. Android may hand out ids again when it reloads its saved
-     * configurations, so the stored id is not trusted: only a readable, non-empty
-     * list in which exactly one configuration has {@code ssid} and {@code security}
-     * leads to a removal, of that one. True when none with {@code ssid} and
-     * {@code security} is left; false (still pending) when the list or a candidate's
-     * security cannot be read, or the match is ambiguous.
+     * earlier (or unknown) boot. Android may hand out ids again when it reloads its
+     * saved configurations, so nothing is matched by SSID or security alone: only
+     * on Android 12 and later, where the ownership read lists this app's networks,
+     * and only while that read lists {@code networkId} as this app's {@code ssid}
+     * with {@code security}, is that network removed. True only once the platform
+     * confirms that removal; anything else (an unreadable, empty or legacy list, an
+     * id that names something else now, or no listing at all) returns false and the
+     * record stays pending. A network that is not listed is never proof it is gone.
      */
-    public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid,
+    public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid, int networkId,
                                                        WifiNetworkSpec.Security security) {
-        Map<Integer, String> visible = visibleNetworks(gateway);
-        if (visible == null || visible.isEmpty()) {
+        if (networkId < 0 || security == null || !ownershipKnowable(gateway)) {
+            return false;
+        }
+        Map<Integer, String> own = ownNetworks(gateway);
+        if (own == null || own.isEmpty() || !ssid.equals(own.get(networkId))) {
             return false;
         }
         Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
-        int match = -1;
-        for (Map.Entry<Integer, String> entry : visible.entrySet()) {
-            if (!ssid.equals(entry.getValue())) {
-                continue;
-            }
-            WifiNetworkSpec.Security found = securities == null ? null : securities.get(entry.getKey());
-            if (found == null) {
-                // A configuration of this SSID whose security is unknown: never guess.
-                return false;
-            }
-            if (found == security) {
-                if (match >= 0) {
-                    return false;
-                }
-                match = entry.getKey();
-            }
-        }
-        if (match < 0) {
-            return true;
+        if (securities == null || securities.get(networkId) != security) {
+            return false;
         }
         try {
-            if (gateway.remove(match)) {
-                return true;
-            }
+            // Only a removal the platform confirms clears the record; a refused one
+            // is not followed by a read-back, since a missing listing proves nothing.
+            return gateway.remove(networkId);
         } catch (RuntimeException refused) {
-            // Reported below from the read-back.
+            return false;
         }
-        return goneAfterRemove(gateway, ssid, match);
     }
 
     private static Map<Integer, WifiNetworkSpec.Security> securities(Gateway gateway) {

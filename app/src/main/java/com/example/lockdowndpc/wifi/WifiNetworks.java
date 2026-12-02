@@ -209,11 +209,13 @@ public final class WifiNetworks {
 
     /**
      * Tries again to remove each configuration still pending removal. One the store
-     * tracks again (same id, or same SSID and security) is live and forgotten, never
-     * removed. Within the boot that recorded it the stored id is used; after a
-     * reboot ids may have been handed out again, so only a readable list showing the
-     * SSID under the recorded security leads to a removal, and anything less keeps
-     * it pending (and reported). Call with the store lock held.
+     * tracks again by SSID and security is live and forgotten, never removed. Within
+     * the boot that recorded it the stored id is used, and an entry tracked under the
+     * same id is live too. After a reboot (or where either boot is unknown) ids may
+     * have been handed out again, so an id match alone never clears a record: it is
+     * removed only once the Android 12+ ownership read lists that exact id, SSID and
+     * security as this app's, and anything less keeps it pending (and reported).
+     * Call with the store lock held.
      *
      * @return how many are still pending
      */
@@ -226,14 +228,18 @@ public final class WifiNetworks {
         List<WifiNetworkStore.Pending> left = new ArrayList<>();
         for (WifiNetworkStore.Pending record : pending) {
             WifiNetworkStore.Entry old = record.entry();
-            boolean live = current.stream().anyMatch(entry -> entry.networkId() == old.networkId()
-                    || (entry.ssid().equals(old.ssid()) && entry.security() == old.security()));
+            // Checked first: ids are only comparable within the boot that recorded them.
+            boolean sameBoot = WifiNetworkStore.sameBoot(context, record);
+            boolean live = current.stream().anyMatch(entry ->
+                    (entry.ssid().equals(old.ssid()) && entry.security() == old.security())
+                            || (sameBoot && entry.networkId() == old.networkId()));
             if (live) {
                 continue;
             }
-            boolean gone = WifiNetworkStore.sameBoot(context, record)
+            boolean gone = sameBoot
                     ? WifiNetworkInstaller.uninstallReplaced(gateway, old.ssid(), old.networkId())
-                    : WifiNetworkInstaller.uninstallReplacedAfterReboot(gateway, old.ssid(), old.security());
+                    : WifiNetworkInstaller.uninstallReplacedAfterReboot(gateway, old.ssid(), old.networkId(),
+                            old.security());
             if (!gone) {
                 left.add(record);
             }
