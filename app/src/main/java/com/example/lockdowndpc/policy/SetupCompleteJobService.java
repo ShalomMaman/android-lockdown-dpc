@@ -18,15 +18,18 @@ import android.util.Log;
  * policy change. A content-trigger job on {@code user_setup_complete} wakes when the
  * value changes; the pass then hides the wizard like any kiosk escape surface.
  *
- * <p>A second, one-shot job counts the setup deferral while it holds, at least
- * every {@link SetupPolicyStore#DEFERRAL_CHECKPOINT_MILLIS}, and runs a pass once it
- * has reached its cap ({@link SetupPolicyStore#SETUP_DEFERRAL_CAP_MILLIS}), so the
- * deferred hides apply then even if Android never reports setup complete.
+ * <p>A second, one-shot job is a checkpoint for the setup deferral: while the
+ * deferral holds, one is requested {@link SetupPolicyStore#DEFERRAL_CHECKPOINT_MILLIS}
+ * ahead (or sooner, when less of the cap is left). Each checkpoint counts the
+ * deferral from saved values and, once it has ended, runs a pass, so the deferred
+ * hides apply even if Android never reports setup complete. Android may run a
+ * checkpoint late; that only delays when the hides apply, never what is counted.
+ * A checkpoint that cannot be scheduled ends the deferral.
  */
 public final class SetupCompleteJobService extends JobService {
     static final int JOB_ID = 0x53555743;
     static final int CAP_JOB_ID = 0x53554350;
-    /** How late the platform may run a cap checkpoint. */
+    /** The deadline requested for a checkpoint after its delay; Android may still run it later. */
     static final long CAP_JOB_SLACK_MILLIS = SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS;
     private static final String TAG = "SetupCompleteJob";
     private static final String USER_SETUP_COMPLETE = "user_setup_complete";
@@ -50,22 +53,33 @@ public final class SetupCompleteJobService extends JobService {
 
     /**
      * Arms the one-shot cap job {@code delayMillis} from now. Unless {@code replace},
-     * an armed job is kept.
+     * an armed job is kept. Returns whether a checkpoint is armed: false when there is
+     * no scheduler, the scheduler refused the job or threw.
      */
-    static void scheduleCap(Context context, long delayMillis, boolean replace) {
+    static boolean scheduleCap(Context context, long delayMillis, boolean replace) {
         try {
             JobScheduler scheduler = context.getSystemService(JobScheduler.class);
-            if (scheduler == null || (!replace && scheduler.getPendingJob(CAP_JOB_ID) != null)) {
-                return;
+            if (scheduler == null) {
+                Log.w(TAG, "setup-cap-job-not-scheduled:no-scheduler");
+                return false;
+            }
+            if (!replace && scheduler.getPendingJob(CAP_JOB_ID) != null) {
+                return true;
             }
             long delay = Math.max(0L, delayMillis);
-            scheduler.schedule(new JobInfo.Builder(CAP_JOB_ID,
+            int result = scheduler.schedule(new JobInfo.Builder(CAP_JOB_ID,
                     new ComponentName(context, SetupCompleteJobService.class))
                     .setMinimumLatency(delay)
                     .setOverrideDeadline(delay + CAP_JOB_SLACK_MILLIS)
                     .build());
+            if (result != JobScheduler.RESULT_SUCCESS) {
+                Log.w(TAG, "setup-cap-job-not-scheduled:refused");
+                return false;
+            }
+            return true;
         } catch (RuntimeException refused) {
             Log.w(TAG, "setup-cap-job-not-scheduled:" + refused.getClass().getSimpleName());
+            return false;
         }
     }
 
@@ -77,11 +91,14 @@ public final class SetupCompleteJobService extends JobService {
             // armed the next checkpoint and nothing else changes. Once it has ended
             // (the cap, or setup complete), a pass applies the hides.
             if (LockdownPolicyController.checkpointSetupDeferral(context)) {
-                // This job is still the armed one while it runs: replace it.
+                // This job is still the armed one while it runs: replace it. If the
+                // next checkpoint cannot be armed, end the deferral and run the pass.
                 SetupPolicyStore.Deferral deferral = SetupPolicyStore.readDeferral(context);
                 long remaining = deferral == null ? 0L : deferral.remainingMillis();
-                scheduleCap(context, Math.min(remaining, SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), true);
-                return false;
+                if (scheduleCap(context, Math.min(remaining, SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), true)) {
+                    return false;
+                }
+                SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_NOT_SCHEDULED);
             }
             return runPass(context, params, "setup-deferral-cap");
         }

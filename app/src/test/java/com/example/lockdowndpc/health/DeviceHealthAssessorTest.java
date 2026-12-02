@@ -337,6 +337,21 @@ public final class DeviceHealthAssessorTest {
     }
 
     @Test
+    public void aReconciliationThatDeferredHidesForSetupIsUnverifiedNotVerified() {
+        // Issue #177: the pass applied, but hides were held back for setup.
+        DeviceHealthSnapshot snapshot = withReconciliation(proven(),
+                new Reconciliation(ReconciliationOutcome.DEFERRED, NOW - HOUR,
+                        "provisioning-compliance", "hides-deferred:setup"));
+
+        Assessment assessment = assess(snapshot);
+
+        assertEquals(DeviceHealthStatus.UNVERIFIED, assessment.status());
+        assertTrue(assessment.has(Finding.RECONCILIATION_DEFERRED));
+        assertFalse(assessment.has(Finding.RECONCILIATION_VERIFIED));
+        assertFalse(assessment.has(Finding.RECONCILIATION_FAILED));
+    }
+
+    @Test
     public void aVerifiedReconciliationWithNoTimeIsUnverified() {
         DeviceHealthSnapshot snapshot = withReconciliation(proven(),
                 new Reconciliation(ReconciliationOutcome.VERIFIED, 0L, "boot", ""));

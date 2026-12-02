@@ -459,9 +459,17 @@ public final class DeviceHealthCollector {
             DeviceHealthSnapshot.ReconciliationOutcome outcome = switch (record.outcome()) {
                 case NEVER_RUN -> DeviceHealthSnapshot.ReconciliationOutcome.NEVER_RUN;
                 case VERIFIED -> DeviceHealthSnapshot.ReconciliationOutcome.VERIFIED;
+                case DEFERRED -> DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED;
                 case FAILED -> DeviceHealthSnapshot.ReconciliationOutcome.FAILED;
                 case CRASHED -> DeviceHealthSnapshot.ReconciliationOutcome.CRASHED;
             };
+            // Like the policy section: while the last pass held hides back for setup,
+            // a stored "verified" (an older record, or one written by another path)
+            // is not shown as verified.
+            if (outcome == DeviceHealthSnapshot.ReconciliationOutcome.VERIFIED
+                    && com.example.lockdowndpc.policy.SetupPolicyStore.readLastPassDeferredHides(context)) {
+                outcome = DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED;
+            }
             return new DeviceHealthSnapshot.Reconciliation(
                     outcome, record.atMillis(), record.trigger(), record.detail());
         } catch (RuntimeException exception) {

@@ -13,16 +13,20 @@ import android.provider.Settings;
 
 import com.example.lockdowndpc.health.DeviceHealthCollector;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 /**
  * Issue #177 item 1: the setup.deferHides deferral is capped on the monotonic clock,
- * ends for good once capped, is reported from the stored pass, and is never held by
- * a {@code user_setup_complete} that cannot be read.
+ * decided from saved values only (never from when a job ran), ends for good once
+ * capped or once anything it cannot count happens (a reboot, an unreadable boot
+ * count, a checkpoint that cannot be scheduled), is reported from the stored pass,
+ * and is never held by a {@code user_setup_complete} that cannot be read.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -33,6 +37,11 @@ public class SetupDeferralCapTest {
     private static final long BOOT = 7L;
 
     private final Context context = RuntimeEnvironment.getApplication();
+
+    @Before
+    public void knownBootCount() {
+        Settings.Global.putInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, (int) BOOT);
+    }
 
     private void setupValue(String value) {
         Settings.Secure.putString(context.getContentResolver(), "user_setup_complete", value);
@@ -93,43 +102,87 @@ public class SetupDeferralCapTest {
     }
 
     @Test
-    public void aRebootDoesNotResetTheCountedTime() {
+    public void aRebootDuringTheDeferralEndsIt() {
         setupValue("0");
         assertTrue(deferring(T0, 0L, BOOT));
-        assertTrue(deferring(T0, 20L * MINUTE, BOOT));
-        // New boot: the monotonic clock starts over, the count does not.
-        assertTrue(deferring(T0, 1_000L, BOOT + 1L));
-        long counted = SetupPolicyStore.readDeferral(context).countedMillis();
-        assertTrue("counted " + counted, counted >= 20L * MINUTE + 1_000L);
-        // A reboot also adds the unknown time before the shutdown.
-        assertEquals(20L * MINUTE + 1_000L + SetupPolicyStore.DEFERRAL_REBOOT_CREDIT_MILLIS, counted);
-        // The rest of the cap still applies on the new boot.
-        long left = CAP - counted;
-        assertFalse(deferring(T0, 1_000L + left, BOOT + 1L));
+        assertTrue(deferring(T0, 5L * MINUTE, BOOT));
+        // New boot: the time between the last saved check and the shutdown is
+        // unknown, so it is counted as reaching the cap.
+        assertFalse(deferring(T0, 1_000L, BOOT + 1L));
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
+        SetupPolicyStore.Deferral ended = SetupPolicyStore.readDeferral(context);
+        assertEquals(SetupPolicyStore.END_REBOOT, ended.endReason());
+        assertTrue(ended.countedMillis() >= CAP);
+        assertEquals(SetupPolicyStore.END_REBOOT, SetupPolicyStore.readDeferralEndReason(context));
     }
 
     @Test
-    public void aRebootWithoutABootCountIsSeenFromTheMonotonicClock() {
+    public void aRebootWithAnUnknownGapEndsItEvenRightAfterTheStart() {
         setupValue("0");
-        assertTrue(deferring(T0, 25L * MINUTE, -1L));
-        assertTrue(deferring(T0, 50L * MINUTE, -1L));
-        assertEquals(25L * MINUTE, SetupPolicyStore.readDeferral(context).countedMillis());
-        // The monotonic clock went back: a reboot. The count keeps growing.
-        assertFalse(deferring(T0, 3L * MINUTE, -1L));
+        assertTrue(deferring(T0, 30_000L, BOOT));
+        // Same boot count but the monotonic clock is below the last check: a reboot
+        // whose gap is unknown, however small the times look.
+        assertFalse(deferring(T0, 1L, BOOT));
+        assertEquals(SetupPolicyStore.END_REBOOT, SetupPolicyStore.readDeferral(context).endReason());
+        // And the wall clock does not reopen it.
+        assertFalse(deferring(T0 + 1L, 2L, BOOT));
     }
 
     @Test
-    public void repeatedRebootsAlwaysAddTime() {
+    public void anUnreadableBootCountNeverDefers() {
         setupValue("0");
-        assertTrue(deferring(T0, 0L, 0L));
-        long previous = 0L;
-        int boots = 0;
-        while (deferring(T0, 0L, ++boots)) {
-            long counted = SetupPolicyStore.readDeferral(context).countedMillis();
-            assertTrue(counted > previous);
-            previous = counted;
-        }
-        assertTrue(boots <= CAP / SetupPolicyStore.DEFERRAL_REBOOT_CREDIT_MILLIS + 1);
+        // Without a boot count a reboot could not be seen, so the deferral never starts.
+        assertFalse(deferring(T0, 0L, -1L));
+        assertEquals(SetupPolicyStore.END_BOOT_UNKNOWN, SetupPolicyStore.readDeferral(context).endReason());
+        assertFalse(deferring(T0, 1L, BOOT));
+    }
+
+    @Test
+    public void aBootCountLostMidDeferralEndsIt() {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        assertFalse(deferring(T0, MINUTE, -1L));
+        assertEquals(SetupPolicyStore.END_BOOT_UNKNOWN, SetupPolicyStore.readDeferral(context).endReason());
+    }
+
+    @Test
+    public void aDelayedCheckpointCountsAllTheTimeSinceTheLastCheck() {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        // The checkpoint asked for a minute later ran 10 minutes late: all of it counts.
+        assertTrue(deferring(T0 + 11L * MINUTE, 11L * MINUTE, BOOT));
+        assertEquals(11L * MINUTE, SetupPolicyStore.readDeferral(context).countedMillis());
+        // The next ran 40 minutes later (Doze): the deferral ends at that check, with
+        // the full time counted, not one checkpoint's worth.
+        assertFalse(deferring(T0 + 51L * MINUTE, 51L * MINUTE, BOOT));
+        SetupPolicyStore.Deferral ended = SetupPolicyStore.readDeferral(context);
+        assertEquals(51L * MINUTE, ended.countedMillis());
+        assertEquals(SetupPolicyStore.END_CAP, ended.endReason());
+    }
+
+    @Test
+    public void aCheckpointThatCannotBeScheduledEndsTheDeferral() {
+        setupValue("0");
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        Shadows.shadowOf(scheduler).failOnJob(SetupCompleteJobService.CAP_JOB_ID);
+        assertFalse(SetupCompleteJobService.scheduleCap(context, MINUTE, true));
+
+        // No checkpoint would count it on an idle device: fail closed, for good.
+        assertFalse(deferring(T0, 0L, BOOT));
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
+        assertEquals(SetupPolicyStore.END_NOT_SCHEDULED, SetupPolicyStore.readDeferralEndReason(context));
+        assertFalse(deferring(T0, 1_000L, BOOT));
+    }
+
+    @Test
+    public void aCheckpointThatCannotBeScheduledEndsADeferralAlreadyHolding() {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        scheduler.cancel(SetupCompleteJobService.CAP_JOB_ID);
+        Shadows.shadowOf(scheduler).failOnJob(SetupCompleteJobService.CAP_JOB_ID);
+        assertFalse(deferring(T0, MINUTE, BOOT));
+        assertEquals(SetupPolicyStore.END_NOT_SCHEDULED, SetupPolicyStore.readDeferralEndReason(context));
     }
 
     @Test
@@ -159,11 +212,16 @@ public class SetupDeferralCapTest {
         assertEquals(0L, first.countedMillis());
         SetupPolicyStore.Deferral later = SetupPolicyStore.advance(first, T0, 65_000L, BOOT);
         assertEquals(60_000L, later.countedMillis());
-        SetupPolicyStore.Deferral rebooted = SetupPolicyStore.advance(later, T0, 0L, BOOT + 1L);
-        assertTrue(rebooted.countedMillis() >= later.countedMillis());
-        SetupPolicyStore.Deferral capped = SetupPolicyStore.advance(rebooted, T0, CAP, BOOT + 1L);
+        SetupPolicyStore.Deferral capped = SetupPolicyStore.advance(later, T0, 5_000L + CAP, BOOT);
         assertTrue(capped.capReached());
+        assertEquals(SetupPolicyStore.END_CAP, capped.endReason());
         assertEquals(capped, SetupPolicyStore.advance(capped, T0 - 1L, 0L, BOOT));
+        // A reboot never lowers the count: it ends with at least the cap counted.
+        SetupPolicyStore.Deferral rebooted = SetupPolicyStore.advance(later, T0, 0L, BOOT + 1L);
+        assertTrue(rebooted.capReached());
+        assertTrue(rebooted.countedMillis() >= Math.max(later.countedMillis(), CAP));
+        // An unreadable boot count at the first check never starts a deferral.
+        assertTrue(SetupPolicyStore.advance(null, T0, 0L, -1L).capReached());
     }
 
     @Test

@@ -1796,9 +1796,11 @@ public final class LockdownPolicyController {
     /**
      * Whether this pass must hide nothing: Android reports setup incomplete, the
      * owner's {@code setup.deferHides} switch is on (the default) and the deferral
-     * has not reached its cap ({@link SetupPolicyStore#SETUP_DEFERRAL_CAP_MILLIS} of
-     * monotonic time, or the permanent cap marker). Counts the deferral, notes it for
-     * the pass being run and arms the end-of-setup and cap passes.
+     * has not ended ({@link SetupPolicyStore#advance}: the saved count reaching
+     * {@link SetupPolicyStore#SETUP_DEFERRAL_CAP_MILLIS}, a reboot, or the permanent
+     * marker). Counts the deferral from saved values, notes it for the pass being run
+     * and arms the end-of-setup job and the next checkpoint; a checkpoint that cannot
+     * be armed ends the deferral.
      */
     static boolean deferringHides(Context context) {
         return deferringHides(context, System.currentTimeMillis(),
@@ -1814,14 +1816,20 @@ public final class LockdownPolicyController {
         }
         SetupPolicyStore.Deferral deferral = SetupPolicyStore.countDeferral(context, nowWall, nowRealtime, boot);
         if (!deferral.holds()) {
-            // Past the cap, a clock set back, or a count that could not be saved:
-            // hide as if setup were complete rather than defer without a bound.
+            // Past the cap, a reboot, an unreadable boot count, a clock set back, or
+            // a count that could not be saved: hide as if setup were complete rather
+            // than defer without a bound.
+            return false;
+        }
+        SetupCompleteJobService.schedule(context);
+        // Without an armed checkpoint nothing would count the deferral on an idle
+        // device: end it now (fail closed) rather than defer without a bound.
+        if (!SetupCompleteJobService.scheduleCap(context,
+                Math.min(deferral.remainingMillis(), SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), false)) {
+            SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_NOT_SCHEDULED);
             return false;
         }
         passDeferredHides = true;
-        SetupCompleteJobService.schedule(context);
-        SetupCompleteJobService.scheduleCap(context,
-                Math.min(deferral.remainingMillis(), SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), false);
         Log.w(TAG, SetupPolicyStore.HIDES_DEFERRED_FLAG);
         return true;
     }
@@ -1857,8 +1865,10 @@ public final class LockdownPolicyController {
         } catch (RuntimeException unsaved) {
             Log.w(TAG, "setup-deferral-record-not-saved:" + unsaved.getClass().getSimpleName());
         }
-        if (passDeferredHides && SetupPolicyStore.deferralCapReached(context)) {
-            SetupCompleteJobService.scheduleCap(context, 0L, true);
+        if (passDeferredHides && SetupPolicyStore.deferralCapReached(context)
+                && !SetupCompleteJobService.scheduleCap(context, 0L, true)) {
+            // No job to run the follow-up pass: queue it behind this one instead.
+            PolicyReconciliationCoordinator.reconcileAsync(context, "setup-deferral-cap", null);
         }
     }
 

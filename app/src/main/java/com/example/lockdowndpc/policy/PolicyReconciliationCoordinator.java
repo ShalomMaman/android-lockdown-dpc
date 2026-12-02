@@ -258,14 +258,23 @@ public final class PolicyReconciliationCoordinator {
         // Recorded, not just logged: an unattended pass is the only
         // evidence a device has that it is still enforcing what it
         // was told to, and the health report reads it back.
+        //
+        // A pass that read back clean while holding hides back for setup is
+        // recorded as DEFERRED, never VERIFIED: what it deferred is not in force.
+        // The pass result itself (and so provisioning success) is unchanged.
+        boolean deferred = result.applied() && SetupPolicyStore.readLastPassDeferredHides(appContext);
+        ReconciliationRecord.Outcome outcome = !result.applied()
+                ? ReconciliationRecord.Outcome.FAILED
+                : deferred ? ReconciliationRecord.Outcome.DEFERRED : ReconciliationRecord.Outcome.VERIFIED;
         ReconciliationRecord.record(
                 appContext,
-                result.applied()
-                        ? ReconciliationRecord.Outcome.VERIFIED
-                        : ReconciliationRecord.Outcome.FAILED,
+                outcome,
                 reason,
-                result.applied() ? "" : summarize(result));
-        if (result.applied()) {
+                !result.applied() ? summarize(result)
+                        : deferred ? SetupPolicyStore.HIDES_DEFERRED_FLAG : "");
+        if (deferred) {
+            Log.i(TAG, "Reconciliation applied with hides deferred for setup: " + reason);
+        } else if (result.applied()) {
             Log.i(TAG, "Reconciliation verified: " + reason);
         } else {
             Log.e(TAG, "Reconciliation failed: " + reason);

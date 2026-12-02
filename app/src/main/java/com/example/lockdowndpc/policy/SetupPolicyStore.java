@@ -17,18 +17,32 @@ import android.content.Context;
  * completes ({@link LockdownPackages#leftAloneDuringSetup}).
  *
  * <p>The deferral is bounded and cannot be extended. It starts at the first pass
- * that defers, which on a fresh device is the provisioning pass, and ends once
- * {@link #SETUP_DEFERRAL_CAP_MILLIS} of deferral time has been counted, whether or
- * not Android ever reports setup complete. Deferral time is counted on the
- * monotonic clock ({@code elapsedRealtime}), added up across passes and boots and
- * never reduced, so the wall clock cannot hold it open. A wall clock that reads
- * earlier than the recorded start also ends it. Once ended, a permanent marker is
- * saved and never cleared; after that every pass hides as if setup were complete
- * (the setup wizard itself is still left alone).
+ * that defers, which on a fresh device is the provisioning pass. Every deferral
+ * check (each pass, and each checkpoint job) decides from saved values only: it adds
+ * the monotonic time ({@code elapsedRealtime}) since the last saved check to a count
+ * that is saved every time and never reduced, and the deferral ends once that count
+ * reaches {@link #SETUP_DEFERRAL_CAP_MILLIS}, whether or not Android ever reports
+ * setup complete. Nothing assumes a job ran when it was asked to: a check that runs
+ * late counts all the time since the last one.
+ *
+ * <p>Anything the count cannot see ends the deferral (fails closed): a reboot (the
+ * time between the last saved check and the shutdown is unknown, so it is taken to
+ * reach the cap), a boot count that cannot be read, a wall clock that reads earlier
+ * than the recorded start, a count that cannot be saved, and a checkpoint that
+ * cannot be scheduled. Once ended, a permanent marker is saved with the reason and
+ * never cleared; after that every pass hides as if setup were complete (the setup
+ * wizard itself is still left alone). An end other than the cap is logged and
+ * written to the audit log.
+ *
+ * <p>The hides apply at the first check after the deferral ends. Checkpoints are
+ * requested every {@link #DEFERRAL_CHECKPOINT_MILLIS}, but Android may run them
+ * later (for example in Doze), so on a device left idle the hides can apply some
+ * time after the 30 minutes; any pass that runs sooner applies them then.
  *
  * <p>A pass that defers is stored as not verified: the local state stays
- * {@code APPLYING} with {@link #HIDES_DEFERRED_FLAG} as its error, and the flag is
- * reported in health for as long as the last pass deferred.
+ * {@code APPLYING} with {@link #HIDES_DEFERRED_FLAG} as its error, the
+ * reconciliation record says {@code DEFERRED} rather than {@code VERIFIED}, and the
+ * flag is reported in health for as long as the last pass deferred.
  */
 public final class SetupPolicyStore {
     private static final String PREFS = "setup_policy";
@@ -38,6 +52,7 @@ public final class SetupPolicyStore {
     private static final String KEY_DEFERRAL_MARK_REALTIME = "deferral_mark_realtime";
     private static final String KEY_DEFERRAL_MARK_BOOT = "deferral_mark_boot";
     private static final String KEY_DEFERRAL_CAP_REACHED = "deferral_cap_reached";
+    private static final String KEY_DEFERRAL_END_REASON = "deferral_end_reason";
     private static final String KEY_LAST_PASS_DEFERRED = "last_pass_deferred_hides";
     public static final boolean DEFAULT_DEFER_HIDES = true;
 
@@ -49,17 +64,24 @@ public final class SetupPolicyStore {
     public static final long SETUP_DEFERRAL_CAP_MILLIS = 30L * 60L * 1000L;
 
     /**
-     * How often the deferral is counted while it holds ({@link SetupCompleteJobService});
-     * the platform may run a count up to one more interval late.
+     * How often a checkpoint job is requested while the deferral holds
+     * ({@link SetupCompleteJobService}). A request, not a bound: Android may run the
+     * job later, and nothing in the count depends on when it runs.
      */
     static final long DEFERRAL_CHECKPOINT_MILLIS = 60L * 1000L;
 
-    /**
-     * What a reboot during the deferral adds on top of the time since boot. The time
-     * between the last count and the shutdown is not known; it is at most a
-     * checkpoint interval plus its slack, so that much is assumed.
-     */
-    static final long DEFERRAL_REBOOT_CREDIT_MILLIS = 2L * DEFERRAL_CHECKPOINT_MILLIS;
+    /** Why the deferral ended: the saved count reached the cap. */
+    static final String END_CAP = "cap";
+    /** Why the deferral ended: a reboot during the deferral (unknown gap). */
+    static final String END_REBOOT = "reboot";
+    /** Why the deferral ended: the boot count could not be read. */
+    static final String END_BOOT_UNKNOWN = "boot-count-unknown";
+    /** Why the deferral ended: the wall clock read earlier than the start. */
+    static final String END_CLOCK = "clock-before-start";
+    /** Why the deferral ended: the count could not be read or saved. */
+    static final String END_STORAGE = "storage";
+    /** Why the deferral ended: the next checkpoint could not be scheduled. */
+    static final String END_NOT_SCHEDULED = "checkpoint-not-scheduled";
 
     /** The health and pass-error flag reported while hides are deferred for setup. */
     public static final String HIDES_DEFERRED_FLAG = "hides-deferred:setup";
@@ -77,10 +99,15 @@ public final class SetupPolicyStore {
 
     /**
      * The deferral's saved state. {@code countedMillis} only ever grows and
-     * {@code capReached} is never cleared once set.
+     * {@code capReached} is never cleared once set. {@code endReason} is empty while
+     * the deferral holds.
      */
     record Deferral(long startedAtWall, long countedMillis, long markRealtime, long markBoot,
-                    boolean capReached) {
+                    boolean capReached, String endReason) {
+        Deferral {
+            endReason = endReason == null ? "" : endReason;
+        }
+
         boolean holds() {
             return !capReached;
         }
@@ -88,14 +115,20 @@ public final class SetupPolicyStore {
         long remainingMillis() {
             return capReached ? 0L : Math.max(0L, SETUP_DEFERRAL_CAP_MILLIS - countedMillis);
         }
+
+        private Deferral ended(String reason, long counted) {
+            return new Deferral(startedAtWall, counted, markRealtime, markBoot, true, reason);
+        }
     }
 
     /**
-     * Counts the deferral up to now. Pure: {@code previous} is null before the first
-     * deferring pass. Same boot: adds the monotonic time since the last count. A new
-     * boot (another boot count, or a monotonic clock below the last count): adds the
-     * time since boot plus {@link #DEFERRAL_REBOOT_CREDIT_MILLIS}. The count never goes down. It
-     * ends at the cap, or when the wall clock reads earlier than the recorded start.
+     * Counts the deferral up to now from the saved state alone. Pure: {@code previous}
+     * is null before the first deferring pass. On the same boot it adds the monotonic
+     * time since the last saved check, however long that was. Anything else ends the
+     * deferral: another boot count or a monotonic clock below the last check (a
+     * reboot, whose gap before the shutdown is unknown and so is counted as reaching
+     * the cap), an unreadable boot count ({@code boot < 0}), or a wall clock earlier
+     * than the recorded start. The count never goes down; it ends at the cap.
      */
     static Deferral advance(Deferral previous, long nowWall, long nowRealtime, long boot) {
         if (previous != null && previous.capReached()) {
@@ -103,15 +136,27 @@ public final class SetupPolicyStore {
         }
         long realtime = Math.max(0L, nowRealtime);
         if (previous == null) {
-            return new Deferral(Math.max(1L, nowWall), 0L, realtime, boot, false);
+            Deferral first = new Deferral(Math.max(1L, nowWall), 0L, realtime, boot, false, "");
+            // Without a boot count a later reboot could not be seen: never start.
+            return boot < 0L ? first.ended(END_BOOT_UNKNOWN, 0L) : first;
         }
-        boolean sameBoot = boot == previous.markBoot() && realtime >= previous.markRealtime();
-        long added = sameBoot
-                ? realtime - previous.markRealtime()
-                : saturatingAdd(realtime, DEFERRAL_REBOOT_CREDIT_MILLIS);
-        long counted = saturatingAdd(previous.countedMillis(), added);
-        boolean ended = counted >= SETUP_DEFERRAL_CAP_MILLIS || nowWall < previous.startedAtWall();
-        return new Deferral(previous.startedAtWall(), counted, realtime, boot, ended);
+        if (boot < 0L) {
+            return previous.ended(END_BOOT_UNKNOWN,
+                    Math.max(previous.countedMillis(), SETUP_DEFERRAL_CAP_MILLIS));
+        }
+        if (boot != previous.markBoot() || realtime < previous.markRealtime()) {
+            return previous.ended(END_REBOOT,
+                    Math.max(previous.countedMillis(), SETUP_DEFERRAL_CAP_MILLIS));
+        }
+        long counted = saturatingAdd(previous.countedMillis(), realtime - previous.markRealtime());
+        Deferral next = new Deferral(previous.startedAtWall(), counted, realtime, boot, false, "");
+        if (nowWall < previous.startedAtWall()) {
+            return next.ended(END_CLOCK, counted);
+        }
+        if (counted >= SETUP_DEFERRAL_CAP_MILLIS) {
+            return next.ended(END_CAP, counted);
+        }
+        return next;
     }
 
     private static long saturatingAdd(long a, long b) {
@@ -131,18 +176,29 @@ public final class SetupPolicyStore {
                 Math.max(0L, prefs.getLong(KEY_DEFERRAL_COUNTED, 0L)),
                 prefs.getLong(KEY_DEFERRAL_MARK_REALTIME, 0L),
                 prefs.getLong(KEY_DEFERRAL_MARK_BOOT, -1L),
-                capReached);
+                capReached,
+                capReached ? prefs.getString(KEY_DEFERRAL_END_REASON, "") : "");
     }
 
-    /** Whether the cap has been reached. Permanent: nothing clears it. */
+    /** Whether the deferral has ended. Permanent: nothing clears it. */
     static boolean deferralCapReached(Context context) {
         return prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
     }
 
+    /** Why the deferral ended, or empty while it holds or never started. */
+    public static String readDeferralEndReason(Context context) {
+        try {
+            return deferralCapReached(context)
+                    ? prefs(context).getString(KEY_DEFERRAL_END_REASON, "") : "";
+        } catch (RuntimeException unreadable) {
+            return "";
+        }
+    }
+
     /**
-     * Counts the deferral up to now and saves it. Returns the state in force, or a
-     * state with the cap reached when it could not be read or saved, so a storage
-     * fault never defers without a bound.
+     * Counts the deferral up to now and saves it. Returns the state in force, or an
+     * ended state when it could not be read or saved, so a storage fault never
+     * defers without a bound.
      */
     static synchronized Deferral countDeferral(Context context, long nowWall, long nowRealtime, long boot) {
         try {
@@ -157,24 +213,52 @@ public final class SetupPolicyStore {
                     .putLong(KEY_DEFERRAL_MARK_REALTIME, next.markRealtime())
                     .putLong(KEY_DEFERRAL_MARK_BOOT, next.markBoot());
             if (next.capReached()) {
-                edit.putBoolean(KEY_DEFERRAL_CAP_REACHED, true);
+                edit.putBoolean(KEY_DEFERRAL_CAP_REACHED, true)
+                        .putString(KEY_DEFERRAL_END_REASON, next.endReason());
             }
             if (edit.commit()) {
+                if (next.capReached()) {
+                    reportEnded(context, next.endReason());
+                }
                 return next;
             }
         } catch (RuntimeException unreadable) {
             // Fall through: ended.
         }
-        markCapReached(context);
-        return new Deferral(0L, SETUP_DEFERRAL_CAP_MILLIS, 0L, -1L, true);
+        markCapReached(context, END_STORAGE);
+        return new Deferral(0L, SETUP_DEFERRAL_CAP_MILLIS, 0L, -1L, true, END_STORAGE);
     }
 
-    /** Ends the deferral for good. */
-    static void markCapReached(Context context) {
+    /**
+     * Ends the deferral for good, keeping the first saved reason, and reports it.
+     * Used where the count itself is fine but the deferral cannot be kept bounded.
+     */
+    static synchronized void markCapReached(Context context, String reason) {
         try {
-            prefs(context).edit().putBoolean(KEY_DEFERRAL_CAP_REACHED, true).commit();
+            if (deferralCapReached(context)) {
+                return;
+            }
+            prefs(context).edit()
+                    .putBoolean(KEY_DEFERRAL_CAP_REACHED, true)
+                    .putString(KEY_DEFERRAL_END_REASON, reason)
+                    .commit();
         } catch (RuntimeException ignored) {
             // A pass that cannot save this still sees the fault and does not defer.
+        }
+        reportEnded(context, reason);
+    }
+
+    /** Logs and audits an end of the deferral other than the cap itself. */
+    private static void reportEnded(Context context, String reason) {
+        String text = "setup-deferral-ended:" + reason;
+        android.util.Log.w("SetupPolicyStore", text);
+        if (END_CAP.equals(reason)) {
+            return;
+        }
+        try {
+            AuditLog.append(context, AuditEvent.GENERIC, text);
+        } catch (RuntimeException unrecorded) {
+            android.util.Log.w("SetupPolicyStore", "setup-deferral-end-not-audited");
         }
     }
 

@@ -63,6 +63,9 @@ public class LockdownPolicyApplyTest {
         context = RuntimeEnvironment.getApplication();
         // A device past Android's setup: setup.deferHides holds no hide back here.
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        // The setup deferral needs a readable boot count (issue #177); a real device has one.
+        android.provider.Settings.Global.putInt(
+                context.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT, 1);
         admin = LockdownAdminReceiver.componentName(context);
         dpm = context.getSystemService(DevicePolicyManager.class);
         devicePolicy = Shadow.extract(dpm);
@@ -316,6 +319,48 @@ public class LockdownPolicyApplyTest {
         assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.PolicyVerification.VERIFIED,
                 health.verification());
         assertFalse(health.verificationErrors().contains(SetupPolicyStore.HIDES_DEFERRED_FLAG));
+    }
+
+    /**
+     * Issue #177: the reconciliation record of a deferring pass (what the provisioning
+     * pass and every lifecycle pass write) is DEFERRED, never VERIFIED, and health
+     * shows it as such; the pass result, and so provisioning success, is unchanged.
+     */
+    @Test
+    public void aDeferringPassIsRecordedAsDeferredNotVerified() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        LockdownPolicyController.PolicyResult result = LockdownPolicyController.apply(context);
+        assertTrue(result.errors().toString(), result.applied());
+
+        assertTrue(PolicyReconciliationCoordinator.recordResult(
+                context, PolicyReconciliationCoordinator.PROVISIONING_COMPLIANCE_REASON, result));
+        ReconciliationRecord.Snapshot record = ReconciliationRecord.read(context);
+        assertEquals(ReconciliationRecord.Outcome.DEFERRED, record.outcome());
+        assertEquals(SetupPolicyStore.HIDES_DEFERRED_FLAG, record.detail());
+        com.example.lockdowndpc.health.DeviceHealthSnapshot snapshot =
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context);
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED,
+                snapshot.reconciliation().outcome());
+        com.example.lockdowndpc.health.DeviceHealthAssessor.Assessment assessment =
+                com.example.lockdowndpc.health.DeviceHealthAssessor.assess(snapshot, System.currentTimeMillis());
+        assertFalse(assessment.has(
+                com.example.lockdowndpc.health.DeviceHealthAssessor.Finding.RECONCILIATION_VERIFIED));
+        assertTrue(assessment.has(
+                com.example.lockdowndpc.health.DeviceHealthAssessor.Finding.RECONCILIATION_DEFERRED));
+
+        // A stored VERIFIED (an older record) is still not shown as verified while
+        // the last pass deferred.
+        ReconciliationRecord.record(context, ReconciliationRecord.Outcome.VERIFIED, "boot", "");
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.ReconciliationOutcome.DEFERRED,
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context).reconciliation().outcome());
+
+        // Once setup completes, the pass that applies the hides is recorded as verified.
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 1);
+        assertTrue(PolicyReconciliationCoordinator.recordResult(
+                context, "user-setup-complete", LockdownPolicyController.apply(context)));
+        assertEquals(ReconciliationRecord.Outcome.VERIFIED, ReconciliationRecord.read(context).outcome());
+        assertEquals(com.example.lockdowndpc.health.DeviceHealthSnapshot.ReconciliationOutcome.VERIFIED,
+                com.example.lockdowndpc.health.DeviceHealthCollector.read(context).reconciliation().outcome());
     }
 
     /** Issue #177: a user_setup_complete that cannot be read as a number does not defer. */

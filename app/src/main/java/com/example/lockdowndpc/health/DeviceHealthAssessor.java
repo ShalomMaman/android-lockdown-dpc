@@ -157,6 +157,7 @@ public final class DeviceHealthAssessor {
         RECONCILIATION_UNKNOWN("reconciliation.unknown"),
         RECONCILIATION_NEVER_RUN("reconciliation.never-run"),
         RECONCILIATION_VERIFIED("reconciliation.verified"),
+        RECONCILIATION_DEFERRED("reconciliation.deferred-setup"),
 
         KIOSK_FAULTED("kiosk.faulted"),
         KIOSK_TARGET_UNRESOLVED("kiosk.target-unresolved"),
@@ -437,6 +438,8 @@ public final class DeviceHealthAssessor {
             case CRASHED -> findings.add(critical(Finding.RECONCILIATION_CRASHED));
             case FAILED -> findings.add(critical(Finding.RECONCILIATION_FAILED));
             case NEVER_RUN -> findings.add(unverified(Finding.RECONCILIATION_NEVER_RUN));
+            // Applied, but hides were held back for setup: not verified, not a fault.
+            case DEFERRED -> findings.add(unverified(Finding.RECONCILIATION_DEFERRED));
             case VERIFIED -> {
                 if (reconciliation.atMillis() <= 0L) {
                     findings.add(unverified(Finding.RECONCILIATION_UNKNOWN));

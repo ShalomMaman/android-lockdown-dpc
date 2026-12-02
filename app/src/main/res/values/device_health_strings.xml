@@ -122,6 +122,7 @@
     <!-- Reconciliation outcome -->
     <string name="health_reconciliation_never_run">Never run</string>
     <string name="health_reconciliation_verified">Verified</string>
+    <string name="health_reconciliation_deferred">Applied, hides held for setup</string>
     <string name="health_reconciliation_failed">Failed</string>
     <string name="health_reconciliation_crashed">Crashed</string>
     <string name="health_reconciliation_unknown">Not readable</string>
@@ -136,7 +137,7 @@
     <string name="health_finding_policy_not_requested">Protection is off. Nothing is being enforced on this device.</string>
     <string name="health_finding_policy_verification_stale">The last verified policy pass is old enough that it no longer describes this device.</string>
     <string name="health_finding_policy_verified">The policy was applied and read back from the platform.</string>
-    <string name="health_finding_policy_hides_deferred_setup">Setup is still running, so apps that should be hidden are not hidden yet. They are hidden when setup completes, or 30 minutes after enrolment at the latest.</string>
+    <string name="health_finding_policy_hides_deferred_setup">Setup is still running, so apps that should be hidden are not hidden yet. They are hidden when setup completes, or once about 30 minutes of setup time have been counted, or at the first check after a restart. Android may run this check later on an idle device, so the hides can apply some time after that.</string>
     <string name="health_finding_system_control_faulted">A critical system control the administrator asked for is not in force.</string>
     <string name="health_finding_system_control_advisory_failed">A system control was refused. It is advisory, so it does not fault protection.</string>
     <string name="health_finding_system_control_unsupported">This Android release does not implement every requested control. An older device is not a broken device.</string>
@@ -149,6 +150,7 @@
     <string name="health_finding_reconciliation_failed">The last reconciliation pass did not verify.</string>
     <string name="health_finding_reconciliation_unknown">The result of the last reconciliation pass could not be read.</string>
     <string name="health_finding_reconciliation_never_run">No reconciliation pass has run on this device.</string>
+    <string name="health_finding_reconciliation_deferred">The last reconciliation pass applied the policy but held hides back while setup runs, so it is not verified yet.</string>
     <string name="health_finding_reconciliation_verified">The last reconciliation pass verified the complete policy.</string>
     <string name="health_finding_kiosk_faulted">Kiosk was active but cannot be honoured on this device.</string>
     <string name="health_finding_kiosk_target_unresolved">The configured kiosk target does not resolve on this device.</string>
