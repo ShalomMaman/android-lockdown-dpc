@@ -319,7 +319,15 @@ public final class SetupPolicyStore {
         }
         try {
             Deferral saved = readDeferral(context);
-            return saved != null && saved.capReached();
+            if (saved == null || !saved.capReached()) {
+                return false;
+            }
+            if (!prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false)) {
+                // Ended by the validated read (a damaged or inconsistent record):
+                // save the marker now, so the end holds for good.
+                markCapReached(context, saved.endReason());
+            }
+            return true;
         } catch (RuntimeException unreadable) {
             return true;
         }
