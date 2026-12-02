@@ -460,8 +460,9 @@ public class SetupDeferralCapTest {
         assertTrue(damage.apply(prefs).commit());
 
         assertTrue(SetupPolicyStore.readDeferral(context).capReached());
-        assertTrue(SetupPolicyStore.deferralCapReached(context));
         assertFalse(deferring(T0, 6L * MINUTE, BOOT));
+        // The next check saves the end marker.
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
         assertFalse(deferring(T0, 7L * MINUTE, BOOT));
     }
 
