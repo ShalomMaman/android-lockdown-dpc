@@ -102,6 +102,36 @@ public class WifiOwnershipProvenanceTest {
         assertNull(stored("Staff"));
     }
 
+    /** A recorded id proves ownership only within the boot it was recorded in: ids are reissued after a reboot. */
+    @Test
+    public void anOwnRecordFromAnEarlierBootIsNoProofForTheSameId() {
+        LegacyWifi wifi = new LegacyWifi();
+        WifiNetworkSpec staff = new WifiNetworkSpec("Staff", Security.WPA, false);
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        WifiNetworkStore.Entry ours = stored("Staff");
+        assertEquals("wifi:saved", ours.code());
+
+        // Within the same boot an update in place under the recorded id stays ours.
+        WifiNetworks.Saved same = WifiNetworks.saveReplacing(context, wifi, ours, staff,
+                "staff-pass-1".toCharArray(), WifiNetworkStore.Source.POLICY);
+        assertEquals(ours.networkId(), same.result().networkId());
+        assertTrue(WifiNetworkInstaller.provenOwn(same.result().state(), same.result().code()));
+
+        // After a reboot the platform hands that id to another app's configuration.
+        assertTrue(Settings.Global.putInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, 4));
+        int id = ours.networkId();
+        wifi.ssids.remove(id);
+        wifi.securities.remove(id);
+        wifi.foreignSsids.put(id, "Staff");
+        wifi.foreignSecurities.put(id, Security.WPA);
+
+        WifiNetworks.Saved after = WifiNetworks.saveReplacing(context, wifi, stored("Staff"), staff,
+                "staff-pass-1".toCharArray(), WifiNetworkStore.Source.POLICY);
+        assertEquals(id, after.result().networkId());
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, after.result().code());
+        assertFalse(WifiNetworkInstaller.provenOwn(after.result().state(), after.result().code()));
+    }
+
     @Test
     public void anOwnedElsewhereOrUnsavedEntryNeverEntersAPendingRecord() {
         WifiNetworkStore.Entry elsewhere = new WifiNetworkStore.Entry("Staff", Security.WPA, false,

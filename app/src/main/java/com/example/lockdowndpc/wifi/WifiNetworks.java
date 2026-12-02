@@ -297,9 +297,12 @@ public final class WifiNetworks {
                 && !WifiNetworkInstaller.ownershipUnproven(previous.code());
         // Android 8 to 11 cannot name a creator: an update in place of a configuration
         // this app recorded as its own creation keeps that creator. The record proves
-        // only its own id: a save that returns any other id is not proven ours.
+        // only its own id, and only within the boot it was recorded in: after a reboot
+        // the platform may hand that id to another configuration. A save that returns
+        // any other id, or an id from an earlier or unknown boot, is not proven ours.
         int provenOwnId = held && previous.security() == spec.security()
-                && WifiNetworkInstaller.provenOwn(previous.state(), previous.code()) ? previous.networkId() : -1;
+                && WifiNetworkInstaller.provenOwn(previous.state(), previous.code())
+                && WifiNetworkStore.idFromThisBoot(context, previous) ? previous.networkId() : -1;
         if (replacing && !WifiNetworkStore.addPendingRemoval(context, previous)) {
             // Without that record the old id would be lost: change nothing.
             return new Saved(WifiNetworkInstaller.Result.failed("wifi:store-failed"), true);

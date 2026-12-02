@@ -72,8 +72,13 @@ public final class LockdownPolicyController {
         if (homeFilter == null) return corruptHomeFilter();
         ArrayList<String> errors = new ArrayList<>();
         Set<String> selectedToHide = lightSelection(context);
+        // The same guard as the full pass: a selected setup or provisioning package
+        // stays visible while hiding it may delete a saved Wi-Fi network. It leaves the
+        // hide set before the release, so one an earlier pass hid is made visible again.
+        boolean keptForNetwork = withoutKeptSetupPackages(context, selectedToHide, setupNetworkGuard(context));
         int visible = releasePackageHiding(context, dpm, admin, homeFilter, selectedToHide, errors);
         int hidden = hideSelection(context, dpm, admin, selectedToHide, errors);
+        com.example.lockdowndpc.wifi.WifiNetworks.recordSetupKept(context, keptForNetwork);
         // System controls: the explicit choices plus the floors (SystemPolicyStore.baseChoices
         // knows LIGHT), so a maintenance window still relaxes what it may.
         applySystemPolicy(context, dpm, admin, homeFilter.enabled(), false, errors);
@@ -108,22 +113,33 @@ public final class LockdownPolicyController {
         return selection;
     }
 
+    /**
+     * Removes from the LIGHT {@code selection} every installed setup or provisioning
+     * package the guard keeps visible ({@link #keepsSetupPackage}). True when one was.
+     */
+    static boolean withoutKeptSetupPackages(Context context, Set<String> selection,
+                                            java.util.function.BooleanSupplier setupMayOwnNetwork) {
+        boolean kept = false;
+        for (java.util.Iterator<String> each = selection.iterator(); each.hasNext(); ) {
+            String packageName = each.next();
+            if (LockdownPackages.SETUP_AND_PROVISIONING.contains(packageName)
+                    && isInstalled(context.getPackageManager(), packageName)
+                    && keepsSetupPackage(packageName, setupMayOwnNetwork)) {
+                each.remove();
+                kept = true;
+            }
+        }
+        return kept;
+    }
+
     private static int hideSelection(Context context, DevicePolicyManager dpm, ComponentName admin,
                                      Set<String> packages, List<String> errors) {
         int hidden = 0;
         if (deferringHides(context)) {
             return hidden;
         }
-        // The same guard as the full pass: a selected setup or provisioning package
-        // stays visible while hiding it may delete a saved Wi-Fi network.
-        java.util.function.BooleanSupplier setupMayOwnNetwork = setupNetworkGuard(context);
-        boolean keptForNetwork = false;
         for (String packageName : packages) {
             if (!isInstalled(context.getPackageManager(), packageName)) continue;
-            if (keepsSetupPackage(packageName, setupMayOwnNetwork)) {
-                keptForNetwork = true;
-                continue;
-            }
             try {
                 if (!dpm.isApplicationHidden(admin, packageName)) {
                     dpm.setApplicationHidden(admin, packageName, true);
@@ -137,7 +153,6 @@ public final class LockdownPolicyController {
                 errors.add("package-hide:" + packageName + ":" + exception.getClass().getSimpleName());
             }
         }
-        com.example.lockdowndpc.wifi.WifiNetworks.recordSetupKept(context, keptForNetwork);
         return hidden;
     }
 
@@ -224,9 +239,20 @@ public final class LockdownPolicyController {
         } catch (RuntimeException unreadable) {
             return new LinkedHashSet<>(packages);
         }
+        // The same guard as every hiding pass: a setup or provisioning package stays
+        // visible while hiding it may delete a saved Wi-Fi network.
+        java.util.function.BooleanSupplier setupMayOwnNetwork = setupNetworkGuard(context);
+        boolean keptForNetwork = false;
         for (String packageName : packages) {
             try {
                 if (!isInstalled(context.getPackageManager(), packageName)) {
+                    continue;
+                }
+                if (keepsSetupPackage(packageName, setupMayOwnNetwork)) {
+                    // Kept visible, and kept recorded like the live VPN below, until a
+                    // pass verifies with the guard's answer.
+                    keptForNetwork = true;
+                    exposed.add(packageName);
                     continue;
                 }
                 if (packageName.equals(liveVpn)) {
@@ -245,6 +271,9 @@ public final class LockdownPolicyController {
             } catch (RuntimeException exception) {
                 exposed.add(packageName);
             }
+        }
+        if (keptForNetwork) {
+            com.example.lockdowndpc.wifi.WifiNetworks.recordSetupKept(context, true);
         }
         return exposed;
     }

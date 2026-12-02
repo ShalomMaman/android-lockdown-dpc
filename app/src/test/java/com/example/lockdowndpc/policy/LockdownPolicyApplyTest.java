@@ -361,6 +361,35 @@ public class LockdownPolicyApplyTest {
         assertTrue(com.example.lockdowndpc.wifi.WifiNetworks.setupKept(context));
     }
 
+    /** Issue #211: a selected setup wizard an earlier pass hid is made visible again when the guard keeps it. */
+    @Test
+    public void lightProfileShowsAnAlreadyHiddenSetupPackageTheGuardKeeps() {
+        install(LockdownPackages.SETUP_WIZARD);
+        dpm.setApplicationHidden(admin, LockdownPackages.SETUP_WIZARD, true);
+        assertTrue(LightProfileStore.write(context, true));
+        assertTrue(AllowedAppsStore.setProtectionMode(context, AllowedAppsStore.ProtectionMode.BLOCK_SELECTED));
+        assertTrue(AllowedAppsStore.setAllowedPackages(context, Set.of(BLOCKED, LockdownPackages.SETUP_WIZARD),
+                Set.of(ALLOWED, BLOCKED, VPN, LockdownPackages.SETUP_WIZARD), Set.of()));
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+        assertFalse(dpm.isApplicationHidden(admin, LockdownPackages.SETUP_WIZARD));
+        assertTrue(com.example.lockdowndpc.wifi.WifiNetworks.setupKept(context));
+    }
+
+    /** Issue #211: revoking a failed remote pass's releases asks the same setup guard. */
+    @Test
+    public void remoteRevokeNeverHidesASetupPackageThatMayOwnANetwork() {
+        install(LockdownPackages.SETUP_WIZARD);
+        install(BLOCKED);
+        Set<String> stuck = LockdownPolicyController.revokeRemoteReleases(
+                context, Set.of(BLOCKED, LockdownPackages.SETUP_WIZARD));
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+        assertFalse(dpm.isApplicationHidden(admin, LockdownPackages.SETUP_WIZARD));
+        // It stays recorded until a pass verifies with the guard's answer.
+        assertEquals(Set.of(LockdownPackages.SETUP_WIZARD), stuck);
+        assertTrue(com.example.lockdowndpc.wifi.WifiNetworks.setupKept(context));
+    }
+
     private void assertHidesApplyWhenTheCapFallsAfterTheLastCheck() throws Exception {
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
         java.util.function.LongSupplier realClock = LockdownPolicyController.elapsedRealtime;
