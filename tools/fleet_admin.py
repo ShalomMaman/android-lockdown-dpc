@@ -548,7 +548,8 @@ def policy(args: argparse.Namespace) -> None:
     if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
         print("KIOSK NEEDS A RECOVERY CODE: a device that holds no recovery verifier refuses this "
               "policy (remote-kiosk-needs-recovery), and a used code leaves none. Deliver a fresh "
-              "`fleet_admin.py recovery` verifier to every target before or with this policy.",
+              "`fleet_admin.py recovery` verifier to every target before or with this policy; "
+              "one uploaded with it is processed first, in the same sync.",
               file=sys.stderr)
     if previous is None:
         print("Policy fields:")

@@ -455,6 +455,8 @@ class FleetAdminTest(unittest.TestCase):
         self.write_json("body.json", body)
         result = self.run_cli(*second_args, "--force", "--drill-evidence", evidence)
         self.assertIn("remote-kiosk-needs-recovery", result.stderr)
+        self.assertIn("before or with this policy", result.stderr)
+        self.assertIn("in the same sync", " ".join(result.stderr.split()))
 
     def test_recovery_publishes_private_bundle_without_logging_code(self):
         self.run_cli("keyset", *self.keyset_args())

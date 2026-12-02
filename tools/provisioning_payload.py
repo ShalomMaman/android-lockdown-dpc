@@ -14,6 +14,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+from bisect import bisect_right
+from functools import cache
 from pathlib import Path
 from shlex import quote
 from urllib.parse import urlsplit
@@ -986,21 +988,33 @@ def school_hours(value: str) -> str:
             days.append(day)
     ordered = [day for day in WEEK if day in days]
     return f"{','.join(ordered)} {match.group(2)}-{match.group(3)}"
-# Controls, and the text-direction marks and overrides a name could hide behind.
-_DEVICE_NAME_FORBIDDEN = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]"
+
+
+# Matches DeviceName's edge trimming. Control characters are refused even at the edges.
+_DEVICE_NAME_EDGE_SPACES = (
+    " \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+    "\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
 )
 
 
+@cache
+def _device_name_forbidden_boundaries() -> tuple[int, ...]:
+    # Java reads the same inclusive starts and exclusive ends from its packaged resources.
+    path = REPOSITORY_ROOT / "app/src/main/resources/device-name-forbidden.txt"
+    return tuple(int(word, 16) for line in path.read_text(encoding="ascii").splitlines()
+                 if not line.lstrip().startswith("#") for word in line.split())
+
+
 def device_name(value: str, option: str = "--device-name") -> str:
-    """The tablet's name as DeviceName.normalize stores it: stripped, at most 40 code points."""
-    name = value.strip()
+    """A non-empty QR name using the same character rules as DeviceName.normalize."""
+    name = value.strip(_DEVICE_NAME_EDGE_SPACES)
     if not name:
         raise ProvisioningError(f"{option} must not be empty")
     if len(name) > DEVICE_NAME_MAX_LENGTH:
         raise ProvisioningError(f"{option} must be at most {DEVICE_NAME_MAX_LENGTH} characters")
-    if _DEVICE_NAME_FORBIDDEN.search(name):
-        raise ProvisioningError(f"{option} must not contain control or text-direction characters")
+    boundaries = _device_name_forbidden_boundaries()
+    if any(bisect_right(boundaries, ord(character)) % 2 for character in name):
+        raise ProvisioningError(f"{option} contains a forbidden character")
     return name
 
 

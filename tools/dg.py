@@ -974,7 +974,8 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
         print("GLOBAL INSTALL EXPOSURE: app stores and installers are allowed.")
     if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
         print("KIOSK NEEDS A RECOVERY CODE: a device that holds no recovery verifier refuses this policy "
-              "(remote-kiosk-needs-recovery). Deliver a `fleet_admin.py recovery` verifier to every target first.")
+              "(remote-kiosk-needs-recovery). Deliver a `fleet_admin.py recovery` verifier to every target "
+              "before or with this policy.")
     if untrusted:
         print("!" * 72)
         print(f"WARNING: {len(untrusted)} UNTRUSTED DEVICE(S): no verified enrolment record for "

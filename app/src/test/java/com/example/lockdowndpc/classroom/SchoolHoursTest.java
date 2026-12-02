@@ -169,6 +169,44 @@ public class SchoolHoursTest {
         assertChangesMatchTheOpenRule(overlap, first.minusSeconds(2 * 86_400L), 4);
     }
 
+    @Test
+    public void nextOpeningSkipsAWindowThatLiesEntirelyInsideTheSpringForwardGap() {
+        // 02:10-02:50 on Friday 26 March 2027 never happens: the clock jumps 02:00 -> 03:00.
+        SchoolHours hours = new SchoolHours(true, EnumSet.of(DayOfWeek.FRIDAY),
+                LocalTime.of(2, 10), LocalTime.of(2, 50), JERUSALEM);
+        Instant jump = Instant.parse("2027-03-26T00:00:00Z");
+        Instant night = Instant.parse("2027-03-25T23:00:00Z");
+        assertFalse(hours.open(jump));
+        // The next real opening is the following Friday, 02:10 local (+03:00).
+        assertEquals(Instant.parse("2027-04-01T23:10:00Z"), hours.nextOpening(night).toInstant());
+    }
+
+    @Test
+    public void nextOpeningReachesTheFollowingWeekWhenStartedSeveralDaysBeforeTheGap() {
+        SchoolHours hours = new SchoolHours(true, EnumSet.of(DayOfWeek.FRIDAY),
+                LocalTime.of(2, 10), LocalTime.of(2, 50), JERUSALEM);
+        Instant expected = Instant.parse("2027-04-01T23:10:00Z");
+        for (String from : new String[] {"2027-03-23T10:00:00Z", "2027-03-24T10:00:00Z",
+                "2027-03-26T10:00:00Z", "2027-03-28T10:00:00Z"}) {
+            assertEquals(from, expected, hours.nextOpening(Instant.parse(from)).toInstant());
+        }
+    }
+
+    @Test
+    public void nextOpeningFindsTheReopeningWhenTheClockGoesBack() {
+        // 00:30-01:30 on Sunday 31 October 2027: closes at the first 01:30,
+        // reopens when the clock goes back to 01:00, closes again at the second 01:30.
+        SchoolHours hours = new SchoolHours(true, EnumSet.of(DayOfWeek.SUNDAY),
+                LocalTime.of(0, 30), LocalTime.of(1, 30), JERUSALEM);
+        Instant first = Instant.parse("2027-10-30T22:30:00Z");
+        Instant back = Instant.parse("2027-10-30T23:00:00Z");
+        assertFalse(hours.open(first));
+        assertTrue(hours.open(back));
+        assertEquals(back, hours.nextOpening(first).toInstant());
+        // Not a week later.
+        assertEquals(back, hours.nextOpening(first.plusSeconds(60L)).toInstant());
+    }
+
     /**
      * Walks {@code days} days minute by minute from {@code from}: the rule never
      * flips before the reported next change and always flips at it.

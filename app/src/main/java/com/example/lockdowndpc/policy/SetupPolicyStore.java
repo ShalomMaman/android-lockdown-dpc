@@ -241,7 +241,12 @@ public final class SetupPolicyStore {
      */
     private static Deferral readSavedDeferral(Context context) {
         android.content.SharedPreferences prefs = prefs(context);
-        boolean capReached = prefs.getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+        boolean capReached;
+        try {
+            capReached = prefs.getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+        } catch (ClassCastException unparsable) {
+            return endedState(END_STATE_LOST);
+        }
         if (capReached) {
             return new Deferral(readLongOr(prefs, KEY_DEFERRAL_STARTED_AT, 0L),
                     Math.max(0L, readLongOr(prefs, KEY_DEFERRAL_COUNTED, 0L)),
@@ -254,6 +259,17 @@ public final class SetupPolicyStore {
             if (prefs.contains(key)) present++;
         }
         if (present == 0) {
+            // A deferral that ended on its first check has no timing fields and no
+            // sentinel, yet its saved end reason says it ended: never a fresh first run.
+            if (prefs.contains(KEY_DEFERRAL_END_REASON)) {
+                String reason;
+                try {
+                    reason = prefs.getString(KEY_DEFERRAL_END_REASON, "");
+                } catch (ClassCastException unparsable) {
+                    reason = "";
+                }
+                return endedState(reason == null || reason.isEmpty() ? END_STATE_LOST : reason);
+            }
             return null;
         }
         if (present != RECORD_KEYS.length) {
@@ -272,6 +288,12 @@ public final class SetupPolicyStore {
             return endedState(END_STATE_LOST);
         }
         if (started <= 0L || counted < 0L || markRealtime < 0L || markBoot < 0L) {
+            return endedState(END_STATE_LOST);
+        }
+        // The completion fields must agree with the timing fields: a record that
+        // still says "holding" must carry no end reason and a count below the cap.
+        // Otherwise a lost cap flag would read an ended deferral as active.
+        if (prefs.contains(KEY_DEFERRAL_END_REASON) || counted >= SETUP_DEFERRAL_CAP_MILLIS) {
             return endedState(END_STATE_LOST);
         }
         return new Deferral(started, counted, markRealtime, markBoot, false, "");
@@ -296,7 +318,16 @@ public final class SetupPolicyStore {
             return true;
         }
         try {
-            return prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+            Deferral saved = readDeferral(context);
+            if (saved == null || !saved.capReached()) {
+                return false;
+            }
+            if (!prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false)) {
+                // Ended by the validated read (a damaged or inconsistent record):
+                // save the marker now, so the end holds for good.
+                markCapReached(context, saved.endReason());
+            }
+            return true;
         } catch (RuntimeException unreadable) {
             return true;
         }

@@ -1,9 +1,14 @@
 package com.example.lockdowndpc.policy
 
+import android.app.admin.DeviceAdminReceiver
+import android.app.admin.DevicePolicyManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.Intent
 import android.net.NetworkCapabilities
+import android.os.PersistableBundle
 import android.os.UserManager
+import com.example.lockdowndpc.admin.LockdownAdminReceiver
 import com.example.lockdowndpc.remote.RemoteClockSample
 import com.example.lockdowndpc.remote.RemoteHttpRefusal
 import com.example.lockdowndpc.remote.RemoteSync
@@ -61,6 +66,22 @@ class RemoteTestJobTest {
             assertSame(periodic, scheduler.getPendingJob(periodicId))
             assertSame(immediate, scheduler.getPendingJob(immediate.id))
         }
+    }
+
+    @Test fun refusedRemoteProvisioningDoesNotSaveDeviceName() {
+        val context = RuntimeEnvironment.getApplication()
+        assertTrue(RemoteEnrolmentGate.permits())
+        shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(false)
+        val extras = PersistableBundle().apply {
+            putString("dg.remote.v", "1")
+            putString(ClassroomStore.EXTRA_DEVICE_NAME, "Class 3 tablet 5")
+        }
+        val request = Intent(DeviceAdminReceiver.ACTION_PROFILE_PROVISIONING_COMPLETE)
+            .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras)
+
+        assertFalse(RemoteEnrolmentGate.permitsLocalProvisioning(request))
+        LockdownAdminReceiver().onProfileProvisioningComplete(context, request)
+        assertEquals("", ClassroomStore.readDeviceName(context))
     }
 
     @Test fun staleClockIsCorrectedOnceWithAFreshExchangeAndReasonInTheNextReport() {

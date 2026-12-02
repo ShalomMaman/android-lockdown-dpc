@@ -94,7 +94,7 @@ class RemoteReanchorTest {
         var enrolling = false
         var journal = open()
         var engine = engine()
-        private val keyset = RemoteDocument(DocumentType.KEY_SET, sign(root, f.doc("keyset-2-current-root")))
+        val keyset = RemoteDocument(DocumentType.KEY_SET, sign(root, f.doc("keyset-2-current-root")))
 
         init {
             assertNull(engine.bindFleet(f.verifier, f.binding, id(root), spki(root), 35))
@@ -442,6 +442,32 @@ class RemoteReanchorTest {
         assertEquals("doc-version-rollback", device.receive(f.document("policy-6")).decisions.single().failure?.code)
     }
 
+    /** #206: refusal tracking reads the applied versions, never the reserved re-anchor floor. */
+    @Test fun aKeysetRefusedAtTheReservedFloorIsKeptUntilItCommits() {
+        val device = Device()
+        device.damageJournal()
+        device.restart()
+        assertNull(device.submit(device.document(device.challenge())))
+        val reserved = device.engine.state.floor(DocumentType.KEY_SET)
+        assertTrue(device.engine.state.appliedFloor(DocumentType.KEY_SET) < reserved)
+
+        device.preferences.failCommit = true
+        val failed = device.resendKeys()
+        device.preferences.failCommit = false
+        assertEquals("journal-write-failed", failed.decisions.single().failure?.code)
+        val kept = RemoteRefusals.afterResponse(emptyMap(), listOf(device.keyset), failed, device.engine.state, 100)
+        assertEquals(mapOf(DocumentType.KEY_SET to
+            RemoteRefusal(DocumentType.KEY_SET, "journal-write-failed", reserved, 100)), kept)
+
+        device.restart()
+        // Nothing of that type committed: an empty response keeps the record.
+        assertEquals(kept, RemoteRefusals.afterResponse(kept, emptyList(), device.receive(), device.engine.state, 200))
+        val committed = device.resendKeys()
+        assertNull(committed.decisions.single().failure)
+        assertEquals(emptyMap<DocumentType, RemoteRefusal>(),
+            RemoteRefusals.afterResponse(kept, listOf(device.keyset), committed, device.engine.state, 300))
+    }
+
     @Test fun delegatedActionsWaitForFirstPolicyReadback() {
         val device = Device()
         device.damageJournal()
@@ -461,8 +487,9 @@ class RemoteReanchorTest {
 
         val first = device.receive(RemoteDocument(DocumentType.KEY_SET, sign(device.root, keyset)),
             RemoteDocument(DocumentType.POLICY, sign(policyKey, policy)), recoveryDoc, commandDoc)
+        // By document: keyset, policy, recovery, command (recovery is processed before the policy).
         assertEquals(listOf(null, null, "remote-policy-unavailable", "remote-policy-unavailable"),
-            first.decisions.map { it.failure?.code })
+            first.decisions.sortedBy { it.index }.map { it.failure?.code })
         assertNull(device.engine.state.recovery)
         assertTrue(device.engine.state.commands.isEmpty())
         assertTrue(device.engine.reconcile().verified)

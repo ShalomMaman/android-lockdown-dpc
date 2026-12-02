@@ -297,13 +297,20 @@ default.
 
 | Option | Admin extra | Default | Meaning |
 | --- | --- | --- | --- |
-| `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 characters, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). Control and text-direction characters are refused. |
+| `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 Unicode code points, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). |
 | `--session-reset off\|button\|nightly\|both` | `dg.class.reset` | `both` | When the kiosk forgets the last student: the cookies (every site sign-in), web storage, HTTP cache and saved HTTP authentication of the kiosk WebView, and the remembered tile. |
 | `--session-reset-time HH:MM` | `dg.class.reset.time` | `02:30` | Local time of the nightly clear. |
 | `--school-hours "DAYS HH:MM-HH:MM"` or `off` | `dg.class.hours` | off (`sun-fri 07:30-16:00` when turned on) | Outside these hours a site kiosk rests. Days are `sun` … `sat`, as a list or a forward range (`sun-fri`, `sun,tue-thu`); the tool sends the device a plain list. Closing must be after opening on the same day. |
 | `--school-hours-zone ZONE` | `dg.class.hours.zone` | `Asia/Jerusalem` | Time zone of the school hours. |
 | `--update-ring pilot\|general` | `dg.class.update.ring` | `general` | Staged updates on the signed update channel: `pilot` installs a verified update at once, `general` waits. See [secure-updates.md](secure-updates.md#staged-updates-pilot-and-general-rings). |
 | `--update-delay-hours N` | `dg.class.update.delay` | `24` | How long a `general` tablet waits after the update's signed `issuedAt` (0–336). |
+
+The device and the QR tool use Unicode 15.0 to validate names. They trim outer
+space separators and refuse controls, line and paragraph separators, format
+characters (including bidirectional controls), surrogate code points,
+unassigned code points and private-use code points. Zero-width joiner (U+200D)
+and zero-width non-joiner (U+200C) are allowed for emoji and text shaping.
+Hangul fillers U+115F, U+1160, U+3164 and U+FFA0 are refused.
 
 **School hours.** While they are on and the time is outside them, a site
 kiosk (single or multi-site) shows a calm "הטאבלט במנוחה" (the tablet is
@@ -375,8 +382,8 @@ For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
 writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
 each named `PREFIX1` … `PREFIXN`; with an enrolment ticket file each ticket
 line gets the next number. Keep a trailing space in the prefix if you want one
-(`--name-prefix "כיתה ג' – טאבלט "`). A tablet's name is a label, so unlike the
-other classroom switches it is accepted with the remote options too.
+(`--name-prefix "כיתה ג' – טאבלט "`). The remote options also accept the tablet's
+name. The device saves it after storing the remote enrolment configuration.
 
 The name is free text, so the health **export** never carries it; the local
 report shows it as its first line.
@@ -1440,24 +1447,49 @@ not list it. Listing its SSID with a password replaces it and moves it into the
 set. Saves run before removals, and when a network fails to save nothing is
 removed, so the tablet never loses the networks it can reach.
 
-A removal checks that the stored network id still names the same SSID before
-deleting it, and leaves both alone when the id now names another network. That
-check needs the saved list. On Android 12 and later the DPC reads its own
-networks; if that read fails, it removes nothing and reports the removal as
-failed, to retry on the next pass. Only on Android 8 to 11, which have no way to
-tell which app created a network, and only where the saved list is unreadable
-(Android 10 and 11 without location access), does the DPC remove the stored id
-without that check and then read back what it can. The same rule applies when
-a network changes security type: the old configuration is recorded until its
-removal is confirmed, every later pass retries it, and that pending removal is
-reported without holding up the document's other removals. Android may hand out
-network ids again when it reloads its saved networks after a reboot, so a pending
-removal is retried by its stored id alone only in the boot that recorded it.
-After a reboot (or when the boot it was recorded in is unknown) it is removed
-only when the Android 12+ list of the DPC's own networks shows that exact network:
-its stored id, SSID and security type. It is never matched by SSID and security
-alone, and a network missing from the list never clears the record: it stays
+Every removal reads the platform's network list once and acts only on what that
+one read shows for the stored network id, SSID and security type. It deletes the
+network when the list shows exactly that network once, under its stored id with
+one security type. When the list shows the SSID with several or unrecognised
+security types, or has the SSID under a different id, the DPC removes nothing.
+The DPC counts a network as already gone only when the read is the Android 12+
+list of the DPC's own networks, which is complete, and that list is not empty and
+lacks the network. The Android 8 to 11 list covers every app's networks, filtered
+by permissions, and is never treated as complete.
+
+One case removes by the stored id alone. On Android 8 to 11, when the list cannot
+be read at all or comes back empty (Android 10 and 11 list nothing without
+location access, which the DPC does not hold), and the stored id was recorded in
+the current boot, the DPC removes the network by that id. Android does not hand a
+network id out again within a boot, so that id still names the network the DPC
+saved. The removal counts only when the platform confirms it; otherwise the record
+stays pending. This never applies to a list that is readable but ambiguous or
+conflicting, to Android 12 and later, or to an id from an earlier boot. An id is
+recorded with the boot Android issued it in only when the platform's save returns
+it. Records written by older builds carry no such boot (a pending removal from an
+older build records only when the removal was queued, which says nothing about
+the id), so they never qualify: they stay pending and reported until the
+Android 12+ list confirms them.
+
+A removal that is not done stays recorded as a pending removal and is reported
+(`wifi:remove-failed` from the document apply that tried it, `wifi:remove-pending`
+from the Wi-Fi read-back of every later policy pass); every later pass, including
+the recurring policy pass, tries it again. This
+holds both for a network a document leaves out and for the old configuration of
+a network that changed security type, and a pending removal never holds up the
+document's other removals. Android may hand out network ids again when it reloads
+its saved networks after a reboot. Outside the boot that recorded its id (or when
+that boot is unknown), a pending removal therefore matches its stored id only
+against the Android 12+ list of the DPC's own networks; on Android 8 to 11 it stays
+pending and reported. Within that boot, a tracked network under the same id
+counts as the same, still wanted network only when its id was also issued in the
+current boot; a number match with any other tracked network keeps the removal
 pending and reported.
+
+Taking over a network another app created is outside this list check: right
+after a save, when the configuration does not belong to the DPC (or the release
+cannot say who created it), the DPC removes the id the platform just returned for
+that save and saves the network again at once.
 A replacement the platform refuses to save keeps the old network and its pending
 record as they were.
 

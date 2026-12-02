@@ -162,7 +162,8 @@ def schema_error(schema, value, path=""):
     return None
 
 
-PAYLOAD_TYPES = [*PROTOCOL["sync"]["order"], PROTOCOL["reanchor"]["type"]]
+# Schema order (oneOf). Sync processing order is PROTOCOL["sync"]["order"].
+PAYLOAD_TYPES = [*PROTOCOL["documents"], PROTOCOL["reanchor"]["type"]]
 
 
 def payload_error(document):
