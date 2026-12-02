@@ -1,6 +1,7 @@
 package com.example.lockdowndpc.wifi;
 
 import android.content.Context;
+import android.net.ProxyInfo;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -48,10 +49,98 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
 
     @Override
     public int add(WifiNetworkSpec spec, char[] secret) {
+        return save(spec, secret, null);
+    }
+
+    /**
+     * A takeover's re-save: the same configuration, with the proxy of the one it
+     * replaces ({@link WifiConfiguration#setHttpProxy}, public since API 26). A new
+     * configuration's IP assignment is DHCP, the only one {@link WifiNetworkInstaller.Carried#preservable}
+     * admits; the installer reads both back afterwards ({@link #carried}).
+     */
+    @Override
+    public int add(WifiNetworkSpec spec, char[] secret, WifiNetworkInstaller.Carried carried) {
+        if (carried == null || !carried.preservable()
+                || (carried.proxy() != null && !(carried.proxy() instanceof ProxyInfo))) {
+            return -1;
+        }
+        return save(spec, secret, (ProxyInfo) carried.proxy());
+    }
+
+    /**
+     * The IP assignment and proxy of the saved configuration {@code networkId}, from
+     * {@code getConfiguredNetworks} (every app's networks, as far as this app may read
+     * them: Android 8 and 9, and 10 and 11 only with location access) or, on Android
+     * 12 and later, this app's own list. Null when it is not listed.
+     *
+     * <p>No public API reads a configuration's IP assignment, so it is taken from the
+     * platform's description of the configuration ({@code IpConfiguration}'s
+     * "IP assignment:" line). Only an explicit DHCP (or UNASSIGNED) line counts as
+     * DHCP; a static IP, or a description without that line, never does, and so is
+     * never re-created. Nothing here logs the description.
+     */
+    @Override
+    public WifiNetworkInstaller.Carried carried(int networkId) {
+        if (wifi == null || networkId < 0) {
+            return null;
+        }
+        WifiConfiguration found = null;
+        try {
+            found = byNetworkId(configuredNetworks(), networkId);
+        } catch (SecurityException refused) {
+            // Below: this app's own list, where there is one.
+        }
+        if (found == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                found = byNetworkId(wifi.getCallerConfiguredNetworks(), networkId);
+            } catch (SecurityException refused) {
+                return null;
+            }
+        }
+        return found == null ? null : carriedOf(found);
+    }
+
+    static WifiNetworkInstaller.Carried carriedOf(WifiConfiguration config) {
+        return new WifiNetworkInstaller.Carried(dhcpDescribed(String.valueOf(config)), config.getHttpProxy());
+    }
+
+    /** Whether a configuration's description names its IP assignment DHCP (or UNASSIGNED) and nothing else. */
+    static boolean dhcpDescribed(String description) {
+        boolean dhcp = false;
+        for (String line : description.split("\n")) {
+            String trimmed = line.trim();
+            if (!trimmed.startsWith("IP assignment:")) {
+                continue;
+            }
+            String value = trimmed.substring("IP assignment:".length()).trim();
+            if (!value.equals("DHCP") && !value.equals("UNASSIGNED")) {
+                return false;
+            }
+            dhcp = true;
+        }
+        return dhcp;
+    }
+
+    private static WifiConfiguration byNetworkId(List<WifiConfiguration> configs, int networkId) {
+        if (configs == null) {
+            return null;
+        }
+        for (WifiConfiguration config : configs) {
+            if (config != null && config.networkId == networkId) {
+                return config;
+            }
+        }
+        return null;
+    }
+
+    private int save(WifiNetworkSpec spec, char[] secret, ProxyInfo proxy) {
         if (wifi == null || !supports(spec.security())) {
             return -1;
         }
         WifiConfiguration config = new WifiConfiguration();
+        if (proxy != null) {
+            config.setHttpProxy(proxy);
+        }
         config.SSID = quote(spec.ssid());
         config.hiddenSSID = spec.hidden();
         switch (spec.security()) {

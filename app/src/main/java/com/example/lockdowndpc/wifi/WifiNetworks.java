@@ -103,8 +103,17 @@ public final class WifiNetworks {
      * Applies a checked {@code wifi.networks} plan ({@link WifiPolicyPlan}). Saves
      * come first and removals last, so a network that fails to save never leaves the
      * tablet without the ones it had; a configuration of another security type is
-     * dropped only once its replacement is saved. Null on success, else the first
-     * error code. The caller owns the plan and wipes its passphrases.
+     * dropped only once every save of the pass is done. Null on success, else the
+     * first error code.
+     *
+     * <p>A save whose takeover did not end in a confirmed, enabled re-save with the
+     * original's settings ({@link WifiNetworkInstaller#isTakeoverWarning}) stops every
+     * removal of the pass: no replaced configuration, no pending record and no network
+     * the document dropped is removed, so a fallback the tablet may now depend on
+     * stays. The pass then returns that warning code ({@code wifi:not-owned} or
+     * {@code wifi:takeover-*}); {@link #isWarning} tells it from an error. A
+     * takeover that lost the network ({@code wifi:takeover-lost}) is an error. The
+     * caller owns the plan and wipes its passphrases.
      */
     public static String apply(Context context, WifiPolicyPlan plan) {
         return apply(context, plan, new AndroidWifiGateway(context));
@@ -113,12 +122,23 @@ public final class WifiNetworks {
     static String apply(Context context, WifiPolicyPlan plan, WifiNetworkInstaller.Saving gateway) {
         synchronized (WifiNetworkStore.class) {
             String first = null;
+            String warning = null;
             List<WifiNetworkStore.Entry> before = WifiNetworkStore.read(context);
+            List<WifiNetworkStore.Entry> replaced = new ArrayList<>();
             for (WifiPolicyPlan.Save network : plan.save) {
-                Saved saved = saveReplacing(context, gateway, tracked(before, network.spec().ssid()),
-                        network.spec(), network.secret(), WifiNetworkStore.Source.POLICY);
-                if (saved.result().state() == State.FAILED) {
-                    first = first == null ? "wifi:save-failed" : first;
+                WifiNetworkStore.Entry previous = tracked(before, network.spec().ssid());
+                Saved saved = saveReplacing(context, gateway, previous,
+                        network.spec(), network.secret(), WifiNetworkStore.Source.POLICY, false);
+                WifiNetworkInstaller.Result result = saved.result();
+                if (result.state() == State.FAILED) {
+                    String code = WifiNetworkInstaller.TAKEOVER_LOST.equals(result.code())
+                            ? result.code() : "wifi:save-failed";
+                    first = first == null ? code : first;
+                } else if (WifiNetworkInstaller.isTakeoverWarning(result.code())) {
+                    warning = warning == null ? result.code() : warning;
+                }
+                if (saved.replacedDeferred()) {
+                    replaced.add(previous);
                 }
             }
             if (first != null) {
@@ -127,6 +147,17 @@ public final class WifiNetworks {
                 // No cleanup either: a rejected replacement leaves the old entry
                 // tracked, and its pending record stays as the kiosk save leaves it.
                 return first;
+            }
+            if (warning != null) {
+                // A takeover did not end in a confirmed, enabled re-save: the network it
+                // concerns may not be the tablet's for good, so nothing is removed in
+                // this pass. Replaced configurations stay pending (a later pass retries
+                // them) and every dropped network stays tracked; the next apply of the
+                // document tries again.
+                return warning;
+            }
+            for (WifiNetworkStore.Entry previous : replaced) {
+                removeReplaced(context, gateway, previous);
             }
             // Configurations replaced now or on an earlier pass whose removal is not
             // confirmed yet: try again. Only what is still recorded after that counts.
@@ -163,8 +194,22 @@ public final class WifiNetworks {
         }
     }
 
-    /** A save, and whether the configuration it replaced (if any) is gone. */
-    public record Saved(WifiNetworkInstaller.Result result, boolean replacedRemoved) {}
+    /**
+     * A save, and whether the configuration it replaced (if any) is gone.
+     * {@code replacedDeferred}: a configuration of another security type was replaced
+     * and its removal was left to the caller (it stays pending until then).
+     */
+    public record Saved(WifiNetworkInstaller.Result result, boolean replacedRemoved, boolean replacedDeferred) {
+        public Saved(WifiNetworkInstaller.Result result, boolean replacedRemoved) {
+            this(result, replacedRemoved, false);
+        }
+    }
+
+    /** Whether a code {@link #apply} returned is a warning (the networks were saved; nothing was removed). */
+    public static boolean isWarning(String code) {
+        return WifiNetworkInstaller.isTakeoverWarning(code)
+                && !WifiNetworkInstaller.TAKEOVER_LOST.equals(code);
+    }
 
     /** The store's entry for {@code ssid}, or null. */
     public static WifiNetworkStore.Entry tracked(List<WifiNetworkStore.Entry> entries, String ssid) {
@@ -186,11 +231,24 @@ public final class WifiNetworks {
      * ({@link Saved#replacedRemoved} false) and retried on every later pass
      * ({@link #retryPendingRemovals}). A save the platform rejects leaves the
      * store's entry and the pending record as they were: the old configuration is
-     * still the tablet's, and stays tracked. Call with the store lock held.
+     * still the tablet's, and stays tracked. A save whose takeover did not end in a
+     * confirmed, enabled re-save ({@link WifiNetworkInstaller#isTakeoverWarning})
+     * removes nothing: the old configuration stays pending. Call with the store lock held.
      */
     public static Saved saveReplacing(Context context, WifiNetworkInstaller.Saving gateway,
                                       WifiNetworkStore.Entry previous, WifiNetworkSpec spec, char[] secret,
                                       WifiNetworkStore.Source source) {
+        return saveReplacing(context, gateway, previous, spec, secret, source, true);
+    }
+
+    /**
+     * {@link #saveReplacing}; without {@code removeNow} a replaced configuration is
+     * left pending for the caller ({@link Saved#replacedDeferred}), which removes it
+     * with {@link #removeReplaced} once every save of its pass is known to be safe.
+     */
+    static Saved saveReplacing(Context context, WifiNetworkInstaller.Saving gateway,
+                               WifiNetworkStore.Entry previous, WifiNetworkSpec spec, char[] secret,
+                               WifiNetworkStore.Source source, boolean removeNow) {
         boolean held = previous != null && previous.ssid().equals(spec.ssid()) && previous.networkId() >= 0;
         boolean replacing = held && previous.security() != spec.security();
         if (replacing && !WifiNetworkStore.addPendingRemoval(context, previous)) {
@@ -208,16 +266,37 @@ public final class WifiNetworks {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
+        if (WifiNetworkInstaller.isTakeoverWarning(result.code())) {
+            // The new configuration is not confirmed as the tablet's own: the old one
+            // may be what keeps it online. It stays pending, retried by later passes.
+            AuditLog.append(context, AuditEvent.WIFI_NETWORK_UNVERIFIED,
+                    context.getString(R.string.audit_wifi_replaced_pending, isolate(previous.ssid())));
+            return new Saved(result, false);
+        }
+        if (!removeNow) {
+            return new Saved(result, false, true);
+        }
+        return new Saved(result, removeReplaced(context, gateway, previous));
+    }
+
+    /**
+     * Removes the configuration {@code previous} a save under another security type
+     * replaced, and forgets its pending record once it is gone; a removal that is not
+     * confirmed is audited and stays pending. True when it is gone. Call with the
+     * store lock held.
+     */
+    static boolean removeReplaced(Context context, WifiNetworkInstaller.Gateway gateway,
+                                  WifiNetworkStore.Entry previous) {
         // The pending record carries the boot the old id was issued in: within it the
         // id alone may remove where Android 8 to 11 cannot list networks.
         if (WifiNetworkInstaller.uninstall(gateway, previous.ssid(), previous.networkId(),
                 previous.security(), WifiNetworkStore.sameBoot(context, pendingOf(context, previous)))) {
             WifiNetworkStore.dropPendingRemoval(context, previous);
-            return new Saved(result, true);
+            return true;
         }
         AuditLog.append(context, AuditEvent.WIFI_NETWORK_UNVERIFIED,
                 context.getString(R.string.audit_wifi_replaced_pending, isolate(previous.ssid())));
-        return new Saved(result, false);
+        return false;
     }
 
     /** The pending record for {@code entry} (by SSID and id), or one from an unknown boot. */

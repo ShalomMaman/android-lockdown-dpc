@@ -897,7 +897,10 @@ public class WifiRemovalRetryTest {
             String result = WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi);
             Expect expect = expected(listing, false);
             if (expect == Expect.KEPT) {
-                assertEquals(listing.name(), "wifi:remove-failed", result);
+                // An empty ownership read cannot confirm the new save as this app's own
+                // either: the takeover is skipped, and that pass removes nothing.
+                assertEquals(listing.name(), listing == Listing.UNKNOWN_EMPTY
+                        ? WifiNetworkInstaller.TAKEOVER_SKIPPED : "wifi:remove-failed", result);
                 assertEquals(listing.name(), List.of(oldId), pendingIds());
                 if (listing != Listing.LEGACY_ABSENT) {
                     assertTrue(listing.name(), wifi.ssids.containsKey(oldId));
@@ -1020,6 +1023,57 @@ public class WifiRemovalRetryTest {
         assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
         assertTrue(pendingIds().isEmpty());
         assertEquals(removeCalls, wifi.removeCalls);
+    }
+
+    /**
+     * Blocker: Android 8 to 11, a security change on one network and a takeover that
+     * is skipped on another in the same pass: the replaced configuration is not
+     * removed in that pass (it stays pending), nor is the network the document dropped.
+     */
+    @Test
+    public void aSkippedTakeoverKeepsEveryRemovalOfThePass() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        wifi.legacyReadable = true;
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1"),
+                network("Old", "WPA", "old-pass-12")), wifi));
+        int staffWpa = wifi.idOf("Staff", Security.WPA);
+        int old = wifi.idOf("Old", Security.WPA);
+        int removeCalls = wifi.removeCalls;
+
+        wifi.settingsUnreadableFor.add("Lab");
+        assertEquals(WifiNetworkInstaller.TAKEOVER_SKIPPED, WifiNetworks.apply(context,
+                plan(network("Staff", "SAE", "staff-pass-2"), network("Lab", "WPA", "lab-pass-12")), wifi));
+        assertTrue("the replaced configuration stays", wifi.ssids.containsKey(staffWpa));
+        assertEquals(List.of(staffWpa), pendingIds());
+        assertTrue("the dropped network stays", wifi.ssids.containsKey(old));
+        assertNotNull(stored("Old"));
+        assertNotNull(wifi.idOf("Lab", Security.WPA));
+        // Only the Staff/SAE takeover's own remove ran; nothing the pass meant to remove.
+        assertEquals(removeCalls + 1, wifi.removeCalls);
+
+        // The next pass with no takeover in it removes both.
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "SAE", null), network("Lab", "WPA", null)), wifi));
+        assertFalse(wifi.ssids.containsKey(staffWpa));
+        assertFalse(wifi.ssids.containsKey(old));
+        assertTrue(pendingIds().isEmpty());
+    }
+
+    /** Android 10 and 11 without location access: settings unreadable, so no takeover and no removals. */
+    @Test
+    public void unreadableSettingsSkipTheTakeoverAndKeepTheDroppedNetwork() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        wifi.legacyUnreadable = true;
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        int staff = stored("Staff").networkId();
+        int removeCalls = wifi.removeCalls;
+
+        wifi.carriedReadable = false;
+        assertEquals(WifiNetworkInstaller.TAKEOVER_SKIPPED,
+                WifiNetworks.apply(context, plan(network("Lab", "WPA", "lab-pass-12")), wifi));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(staff));
+        assertNotNull(stored("Staff"));
+        assertNotNull(wifi.idOf("Lab", Security.WPA));
     }
 
     private List<Integer> pendingIds() {

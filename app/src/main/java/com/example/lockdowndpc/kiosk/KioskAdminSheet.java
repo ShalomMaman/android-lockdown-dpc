@@ -536,12 +536,18 @@ final class KioskAdminSheet {
     }
 
     /**
-     * The message an add leaves on the sheet, or 0 for none: a failure, or a save
-     * whose replaced configuration (another security type) is still pending removal.
+     * The message an add leaves on the sheet, or 0 for none: a failure (a takeover
+     * that lost the network has its own), a takeover that kept the network but did
+     * not make it the kiosk's own, or a save whose replaced configuration (another
+     * security type) is still pending removal.
      */
     static int joinNotice(KioskWifi.Outcome outcome) {
         if (!outcome.added()) {
-            return R.string.kiosk_admin_wifi_failed;
+            return com.example.lockdowndpc.wifi.WifiNetworkInstaller.TAKEOVER_LOST.equals(outcome.code())
+                    ? R.string.kiosk_admin_wifi_takeover_lost : R.string.kiosk_admin_wifi_failed;
+        }
+        if (com.example.lockdowndpc.wifi.WifiNetworkInstaller.isTakeoverWarning(outcome.code())) {
+            return R.string.kiosk_admin_wifi_takeover_warning;
         }
         return KioskWifi.REPLACED_PENDING.equals(outcome.code()) ? R.string.kiosk_admin_wifi_replaced_pending : 0;
     }

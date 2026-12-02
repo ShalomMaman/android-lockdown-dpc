@@ -174,6 +174,27 @@ public class LocalPolicySettingsTest {
         assertFalse(outcome.toString().contains("correct-horse"));
     }
 
+    /** A takeover warning keeps the step and reports the code; a lost network is a refusal. */
+    @Test
+    public void aWifiTakeoverWarningIsReportedInTheApplyResult() {
+        String json = doc("\"locale\":\"en\",\"wifi\":{\"networks\":["
+                + "{\"ssid\":\"School\",\"security\":\"WPA\",\"password\":\"correct-horse\"}]}");
+        for (String warning : List.of("wifi:takeover-skipped", "wifi:takeover-restored", "wifi:not-owned",
+                "wifi:takeover-enable-failed", "wifi:takeover-settings-unverified")) {
+            Recorder device = new Recorder();
+            device.wifiResult = warning;
+            LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(check(json).plan, null, device);
+            assertTrue(outcome.code(), outcome.ok());
+            assertEquals(List.of("locale:saved", "wifi:networks"), outcome.steps());
+            assertEquals(List.of(warning), outcome.errors());
+        }
+        Recorder device = new Recorder();
+        device.wifiResult = "wifi:takeover-lost";
+        LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(check(json).plan, null, device);
+        assertFalse(outcome.ok());
+        assertEquals("wifi:takeover-lost", outcome.code());
+    }
+
     @Test
     public void aNewProtectedNetworkWithoutItsPasswordIsRefusedByPosition() {
         assertEquals(List.of("wifi:networks:password-required:0"), check(doc(
@@ -276,10 +297,13 @@ public class LocalPolicySettingsTest {
         }
 
         char[] wifiSecretSeen;
+        /** What the Wi-Fi save returns when it is not refused (null: success). */
+        String wifiResult;
 
         @Override public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority a) {
             wifiSecretSeen = wifi.save.isEmpty() ? null : wifi.save.get(0).secret().clone();
-            return call("wifi", "wifi:refused");
+            String refused = call("wifi", "wifi:refused");
+            return refused != null ? refused : wifiResult;
         }
 
         @Override public boolean reconcileApps(Consumer<Boolean> done) {

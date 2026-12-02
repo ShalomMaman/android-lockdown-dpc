@@ -17,6 +17,9 @@ import java.util.Map;
  * configuration does not change its creator, so when this app's add lands on a
  * configuration some other app created, the installer removes it and adds it
  * again: the new configuration belongs to the Device Owner, which is never hidden.
+ * It does so only where that cannot reduce connectivity: the original's IP and
+ * proxy settings must be readable and carried into the re-save, and are verified
+ * after it; otherwise the original is kept ({@link #TAKEOVER_SKIPPED}).
  *
  * <h2>The restrictions</h2>
  *
@@ -34,6 +37,26 @@ public final class WifiNetworkInstaller {
     public interface Gateway {
         /** Adds or updates the network; its id, or -1 when the platform refused. */
         int add(WifiNetworkSpec spec, char[] secret);
+
+        /**
+         * {@link #add(WifiNetworkSpec, char[])} carrying the IP and proxy settings
+         * {@code carried} read from the configuration a takeover replaces. -1 when
+         * the platform refused or this gateway cannot carry them; the default never
+         * saves, so a gateway without {@link #carried} never takes a network over.
+         */
+        default int add(WifiNetworkSpec spec, char[] secret, Carried carried) {
+            return -1;
+        }
+
+        /**
+         * The IP and proxy settings of the saved configuration {@code networkId}, as
+         * read from the platform now; null when it is not listed or this release
+         * does not let this app read it (Android 10 and 11 without location access,
+         * another app's network on Android 12 and later).
+         */
+        default Carried carried(int networkId) {
+            return null;
+        }
 
         boolean remove(int networkId);
 
@@ -131,6 +154,21 @@ public final class WifiNetworkInstaller {
         }
     }
 
+    /**
+     * What a saved configuration carries beyond name, security and passphrase, as far
+     * as a takeover's re-save must keep it. {@code dhcp}: the platform describes its
+     * IP assignment as DHCP (or unassigned, which Android saves as DHCP); anything
+     * else, a static IP or a description this app cannot read, is false and is never
+     * re-created. {@code proxy}: the platform's proxy object (null for none), compared
+     * with {@code equals}. Equal records mean the same settings.
+     */
+    public record Carried(boolean dhcp, Object proxy) {
+        /** Whether a re-save can carry these settings exactly. */
+        public boolean preservable() {
+            return dhcp;
+        }
+    }
+
     /** A gateway that can also say whether this device saves a security type at all. */
     public interface Saving extends Gateway {
         boolean supports(WifiNetworkSpec.Security security);
@@ -179,85 +217,143 @@ public final class WifiNetworkInstaller {
         return takeOver(gateway, spec, secret, id);
     }
 
+    /** Remove refused; the original configuration is still saved, under another app. */
+    public static final String NOT_OWNED = "wifi:not-owned";
+    /**
+     * No takeover was tried, or the remove did not take effect: the original
+     * configuration is kept as it was (updated with the document's values), still
+     * another app's. Its IP or proxy settings could not be read, are not ones a
+     * re-save can carry (a static IP), or a remove that threw left it in place.
+     */
+    public static final String TAKEOVER_SKIPPED = "wifi:takeover-skipped";
+    /** The first re-save after the remove failed; a later one saved it again, settings verified. */
+    public static final String TAKEOVER_RESTORED = "wifi:takeover-restored";
+    /** Saved again, but its IP or proxy settings do not read back as the original's. */
+    public static final String TAKEOVER_SETTINGS_UNVERIFIED = "wifi:takeover-settings-unverified";
+    /** Saved again, but Android refused to enable it for auto-join. */
+    public static final String TAKEOVER_ENABLE_FAILED = "wifi:takeover-enable-failed";
+    /** Saved again and enabled, but the read-back by SSID says it is missing. */
+    public static final String TAKEOVER_UNCONFIRMED = "wifi:takeover-unconfirmed";
+    /** The original configuration was (or may have been) removed and nothing could be saved in its place. */
+    public static final String TAKEOVER_LOST = "wifi:takeover-lost";
+
+    /** How many times a takeover tries to save the network again after the remove. */
+    static final int RESAVE_ATTEMPTS = 3;
+
+    /**
+     * Whether {@code code} is a takeover that did not end in a confirmed, enabled
+     * re-save with the original's settings. A policy pass that sees one removes
+     * nothing (see {@code WifiNetworks.apply}) and reports the code.
+     */
+    public static boolean isTakeoverWarning(String code) {
+        return code != null && (code.equals(NOT_OWNED) || code.startsWith("wifi:takeover-"));
+    }
+
     /**
      * Makes the configuration {@code foreignId} (another app's, or one whose creator
-     * this release cannot read) the Device Owner's own, restoring the network when
-     * the save after the remove fails, and reporting a takeover that could not be
-     * repaired instead of failing silently.
+     * this release cannot read) the Device Owner's own, but only where that cannot
+     * reduce the tablet's working connectivity.
      *
-     * <p>Why the old configuration is removed first: saving the new configuration before removing the old one is not possible on
-     * any supported release (Android 8 to 16): the platform keeps ONE configuration
-     * per SSID and security type, so a second save with the same values only updates
-     * {@code foreignId} in place and keeps its creator. The order is therefore
-     * remove, then save, and every failure after the remove is repaired here:
+     * <p>Why the old configuration is removed first: saving the new configuration
+     * before removing the old one is not possible on any supported release (Android
+     * 8 to 16): the platform keeps ONE configuration per SSID and security type, so a
+     * second save with the same values only updates {@code foreignId} in place and
+     * keeps its creator. Removing and saving again also drops whatever the
+     * configuration carried beyond name, security and passphrase (its IP and proxy
+     * settings), so:
      *
      * <ul>
-     *   <li>The remove returns false: nothing changed; the network stays saved under
-     *       {@code foreignId}, reported {@code wifi:not-owned}.</li>
-     *   <li>The remove throws: whether it went through is unknown, so the network is
-     *       saved again. An update of a configuration still there keeps its id
-     *       ({@code wifi:not-owned}); a new id means the remove did go through and the
-     *       network is now this app's (a completed takeover).</li>
-     *   <li>The re-save after a confirmed remove returns -1 or throws: the removed
-     *       configuration carried exactly the values the first add of
-     *       {@link #install} had just written, so it is restored by saving the same
-     *       values once more. A restored network is reported with the warning code
-     *       {@code wifi:takeover-restored}.</li>
+     *   <li>The original's settings are read first ({@link Gateway#carried}). Where
+     *       they cannot be read (Android 10 and 11 without location access, another
+     *       app's network on Android 12+) or cannot be carried (a static IP), there is
+     *       no takeover: the original stays, reported {@link #TAKEOVER_SKIPPED}.</li>
+     *   <li>A remove that returns false or throws is followed by a fresh read. Only
+     *       when it shows the original unchanged is the remove known not to have
+     *       taken effect ({@link #NOT_OWNED}, or {@link #TAKEOVER_SKIPPED} for a
+     *       throw). Otherwise the network is saved again as below.</li>
+     *   <li>The network is saved again with the original's settings, up to
+     *       {@link #RESAVE_ATTEMPTS} times ({@link #TAKEOVER_RESTORED} when the first
+     *       attempt failed), and then must read back with the same settings
+     *       ({@link #TAKEOVER_SETTINGS_UNVERIFIED}), enable
+     *       ({@link #TAKEOVER_ENABLE_FAILED}, never {@link State#CONFIGURED}) and not
+     *       read back as missing by SSID ({@link #TAKEOVER_UNCONFIRMED}). That settings
+     *       read is by id, so it also confirms the configuration is there.</li>
      *   <li>Nothing could be saved again: {@link State#FAILED} with
-     *       {@code wifi:takeover-failed}, never a silent loss. The provisioning seed
-     *       then retries on its fallback, and a policy apply removes nothing.</li>
+     *       {@link #TAKEOVER_LOST}.</li>
      * </ul>
+     *
+     * <p>Every outcome but {@code wifi:saved} is a warning ({@link #isTakeoverWarning}):
+     * the policy pass that saw it removes nothing and reports it.
      *
      * <p>This is the one removal not gated by {@link #presence}: the id is the one the
      * platform returned for this very spec in the add just before (not a stored id),
-     * and it is saved again at once. Android 10 and 11 cannot list networks at all,
-     * so a listing gate here would end every takeover on those releases.
+     * and its settings were read under that id just before the remove.
      */
     private static Result takeOver(Gateway gateway, WifiNetworkSpec spec, char[] secret, int foreignId) {
+        Carried original = carried(gateway, foreignId);
+        if (original == null || !original.preservable()) {
+            // Taking over would drop settings this release cannot read or carry: keep it.
+            enable(gateway, foreignId, false);
+            return new Result(State.UNVERIFIED, foreignId, TAKEOVER_SKIPPED);
+        }
         Boolean removed;
         try {
             removed = gateway.remove(foreignId);
         } catch (RuntimeException uncertain) {
             removed = null;
         }
-        if (Boolean.FALSE.equals(removed)) {
-            // Saved with our values, but still (or possibly) owned by another app.
+        if (!Boolean.TRUE.equals(removed) && original.equals(carried(gateway, foreignId))) {
+            // Proven still there, unchanged: nothing was taken over and nothing was lost.
             enable(gateway, foreignId, false);
-            return new Result(State.UNVERIFIED, foreignId, "wifi:not-owned");
+            return new Result(State.UNVERIFIED, foreignId, removed == null ? TAKEOVER_SKIPPED : NOT_OWNED);
         }
-        int id = save(gateway, spec, secret);
-        String code = "wifi:saved";
-        if (removed == null) {
-            if (id < 0) {
-                // Possibly removed, and nothing could be saved in its place.
-                return Result.failed("wifi:takeover-failed");
-            }
-            if (id == foreignId) {
-                // The remove did not go through: the save updated the same configuration.
-                enable(gateway, id, false);
-                return new Result(State.UNVERIFIED, id, "wifi:not-owned");
-            }
-        } else if (id < 0) {
-            // Removed, and the re-save failed: restore the configuration once.
-            id = save(gateway, spec, secret);
-            if (id < 0) {
-                return Result.failed("wifi:takeover-failed");
-            }
-            code = "wifi:takeover-restored";
+        // Removed, or not provably still there: save it again with the original's settings.
+        int id = -1;
+        int attempts = 0;
+        while (id < 0 && attempts < RESAVE_ATTEMPTS) {
+            attempts++;
+            id = save(gateway, spec, secret, original);
+        }
+        if (id < 0) {
+            return Result.failed(TAKEOVER_LOST);
+        }
+        if (id == foreignId) {
+            // The save updated the configuration still there: the remove did not go through.
+            enable(gateway, id, false);
+            return new Result(State.UNVERIFIED, id, removed == null ? TAKEOVER_SKIPPED : NOT_OWNED);
+        }
+        String code = attempts > 1 ? TAKEOVER_RESTORED : "wifi:saved";
+        if (!original.equals(carried(gateway, id))) {
+            code = TAKEOVER_SETTINGS_UNVERIFIED;
         }
         // The device may have been connected through the removed configuration: rejoin.
-        if (!enable(gateway, id, true) && code.equals("wifi:saved")) {
-            code = "wifi:enable-failed";
+        boolean enabled = enable(gateway, id, true);
+        State state = readBack(gateway, spec.ssid(), id);
+        if (!enabled) {
+            return new Result(state == State.CONFIGURED ? State.UNVERIFIED : state, id, TAKEOVER_ENABLE_FAILED);
         }
-        return new Result(readBack(gateway, spec.ssid(), id), id, code);
+        if (state == State.MISSING && !isTakeoverWarning(code)) {
+            // UNVERIFIED (no readable list) is not this: the settings read above
+            // already found the configuration under its new id.
+            code = TAKEOVER_UNCONFIRMED;
+        }
+        return new Result(state, id, code);
     }
 
-    /** The platform's add; -1 when it refused or threw. */
-    private static int save(Gateway gateway, WifiNetworkSpec spec, char[] secret) {
+    /** The platform's add with the original's settings; -1 when it refused or threw. */
+    private static int save(Gateway gateway, WifiNetworkSpec spec, char[] secret, Carried carried) {
         try {
-            return gateway.add(spec, secret);
+            return gateway.add(spec, secret, carried);
         } catch (RuntimeException refused) {
             return -1;
+        }
+    }
+
+    private static Carried carried(Gateway gateway, int networkId) {
+        try {
+            return gateway.carried(networkId);
+        } catch (RuntimeException unreadable) {
+            return null;
         }
     }
 

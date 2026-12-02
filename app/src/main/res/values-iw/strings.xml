@@ -445,6 +445,8 @@
     <string name="kiosk_admin_wifi_joining">מתחבר לרשת %1$s…</string>
     <string name="kiosk_admin_wifi_failed">לא ניתן היה להוסיף את הרשת (%1$s).</string>
     <string name="kiosk_admin_wifi_replaced_pending">הרשת נוספה, אך לא ניתן היה עדיין להסיר את ההגדרה הקודמת שלה (סוג אבטחה אחר) (%1$s). ההסרה תנוסה שוב אוטומטית.</string>
+    <string name="kiosk_admin_wifi_takeover_warning">הרשת נשמרה, אך הקיוסק לא יכול היה להפוך אותה לשלו בלי לסכן את ההגדרות שלה (%1$s). היא נשארת כפי שהייתה, ועלולה להימחק אם האפליקציה שיצרה אותה תוסתר.</string>
+    <string name="kiosk_admin_wifi_takeover_lost">השמירה החוזרת של הרשת נכשלה אחרי שההגדרה הקודמת שלה הוסרה (%1$s). יש להוסיף את הרשת שוב.</string>
     <string name="kiosk_admin_wifi_invalid_ssid">יש להזין שם רשת באורך 1 עד 32 תווים.</string>
     <string name="kiosk_admin_wifi_invalid_password">הסיסמה צריכה להכיל 8 עד 63 תווים.</string>
     <string name="kiosk_admin_brightness">בהירות המסך</string>

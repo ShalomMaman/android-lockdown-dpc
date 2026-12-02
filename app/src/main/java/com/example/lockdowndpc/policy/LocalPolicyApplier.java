@@ -312,8 +312,7 @@ public final class LocalPolicyApplier {
                     || simple("locale:saved", () -> device.saveLocale(settings.locale, authority)))
                     && (settings.setupDeferHides == null
                     || simple("setup:saved", () -> device.saveSetupDeferHides(settings.setupDeferHides, authority)))
-                    && (settings.wifi == null
-                    || simple("wifi:networks", () -> device.saveWifi(settings.wifi, authority)));
+                    && (settings.wifi == null || wifi(settings.wifi, authority));
             if (!ok) {
                 return false;
             }
@@ -322,6 +321,28 @@ public final class LocalPolicyApplier {
                 record(device.await(waiter), List.of());
             }
             return true;
+        }
+
+        /**
+         * The Wi-Fi networks. A takeover warning ({@code wifi:not-owned},
+         * {@code wifi:takeover-*} other than {@code wifi:takeover-lost}) means every
+         * network was saved but nothing was removed in that pass: the step counts,
+         * and the code is reported in {@link Outcome#errors}, never dropped.
+         */
+        boolean wifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
+            String error;
+            try {
+                error = device.saveWifi(wifi, authority);
+            } catch (RuntimeException failed) {
+                error = "wifi:failed:" + failed.getClass().getSimpleName();
+            }
+            if (error != null && com.example.lockdowndpc.wifi.WifiNetworkInstaller.isTakeoverWarning(error)
+                    && !com.example.lockdowndpc.wifi.WifiNetworkInstaller.TAKEOVER_LOST.equals(error)) {
+                steps.add("wifi:networks");
+                errors.add(error);
+                return true;
+            }
+            return simple("wifi:networks", error);
         }
 
         boolean profile(boolean light, AdminAuthority authority) {
