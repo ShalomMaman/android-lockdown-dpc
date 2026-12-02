@@ -166,8 +166,10 @@ py tools\dg.py fleet status                 # what each tablet reported back
    policy cannot carry and leaves them out.
 2. It shows the field diff against the latest policy the admin API reports for
    the fleet and any different latest versions held for the targets. When the
-   API reports the latest fleet version without its document, supply the
-   matching signed file with `--previous FILE`. A first push has an empty baseline.
+   API returns a version and envelope digest without its document, supply the
+   signed file with `--previous FILE`. The tool checks the file against the
+   server's digest. Review requires a server document or digest for the latest
+   version. A first push has an empty baseline.
 3. Additions, edits and removals under `kiosk` require `--allow-kiosk`.
    Changes under `filter` or `homeFilter` require `--allow-network`. The
    signed audit note records the approvals alongside any `--audit-note`
@@ -176,8 +178,11 @@ py tools\dg.py fleet status                 # what each tablet reported back
    ADB drill and contract fixture key checks. Before uploading, it verifies
    that the signed payload matches the review, including the policy and
    target IDs, and checks that the server policy records are still current.
-   It sends the verified envelope to `POST /v1/admin/documents/fleet-policy`
-   for relay (ADR 43).
+   It signs exactly one version above the reviewed fleet version (version 1
+   on the first push). It sends the verified envelope to
+   `POST /v1/admin/documents/fleet-policy` for relay (ADR 43). If the server
+   already holds that version or a higher one, run `fleet push FILE` again
+   to review the current policies.
 
 The signing inputs live in `fleet.json`, in the user's config folder
 (`%APPDATA%\DeviceGuard`, `~/Library/Application Support/DeviceGuard`, or
@@ -206,7 +211,8 @@ of the same `fleet_admin.py` name that overrides it:
 }
 ```
 
-`--audit-note`, `--previous` and `--version` are per push.
+`--audit-note` and `--previous` are per push. Use `--version` to assert
+the expected next version, which must equal the reviewed fleet version plus one.
 
 - Every target needs an enrolment record that `fleet_admin.py`'s verifier
   accepts (`enrolmentRecords` with the trust inputs). `push` checks them before
@@ -245,12 +251,16 @@ of the same `fleet_admin.py` name that overrides it:
   accepts them), a token for another fleet is refused, and the server's
   all-fleet bootstrap token is refused unless `--bootstrap` is passed.
 - The state file (`fleet-state.json` next to the default `fleet.json`, or
-  `--state`) keeps, per fleet, the last signed version, its envelope path and
-  whether it was uploaded. The next version is one more than the larger of that
-  and the newest version the server holds for any device of the fleet. The
-  state file is used for version allocation and upload tracking. Signed envelopes
-  are kept under `fleet-policies/<fleetId>/` next to the state file. If the upload fails, the
-  signed envelope stays; send it with `py tools\dg.py fleet upload <envelope>`.
+  `--state`) keeps the last signed version, its envelope path and digest, the
+  server used for the review, and whether the upload succeeded. Signed envelopes
+  stay under `fleet-policies/<fleetId>/` next to the state file. After a temporary
+  upload failure, run `py tools\dg.py fleet upload <envelope>` with the same
+  state file and server. It resends the exact bytes saved after review, with no
+  new policy fetch or signing. It refuses missing or changed files and files
+  without a matching state record. If the server reports a stale baseline, rerun
+  `fleet push FILE` for a fresh review. If the response was lost, check
+  `fleet status` for the uploaded version. To start a fresh review while the
+  next version's local file still exists, archive that file first.
 - `fleet status [DEVICE_ID ...]` reads `GET /v1/admin/devices/<id>` and
   `GET /v1/admin/devices/<id>/policy` (default: `deviceIds`, else every device the
   token sees). It shows the uploaded and the reported policy version, the

@@ -13,7 +13,7 @@
   dg.py fleet push FILE             remote path: fleet body, review, sign offline with
                                     fleet_admin.py, upload the envelope for relay
   dg.py fleet status [DEVICE_ID..]  the devices' reports through the server (filterStatus too)
-  dg.py fleet upload ENVELOPE       upload an envelope already signed
+  dg.py fleet upload ENVELOPE       retry the exact envelope saved by fleet push
   dg.py fleet set-token             save the server admin token in the credential store
 
 Transport: ADB today, through the PIN-guarded shell bridge
@@ -805,7 +805,7 @@ def state_path(args: argparse.Namespace) -> Path:
 
 
 def load_state(path: Path) -> dict:
-    """{"fleets": {fleetId: {"version": n, "envelope": path, "uploaded": bool}}, "audit": [entries]}"""
+    """Load per-fleet upload records and the local audit log."""
     if not path.is_file():
         return {"schemaVersion": 1, "fleets": {}, "audit": []}
     state = read_document(path)
@@ -870,13 +870,14 @@ def envelope_path(state_file: Path, fleet: str, version: int) -> Path:
     return state_file.parent / "fleet-policies" / folder / f"policy-{version}.json"
 
 
-def signed_policy(path: Path) -> dict:
-    """The verified-shape payload of a signed fleet-policy envelope (fixture keys refused)."""
+def signed_policy(path: Path) -> tuple[bytes, dict]:
+    """Read a signed envelope once and return its bytes and checked payload."""
     import fleet_admin
 
     try:
-        _, payload = fleet_admin.read_envelope(path)
-        return fleet_admin.signed_payload(payload, "fleet-policy")
+        envelope = fleet_admin.read_bytes(path, fleet_admin.PROTOCOL["envelope"]["maxEncodedBytes"])
+        payload = fleet_admin.signed_payload(fleet_admin.parse_envelope(envelope)[1], "fleet-policy")
+        return envelope, payload
     except (fleet_admin.FleetError, OSError, ValueError) as exc:
         raise DgError(f"{path}: {exc}") from None
 
@@ -900,16 +901,23 @@ def fleet_admin_argv(settings: dict, body: Path, output: Path, version: int,
     return argv
 
 
-def upload(server: FleetServer, envelope: bytes, document: dict, state_file: Path) -> None:
-    answer = server.upload_policy(envelope)
-    if answer.get("fleetId") != document["fleetId"] or answer.get("version") != document["fleetPolicyVersion"]:
+def upload(server: FleetServer, envelope: bytes, fleet: str, version: int, state_file: Path) -> None:
+    try:
+        answer = server.upload_policy(envelope)
+    except ServerRefusal as refusal:
+        if refusal.status == 409 and refusal.code == "doc-version-rollback":
+            raise DgError(f"{refusal}. The reviewed baseline is stale. "
+                          "Rerun `dg.py fleet push` to review again.") from None
+        raise
+    if answer.get("fleetId") != fleet or answer.get("version") != version:
         raise DgError("the server stored something other than this policy; check `dg.py fleet status`")
     state = load_state(state_file)
-    entry = state["fleets"].get(document["fleetId"])
-    if entry and entry["version"] == document["fleetPolicyVersion"]:
+    entry = state["fleets"].get(fleet)
+    if (entry and entry["version"] == version and entry.get("serverUrl") == server.base
+            and entry.get("envelopeSha256") == hashlib.sha256(envelope).hexdigest()):
         entry["uploaded"] = True
         save_state(state_file, state)
-    print(f"Uploaded fleet policy version {document['fleetPolicyVersion']} to {server.base} for relay. "
+    print(f"Uploaded fleet policy version {version} to {server.base} for relay. "
           "Each tablet applies it at its next sync; check with `dg.py fleet status`.")
 
 
@@ -925,6 +933,9 @@ def review_bases(fleet_admin, fleet: str, records: dict[str, dict | None], devic
         if latest is None or supplied["fleetId"] != fleet or supplied["fleetPolicyVersion"] != version:
             raise DgError("--previous must be the latest policy version reported by the server for this fleet")
         digest = latest.get("envelopeSha256")
+        if digest is None and latest.get("document") is None:
+            raise DgError("cannot verify --previous because the server returned neither a policy document "
+                          "nor an envelope digest")
         if digest is not None and hashlib.sha256(raw).hexdigest() != digest:
             raise DgError("--previous does not match the latest envelope reported by the server")
 
@@ -943,6 +954,9 @@ def review_bases(fleet_admin, fleet: str, records: dict[str, dict | None], devic
                 raise DgError(f"the server did not return the policy for target version {number}; "
                               "every target's current policy is needed for review")
             if supplied is None:
+                if record.get("envelopeSha256") is None:
+                    raise DgError(f"the server returned neither a policy document nor an envelope digest "
+                                  f"for version {number}. The baseline cannot be reviewed.")
                 raise DgError(f"the server did not return the policy document for version {number}; "
                               "supply its latest envelope with --previous")
             before = supplied
@@ -999,23 +1013,22 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
     if args.allow_untrusted and not untrusted:
         print("Every target has a verified enrolment record; --allow-untrusted is not needed and is not used.")
     state_file = state_path(args)
-    entry = load_state(state_file)["fleets"].get(fleet)
+    load_state(state_file)  # Refuse a broken state file before signing.
     records = server.fleet_policies(fleet, devices)
     try:
         on_server, bases = review_bases(fleet_admin, fleet, records, devices,
                                         Path(args.previous) if args.previous else None)
     except (OSError, ValueError) as exc:
         raise DgError(f"cannot read the policy for review: {exc}") from None
-    if args.version is not None and args.version < 1:
-        raise DgError("--version must be 1 or more")
-    version = args.version or max(entry["version"] if entry else 0, on_server) + 1
-    if version <= on_server:
-        raise DgError(f"the server already holds fleet policy version {on_server}; choose a higher --version")
-    if entry and not entry["uploaded"]:
-        print(f"Note: version {entry['version']} was signed but never uploaded; this push supersedes it.")
+    # The relay rejects versions at or below its current maximum. Any advance
+    # after this review therefore makes this exact successor fail at upload.
+    version = on_server + 1
+    if args.version is not None and args.version != version:
+        raise DgError(f"--version must be {version}, exactly one above the reviewed server version {on_server}")
     output = envelope_path(state_file, fleet, version)
     if output.exists() or output.is_symlink():
-        raise DgError(f"{output} already exists; pass a higher --version")
+        raise DgError(f"{output} already exists. Retry the saved envelope with `dg.py fleet upload`, "
+                      "or archive the file before running a fresh review")
 
     document = {**fleet_admin.header(fleet, "fleet-policy"), "keySetVersion": settings["keySetVersion"],
                 "fleetPolicyVersion": version, "deviceIds": devices, "policy": body}
@@ -1076,36 +1089,52 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
                                                        allow_untrusted=bool(untrusted)), show_policy_diff=False)
             if signed != 0:
                 raise DgError("fleet_admin.py did not sign the policy (its reason is above); nothing was uploaded")
-            envelope = fleet_admin.read_bytes(staged, fleet_admin.PROTOCOL["envelope"]["maxEncodedBytes"])
-            payload = fleet_admin.signed_payload(fleet_admin.parse_envelope(envelope)[1], "fleet-policy")
+            envelope, payload = signed_policy(staged)
         except (OSError, ValueError) as exc:
             raise DgError(f"cannot verify the signed policy for upload: {exc}") from None
     if fleet_admin.canonical(payload) != reviewed:
         raise DgError("the signed payload does not match the reviewed policy, device IDs or metadata; "
                       "nothing was uploaded")
     if server.fleet_policies(fleet, devices) != records:
-        raise DgError("the server's policy records changed during review; rerun the push to review the latest policies")
+        raise DgError("the server's policy records changed during review. The reviewed baseline is stale. "
+                      "Rerun `dg.py fleet push` to review again.")
     try:
         fleet_admin.publish_update.write_atomic(output, envelope, force=False)
     except (OSError, fleet_admin.publish_update.PublishError) as exc:
         raise DgError(f"cannot save the signed policy: {exc}") from None
     state = load_state(state_file)
-    state["fleets"][fleet] = {"version": version, "envelope": str(output.resolve()), "uploaded": False}
+    state["fleets"][fleet] = {"version": version, "envelope": str(output.resolve()), "uploaded": False,
+                              "envelopeSha256": hashlib.sha256(envelope).hexdigest(), "serverUrl": server.base}
     save_state(state_file, state)
-    upload(server, envelope, payload, state_file)
+    upload(server, envelope, fleet, version, state_file)
     return 0
 
 
 def cmd_fleet_upload(device: Device | None, args: argparse.Namespace) -> int:
-    """Uploads an envelope already signed (for example after a network failure in push)."""
+    """Retry only the exact bytes validated and saved by fleet push."""
+    import fleet_admin
+
     settings = fleet_settings(args)
-    path = Path(args.envelope)
-    document = signed_policy(path)
-    print(f"Fleet {document['fleetId']}, policy version {document['fleetPolicyVersion']}, "
-          f"{len(document['deviceIds'])} device(s).")
+    path = Path(args.envelope).expanduser().resolve()
+    state_file = state_path(args)
+    records = load_state(state_file)["fleets"]
+    fleet = next((fleet for fleet, entry in records.items() if entry["envelope"] == str(path)), None)
+    entry = records.get(fleet)
+    if entry is None or not entry.get("envelopeSha256"):
+        raise DgError("no validated envelope recorded for this file. Rerun `dg.py fleet push` to review again.")
+    if entry.get("serverUrl") != settings["serverUrl"]:
+        raise DgError("retry must use the server that supplied the reviewed baseline")
+    try:
+        envelope = fleet_admin.read_bytes(path, fleet_admin.PROTOCOL["envelope"]["maxEncodedBytes"])
+    except (OSError, ValueError):
+        raise DgError("the saved validated envelope is missing or unreadable. "
+                      "Restore it or rerun `dg.py fleet push` to review again.") from None
+    if hashlib.sha256(envelope).hexdigest() != entry["envelopeSha256"]:
+        raise DgError("the saved envelope bytes changed. Restore the validated envelope or rerun `dg.py fleet push`.")
+    print(f"Fleet {fleet}, policy version {entry['version']}.")
     server = fleet_server(settings)
-    server.check_scope(document["fleetId"], upload=True, bootstrap=args.bootstrap)
-    upload(server, path.read_bytes(), document, state_path(args))
+    server.check_scope(fleet, upload=True, bootstrap=args.bootstrap)
+    upload(server, envelope, fleet, entry["version"], state_file)
     return 0
 
 
@@ -1197,8 +1226,8 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
     push = common(actions.add_parser("push", help="fleet body, review, sign with fleet_admin.py, upload"))
     push.add_argument("file", help="the local policy document (the same file `dg.py apply` takes)")
     push.add_argument("--yes", action="store_true", help="skip the general confirmation only (scripts)")
-    push.add_argument("--version", type=int, help="fleet policy version (default: last signed or uploaded + 1)")
-    push.add_argument("--previous", help="latest server envelope file if the API omits its policy document")
+    push.add_argument("--version", type=int, help="assert the next version (reviewed server version + 1)")
+    push.add_argument("--previous", help="latest envelope file if the API returns only its version and digest")
     push.add_argument("--audit-note")
     push.add_argument("--allow-kiosk", action="store_true", help="approve changes to the kiosk section")
     push.add_argument("--allow-network", action="store_true", help="approve changes to filter and homeFilter")
@@ -1212,7 +1241,7 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
             push.add_argument(option, type=int if kind == "int" else str)
     push.set_defaults(run=cmd_fleet_push)
 
-    sent = common(actions.add_parser("upload", help="upload an envelope already signed (after a failed push)"))
+    sent = common(actions.add_parser("upload", help="retry the exact envelope saved by fleet push"))
     sent.add_argument("envelope")
     sent.set_defaults(run=cmd_fleet_upload)
 
