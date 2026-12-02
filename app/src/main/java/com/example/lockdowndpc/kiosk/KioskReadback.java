@@ -62,6 +62,22 @@ public final class KioskReadback {
             String ownPackage,
             Observed observed
     ) {
+        return check(state, config, configValid, ownPackage, observed, false);
+    }
+
+    /**
+     * @param tilesClosed whether school hours close the app tiles now
+     *                    ({@link KioskSchoolHours#tilesClosed}); lock task then
+     *                    expects only Device Guard, and a listed tile is an extra
+     */
+    public static List<String> check(
+            KioskState state,
+            KioskConfig config,
+            boolean configValid,
+            String ownPackage,
+            Observed observed,
+            boolean tilesClosed
+    ) {
         List<String> errors = new ArrayList<>();
         KioskState stored = state == null ? KioskState.OFF : state;
         KioskConfig profile = config == null ? KioskConfig.OFF : config;
@@ -77,8 +93,10 @@ public final class KioskReadback {
             Set<String> expected = new LinkedHashSet<>();
             expected.add(ownPackage);
             if (stored == KioskState.ACTIVE) {
-                // The pinned app, or the app tiles of a multi-site kiosk.
-                expected.addAll(profile.pinnedPackages());
+                // The pinned app, or the app tiles of a multi-site kiosk (none
+                // while school hours close them).
+                expected.addAll(KioskSchoolHours.permittedTiles(profile.pinnedPackages(),
+                        tilesClosed && profile.mode() == KioskMode.MULTI_SITE));
             }
             for (String packageName : expected) {
                 if (!actual.contains(packageName)) {

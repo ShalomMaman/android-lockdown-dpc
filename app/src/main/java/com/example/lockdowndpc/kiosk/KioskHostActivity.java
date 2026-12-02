@@ -1352,6 +1352,7 @@ public final class KioskHostActivity extends AppCompatActivity {
      * allowlist, which is what stops the app from opening a browser, a store or
      * Settings. HOME (enabled for kiosks with app tiles) and the app finishing
      * both land back on this launcher; nothing relaunches the app on its own.
+     * Outside school hours no tile opens, and lock task no longer permits one.
      */
     private void launchAppTile(String packageName) {
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
@@ -1363,6 +1364,12 @@ public final class KioskHostActivity extends AppCompatActivity {
                 && KioskConfigStore.isTileContainmentVerified(this);
         if (!configured || !KioskController.validate(this, settings.config()).valid()) {
             showNotice(str(R.string.kiosk_app_tile_unavailable));
+            render();
+            return;
+        }
+        if (KioskSchoolHours.tilesClosed(settings.config().mode(), ClassroomStore.readSchoolHours(this),
+                java.time.Instant.now(), ClassroomStore.readOverrideUntil(this))) {
+            // A tile drawn just before closing time: the resting screen instead.
             render();
             return;
         }

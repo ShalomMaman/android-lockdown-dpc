@@ -90,4 +90,17 @@ public class SchoolHoursTest {
         assertEquals(ZoneId.of("Europe/London"), off.zone());
         assertThrows(IllegalArgumentException.class, () -> SchoolHours.parseWire("sun-fri 07:30-16:00", null, ON));
     }
+
+    @Test
+    public void nextChangeIsTheNextOpeningClosingOrOverrideEnd() {
+        assertNull(SchoolHours.DEFAULT.nextChange(at("2026-12-01T12:00"), 0L));
+        assertEquals(at("2026-12-01T16:00"), ON.nextChange(at("2026-12-01T12:00"), 0L).toInstant());
+        assertEquals(at("2026-12-01T07:30"), ON.nextChange(at("2026-12-01T06:00"), 0L).toInstant());
+        // Friday after closing: Saturday is not a school day, so Sunday's opening.
+        assertEquals(at("2026-12-06T07:30"), ON.nextChange(at("2026-12-04T16:00"), 0L).toInstant());
+        long until = at("2026-12-01T17:00").toEpochMilli();
+        assertEquals(at("2026-12-01T17:00"), ON.nextChange(at("2026-12-01T16:30"), until).toInstant());
+        // A spent override is ignored.
+        assertEquals(at("2026-12-02T07:30"), ON.nextChange(at("2026-12-01T18:00"), until).toInstant());
+    }
 }

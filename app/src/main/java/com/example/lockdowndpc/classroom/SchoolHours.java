@@ -100,6 +100,40 @@ public record SchoolHours(boolean enabled, Set<DayOfWeek> days, LocalTime start,
         return null;
     }
 
+    /**
+     * The next moment after {@code now} at which {@link #resting} can change:
+     * an opening, a closing or the end of an administrator override. Null while
+     * the switch is off. The kiosk arms its closing alarm here, so an app tile
+     * that is open at closing time is closed then, not when the host next
+     * comes to the front.
+     */
+    public ZonedDateTime nextChange(Instant now, long overrideUntilMillis) {
+        if (!enabled) {
+            return null;
+        }
+        ZonedDateTime best = null;
+        LocalDate date = now.atZone(zone).toLocalDate();
+        for (int offset = 0; offset <= 7 && best == null; offset++) {
+            LocalDate day = date.plusDays(offset);
+            if (!days.contains(day.getDayOfWeek())) {
+                continue;
+            }
+            for (LocalTime edge : new LocalTime[]{start, end}) {
+                ZonedDateTime at = day.atTime(edge).atZone(zone);
+                if (at.toInstant().isAfter(now) && (best == null || at.isBefore(best))) {
+                    best = at;
+                }
+            }
+        }
+        if (overrideUntilMillis > now.toEpochMilli()) {
+            ZonedDateTime override = Instant.ofEpochMilli(overrideUntilMillis).atZone(zone);
+            if (best == null || override.isBefore(best)) {
+                best = override;
+            }
+        }
+        return best;
+    }
+
     /** "sun" ... "sat". */
     public static String dayWire(DayOfWeek day) {
         return day.name().substring(0, 3).toLowerCase(java.util.Locale.ROOT);

@@ -68,6 +68,8 @@ public final class SessionResetScheduler {
      */
     public static void onSystemEvent(Context context, String action) {
         schedule(context);
+        // The school-hours alarm moves with the same clock and survives the same events.
+        SchoolHoursScheduler.schedule(context);
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
             Context app = context.getApplicationContext();
             app.sendBroadcast(new Intent(app, SessionResetReceiver.class).setAction(ACTION_CATCH_UP));
@@ -81,11 +83,19 @@ public final class SessionResetScheduler {
                         .missed(ZonedDateTime.now(), ClassroomStore.readLastSessionClear(context));
     }
 
-    /** The nightly alarm and the boot catch-up. Not exported: only this app can send it. */
+    /**
+     * The nightly alarm, the boot catch-up and the school-hours alarm
+     * ({@link SchoolHoursScheduler}). Not exported: only this app can send it.
+     */
     public static final class SessionResetReceiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent == null ? null : intent.getAction();
+            if (SchoolHoursScheduler.ACTION_BOUNDARY.equals(action)) {
+                PendingResult pending = goAsync();
+                SchoolHoursScheduler.onChange(context, pending::finish);
+                return;
+            }
             boolean nightly = ACTION_NIGHTLY.equals(action);
             if (!nightly && !ACTION_CATCH_UP.equals(action)) {
                 return;
