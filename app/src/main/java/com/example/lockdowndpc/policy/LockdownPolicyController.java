@@ -114,8 +114,16 @@ public final class LockdownPolicyController {
         if (deferringHides(context)) {
             return hidden;
         }
+        // The same guard as the full pass: a selected setup or provisioning package
+        // stays visible while hiding it may delete a saved Wi-Fi network.
+        java.util.function.BooleanSupplier setupMayOwnNetwork = setupNetworkGuard(context);
+        boolean keptForNetwork = false;
         for (String packageName : packages) {
             if (!isInstalled(context.getPackageManager(), packageName)) continue;
+            if (keepsSetupPackage(packageName, setupMayOwnNetwork)) {
+                keptForNetwork = true;
+                continue;
+            }
             try {
                 if (!dpm.isApplicationHidden(admin, packageName)) {
                     dpm.setApplicationHidden(admin, packageName, true);
@@ -129,7 +137,33 @@ public final class LockdownPolicyController {
                 errors.add("package-hide:" + packageName + ":" + exception.getClass().getSimpleName());
             }
         }
+        com.example.lockdowndpc.wifi.WifiNetworks.recordSetupKept(context, keptForNetwork);
         return hidden;
+    }
+
+    /**
+     * Reads at most once per pass, and only when asked: whether hiding a setup or
+     * provisioning package could delete a saved Wi-Fi network
+     * ({@code WifiNetworks.setupMayOwnNetwork}).
+     */
+    private static java.util.function.BooleanSupplier setupNetworkGuard(Context context) {
+        Boolean[] cached = {null};
+        return () -> {
+            if (cached[0] == null) {
+                cached[0] = com.example.lockdowndpc.wifi.WifiNetworks.setupMayOwnNetwork(context);
+            }
+            return cached[0];
+        };
+    }
+
+    /**
+     * Whether a pass about to hide {@code packageName} must leave it visible:
+     * Android deletes every Wi-Fi network an app saved when the app is hidden or
+     * disabled, so a setup or provisioning package stays visible while a saved
+     * network it may own exists. Every package pass that hides asks this.
+     */
+    static boolean keepsSetupPackage(String packageName, java.util.function.BooleanSupplier setupMayOwnNetwork) {
+        return LockdownPackages.SETUP_AND_PROVISIONING.contains(packageName) && setupMayOwnNetwork.getAsBoolean();
     }
 
     /** Temporary enforcement while remote policy projection is unavailable. */
@@ -1523,7 +1557,7 @@ public final class LockdownPolicyController {
         boolean deferHides = deferringHides(context);
         // Read at most once per pass, and only when a setup or provisioning package
         // is about to be hidden: whether that could delete a saved Wi-Fi network.
-        Boolean[] setupMayOwnNetwork = {null};
+        java.util.function.BooleanSupplier setupMayOwnNetwork = setupNetworkGuard(context);
         boolean keptForNetwork = false;
 
         for (String packageName : packageNames) {
@@ -1644,14 +1678,9 @@ public final class LockdownPolicyController {
             // it may own exists (WifiNetworks.setupMayOwnNetwork). Containment gives
             // way to connectivity here; the pass reports apps:kept-network-owner.
             if (shouldBlock && LockdownPackages.SETUP_AND_PROVISIONING.contains(packageName)
-                    && isInstalled(pm, packageName)) {
-                if (setupMayOwnNetwork[0] == null) {
-                    setupMayOwnNetwork[0] = com.example.lockdowndpc.wifi.WifiNetworks.setupMayOwnNetwork(context);
-                }
-                if (setupMayOwnNetwork[0]) {
-                    shouldBlock = false;
-                    keptForNetwork = true;
-                }
+                    && isInstalled(pm, packageName) && keepsSetupPackage(packageName, setupMayOwnNetwork)) {
+                shouldBlock = false;
+                keptForNetwork = true;
             }
 
             boolean criticalPackage = shouldBlock

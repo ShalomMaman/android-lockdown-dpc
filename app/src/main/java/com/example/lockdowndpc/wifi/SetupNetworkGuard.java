@@ -29,13 +29,11 @@ import java.util.Map;
  *       list ({@link WifiNetworkInstaller.Gateway#allNetworks}) and this app's own
  *       list both read, and every saved network is this app's own. An unreadable or
  *       empty whole list means another app's network may exist.</li>
- *   <li>Android 8 to 11 (API 26 to 30): no API names a network's creator, so it is
- *       decided from what this app recorded. Hiding is allowed only when the
- *       document has a Wi-Fi section that saved at least one network, and every
- *       network this app tracks (document, QR code or kiosk sheet) is provably its
- *       own creation ({@link WifiNetworkInstaller#provenOwn}). A network another app
- *       saved and the document does not list may then still be deleted with the
- *       wizard, but the tablet keeps the document's own networks.</li>
+ *   <li>Android 8 to 11 (API 26 to 30): never. No API names a network's creator,
+ *       and this app's own records cannot rule out a network another app saved
+ *       that it never tracked (the one the wizard joined during setup, a network a
+ *       user added), so these packages always stay visible there and every pass
+ *       reports the warning.</li>
  *   <li>On every release, a tracked network recorded as
  *       {@link WifiNetworkInstaller#OWNED_ELSEWHERE} keeps the wizard visible.</li>
  * </ul>
@@ -45,7 +43,10 @@ public final class SetupNetworkGuard {
     /** The warning a policy pass reports when it kept a setup or provisioning package visible. */
     public static final String KEPT_NETWORK_OWNER = "apps:kept-network-owner";
 
-    /** What this app recorded about one network it saved. */
+    /**
+     * What this app recorded about one network it saved. {@code fromPolicy} is kept
+     * for callers and logs; it no longer decides anything.
+     */
     public record Tracked(boolean fromPolicy, WifiNetworkInstaller.State state, String code) {}
 
     private SetupNetworkGuard() {}
@@ -74,14 +75,8 @@ public final class SetupNetworkGuard {
                 }
                 return false;
             }
-            boolean policyNetwork = false;
-            for (Tracked network : tracked) {
-                if (!WifiNetworkInstaller.provenOwn(network.state(), network.code())) {
-                    return true;
-                }
-                policyNetwork |= network.fromPolicy();
-            }
-            return !policyNetwork;
+            // Android 8 to 11: ownership of an untracked saved network is never known.
+            return true;
         } catch (RuntimeException unreadable) {
             return true;
         }

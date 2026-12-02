@@ -253,8 +253,45 @@ public final class WifiNetworkInstallerTest {
         wifi.put(3, "School", FakeWifi.US);
         assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
                 WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray()).code());
-        assertEquals("wifi:saved", WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), true).code());
+        assertEquals("wifi:saved", WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3).code());
         assertFalse(wifi.calls.contains("remove"));
+    }
+
+    /**
+     * Android 8 to 11: a record for the same SSID and security proves only its own
+     * id. A save that lands on another id (the recorded configuration was deleted
+     * and another app saved the network again) is not proven this app's.
+     */
+    @Test
+    public void beforeAndroid12AnEarlierRecordIsNoProofForANewId() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.put(7, "School", LockdownPackages.SETUP_WIZARD);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3);
+        assertEquals(7, result.networkId());
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, result.code());
+        assertFalse(WifiNetworkInstaller.provenOwn(result.state(), result.code()));
+        assertFalse(wifi.calls.contains("remove"));
+        // With the listing unreadable (Android 10 and 11) the same holds.
+        wifi.savedReadable = false;
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3).code());
+    }
+
+    /** A pending record without ownership provenance never takes the current-boot id-only path. */
+    @Test
+    public void aListingOnlyRemovalNeverRemovesByIdAlone() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.savedReadable = false;
+        wifi.put(12, "School", null);
+        assertFalse(WifiNetworkInstaller.uninstallListedOnly(wifi, "School", 12, Security.WPA, true));
+        assertTrue(wifi.calls.isEmpty());
+        assertEquals("School", wifi.ssids.get(12));
+        // A readable listing that confirms it within the boot still removes it.
+        wifi.savedReadable = true;
+        assertTrue(WifiNetworkInstaller.uninstallListedOnly(wifi, "School", 12, Security.WPA, true));
+        assertFalse(wifi.ssids.containsKey(12));
     }
 
     /** The proof flag never overrides the Android 12+ ownership read. */
@@ -262,7 +299,7 @@ public final class WifiNetworkInstallerTest {
     public void onAndroid12ARecordedOwnershipNeverOverridesTheOwnershipRead() {
         FakeWifi wifi = wizardSavedSchool(true);
         assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
-                WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), true).code());
+                WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3).code());
     }
 
     @Test
@@ -329,25 +366,27 @@ public final class WifiNetworkInstallerTest {
                 policy(State.CONFIGURED, "wifi:saved"), policy(State.CONFIGURED, WifiNetworkInstaller.OWNED_ELSEWHERE))));
     }
 
-    /** Android 8 to 11: hidden only with a policy network, every tracked network provably ours. */
+    /**
+     * Android 8 to 11: never hidden. Even a store where every tracked network is
+     * provably ours cannot rule out an untracked network another app saved.
+     */
     @Test
-    public void beforeAndroid12TheWizardFollowsWhatThisAppRecorded() {
+    public void beforeAndroid12TheSetupPackagesAreNeverHidden() {
         FakeWifi wifi = new FakeWifi();
         wifi.creatorKnown = false;
         wifi.put(3, "School", LockdownPackages.SETUP_WIZARD);
-        // No Wi-Fi section in the policy.
         assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked()));
         assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi,
                 tracked(new SetupNetworkGuard.Tracked(false, State.CONFIGURED, "wifi:saved"))));
-        // A policy network that failed, went missing or is not provably ours.
         assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(policy(State.FAILED, "wifi:add-failed"))));
-        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(policy(State.MISSING, "wifi:readback-missing"))));
-        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi,
-                tracked(policy(State.CONFIGURED, "wifi:saved"),
-                        new SetupNetworkGuard.Tracked(false, State.CONFIGURED, WifiNetworkInstaller.OWNED_ELSEWHERE))));
-        // Every tracked network provably ours, one from the policy: hidden as before.
-        assertFalse(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(policy(State.CONFIGURED, "wifi:saved"),
+        // Every tracked network provably ours, one from the policy: still kept, the
+        // wizard's untracked "School" network would otherwise be deleted with it.
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(policy(State.CONFIGURED, "wifi:saved"),
                 new SetupNetworkGuard.Tracked(false, State.UNVERIFIED, "wifi:readback-unavailable"))));
+        // And with no other network listed at all (the list may be filtered).
+        FakeWifi empty = new FakeWifi();
+        empty.creatorKnown = false;
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(empty, tracked(policy(State.CONFIGURED, "wifi:saved"))));
     }
 
     @Test

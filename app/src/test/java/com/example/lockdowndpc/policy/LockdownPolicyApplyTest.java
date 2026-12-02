@@ -342,6 +342,25 @@ public class LockdownPolicyApplyTest {
         assertHidesApplyWhenTheCapFallsAfterTheLastCheck();
     }
 
+    /**
+     * Issue #211: the LIGHT selection goes through the same setup guard as the full
+     * pass. A selected setup wizard stays visible while hiding it may delete a saved
+     * network (here the whole saved list cannot be read), the rest of the selection
+     * is hidden, and the pass records the warning.
+     */
+    @Test
+    public void lightProfileNeverHidesASelectedSetupPackageThatMayOwnANetwork() {
+        install(LockdownPackages.SETUP_WIZARD);
+        assertTrue(LightProfileStore.write(context, true));
+        assertTrue(AllowedAppsStore.setProtectionMode(context, AllowedAppsStore.ProtectionMode.BLOCK_SELECTED));
+        assertTrue(AllowedAppsStore.setAllowedPackages(context, Set.of(BLOCKED, LockdownPackages.SETUP_WIZARD),
+                Set.of(ALLOWED, BLOCKED, VPN, LockdownPackages.SETUP_WIZARD), Set.of()));
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+        assertFalse(dpm.isApplicationHidden(admin, LockdownPackages.SETUP_WIZARD));
+        assertTrue(com.example.lockdowndpc.wifi.WifiNetworks.setupKept(context));
+    }
+
     private void assertHidesApplyWhenTheCapFallsAfterTheLastCheck() throws Exception {
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
         java.util.function.LongSupplier realClock = LockdownPolicyController.elapsedRealtime;

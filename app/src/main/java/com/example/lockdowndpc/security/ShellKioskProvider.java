@@ -1440,6 +1440,13 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
+        public java.util.List<String> passWarnings() {
+            return com.example.lockdowndpc.wifi.WifiNetworks.setupKept(context)
+                    ? java.util.List.of(com.example.lockdowndpc.wifi.SetupNetworkGuard.KEPT_NETWORK_OWNER)
+                    : java.util.List.of();
+        }
+
+        @Override
         public String saveLocale(String locale, AdminAuthority authority) {
             if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
                 return "locale:refused";

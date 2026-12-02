@@ -131,6 +131,16 @@ public final class LocalPolicyApplier {
         }
 
         /**
+         * Warnings the last package pass left in force that the owner should see in
+         * the apply result, never a failure: today {@code apps:kept-network-owner}
+         * (a setup or provisioning package kept visible so a saved Wi-Fi network it
+         * may own is not deleted, {@code SetupNetworkGuard}). Empty by default.
+         */
+        default List<String> passWarnings() {
+            return List.of();
+        }
+
+        /**
          * {@link #saveWifi} with every code of the pass, errors and warnings
          * ({@code WifiNetworks.isWarning}); empty on success. By default the one code
          * {@link #saveWifi} returns.
@@ -527,6 +537,19 @@ public final class LocalPolicyApplier {
         }
 
         Outcome finish() {
+            // A warning of the last package pass is reported with every outcome; it
+            // never refuses or unverifies the apply.
+            List<String> warnings;
+            try {
+                warnings = device.passWarnings();
+            } catch (RuntimeException unreadable) {
+                warnings = List.of();
+            }
+            for (String warning : warnings) {
+                if (warning != null && !errors.contains(warning)) {
+                    errors.add(warning);
+                }
+            }
             if (refusal != null) {
                 return new Outcome(false, refusal, steps, errors, null);
             }

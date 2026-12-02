@@ -11,7 +11,7 @@ import java.util.Map;
  * configuration per SSID and security type (as WifiConfigManager keys them), with
  * an ownership read that can come back empty, as it does when it times out.
  */
-public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving {
+public class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving {
     public final Map<Integer, String> ssids = new LinkedHashMap<>();
     public final Map<Integer, Security> securities = new HashMap<>();
     public boolean ownReadEmpty;

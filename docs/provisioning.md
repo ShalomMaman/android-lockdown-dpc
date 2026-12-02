@@ -1517,7 +1517,8 @@ working Wi-Fi than it had. So there is no takeover:
   API: a save is the DPC's own when a readable saved list taken just before the
   add did not carry the returned id and one taken just after does (Android issues
   a new id only for a new configuration), or when the DPC recorded that SSID and
-  security as its own creation before (an update keeps the creator). Android 10
+  security as its own creation under the same id the add returned (an update
+  keeps the creator; a record is never proof for another id). Android 10
   and 11 list nothing without location access, so there a first save of a
   network another app already saved is always `wifi:owned-elsewhere`.
 
@@ -1533,13 +1534,15 @@ wizard, and the kiosk policy hid the wizard as an escape surface after setup.
 So a policy pass never hides, disables or suspends a setup or provisioning
 package (the Google setup wizard, managed provisioning, the AOSP setup stub,
 Samsung's setup wizard) while a saved network the DPC did not create may exist.
-It keeps the package visible instead, logs `apps:kept-network-owner` and writes
-it to the audit log when that starts. The decision:
+It keeps the package visible instead, logs `apps:kept-network-owner`, writes it
+to the audit log when that starts, and lists it in the `errors` of a document
+apply (a warning: it never fails the apply). The LIGHT profile's selection goes
+through the same check. The decision:
 
 | Android | The setup package may be hidden only when |
 |---|---|
 | 12 and later (API 31+) | The whole saved list (`getConfiguredNetworks`) and the DPC's own list both read, and every saved network is the DPC's own. An unreadable or empty whole list keeps the package visible. |
-| 8 to 11 (API 26–30) | No API names a creator, so it is decided from what the DPC recorded: the policy document has a Wi-Fi section that saved at least one network, and every network the DPC tracks (document, QR code, kiosk sheet) is provably its own creation (not failed, missing or `wifi:owned-elsewhere`). A network the document does not list may then still go with the wizard, but the tablet keeps the document's own networks. |
+| 8 to 11 (API 26–30) | Never. No API names a creator, and what the DPC recorded cannot rule out a network another app saved that the DPC never tracked, so the package always stays visible and every pass reports the warning. |
 | Every release | A tracked network reported `wifi:owned-elsewhere` keeps the package visible. |
 
 The cost is containment: in kiosk mode the wizard stays visible (Lock Task still
@@ -1553,7 +1556,13 @@ A document apply reports every Wi-Fi code in the result's `errors`. A warning
 (`wifi:owned-elsewhere`) keeps the `wifi:networks` step and the document's other
 steps going. An error (`wifi:save-failed`, `wifi:remove-failed`,
 `wifi:store-failed`) stops the apply as before, and the warnings of that pass are
-still listed next to it: a failed save never hides an owned-elsewhere network.
+still listed next to it: a failed save never hides an owned-elsewhere network,
+and neither does an unexpected failure later in the pass (`wifi:failed:*`).
+
+A configuration the DPC cannot prove it created never enters a removal record.
+A pending removal written by an earlier build carries no ownership provenance:
+it is removed only once a listing confirms it, never by its id alone, and stays
+pending (`wifi:remove-pending`) until then.
 The kiosk settings sheet saves through the same installer, so it never removes
 another app's configuration either.
 

@@ -177,9 +177,9 @@ public final class WifiNetworkInstaller {
 
     private WifiNetworkInstaller() {}
 
-    /** {@link #install(Gateway, WifiNetworkSpec, char[], boolean)} with no earlier proof of ownership. */
+    /** {@link #install(Gateway, WifiNetworkSpec, char[], int)} with no earlier proof of ownership. */
     public static Result install(Gateway gateway, WifiNetworkSpec spec, char[] secret) {
-        return install(gateway, spec, secret, false);
+        return install(gateway, spec, secret, -1);
     }
 
     /**
@@ -197,14 +197,16 @@ public final class WifiNetworkInstaller {
      *       readable listing taken just before the add did not carry the returned id
      *       and one taken just after does. Android issues a new id only for a new
      *       configuration and returns the existing id for an update. Or
-     *       {@code provenOwnBefore}: the store recorded this SSID and security as this
-     *       app's own creation (an update in place keeps the creator). Android 10 and
+     *       {@code provenOwnId}: the store recorded this SSID and security as this
+     *       app's own creation under that id, and the add returned that same id (an
+     *       update in place keeps the creator). A record for the same SSID and
+     *       security is never proof for any other id. Android 10 and
      *       11 list nothing without location access, so there a first save of a
      *       network some other app already saved is always reported
      *       {@link #OWNED_ELSEWHERE}.</li>
      * </ul>
      */
-    public static Result install(Gateway gateway, WifiNetworkSpec spec, char[] secret, boolean provenOwnBefore) {
+    public static Result install(Gateway gateway, WifiNetworkSpec spec, char[] secret, int provenOwnId) {
         String problem = WifiNetworkSpec.passphraseProblem(spec.security(), secret);
         if (problem != null) {
             return Result.failed("wifi:" + problem);
@@ -220,7 +222,7 @@ public final class WifiNetworkInstaller {
         if (id < 0) {
             return Result.failed("wifi:add-failed");
         }
-        if (createdHere(gateway, knowable, before, id, provenOwnBefore)) {
+        if (createdHere(gateway, knowable, before, id, provenOwnId)) {
             String code = enable(gateway, id, false) ? "wifi:saved" : "wifi:enable-failed";
             return new Result(readBack(gateway, spec.ssid(), id), id, code);
         }
@@ -256,12 +258,12 @@ public final class WifiNetworkInstaller {
     }
 
     private static boolean createdHere(Gateway gateway, boolean knowable, Map<Integer, String> before,
-                                       int id, boolean provenOwnBefore) {
+                                       int id, int provenOwnId) {
         if (knowable) {
             Map<Integer, String> own = ownNetworks(gateway);
             return own != null && own.containsKey(id);
         }
-        if (provenOwnBefore) {
+        if (provenOwnId >= 0 && id == provenOwnId) {
             return true;
         }
         if (before == null || before.containsKey(id)) {
@@ -426,7 +428,18 @@ public final class WifiNetworkInstaller {
      */
     public static boolean uninstall(Gateway gateway, String ssid, int networkId,
                                     WifiNetworkSpec.Security security, boolean idFromThisBoot) {
-        return networkId < 0 || removeIfPresent(gateway, ssid, networkId, security, idFromThisBoot);
+        return networkId < 0 || removeIfPresent(gateway, ssid, networkId, security, idFromThisBoot, true);
+    }
+
+    /**
+     * {@link #uninstallReplaced} for a pending record with no ownership provenance
+     * ({@code WifiNetworkStore.Pending#ownProven} false): removed only on a listing
+     * that confirms it ({@link #presence}), never by the stored id alone, even
+     * within the boot that recorded it.
+     */
+    public static boolean uninstallListedOnly(Gateway gateway, String ssid, int networkId,
+                                              WifiNetworkSpec.Security security, boolean idsFromThisBoot) {
+        return removeIfPresent(gateway, ssid, networkId, security, idsFromThisBoot, false);
     }
 
     /**
@@ -446,18 +459,20 @@ public final class WifiNetworkInstaller {
      */
     public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid, int networkId,
                                                        WifiNetworkSpec.Security security) {
-        return removeIfPresent(gateway, ssid, networkId, security, false);
+        return removeIfPresent(gateway, ssid, networkId, security, false, false);
     }
 
     /** The single removal step: remove on PRESENT, confirm a refused removal by the same query. */
     private static boolean removeIfPresent(Gateway gateway, String ssid, int networkId,
-                                           WifiNetworkSpec.Security security, boolean idsFromThisBoot) {
+                                           WifiNetworkSpec.Security security, boolean idsFromThisBoot,
+                                           boolean idOnlyFallback) {
         Assessment before = assess(gateway, ssid, networkId, security, idsFromThisBoot);
         if (before.presence() == Presence.ABSENT) {
             return true;
         }
         if (before.presence() != Presence.PRESENT) {
-            if (before.unreadable() && idsFromThisBoot && networkId >= 0 && !ownershipKnowable(gateway)) {
+            if (idOnlyFallback && before.unreadable() && idsFromThisBoot && networkId >= 0
+                    && !ownershipKnowable(gateway)) {
                 // Android 8 to 11 with no readable listing: the id recorded in this
                 // boot is the key on its own. Gone only when the platform says so.
                 try {

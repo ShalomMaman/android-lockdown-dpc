@@ -163,11 +163,26 @@ public final class WifiNetworkStore {
      * <p>Stored as {@value #ID_BOOT_FIELD}. Older builds wrote a {@code boot} field
      * meaning the boot the removal was queued in, which says nothing about the id;
      * it is never read, so such a record has an unknown id boot.
+     *
+     * <p>{@code ownProven}: the record was written by a build that recorded only
+     * configurations this app proved it created ({@value #OWN_PROVEN_FIELD}). A record
+     * without it (an older build, or a hand-written one) has no ownership
+     * provenance: it is removed only on a listing that confirms it
+     * ({@link WifiNetworkInstaller#presence}), never by its id alone, and otherwise
+     * stays pending and reported.
      */
-    public record Pending(Entry entry, int idBoot) {}
+    public record Pending(Entry entry, int idBoot, boolean ownProven) {
+        /** A record without ownership provenance. */
+        public Pending(Entry entry, int idBoot) {
+            this(entry, idBoot, false);
+        }
+    }
 
     /** The pending record's field for the boot its id was issued in. */
     static final String ID_BOOT_FIELD = "idBoot";
+
+    /** The pending record's field saying this app proved it created the configuration. */
+    static final String OWN_PROVEN_FIELD = "ownProven";
 
     /**
      * Configurations this app saved for an SSID under a security type it has since
@@ -189,9 +204,10 @@ public final class WifiNetworkStore {
         List<Entry> entries = decode(stored);
         List<Pending> pending = new ArrayList<>();
         Map<String, Integer> boots = decodeBoots(stored);
+        java.util.Set<String> proven = decodeOwnProven(stored);
         for (Entry entry : entries) {
             Integer boot = boots.get(pendingKey(entry));
-            pending.add(new Pending(entry, boot == null ? -1 : boot));
+            pending.add(new Pending(entry, boot == null ? -1 : boot, proven.contains(pendingKey(entry))));
         }
         return pending;
     }
@@ -204,13 +220,26 @@ public final class WifiNetworkStore {
      * Records the tracked {@code entry} (by SSID and id) as pending removal, with the
      * boot its id was recorded in ({@link #idBoot}; -1 when unknown). That is the
      * boot the id names this configuration in, not the boot of the removal request.
+     *
+     * <p>Only a configuration this app proved it created is ever recorded: one whose
+     * code says another app may own it ({@link WifiNetworkInstaller#ownershipUnproven}),
+     * or that was never saved, is refused (false) and never becomes a removal.
      */
     static synchronized boolean addPendingRemoval(Context context, Entry entry) {
+        if (!mayRecordRemoval(entry)) {
+            return false;
+        }
         List<Pending> pending = new ArrayList<>(readPending(context));
         pending.removeIf(existing -> samePending(existing.entry(), entry));
         pending.add(new Pending(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"),
-                idBoot(context, entry)));
+                idBoot(context, entry), true));
         return writePendingRemovals(context, pending);
+    }
+
+    /** Whether {@code entry} may enter a removal record: saved, and proven this app's creation. */
+    static boolean mayRecordRemoval(Entry entry) {
+        return entry != null && entry.networkId() >= 0 && entry.state() != State.FAILED
+                && !WifiNetworkInstaller.ownershipUnproven(entry.code());
     }
 
     /** Whether the tracked {@code entry}'s id was recorded in this boot; an unknown boot on either side is not. */
@@ -260,6 +289,9 @@ public final class WifiNetworkStore {
             array = new JSONArray(encode(entries));
             for (int index = 0; index < pending.size(); index++) {
                 array.getJSONObject(index).put(ID_BOOT_FIELD, pending.get(index).idBoot());
+                if (pending.get(index).ownProven()) {
+                    array.getJSONObject(index).put(OWN_PROVEN_FIELD, true);
+                }
             }
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
@@ -289,6 +321,26 @@ public final class WifiNetworkStore {
             // No boots: every record is treated as from another boot.
         }
         return boots;
+    }
+
+    /** SSID and id of each pending record that carries ownership provenance. */
+    private static java.util.Set<String> decodeOwnProven(String stored) {
+        java.util.Set<String> proven = new java.util.HashSet<>();
+        if (stored == null || stored.isEmpty()) {
+            return proven;
+        }
+        try {
+            JSONArray array = new JSONArray(stored);
+            for (int index = 0; index < array.length(); index++) {
+                JSONObject item = array.optJSONObject(index);
+                if (item != null && item.optBoolean(OWN_PROVEN_FIELD, false) && item.has("ssid")) {
+                    proven.add(item.optInt("id", -1) + ":" + item.optString("ssid"));
+                }
+            }
+        } catch (JSONException unreadable) {
+            // No provenance: every record is removed only on a confirming listing.
+        }
+        return proven;
     }
 
     static String encode(List<Entry> entries) {
