@@ -129,6 +129,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         UpdateScheduler.schedule(applicationContext)
         SessionResetScheduler.schedule(applicationContext)
+        SessionResetScheduler.catchUpPending(applicationContext)
         // Start fail-closed: on release builds the window is protected before
         // Compose can draw its first frame. Public/admin screens explicitly
         // clear the flag after their state has been resolved.

@@ -175,6 +175,11 @@ public final class KioskConfigStore {
         prefs(context).edit().putInt(KEY_LAST_SITE, index).apply();
     }
 
+    /** A session clear must durably forget the previous student's tile. */
+    public static boolean forgetLastSite(Context context) {
+        return prefs(context).edit().remove(KEY_LAST_SITE).commit();
+    }
+
     private KioskConfigStore() {}
 
     public record Settings(KioskState state, KioskConfig config, String faultReason) {}

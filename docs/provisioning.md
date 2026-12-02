@@ -359,11 +359,20 @@ daylight-saving changes: a start time that falls in the skipped hour opens when
 the clock jumps, and one that falls in the repeated hour opens, closes and
 reopens with the wall clock.
 
+**Upgrade and provisioning defaults.** New local provisioning saves `both`
+at 02:30 unless the provisioning payload supplies another value. Upgraded
+tablets without a stored reset setting use `off`. A tablet set up with
+`adb shell dpm set-device-owner` also starts with reset `off` because the
+command does not send the provisioning-completed broadcast that saves the
+default. Set the mode in **Classroom settings**. A stored mode and time
+survive an upgrade.
+
 **End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
 an "End lesson" button below the tiles; a kiosk without a tiles screen (one
 site) shows a small "End lesson" pill in the bottom corner instead. A tap only
-says "press and hold"; a long press asks for a confirmation; confirming clears
-the data and returns to the tiles (or reloads the one site). It needs no PIN,
+says "press and hold"; a long press asks for a confirmation. Confirming closes
+the page and shows the tiles before clearing its data, including a tile to
+reopen the site in one-site mode. It needs no PIN,
 on purpose: the clear only removes data, opens nothing and changes no policy,
 so the worst a student can do with it is sign the class out, and the long
 press plus the confirmation make that deliberate rather than accidental. A
@@ -377,10 +386,16 @@ default 02:30 sits inside the default OS update window (02:00–04:00); the
 clear respects it: it only deletes WebView data, starts no activity, holds no
 wake lock, never reboots and does not touch the system update policy, so an
 OTA in the window is neither delayed nor interrupted. If the tablet was off
-or rebooted (an OTA) before the clear ran, it runs at the next boot, before a
-student can sign in. A kiosk screen that was showing a site drops its WebView
-when it next comes forward, so no page from before the clear survives in
-memory. Every clear is audited as `kiosk.session.cleared` with its trigger.
+or rebooted (an OTA) before the clear ran, the boot catch-up attempts it.
+Replacing the app also checks for a missed or pending clear. A live kiosk
+closes its WebView and returns to the tiles before the clear starts, even
+while the kiosk is in the background. If a clear fails or is interrupted,
+the sites stay closed until a retry succeeds. The retry starts at two
+minutes and backs off to 15 minutes between attempts. Android may delay
+these inexact alarms. Opening the kiosk or console also checks for a pending
+clear after a process restart, such as after a WebView update. The audit
+log records successful clears as `kiosk.session.cleared` and failures as
+`kiosk.session.clear.failed`, with the trigger.
 
 For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
 writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
@@ -1325,7 +1340,7 @@ tile labels, and because driving the console over ADB is fragile.
 | `audit` | `pin` | The audit log as the console shows it (`audit`, `audit-b64`). |
 | `update-check` | `pin` | Checks the signed update channel now (`update-up_to_date`, `update-installing`, `update-busy`, `update-failed`, `update-disabled`). |
 | `maintenance` | `pin`, `open` (capabilities, e.g. `wifi_settings,app_store_access`) and `minutes` (1 to 240), or `cancel:b:true` | Opens a bounded maintenance window, or ends the open one, through the console's maintenance guard (same bounds, restore and audit). |
-| `session-clear` | `pin` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache (`code=session-cleared`). |
+| `session-clear` | `pin` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache. Returns `session-cleared` on success, `session-clear-failed` when clearing fails, or `session-clear-timeout` if the shell stops waiting. |
 
 Rules:
 
@@ -1428,7 +1443,7 @@ its stored value.
 | `wifi.networks` | up to 3 of `ssid`, `security` (`NONE`, `WPA`, `SAE`), optional `hidden`, write-only `password` | keep | The Device Owner's Wi-Fi networks, the whole set; see [Pre-configured Wi-Fi networks](#pre-configured-wi-fi-networks). Local only: a fleet policy never carries it. |
 
 | `classroom.deviceName` | text, ≤ 40, `""` clears it | none | The tablet's name. See [Classroom switches](#classroom-switches). |
-| `classroom.sessionReset` | `off`, `button`, `nightly`, `both` | `both` | When the kiosk clears site sign-ins and data between students. |
+| `classroom.sessionReset` | `off`, `button`, `nightly`, `both` | `both` for new provisioning, `off` on unconfigured upgrades | When the kiosk clears site sign-ins and data between students. |
 | `classroom.sessionResetTime` | `HH:MM` | `02:30` | Local time of the nightly clear. |
 | `classroom.updateRing` | `pilot`, `general` | `general` | Staged-update ring. |
 | `classroom.updateDelayHours` | integer, 0–336 | `24` | Wait of a `general` tablet after publication. |

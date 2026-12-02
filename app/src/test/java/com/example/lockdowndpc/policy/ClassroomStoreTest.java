@@ -15,6 +15,7 @@ import android.os.PersistableBundle;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SessionReset;
+import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.classroom.UpdateRollout;
 import com.example.lockdowndpc.security.AdminSession;
 
@@ -152,19 +153,39 @@ public class ClassroomStoreTest {
     }
 
     @Test
-    public void sessionResetDefaultsToBothAndArmsTheNightlyAlarmWhenChanged() {
-        assertEquals(SessionReset.DEFAULT, ClassroomStore.readSessionReset(context));
+    public void sessionResetIsOffOnAnUnconfiguredUpgradeAndArmsTheAlarmWhenEnabled() {
         AdminAuthority authority = localAuthority();
+        assertEquals(SessionReset.UNCONFIGURED, ClassroomStore.readSessionReset(context));
+        android.app.AlarmManager alarms = context.getSystemService(android.app.AlarmManager.class);
+        SessionResetScheduler.schedule(context);
+        assertNull(org.robolectric.Shadows.shadowOf(alarms).peekNextScheduledAlarm());
+
         SessionReset nightly = new SessionReset(SessionReset.Mode.NIGHTLY, SessionReset.parseTime("03:15"));
         assertTrue(AuthorizedPolicyWriter.setSessionReset(context, authority, nightly));
         assertEquals(nightly, ClassroomStore.readSessionReset(context));
-        android.app.AlarmManager alarms = context.getSystemService(android.app.AlarmManager.class);
         assertNotNull(org.robolectric.Shadows.shadowOf(alarms).peekNextScheduledAlarm());
 
         assertTrue(AuthorizedPolicyWriter.setSessionReset(context, authority,
                 new SessionReset(SessionReset.Mode.BUTTON, SessionReset.DEFAULT_TIME)));
         assertNull(org.robolectric.Shadows.shadowOf(alarms).peekNextScheduledAlarm());
-        assertFalse(AuthorizedPolicyWriter.setSessionReset(context, null, SessionReset.DEFAULT));
+        assertFalse(AuthorizedPolicyWriter.setSessionReset(context, null, SessionReset.PROVISIONING_DEFAULT));
+    }
+
+    @Test
+    public void newProvisioningStoresBothEvenWithoutAdminExtras() {
+        assertTrue(ManagementModeStore.selectLocal(context));
+        ClassroomStore.recordFromProvisioning(context, new Intent(DevicePolicyManager.ACTION_PROVISIONING_SUCCESSFUL));
+        assertEquals(SessionReset.PROVISIONING_DEFAULT, ClassroomStore.readSessionReset(context));
+        android.app.AlarmManager alarms = context.getSystemService(android.app.AlarmManager.class);
+        assertNotNull(org.robolectric.Shadows.shadowOf(alarms).peekNextScheduledAlarm());
+    }
+
+    @Test
+    public void provisioningKeepsAnExplicitOffWhenTheCallbackHasNoResetExtras() {
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of(
+                ClassroomStore.EXTRA_SESSION_RESET, "off")));
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of()));
+        assertEquals(SessionReset.UNCONFIGURED, ClassroomStore.readSessionReset(context));
     }
 
     @Test
@@ -182,6 +203,7 @@ public class ClassroomStoreTest {
 
     @Test
     public void theDocumentChangesOnlyTheResetFieldsItCarries() {
+        ClassroomStore.recordFromProvisioning(context, provisioning(Map.of()));
         LocalPolicyDocument.Checked checked = check(
                 "{\"schemaVersion\":1,\"classroom\":{\"sessionResetTime\":\"04:10\"}}");
         assertTrue(checked.errors.toString(), checked.getValid());

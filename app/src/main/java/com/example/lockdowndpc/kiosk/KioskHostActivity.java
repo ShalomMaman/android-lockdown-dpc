@@ -67,6 +67,7 @@ import com.example.lockdowndpc.classroom.RestingScreen;
 import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SchoolHoursScheduler;
 import com.example.lockdowndpc.classroom.SessionClear;
+import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
@@ -174,6 +175,9 @@ public final class KioskHostActivity extends AppCompatActivity {
     TextView endLessonPill;
     /** The session reset count the WebView was created under; a newer one drops it. */
     private long webGeneration = -1L;
+    /** A reset returns to the tiles, including in a kiosk that normally opens its only site. */
+    private boolean sessionTiles;
+    private Runnable stopWatchingSessionClear;
     /** Outside school hours: the calm "resting" screen in place of the sites. */
     LinearLayout restView;
     private TextView restNext;
@@ -417,6 +421,9 @@ public final class KioskHostActivity extends AppCompatActivity {
         buildViews();
         adminSheet = new KioskAdminSheet(this, strings, root.getLayoutDirection(), this::showNotice,
                 () -> startActivity(KioskAdminEntry.consoleIntent(this, KioskAdminEntry.SOURCE_KIOSK_SETTINGS)));
+        // A paused or stopped host can still hold a live page. Watch until destruction.
+        stopWatchingSessionClear = ClassroomStore.watchSessionClearStart(this, this::closeSessionPage);
+        SessionResetScheduler.catchUpPending(this);
         // Back is handled through the dispatcher rather than by overriding
         // onBackPressed: at targetSdk 33+ that override is no longer invoked for
         // a back *gesture*. The callback is permanently enabled, so back is
@@ -480,7 +487,9 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
         // Logins survive a restart or reboot: cookies are written to disk now
         // rather than on the WebView's own schedule.
-        CookieManager.getInstance().flush();
+        if (webView != null) {
+            CookieManager.getInstance().flush();
+        }
         super.onPause();
     }
 
@@ -500,6 +509,9 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     /** Re-derives the whole screen from stored kiosk state. Safe to call again. */
     private void render() {
+        if (ClassroomStore.isSessionClearPending(this)) {
+            sessionTiles = true;
+        }
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
         presentation = KioskConfigStore.readPresentation(this);
         updateAdminIcons();
@@ -581,8 +593,15 @@ public final class KioskHostActivity extends AppCompatActivity {
         RestingScreen.restoreTimeout(this);
         restView.setVisibility(View.GONE);
         switch (KioskRecoveryPolicy.surfaceFor(mode, usable, targetLaunched)) {
-            case SITE -> showSite(
-                    validation.normalizedSiteUrl(), validation.allowedOrigins(), "", false);
+            case SITE -> {
+                if (sessionTiles) {
+                    List<KioskOrigin> origins = validation.allowedOrigins();
+                    KioskSite site = new KioskSite(validation.origin().host(), validation.normalizedSiteUrl());
+                    showLauncher(new KioskSites.Normalized(List.of(site), origins, List.of(), origins));
+                } else {
+                    showSite(validation.normalizedSiteUrl(), validation.allowedOrigins(), "", false);
+                }
+            }
             case SITE_LAUNCHER -> showMultiSite(validation.sites());
             case LAUNCH_TARGET -> launchTarget(settings.config().targetPackage());
             case RECOVERY_HOME -> showKioskHome(settings.config().targetPackage());
@@ -680,6 +699,9 @@ public final class KioskHostActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         closedScreenResumed = false;
+        if (stopWatchingSessionClear != null) {
+            stopWatchingSessionClear.run();
+        }
         stopOfflineTimers();
         if (icons != null) {
             icons.shutdown();
@@ -1407,6 +1429,10 @@ public final class KioskHostActivity extends AppCompatActivity {
             showError(str(R.string.kiosk_host_site_unavailable));
             return;
         }
+        if (sessionTiles) {
+            showLauncher(sites);
+            return;
+        }
         if (!siteChoiceInitialised) {
             siteChoiceInitialised = true;
             int remembered = presentation.rememberLastSite() ? KioskConfigStore.readLastSite(this) : NO_SITE;
@@ -1634,8 +1660,14 @@ public final class KioskHostActivity extends AppCompatActivity {
     private static final String[] TILE_COLORS = {"#174EA6", "#0B6E4F", "#8E24AA", "#B3261E"};
 
     private void openSite(int index) {
+        if (ClassroomStore.isSessionClearPending(this)) {
+            showNotice(str(R.string.kiosk_session_clear_pending));
+            return;
+        }
+        sessionTiles = false;
+        siteChoiceInitialised = true;
         openSite = index;
-        if (presentation.rememberLastSite()) {
+        if (renderedMode == KioskMode.MULTI_SITE && presentation.rememberLastSite()) {
             KioskConfigStore.writeLastSite(this, index);
         }
         render();
@@ -1687,14 +1719,27 @@ public final class KioskHostActivity extends AppCompatActivity {
     }
 
     private void endLesson() {
-        dropWebView();
-        SessionClear.clear(this, SessionClear.TRIGGER_BUTTON, () -> {
+        SessionClear.clear(this, SessionClear.TRIGGER_BUTTON, cleared -> {
             if (isFinishing() || isDestroyed()) {
                 return;
             }
             render();
-            showNotice(str(R.string.kiosk_end_lesson_done));
+            showNotice(str(cleared ? R.string.kiosk_end_lesson_done : R.string.classroom_reset_now_failed));
         });
+    }
+
+    /** Invoked synchronously before SessionClear touches WebView storage. */
+    private void closeSessionPage() {
+        sessionTiles = true;
+        siteView.setVisibility(View.GONE);
+        notice.setText(null);
+        notice.setVisibility(View.GONE);
+        try {
+            dismissOverlays();
+            dropWebView();
+        } finally {
+            render();
+        }
     }
 
     /** Destroys the WebView and forgets the open site; the next render starts clean. */
@@ -1706,6 +1751,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             webView = null;
         }
         siteUrl = "";
+        clearHistoryOnLoad = false;
         openSite = NO_SITE;
         siteChoiceInitialised = false;
         // The offline message belongs to the page that is gone.
@@ -1870,7 +1916,7 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     /** Stops an escaped navigation, removes its history, and reasserts the configured site. */
     private void resetToConfiguredSite(WebView view, boolean notify) {
-        if (view == null || siteUrl.isEmpty()) {
+        if (view == null || view != webView || siteUrl.isEmpty()) {
             return;
         }
         view.stopLoading();
@@ -2059,7 +2105,7 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         @Override
         public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-            if (pageDialogAllowed()) {
+            if (view == webView && pageDialogAllowed()) {
                 showNotice(pageMessage(message));
             }
             result.confirm();
@@ -2068,7 +2114,7 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         @Override
         public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-            if (!pageDialogAllowed()) {
+            if (view != webView || !pageDialogAllowed()) {
                 result.cancel();
                 return true;
             }
@@ -2122,13 +2168,13 @@ public final class KioskHostActivity extends AppCompatActivity {
     private final class ContainedWebViewClient extends WebViewClient {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            return blockIfOutsideOrigin(request.getUrl() == null ? "" : request.getUrl().toString());
+            return view != webView || blockIfOutsideOrigin(request.getUrl() == null ? "" : request.getUrl().toString());
         }
 
         @Override
         @SuppressWarnings("deprecation")
         public boolean shouldOverrideUrlLoading(WebView view, String url) {
-            return blockIfOutsideOrigin(url);
+            return view != webView || blockIfOutsideOrigin(url);
         }
 
         @Override
@@ -2156,11 +2202,12 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            if (view != webView) {
+                return;
+            }
             enforcePostNavigation(view, url);
             progress.setVisibility(View.GONE);
-            if (view == webView) {
-                handle(offlineState.pageFinished());
-            }
+            handle(offlineState.pageFinished());
             if (clearHistoryOnLoad
                     && KioskNavigationGuard.evaluateAny(allowedOrigins, url).allowed()) {
                 clearHistoryOnLoad = false;
@@ -2173,7 +2220,9 @@ public final class KioskHostActivity extends AppCompatActivity {
         public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
             // Fail closed: never proceed through a TLS error.
             handler.cancel();
-            showError(str(R.string.kiosk_host_tls));
+            if (view == webView) {
+                showError(str(R.string.kiosk_host_tls));
+            }
         }
 
         @Override
@@ -2197,16 +2246,15 @@ public final class KioskHostActivity extends AppCompatActivity {
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Without this the renderer taking itself down kills the whole
             // process, and this process is HOME while kiosk holds.
+            if (view != webView) {
+                return true;
+            }
             Log.e(TAG, "Kiosk WebView renderer gone; crashed="
                     + (detail != null && detail.didCrash()));
-            if (webView == view) {
-                webContainer.removeView(webView);
-                webView.destroy();
-                webView = null;
-                siteUrl = "";
-            } else if (view != null) {
-                view.destroy();
-            }
+            webContainer.removeView(webView);
+            webView.destroy();
+            webView = null;
+            siteUrl = "";
             showError(str(R.string.kiosk_host_renderer_gone));
             return true;
         }

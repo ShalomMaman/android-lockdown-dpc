@@ -261,9 +261,9 @@ public final class ShellKioskProvider extends ContentProvider {
             return false;
         }
 
-        /** Clears the kiosk sites' data as the console's "End the lesson now" does; false on timeout. */
-        default boolean clearSession() {
-            return false;
+        /** Clears the kiosk sites' data as the console's "End the lesson now" does. */
+        default SessionClearResult clearSession() {
+            return SessionClearResult.FAILED;
         }
 
         /** Locks the screen now (the console's lock action). */
@@ -382,6 +382,8 @@ public final class ShellKioskProvider extends ContentProvider {
         return values;
     }
 
+    enum SessionClearResult { CLEARED, FAILED, TIMED_OUT }
+
     static Result handleCall(int callingUid, String method, Map<String, String> extras, Backend backend) {
         if (callingUid != ShellPinProvider.SHELL_UID) {
             return Result.error("refused-caller");
@@ -425,8 +427,11 @@ public final class ShellKioskProvider extends ContentProvider {
                 case METHOD_LOCK_SCREEN -> withPin(METHOD_LOCK_SCREEN, args, Set.of(EXTRA_PIN), backend,
                         authority -> backend.lockScreen() ? Result.ok("screen-locked") : Result.error("lock-failed"));
                 case METHOD_SESSION_CLEAR -> withPin(METHOD_SESSION_CLEAR, args, Set.of(EXTRA_PIN), backend,
-                        authority -> backend.clearSession() ? Result.ok("session-cleared")
-                                : Result.error("session-clear-timeout"));
+                        authority -> switch (backend.clearSession()) {
+                            case CLEARED -> Result.ok("session-cleared");
+                            case FAILED -> Result.error("session-clear-failed");
+                            case TIMED_OUT -> Result.error("session-clear-timeout");
+                        });
                 case METHOD_HEALTH -> withPin(METHOD_HEALTH, args, Set.of(EXTRA_PIN), backend, authority -> {
                     String report = backend.healthReport();
                     return Result.ok("health").put(KEY_HEALTH, report).put(KEY_HEALTH_B64, b64(report));
@@ -1465,22 +1470,29 @@ public final class ShellKioskProvider extends ContentProvider {
         }
 
         @Override
-        public boolean clearSession() {
+        public SessionClearResult clearSession() {
             // SessionClear needs the main thread (WebView storage); the shell call waits for it.
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean cleared = new java.util.concurrent.atomic.AtomicBoolean();
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 try {
                     com.example.lockdowndpc.classroom.SessionClear.clear(context,
-                            com.example.lockdowndpc.classroom.SessionClear.TRIGGER_SHELL, done::countDown);
+                            com.example.lockdowndpc.classroom.SessionClear.TRIGGER_SHELL, success -> {
+                                cleared.set(success);
+                                done.countDown();
+                            });
                 } catch (RuntimeException failed) {
                     done.countDown();
                 }
             });
             try {
-                return done.await(15, java.util.concurrent.TimeUnit.SECONDS);
+                if (!done.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                    return SessionClearResult.TIMED_OUT;
+                }
+                return cleared.get() ? SessionClearResult.CLEARED : SessionClearResult.FAILED;
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                return false;
+                return SessionClearResult.FAILED;
             }
         }
 

@@ -79,6 +79,7 @@ public enum AuditEvent {
     CLASSROOM_PROVISIONING_INVALID("policy.classroom.provisioning.invalid"),
     CLASSROOM_SESSION_RESET_CHANGED("policy.classroom.reset.changed"),
     KIOSK_SESSION_CLEARED("kiosk.session.cleared"),
+    KIOSK_SESSION_CLEAR_FAILED("kiosk.session.clear.failed"),
     CLASSROOM_SCHOOL_HOURS_CHANGED("policy.classroom.hours.changed"),
     CLASSROOM_SCHOOL_HOURS_OVERRIDE("policy.classroom.hours.override"),
     CLASSROOM_UPDATE_RING_CHANGED("policy.classroom.update.ring.changed"),

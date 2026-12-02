@@ -20,11 +20,11 @@ public class SessionResetTest {
     }
 
     @Test
-    public void theDefaultIsBothAtHalfPastTwo() {
-        assertEquals(SessionReset.Mode.BOTH, SessionReset.DEFAULT.mode());
-        assertEquals("02:30", SessionReset.DEFAULT.timeText());
-        assertTrue(SessionReset.DEFAULT.button());
-        assertTrue(SessionReset.DEFAULT.nightly());
+    public void theProvisioningDefaultIsBothAtHalfPastTwo() {
+        assertEquals(SessionReset.Mode.BOTH, SessionReset.PROVISIONING_DEFAULT.mode());
+        assertEquals("02:30", SessionReset.PROVISIONING_DEFAULT.timeText());
+        assertTrue(SessionReset.PROVISIONING_DEFAULT.button());
+        assertTrue(SessionReset.PROVISIONING_DEFAULT.nightly());
     }
 
     @Test
@@ -51,7 +51,7 @@ public class SessionResetTest {
 
     @Test
     public void theNextClearIsTonightOrTomorrowNight() {
-        SessionReset reset = SessionReset.DEFAULT;
+        SessionReset reset = SessionReset.PROVISIONING_DEFAULT;
         assertEquals(at("2026-12-02T02:30"), reset.nextAfter(at("2026-12-01T15:00")));
         assertEquals(at("2026-12-01T02:30"), reset.nextAfter(at("2026-12-01T01:00")));
         // Exactly at the time: the clear that is running now is not "next".
@@ -61,13 +61,13 @@ public class SessionResetTest {
     @Test
     public void summerTimeMovesTheClearForwardRatherThanSkippingANight() {
         // Israel moves from 02:00 to 03:00 on Friday 27 March 2026: 02:30 does not exist that night.
-        ZonedDateTime next = SessionReset.DEFAULT.nextAfter(at("2026-03-26T20:00"));
+        ZonedDateTime next = SessionReset.PROVISIONING_DEFAULT.nextAfter(at("2026-03-26T20:00"));
         assertEquals(LocalDateTime.parse("2026-03-27T03:30"), next.toLocalDateTime());
     }
 
     @Test
     public void aClearTheTabletSleptThroughIsOwedUntilOneRuns() {
-        SessionReset reset = SessionReset.DEFAULT;
+        SessionReset reset = SessionReset.PROVISIONING_DEFAULT;
         long lastNight = at("2026-11-30T02:31").toInstant().toEpochMilli();
         // Switched off before last night's 02:30, booted in the morning: owed.
         assertTrue(reset.missed(at("2026-12-01T07:45"), lastNight));

@@ -550,6 +550,7 @@
     <string name="kiosk_end_lesson_confirm">End lesson</string>
     <string name="kiosk_end_lesson_cancel">Cancel</string>
     <string name="kiosk_end_lesson_done">Lesson ended. The tablet is ready for the next student.</string>
+    <string name="kiosk_session_clear_pending">Sites will open once the previous session has been cleared.</string>
     <string name="classroom_reset_section">End of lesson</string>
     <string name="classroom_reset_body">Clears the sign-ins, cookies, storage and cache of the kiosk sites so the next student starts fresh.</string>
     <string name="classroom_reset_mode_both">Button and every night</string>
@@ -563,8 +564,11 @@
     <string name="classroom_reset_never">Last cleared: never</string>
     <string name="classroom_reset_now">End the lesson now</string>
     <string name="classroom_reset_now_done">The kiosk sites were cleared.</string>
+    <string name="classroom_reset_now_failed">The previous session could not be fully cleared. Try again to reopen kiosk sites.</string>
     <string name="audit_classroom_reset_saved">End of lesson set to %1$s</string>
     <string name="audit_kiosk_session_cleared">Kiosk site sign-ins and data cleared (%1$s)</string>
+    <string name="audit_kiosk_session_clear_failed">Kiosk site data clear incomplete (%1$s, %2$s)</string>
+    <string name="audit_kiosk_session_clear_repeats">%1$s (%2$d additional failed attempts)</string>
     <string name="kiosk_glyph_rest" translatable="false">🌙</string>
     <string name="kiosk_rest_title">The tablet is resting</string>
     <string name="kiosk_rest_body">The sites open again during school hours.</string>

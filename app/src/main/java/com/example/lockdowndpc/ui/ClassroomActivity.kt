@@ -207,10 +207,11 @@ private fun ClassroomScreen(onBack: () -> Unit) {
             if (!busy && AdminSession.isUnlocked()) {
                 AdminSession.extend()
                 busy = true
-                SessionClear.clear(context, SessionClear.TRIGGER_CONSOLE) {
+                SessionClear.clear(context, SessionClear.TRIGGER_CONSOLE) { cleared ->
                     busy = false
-                    haptics.confirm()
-                    message = UiMessage(resources.getString(R.string.classroom_reset_now_done), isError = false)
+                    if (cleared) haptics.confirm()
+                    val result = if (cleared) R.string.classroom_reset_now_done else R.string.classroom_reset_now_failed
+                    message = UiMessage(resources.getString(result), isError = !cleared)
                 }
             } else if (!AdminSession.isUnlocked()) {
                 onBack()

@@ -188,7 +188,7 @@ public final class LocalPolicySeed {
                 return "classroom";
             }
             com.example.lockdowndpc.classroom.SessionReset reset =
-                    classroom.sessionReset(ClassroomStore.readSessionReset(app));
+                    classroom.sessionReset(ClassroomStore.readProvisioningSessionReset(app));
             if (!ClassroomStore.setSessionReset(app, reset)) {
                 return "classroom";
             }
