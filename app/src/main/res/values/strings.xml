@@ -433,6 +433,7 @@
     <string name="kiosk_network_online">Connected</string>
     <string name="kiosk_network_offline">No network</string>
     <string name="kiosk_glyph_admin" translatable="false">⚙</string>
+    <string name="kiosk_admin_open_labeled" translatable="false">%1$s %2$s</string>
     <string name="kiosk_level_percent" translatable="false">%1$d%%</string>
     <string name="kiosk_glyph_sites" translatable="false">▦</string>
     <string name="kiosk_glyph_offline" translatable="false">📶</string>

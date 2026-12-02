@@ -950,7 +950,7 @@ public final class KioskHostActivity extends AppCompatActivity {
      */
     private TextView adminIcon(float sp, int color, boolean labeled) {
         String glyph = str(R.string.kiosk_glyph_admin);
-        TextView icon = text(labeled ? glyph + " " + str(R.string.kiosk_admin_open) : glyph,
+        TextView icon = text(labeled ? str(R.string.kiosk_admin_open_labeled, glyph, str(R.string.kiosk_admin_open)) : glyph,
                 labeled ? 20f : sp, color, false);
         icon.setContentDescription(str(R.string.kiosk_admin_open));
         icon.setGravity(Gravity.CENTER);
