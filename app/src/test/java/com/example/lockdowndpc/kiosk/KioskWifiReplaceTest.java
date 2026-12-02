@@ -40,13 +40,13 @@ public class KioskWifiReplaceTest {
         assertFalse("the cleanup failure is reported", second.replacedRemoved());
         int newId = second.result().networkId();
         assertEquals(newId, WifiNetworks.tracked(WifiNetworkStore.read(context), "Hall").networkId());
-        assertEquals(List.of(oldId), WifiNetworkStore.pendingRemovals(context).stream()
+        assertEquals(List.of(oldId), WifiNetworkStore.readPendingRemovals(context).stream()
                 .map(WifiNetworkStore.Entry::networkId).toList());
         assertTrue(wifi.ssids.containsKey(oldId));
 
         wifi.refuseRemove = false;
         assertTrue(WifiNetworks.reconcile(context, wifi).isEmpty());
-        assertTrue(WifiNetworkStore.pendingRemovals(context).isEmpty());
+        assertTrue(WifiNetworkStore.readPendingRemovals(context).isEmpty());
         assertFalse(wifi.ssids.containsKey(oldId));
         assertTrue(wifi.ssids.containsKey(newId));
     }
@@ -59,7 +59,7 @@ public class KioskWifiReplaceTest {
         WifiNetworks.Saved saved = KioskWifi.saveFromSheet(context, wifi,
                 new WifiNetworkSpec("Hall", Security.SAE, false), "hall-pass-2".toCharArray());
         assertTrue(saved.replacedRemoved());
-        assertTrue(WifiNetworkStore.pendingRemovals(context).isEmpty());
+        assertTrue(WifiNetworkStore.readPendingRemovals(context).isEmpty());
         assertNull(wifi.idOf("Hall", Security.WPA));
     }
 }

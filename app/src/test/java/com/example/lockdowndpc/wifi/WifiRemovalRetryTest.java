@@ -119,6 +119,6 @@ public class WifiRemovalRetryTest {
     }
 
     private List<Integer> pendingIds() {
-        return WifiNetworkStore.pendingRemovals(context).stream().map(WifiNetworkStore.Entry::networkId).toList();
+        return WifiNetworkStore.readPendingRemovals(context).stream().map(WifiNetworkStore.Entry::networkId).toList();
     }
 }

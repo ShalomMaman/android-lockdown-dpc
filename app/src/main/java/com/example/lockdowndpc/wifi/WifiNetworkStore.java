@@ -81,7 +81,7 @@ public final class WifiNetworkStore {
      * that fails is retried on a later pass rather than leaving the old
      * configuration saved and forgotten.
      */
-    public static synchronized List<Entry> pendingRemovals(Context context) {
+    public static synchronized List<Entry> readPendingRemovals(Context context) {
         return decode(prefs(context).getString(KEY_PENDING_REMOVALS, ""));
     }
 
@@ -91,7 +91,7 @@ public final class WifiNetworkStore {
 
     /** Records {@code entry} (by SSID and id) as pending removal. */
     static synchronized boolean addPendingRemoval(Context context, Entry entry) {
-        List<Entry> entries = new ArrayList<>(pendingRemovals(context));
+        List<Entry> entries = new ArrayList<>(readPendingRemovals(context));
         entries.removeIf(existing -> samePending(existing, entry));
         entries.add(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"));
         return writePendingRemovals(context, entries);
@@ -99,7 +99,7 @@ public final class WifiNetworkStore {
 
     /** Forgets {@code entry} (by SSID and id) once its configuration is gone. */
     static synchronized boolean dropPendingRemoval(Context context, Entry entry) {
-        List<Entry> entries = new ArrayList<>(pendingRemovals(context));
+        List<Entry> entries = new ArrayList<>(readPendingRemovals(context));
         return !entries.removeIf(existing -> samePending(existing, entry)) || writePendingRemovals(context, entries);
     }
 

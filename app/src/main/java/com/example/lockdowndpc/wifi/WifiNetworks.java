@@ -211,7 +211,7 @@ public final class WifiNetworks {
      * @return how many are still pending
      */
     static int retryPendingRemovals(Context context, WifiNetworkInstaller.Gateway gateway) {
-        List<WifiNetworkStore.Entry> pending = WifiNetworkStore.pendingRemovals(context);
+        List<WifiNetworkStore.Entry> pending = WifiNetworkStore.readPendingRemovals(context);
         if (pending.isEmpty()) {
             return 0;
         }
