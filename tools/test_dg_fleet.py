@@ -16,6 +16,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import dg
@@ -37,16 +38,24 @@ DOCUMENT = {
 }
 
 
-class FakeAdminApi(ThreadingHTTPServer):
-    """The relay's admin routes dg.py uses: it stores what it gets and never signs."""
-
+class FakeAdminState:
     def __init__(self, device_id):
-        super().__init__(("127.0.0.1", 0), FakeHandler)
         self.device_id = device_id
+        self.additional_devices = []
         self.requests = []
         self.policies = {}  # version -> envelope bytes
         self.report = None  # the device's last sync, as the server returns it
         self.upload_down = False
+        self.policy_metadata_only = False
+        self.omit_policy_digest = False
+
+
+class FakeAdminApi(FakeAdminState, ThreadingHTTPServer):
+    """The relay's admin routes dg.py uses: it stores what it gets and never signs."""
+
+    def __init__(self, device_id):
+        FakeAdminState.__init__(self, device_id)
+        ThreadingHTTPServer.__init__(self, ("127.0.0.1", 0), FakeHandler)
 
     @property
     def url(self):
@@ -95,14 +104,21 @@ class FakeHandler(BaseHTTPRequestHandler):
             server.policies[document["fleetPolicyVersion"]] = body
             return self.answer(201, {"fleetId": document["fleetId"], "type": "fleet-policy",
                                      "version": document["fleetPolicyVersion"]})
-        if self.command == "GET" and self.path == f"/v1/admin/devices/{device}/policy":
-            latest = None
-            if server.policies:
-                version = max(server.policies)
-                latest = {"version": version, "keySetVersion": 1, "envelopeSha256": "0" * 64,
-                          "document": parse_wire(decode(parse_wire(server.policies[version])["payload"]))}
-            return self.answer(200, {"deviceId": device, "fleetId": "test-fleet",
-                                     "reportedFleetPolicyVersion": None, "latest": latest})
+        for target in (device, *server.additional_devices):
+            if self.command == "GET" and self.path == f"/v1/admin/devices/{target}/policy":
+                latest = None
+                for version in sorted(server.policies, reverse=True):
+                    envelope = server.policies[version]
+                    document = parse_wire(decode(parse_wire(envelope)["payload"]))
+                    if target in document["deviceIds"]:
+                        latest = {"version": version, "keySetVersion": document["keySetVersion"]}
+                        if not server.omit_policy_digest:
+                            latest["envelopeSha256"] = hashlib.sha256(envelope).hexdigest()
+                        if not server.policy_metadata_only:
+                            latest["document"] = document
+                        break
+                return self.answer(200, {"deviceId": target, "fleetId": "test-fleet",
+                                         "reportedFleetPolicyVersion": None, "latest": latest})
         if self.command == "GET" and self.path == f"/v1/admin/devices/{device}":
             return self.answer(200, {"deviceId": device, "fleetId": "test-fleet", "lastSeen": 1_800_000_000,
                                      "lastSync": server.report, "filterStatus": {
@@ -113,15 +129,16 @@ class FakeHandler(BaseHTTPRequestHandler):
                                      "alerts": []})
         if self.command == "GET" and self.path == "/v1/admin/devices":
             other = "o" * 43  # another fleet's device: not part of this fleet's version
-            return self.answer(200, {"devices": [{"deviceId": device, "fleetId": "test-fleet"},
-                                                 {"deviceId": other, "fleetId": "other-fleet"}],
+            devices = [{"deviceId": target, "fleetId": "test-fleet"}
+                       for target in (device, *server.additional_devices)]
+            return self.answer(200, {"devices": [*devices, {"deviceId": other, "fleetId": "other-fleet"}],
                                      "truncated": False})
         if self.command == "GET" and self.path.startswith("/v1/admin/devices/"):
             return self.answer(404, {"code": "device-unknown"})
         return self.answer(404, {"code": "route-unknown"})
 
 
-class FleetPushTest(unittest.TestCase):
+class FleetPushFixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -144,10 +161,7 @@ class FleetPushTest(unittest.TestCase):
                 f"--policy-public-key={policy_pub}"]))
         # A device ID that is not a contract fixture key (fleet_admin refuses those).
         self.device_id = b64url(hashlib.sha256(secrets.token_bytes(32)).digest())
-        self.server = FakeAdminApi(self.device_id)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        self.start_server()
         self.config = self.directory / "config" / "fleet.json"
         self.config.parent.mkdir()
         self.config.write_text(json.dumps({
@@ -216,6 +230,13 @@ class FleetPushTest(unittest.TestCase):
                 self.assertNotIn(TOKEN.encode(), raw)
                 self.assertNotIn(self.passphrase.encode(), raw)
 
+
+class FleetPushTest(FleetPushFixture):
+    def start_server(self):
+        self.server = FakeAdminApi(self.device_id)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
     def test_push_reviews_signs_and_uploads_then_diffs_the_next_version(self):
         text, asked = self.run_dg("push", str(self.document))
         self.assertIn("left out: systemUpdateWindow", text)
@@ -230,7 +251,7 @@ class FleetPushTest(unittest.TestCase):
         self.assertEqual({"version": 1, "uploaded": True}, {k: entry[k] for k in ("version", "uploaded")})
         envelope = Path(entry["envelope"])
         self.assertEqual(envelope.read_bytes(), body)
-        document = dg.signed_policy(envelope)
+        _, document = dg.signed_policy(envelope)
         self.assertEqual(document["deviceIds"], [self.device_id])
         self.assertEqual(document["policy"]["managementMode"], "REMOTE")
         self.assertNotIn("systemUpdateWindow", document["policy"])
@@ -309,7 +330,7 @@ class FleetPushTest(unittest.TestCase):
 
     def test_warnings_come_before_the_question(self):
         self.write_document({**DOCUMENT, "kiosk": {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/"}})
-        text, asked = self.run_dg("push", str(self.document), answer=False, status=1)
+        text, asked = self.run_dg("push", str(self.document), "--allow-kiosk", answer=False, status=1)
         self.assertIn("KIOSK NEEDS A RECOVERY CODE", text)
         self.assertIn("1 UNTRUSTED DEVICE(S)", text)
         self.assertEqual(1, len(asked))
@@ -342,7 +363,8 @@ class FleetPushTest(unittest.TestCase):
                          {"event": "allow-untrusted", "fleetId": "test-fleet", "fleetPolicyVersion": 1,
                           "untrustedDevices": 1})
         self.assertRegex(audit[0]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        self.assertIn("--allow-untrusted used for", dg.signed_policy(Path(self.saved_state()["envelope"]))["auditNote"])
+        _, document = dg.signed_policy(Path(self.saved_state()["envelope"]))
+        self.assertIn("--allow-untrusted used for", document["auditNote"])
         config = json.loads(self.config.read_text(encoding="utf-8"))
         self.config.write_text(json.dumps({**config, "allowUntrusted": True}), encoding="utf-8")
         text, _ = self.run_dg("push", str(self.document), status=2)
@@ -390,6 +412,351 @@ class FleetPushTest(unittest.TestCase):
         text, _ = self.run_dg("status", self.device_id, token=READ_TOKEN)
         self.assertIn("reported policy: version baseline?[2J", text)
         self.assertIn("verified generation: none reported", text)
+
+
+class FleetPushGuardTest(FleetPushFixture):
+    def start_server(self):
+        self.server = FakeAdminState(self.device_id)
+        self.server.url = "http://127.0.0.1:8766"
+
+        def request(method, path, body, headers):
+            handler = FakeHandler.__new__(FakeHandler)
+            handler.server = self.server
+            handler.command, handler.path, handler.headers = method, path, headers
+            response = connection.return_value.getresponse
+
+            def answer(status, document):
+                stream = io.BytesIO(json.dumps(document).encode())
+                response.return_value = SimpleNamespace(status=status, read=stream.read)
+
+            handler.answer = answer
+            handler.handle_api(body or b"")
+
+        transport = patch("dg.http.client.HTTPConnection")
+        connection = transport.start()
+        self.addCleanup(transport.stop)
+        connection.return_value.request.side_effect = request
+
+    def assert_no_envelope(self):
+        self.assertEqual([], list(self.config.parent.glob("fleet-policies/**/*.json")))
+
+    def test_each_sensitive_section_requires_its_flag_even_with_yes(self):
+        for section, value, flag, wrong_flag in (
+                ("kiosk", {"mode": "OFF"}, "--allow-kiosk", "--allow-network"),
+                ("filter", {"familyDns": {"enabled": False}}, "--allow-network", "--allow-kiosk"),
+                ("homeFilter", {"enabled": False}, "--allow-network", "--allow-kiosk")):
+            with self.subTest(section=section):
+                self.write_document({**DOCUMENT, section: value})
+                with patch("dg.fleet_admin_argv") as signer:
+                    text, asked = self.run_dg("push", str(self.document), "--yes", wrong_flag, status=2)
+                    signer.assert_not_called()
+                self.assertIn(f"changes to {section} require {flag}", text)
+                self.assertEqual([], asked)
+        self.assertEqual([], self.uploads())
+        self.assertFalse(self.state.exists())
+        self.assert_no_envelope()
+
+    def test_approvals_are_independent_and_recorded_in_the_signed_note(self):
+        self.write_document({**DOCUMENT, "kiosk": {"mode": "OFF"}, "filter": {"familyDns": {"enabled": False}},
+                             "homeFilter": {"enabled": False}})
+        for flag, missing in (("--allow-kiosk", "--allow-network"), ("--allow-network", "--allow-kiosk")):
+            with self.subTest(flag=flag):
+                text, _ = self.run_dg("push", str(self.document), "--yes", flag, status=2)
+                self.assertIn(f"require {missing}", text)
+        self.assertEqual([], self.uploads())
+        text, asked = self.run_dg("push", str(self.document), "--yes", "--allow-kiosk", "--allow-network",
+                                  "--audit-note", "classroom review")
+        self.assertEqual([], asked)
+        note = parse_wire(decode(parse_wire(self.uploads()[0][3])["payload"]))["auditNote"]
+        self.assertEqual("classroom review; --allow-kiosk granted for kiosk; "
+                         "--allow-network granted for filter, homeFilter; --allow-untrusted used for "
+                         + self.device_id, note)
+        self.assertIn("--allow-network granted for filter, homeFilter", text)
+        # Carrying the same sections forward needs no new approval.
+        self.run_dg("push", str(self.document), "--yes")
+        # Removing previously present sections still needs their approvals.
+        self.write_document(DOCUMENT)
+        text, _ = self.run_dg("push", str(self.document), "--yes", status=2)
+        self.assertIn("changes to kiosk require --allow-kiosk", text)
+        self.assertIn("changes to filter, homeFilter require --allow-network", text)
+        self.assertEqual(2, len(self.uploads()))
+
+    def test_nested_edits_and_removals_require_the_section_approval(self):
+        baseline = {
+            **DOCUMENT,
+            "filter": {"familyDns": {"enabled": False, "host": "family.example.org"}},
+            "homeFilter": {
+                "enabled": True, "vpnPackage": "org.example.vpn", "pacUrl": "https://filter.example.org/proxy.pac",
+                "routing": {"tailnetId": "Ttest", "loginUrl": "https://login.example.org/",
+                            "exitNodeId": "test-exit", "organizationName": "Classroom"},
+                "canary": {"url": "https://filter.example.org/check", "expectedBody": "ready"},
+            },
+            "kiosk": {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/", "locked": True},
+        }
+        self.write_document(baseline)
+        self.run_dg("push", str(self.document), "--allow-kiosk", "--allow-network")
+        home = baseline["homeFilter"]
+        for section, value, approval in (
+                ("filter", {"familyDns": {"enabled": False, "host": "changed.example.org"}}, "--allow-network"),
+                ("filter", {"familyDns": {"enabled": False}}, "--allow-network"),
+                ("homeFilter", {**home, "canary": {**home["canary"], "expectedBody": "changed"}}, "--allow-network"),
+                ("homeFilter", {key: value for key, value in home.items() if key != "canary"}, "--allow-network"),
+                ("kiosk", {**baseline["kiosk"], "locked": False}, "--allow-kiosk")):
+            with self.subTest(section=section, value=value):
+                self.write_document({**baseline, section: value})
+                with patch("dg.fleet_admin_argv") as signer:
+                    text, asked = self.run_dg("push", str(self.document), "--yes", status=2)
+                    signer.assert_not_called()
+                self.assertIn(f"changes to {section} require {approval}", text)
+                self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        self.assertEqual(1, self.saved_state()["version"])
+
+    def test_removing_an_optional_kiosk_field_requires_kiosk_approval(self):
+        kiosk = {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/"}
+        self.write_document({**DOCUMENT, "kiosk": {**kiosk, "locked": True}})
+        self.run_dg("push", str(self.document), "--allow-kiosk")
+
+        self.write_document({**DOCUMENT, "kiosk": kiosk})
+        with patch("dg.fleet_admin_argv") as signer:
+            text, asked = self.run_dg("push", str(self.document), "--yes", status=2)
+            signer.assert_not_called()
+        self.assertIn("changes to kiosk require --allow-kiosk", text)
+        self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        self.assertEqual(1, self.saved_state()["version"])
+
+        text, asked = self.run_dg("push", str(self.document), "--allow-kiosk")
+        self.assertIn("/policy/kiosk/locked: true -> (absent)", text)
+        self.assertEqual(["Sign version 2 and upload it?"], asked)
+        self.assertEqual(2, len(self.uploads()))
+        _, document = dg.signed_policy(Path(self.saved_state()["envelope"]))
+        self.assertEqual(kiosk, document["policy"]["kiosk"])
+
+    def test_a_newer_server_policy_controls_the_review_and_approval(self):
+        self.write_document({**DOCUMENT, "kiosk": {"mode": "OFF"}})
+        self.run_dg("push", str(self.document), "--allow-kiosk")
+        old_state = self.state.read_bytes()
+        previous = self.saved_state()["envelope"]
+        self.write_document({**DOCUMENT, "kiosk": {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/"}})
+        self.run_dg("push", str(self.document), "--allow-kiosk")
+        self.state.write_bytes(old_state)
+        self.write_document({**DOCUMENT, "kiosk": {"mode": "OFF"}})
+        text, _ = self.run_dg("push", str(self.document), "--yes", status=2)
+        self.assertIn("changes to kiosk require --allow-kiosk", text)
+        text, _ = self.run_dg("push", str(self.document), "--previous", previous, "--allow-kiosk", status=2)
+        self.assertIn("--previous must be the latest policy version", text)
+        self.assertEqual(2, len(self.uploads()))
+        text, asked = self.run_dg("push", str(self.document), "--allow-kiosk")
+        self.assertIn("Field changes from version 2:", text)
+        self.assertIn('/policy/kiosk/mode: "SINGLE_SITE" -> "OFF"', text)
+        self.assertEqual(["Sign version 3 and upload it?"], asked)
+
+    def test_missing_server_document_needs_an_explicit_matching_envelope(self):
+        self.run_dg("push", str(self.document))
+        previous = self.saved_state()["envelope"]
+        self.server.policy_metadata_only = True
+        text, asked = self.run_dg("push", str(self.document), "--yes", status=2)
+        self.assertIn("supply its latest envelope with --previous", text)
+        self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        different = self.directory / "different-envelope.json"
+        different.write_bytes(Path(previous).read_bytes() + b"\n")
+        text, _ = self.run_dg("push", str(self.document), "--previous", str(different), status=2)
+        self.assertIn("--previous does not match the latest envelope", text)
+        text, _ = self.run_dg("push", str(self.document), "--previous", previous)
+        self.assertIn("Field changes from version 1:", text)
+        self.assertEqual(2, len(self.uploads()))
+
+    def test_previous_must_match_the_server_document_when_no_digest_is_returned(self):
+        with patch("fleet_admin.emit", wraps=fleet_admin.emit) as emit:
+            self.run_dg("push", str(self.document))
+        _, document, key = emit.call_args.args
+        different_policy = {**document["policy"], "systemControls": {"developer_options_and_adb": True}}
+        previous = self.directory / "different-envelope.json"
+        previous.write_bytes(fleet_admin.signed_envelope({**document, "policy": different_policy}, key))
+        self.server.omit_policy_digest = True
+
+        with patch("dg.fleet_admin_argv") as signer:
+            text, asked = self.run_dg("push", str(self.document), "--previous", str(previous), "--yes", status=2)
+            signer.assert_not_called()
+        self.assertIn("--previous does not match the latest policy document reported by the server", text)
+        self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        self.assertEqual(1, self.saved_state()["version"])
+
+    def test_previous_needs_a_server_document_or_digest(self):
+        self.run_dg("push", str(self.document))
+        previous = self.saved_state()["envelope"]
+        self.server.omit_policy_digest = True
+        self.server.policy_metadata_only = True
+        with patch("dg.fleet_admin_argv") as signer:
+            text, asked = self.run_dg("push", str(self.document), "--previous", previous, "--yes", status=2)
+            signer.assert_not_called()
+        self.assertIn("cannot verify --previous because the server returned neither a policy document nor an envelope digest",
+                      text)
+        self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        self.server.policy_metadata_only = False
+        text, _ = self.run_dg("push", str(self.document), "--previous", previous)
+        self.assertIn("Field changes from version 1:", text)
+        self.assertEqual(2, len(self.uploads()))
+
+    def test_push_signs_only_the_reviewed_server_versions_successor(self):
+        self.run_dg("push", str(self.document))
+        state = dg.load_state(self.state)
+        state["fleets"]["test-fleet"]["version"] = 50
+        dg.save_state(self.state, state)
+        with patch("dg.fleet_admin_argv") as signer:
+            text, asked = self.run_dg("push", str(self.document), "--version", "3", status=2)
+            signer.assert_not_called()
+        self.assertIn("--version must be 2, exactly one above the reviewed server version 1", text)
+        self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        text, asked = self.run_dg("push", str(self.document))
+        self.assertIn("Field changes from version 1:", text)
+        self.assertEqual(["Sign version 2 and upload it?"], asked)
+        self.assertEqual([1, 2], sorted(self.server.policies))
+
+    def test_newest_fleet_policy_does_not_hide_a_change_for_an_older_target(self):
+        self.write_document({**DOCUMENT, "kiosk": {"mode": "OFF"}})
+        self.run_dg("push", str(self.document), "--allow-kiosk")
+        other = b64url(hashlib.sha256(b"other enrolled tablet").digest())
+        self.server.additional_devices.append(other)
+        self.write_document(DOCUMENT)
+        self.run_dg("push", str(self.document), f"--device-id={other}", "--allow-kiosk")
+        text, _ = self.run_dg("push", str(self.document), "--yes", status=2)
+        self.assertIn("changes to kiosk require --allow-kiosk", text)
+        self.assertEqual(2, len(self.uploads()))
+        text, _ = self.run_dg("push", str(self.document), "--allow-kiosk")
+        self.assertIn("Field changes from version 2:", text)
+        self.assertIn("Field changes from version 1:", text)
+
+    def test_signed_policy_and_target_mismatches_are_refused_before_upload(self):
+        other = b64url(hashlib.sha256(b"different signed target").digest())
+        emit = fleet_admin.emit
+        for field, change in (
+                ("policy", lambda value: {**value, "kiosk": {"mode": "OFF"}}),
+                ("deviceIds", lambda value: [other]),
+                ("auditNote", lambda value: "different audit note")):
+            with self.subTest(field=field):
+                def emit_changed(args, document, key):
+                    emit(args, {**document, field: change(document[field])}, key)
+
+                with patch("fleet_admin.emit", side_effect=emit_changed) as signer:
+                    text, _ = self.run_dg("push", str(self.document), status=2)
+                    signer.assert_called_once()
+                self.assertIn("signed payload does not match the reviewed", text)
+                self.assertEqual([], self.uploads())
+                self.assertEqual({}, json.loads(self.state.read_text(encoding="utf-8"))["fleets"])
+                self.assert_no_envelope()
+
+    def test_server_change_after_review_is_refused_before_upload(self):
+        self.run_dg("push", str(self.document))
+        emit = fleet_admin.emit
+
+        def emit_after_change(args, document, key):
+            emit(args, document, key)
+            next_policy = {**document, "fleetPolicyVersion": 3}
+            self.server.policies[3] = fleet_admin.signed_envelope(next_policy, key)
+
+        with patch("fleet_admin.emit", side_effect=emit_after_change):
+            text, _ = self.run_dg("push", str(self.document), status=2)
+        self.assertIn("server's policy records changed during review", text)
+        self.assertEqual(1, len(self.uploads()))
+        self.assertEqual([1, 3], sorted(self.server.policies))
+        self.assertEqual(1, self.saved_state()["version"])
+
+    def test_server_advance_at_upload_refuses_the_reviewed_version_as_stale(self):
+        self.run_dg("push", str(self.document))
+        emit = fleet_admin.emit
+        upload_policy = dg.FleetServer.upload_policy
+        competing_envelope = None
+
+        def emit_with_competing_policy(args, document, key):
+            nonlocal competing_envelope
+            emit(args, document, key)
+            competing_envelope = fleet_admin.signed_envelope({**document, "auditNote": "another review"}, key)
+
+        def upload_after_advance(server, envelope):
+            self.server.policies[2] = competing_envelope
+            return upload_policy(server, envelope)
+
+        with patch("fleet_admin.emit", side_effect=emit_with_competing_policy), \
+                patch.object(dg.FleetServer, "upload_policy", autospec=True, side_effect=upload_after_advance):
+            text, asked = self.run_dg("push", str(self.document), status=2)
+        self.assertEqual(["Sign version 2 and upload it?"], asked)
+        self.assertIn("HTTP 409 doc-version-rollback", text)
+        self.assertIn("The reviewed baseline is stale", text)
+        self.assertIn("Rerun `dg.py fleet push` to review again", text)
+        self.assertEqual(2, len(self.uploads()))
+        attempted = self.uploads()[-1][3]
+        self.assertEqual(2, parse_wire(decode(parse_wire(attempted)["payload"]))["fleetPolicyVersion"])
+        self.assertNotEqual(attempted, self.server.policies[2])
+        self.assertFalse(self.saved_state()["uploaded"])
+        text, asked = self.run_dg("push", str(self.document))
+        self.assertIn("Field changes from version 2:", text)
+        self.assertEqual(["Sign version 3 and upload it?"], asked)
+
+    def test_retry_uses_identical_bytes_without_rereview_or_signing(self):
+        self.server.upload_down = True
+        self.run_dg("push", str(self.document), status=2)
+        previous = self.saved_state()["envelope"]
+        self.document.unlink()
+        self.server.upload_down = False
+        with patch("dg.FleetServer.fleet_policies") as review, patch("dg.signed_policy") as validate, \
+                patch("fleet_admin.main") as signer, patch("fleet_admin.read_bytes", wraps=fleet_admin.read_bytes) as read:
+            self.run_dg("upload", previous)
+            review.assert_not_called()
+            validate.assert_not_called()
+            signer.assert_not_called()
+            read.assert_called_once()
+        initial, retry = self.uploads()
+        self.assertEqual(initial[3], retry[3])
+        self.assertTrue(self.saved_state()["uploaded"])
+
+    def test_retry_refuses_missing_changed_or_unrecorded_bytes(self):
+        self.server.upload_down = True
+        self.run_dg("push", str(self.document), status=2)
+        path = Path(self.saved_state()["envelope"])
+        original = path.read_bytes()
+        self.server.upload_down = False
+        text, _ = self.run_dg("upload", str(path), "--server", "http://127.0.0.1:8767", status=2)
+        self.assertIn("retry must use the server that supplied the reviewed baseline", text)
+        path.unlink()
+        text, _ = self.run_dg("upload", str(path), status=2)
+        self.assertIn("the saved validated envelope is missing or unreadable", text)
+        path.write_bytes(original + b"\n")
+        text, _ = self.run_dg("upload", str(path), status=2)
+        self.assertIn("the saved envelope bytes changed", text)
+        path.write_bytes(original)
+        state = dg.load_state(self.state)
+        del state["fleets"]["test-fleet"]["envelopeSha256"]
+        dg.save_state(self.state, state)
+        text, _ = self.run_dg("upload", str(path), status=2)
+        self.assertIn("no validated envelope recorded for this file", text)
+        self.assertEqual(1, len(self.uploads()))
+        self.assertEqual({}, self.server.policies)
+
+    def test_retry_reports_stale_when_another_policy_was_uploaded(self):
+        self.server.upload_down = True
+        self.run_dg("push", str(self.document), status=2)
+        previous = self.saved_state()["envelope"]
+        self.server.upload_down = False
+        with patch.object(self, "state", self.directory / "other-operator" / self.state.name):
+            self.run_dg("push", str(self.document), "--audit-note", "another review")
+        with patch("dg.FleetServer.fleet_policies") as review, patch("fleet_admin.main") as signer:
+            text, _ = self.run_dg("upload", previous, status=2)
+            review.assert_not_called()
+            signer.assert_not_called()
+        self.assertIn("HTTP 409 doc-version-rollback", text)
+        self.assertIn("The reviewed baseline is stale", text)
+        self.assertIn("Rerun `dg.py fleet push` to review again", text)
+        initial, competing, retry = self.uploads()
+        self.assertEqual(initial[3], retry[3])
+        self.assertNotEqual(competing[3], retry[3])
+        self.assertEqual(competing[3], self.server.policies[1])
+        self.assertFalse(self.saved_state()["uploaded"])
 
 
 class FleetSettingsTest(unittest.TestCase):
