@@ -76,6 +76,9 @@ public final class KioskHostClosingTest {
         AdminAuthority authority = AdminAuthority.localSession(context);
         assertNotNull(authority);
         assertTrue(AuthorizedPolicyWriter.setSchoolHours(context, authority, ON));
+        // A newly provisioned tablet: End lesson is shown (an upgraded one defaults to off).
+        assertTrue(AuthorizedPolicyWriter.setSessionReset(context, authority,
+                com.example.lockdowndpc.classroom.SessionReset.PROVISIONING_DEFAULT));
         PolicyReconciliationCoordinator.callOnPolicyThread(() -> true);
         AdminSession.lock();
         assertTrue(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
