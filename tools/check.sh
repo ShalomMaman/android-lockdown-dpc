@@ -24,7 +24,13 @@ root="$(git rev-parse --show-toplevel)"
 if [[ "${OS:-}" == "Windows_NT" ]] && command -v powershell.exe >/dev/null 2>&1; then
   exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/tools/check.ps1"
 fi
-exec bash "$root/tools/check.sh"
+status=0
+bash "$root/tools/check.sh" || status=$?
+if [[ $status -eq 3 && "$(uname -s)" == "Darwin" && "${DG_ALLOW_MAC_GRADLE:-}" != "1" ]]; then
+  echo "pre-push: local Gradle check skipped on macOS; CI verify runs it." >&2
+  exit 0
+fi
+exit $status
 HOOK
   chmod +x "$hook"
   echo "Installed pre-push hook: $hook"
@@ -33,6 +39,15 @@ fi
 
 PUBLISH_STATUS=false
 [[ "${1:-}" == "--publish-status" ]] && PUBLISH_STATUS=true
+
+# macOS: the project's Mac is a shared machine that also runs services, so the
+# Gradle build does not run there by default. A green CI `verify` (Linux) posts
+# `local-verified` by itself (docs/ci.md). Opt in for one run with
+# DG_ALLOW_MAC_GRADLE=1, e.g. when a device or emulator check needs a local build.
+if [[ "$(uname -s)" == "Darwin" && "${DG_ALLOW_MAC_GRADLE:-}" != "1" ]]; then
+  echo "check.sh: Gradle does not run on macOS by default; let CI verify run, or set DG_ALLOW_MAC_GRADLE=1." >&2
+  exit 3
+fi
 
 # --publish-status: after a pass, post the commit status `local-verified` (never
 # `verify`, which only CI reports) on the exact SHA that was tested. Only for a
