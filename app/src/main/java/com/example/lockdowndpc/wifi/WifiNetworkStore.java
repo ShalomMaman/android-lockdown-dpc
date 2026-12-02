@@ -243,7 +243,7 @@ public final class WifiNetworkStore {
     }
 
     /** Whether the tracked {@code entry}'s id was recorded in this boot; an unknown boot on either side is not. */
-    static boolean idFromThisBoot(Context context, Entry entry) {
+    public static boolean wasIdRecordedThisBoot(Context context, Entry entry) {
         int now = currentBoot(context);
         return now >= 0 && idBoot(context, entry) == now;
     }

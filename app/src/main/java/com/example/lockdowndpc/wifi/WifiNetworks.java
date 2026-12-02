@@ -207,7 +207,7 @@ public final class WifiNetworks {
                 removed |= stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
                 continue;
             }
-            boolean idFromThisBoot = WifiNetworkStore.idFromThisBoot(context, entry);
+            boolean idFromThisBoot = WifiNetworkStore.wasIdRecordedThisBoot(context, entry);
             if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId(), entry.security(),
                     idFromThisBoot)) {
                 addOnce(errors, "wifi:remove-failed");
@@ -302,7 +302,7 @@ public final class WifiNetworks {
         // any other id, or an id from an earlier or unknown boot, is not proven ours.
         // Read before the save: storing the new entry under the same SSID and id
         // records that id's boot as this one.
-        boolean previousIdFromThisBoot = held && WifiNetworkStore.idFromThisBoot(context, previous);
+        boolean previousIdFromThisBoot = held && WifiNetworkStore.wasIdRecordedThisBoot(context, previous);
         int provenOwnId = held && previous.security() == spec.security()
                 && WifiNetworkInstaller.provenOwn(previous.state(), previous.code())
                 && previousIdFromThisBoot ? previous.networkId() : -1;
@@ -434,7 +434,7 @@ public final class WifiNetworks {
             // A tracked entry under the same number names the same configuration only
             // when both ids were issued in this boot.
             boolean idTracked = sameBoot && current.stream().anyMatch(entry ->
-                    entry.networkId() == old.networkId() && WifiNetworkStore.idFromThisBoot(context, entry));
+                    entry.networkId() == old.networkId() && WifiNetworkStore.wasIdRecordedThisBoot(context, entry));
             boolean numberTracked = current.stream().anyMatch(entry ->
                     entry.networkId() >= 0 && entry.networkId() == old.networkId());
             if (sameBoot && trackedAgain == null && !idTracked && numberTracked) {
@@ -533,7 +533,7 @@ public final class WifiNetworks {
         boolean changed = false;
         for (WifiNetworkStore.Entry entry : entries) {
             WifiNetworkStore.Entry now = readBack(entry, visible, ownList,
-                    WifiNetworkStore.idFromThisBoot(context, entry));
+                    WifiNetworkStore.wasIdRecordedThisBoot(context, entry));
             if (!now.equals(entry)) {
                 changed = true;
                 if (now.state() == State.MISSING && entry.state() != State.MISSING) {
@@ -588,7 +588,7 @@ public final class WifiNetworks {
      * found under another id than the recorded one is not proven this app's: it is
      * recorded {@link WifiNetworkInstaller#OWNED_ELSEWHERE}, never removed.
      * {@code idFromThisBoot}: the recorded id was recorded in the current boot
-     * ({@link WifiNetworkStore#idFromThisBoot}). On Android 8 to 11 the SSID under
+     * ({@link WifiNetworkStore#wasIdRecordedThisBoot}). On Android 8 to 11 the SSID under
      * the recorded id counts as this app's only then: ids may be handed out again at
      * boot. Otherwise a saved or unverified entry is kept as recorded, and one that
      * was missing is not proven this app's ({@link WifiNetworkInstaller#OWNED_ELSEWHERE}).
