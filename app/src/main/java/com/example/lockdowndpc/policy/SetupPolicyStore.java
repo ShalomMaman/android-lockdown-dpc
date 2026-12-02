@@ -241,7 +241,12 @@ public final class SetupPolicyStore {
      */
     private static Deferral readSavedDeferral(Context context) {
         android.content.SharedPreferences prefs = prefs(context);
-        boolean capReached = prefs.getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+        boolean capReached;
+        try {
+            capReached = prefs.getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+        } catch (ClassCastException unparsable) {
+            return endedState(END_STATE_LOST);
+        }
         if (capReached) {
             return new Deferral(readLongOr(prefs, KEY_DEFERRAL_STARTED_AT, 0L),
                     Math.max(0L, readLongOr(prefs, KEY_DEFERRAL_COUNTED, 0L)),
@@ -272,6 +277,12 @@ public final class SetupPolicyStore {
             return endedState(END_STATE_LOST);
         }
         if (started <= 0L || counted < 0L || markRealtime < 0L || markBoot < 0L) {
+            return endedState(END_STATE_LOST);
+        }
+        // The completion fields must agree with the timing fields: a record that
+        // still says "holding" must carry no end reason and a count below the cap.
+        // Otherwise a lost cap flag would read an ended deferral as active.
+        if (prefs.contains(KEY_DEFERRAL_END_REASON) || counted >= SETUP_DEFERRAL_CAP_MILLIS) {
             return endedState(END_STATE_LOST);
         }
         return new Deferral(started, counted, markRealtime, markBoot, false, "");

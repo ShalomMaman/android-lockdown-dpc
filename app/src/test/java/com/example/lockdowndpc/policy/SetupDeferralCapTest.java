@@ -428,6 +428,43 @@ public class SetupDeferralCapTest {
         assertFalse(deferring(T0, 7L * MINUTE, BOOT));
     }
 
+    /**
+     * Issue #204: the completion fields (cap flag, end reason) are checked together
+     * with the timing fields. A record that disagrees with itself counts as the cap
+     * reached, so a lost cap flag never revives an ended deferral.
+     */
+    @Test
+    public void anEndReasonWithoutTheCapFlagCountsAsTheCapReached() {
+        assertInconsistentCompletionEndsTheDeferral(
+                prefs -> prefs.edit().putString("deferral_end_reason", SetupPolicyStore.END_REBOOT));
+    }
+
+    @Test
+    public void aCountAtTheCapWithoutTheCapFlagCountsAsTheCapReached() {
+        assertInconsistentCompletionEndsTheDeferral(
+                prefs -> prefs.edit().putLong("deferral_counted_millis", CAP));
+    }
+
+    @Test
+    public void anUnparsableCapFlagCountsAsTheCapReached() {
+        assertInconsistentCompletionEndsTheDeferral(
+                prefs -> prefs.edit().putString("deferral_cap_reached", "maybe"));
+    }
+
+    private void assertInconsistentCompletionEndsTheDeferral(
+            java.util.function.Function<SharedPreferences, SharedPreferences.Editor> damage) {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        assertTrue(deferring(T0, 5L * MINUTE, BOOT));
+        SharedPreferences prefs = context.getSharedPreferences("setup_policy", Context.MODE_PRIVATE);
+        assertTrue(damage.apply(prefs).commit());
+
+        assertTrue(SetupPolicyStore.readDeferral(context).capReached());
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
+        assertFalse(deferring(T0, 6L * MINUTE, BOOT));
+        assertFalse(deferring(T0, 7L * MINUTE, BOOT));
+    }
+
     /** Issue #177: a true first run has neither record nor sentinel and defers as before. */
     @Test
     public void aFirstRunWithoutTheSentinelStillStartsTheDeferral() {
