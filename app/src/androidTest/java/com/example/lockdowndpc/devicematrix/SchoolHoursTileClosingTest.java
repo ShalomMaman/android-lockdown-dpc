@@ -191,11 +191,20 @@ public class SchoolHoursTileClosingTest {
         openTile();
         waitFor("app tile opens again in school hours", () -> foreground(tile));
 
-        // Back to the host before tear-down releases lock task.
-        context.startActivity(new Intent(Intent.ACTION_MAIN)
-                .setClassName(context, HOST_ACTIVITY)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        waitFor("kiosk host resumed after the tile", () -> resumedHost() != null);
+        // Back to the host before tear-down releases lock task. The tile's own
+        // launch may still be settling and can resume on top of a host started
+        // too early, so the host is brought forward until it stays in front.
+        int[] steady = {0};
+        waitFor("kiosk host resumed after the tile", () -> {
+            if (resumedHost() != null) {
+                return ++steady[0] >= 4;
+            }
+            steady[0] = 0;
+            context.startActivity(new Intent(Intent.ACTION_MAIN)
+                    .setClassName(context, HOST_ACTIVITY)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return false;
+        });
     }
 
     /** The alarm is exact whenever Android permits it, and a fallback is reported. */
