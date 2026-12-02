@@ -738,6 +738,19 @@ public class ShellKioskProviderTest {
                 "frp-set", "reapply", "lock-screen", "health", "audit", "update-check", "maintenance")));
     }
 
+    @Test
+    public void sessionClearReportsFailureSeparatelyFromAShellTimeout() {
+        FakeBackend backend = new FakeBackend();
+
+        assertError("session-clear-failed", call("session-clear", pin(), backend));
+        backend.sessionClearResult = ShellKioskProvider.SessionClearResult.TIMED_OUT;
+        assertError("session-clear-timeout", call("session-clear", pin(), backend));
+        backend.sessionClearResult = ShellKioskProvider.SessionClearResult.CLEARED;
+        ShellKioskProvider.Result cleared = call("session-clear", pin(), backend);
+        assertEquals("ok", cleared.status());
+        assertEquals("session-cleared", cleared.code());
+    }
+
     private static ShellKioskProvider.Result call(String method, Map<String, String> args, FakeBackend backend) {
         return ShellKioskProvider.handleCall(ShellPinProvider.SHELL_UID, method, new LinkedHashMap<>(args), backend);
     }
@@ -796,6 +809,7 @@ public class ShellKioskProviderTest {
         AdminPinStore.Verification verification;
         boolean bridgeDisabled;
         Boolean passVerified = true;
+        ShellKioskProvider.SessionClearResult sessionClearResult = ShellKioskProvider.SessionClearResult.FAILED;
         KioskConfig configured;
         AdminAuthority issued;
         int charges;
@@ -826,6 +840,10 @@ public class ShellKioskProviderTest {
 
         @Override public String lockTaskMode() {
             return lockTaskMode;
+        }
+
+        @Override public ShellKioskProvider.SessionClearResult clearSession() {
+            return sessionClearResult;
         }
 
         @Override public boolean isBridgeDisabled() {

@@ -220,6 +220,11 @@ public final class ClassroomStore {
         return prefs(context).contains(KEY_CLEAR_PENDING);
     }
 
+    /** Attempt count for the current pending clear, or zero when no clear is pending. */
+    public static long readSessionClearAttempt(Context context) {
+        return prefs(context).getLong(KEY_CLEAR_PENDING, 0L);
+    }
+
     /** Called on the main thread so the live kiosk's listener runs before storage is touched. */
     public static boolean recordSessionClearStarted(Context context) {
         SharedPreferences preferences = prefs(context);

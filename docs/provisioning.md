@@ -361,7 +361,10 @@ reopens with the wall clock.
 
 **Upgrade and provisioning defaults.** New local provisioning saves `both`
 at 02:30 unless the provisioning payload supplies another value. Upgraded
-tablets without a stored reset setting use `off`. A stored mode and time
+tablets without a stored reset setting use `off`. A tablet set up with
+`adb shell dpm set-device-owner` also starts with reset `off` because the
+command does not send the provisioning-completed broadcast that saves the
+default. Set the mode in **Classroom settings**. A stored mode and time
 survive an upgrade.
 
 **End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
@@ -384,12 +387,15 @@ clear respects it: it only deletes WebView data, starts no activity, holds no
 wake lock, never reboots and does not touch the system update policy, so an
 OTA in the window is neither delayed nor interrupted. If the tablet was off
 or rebooted (an OTA) before the clear ran, the boot catch-up attempts it.
-A live kiosk closes its WebView and returns to the tiles before the clear
-starts, even while the kiosk is in the background. If a clear fails, the
-sites stay closed until a later clear succeeds. An unsuccessful nightly
-clear remains due for boot catch-up. The audit log records successful clears
-as `kiosk.session.cleared` and failures as `kiosk.session.clear.failed`,
-with the trigger.
+Replacing the app also checks for a missed or pending clear. A live kiosk
+closes its WebView and returns to the tiles before the clear starts, even
+while the kiosk is in the background. If a clear fails or is interrupted,
+the sites stay closed until a retry succeeds. The retry starts at two
+minutes and backs off to 15 minutes between attempts. Android may delay
+these inexact alarms. Opening the kiosk or console also checks for a pending
+clear after a process restart, such as after a WebView update. The audit
+log records successful clears as `kiosk.session.cleared` and failures as
+`kiosk.session.clear.failed`, with the trigger.
 
 For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
 writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
@@ -1334,7 +1340,7 @@ tile labels, and because driving the console over ADB is fragile.
 | `audit` | `pin` | The audit log as the console shows it (`audit`, `audit-b64`). |
 | `update-check` | `pin` | Checks the signed update channel now (`update-up_to_date`, `update-installing`, `update-busy`, `update-failed`, `update-disabled`). |
 | `maintenance` | `pin`, `open` (capabilities, e.g. `wifi_settings,app_store_access`) and `minutes` (1 to 240), or `cancel:b:true` | Opens a bounded maintenance window, or ends the open one, through the console's maintenance guard (same bounds, restore and audit). |
-| `session-clear` | `pin` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache (`code=session-cleared`). |
+| `session-clear` | `pin` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache. Returns `session-cleared` on success, `session-clear-failed` when clearing fails, or `session-clear-timeout` if the shell stops waiting. |
 
 Rules:
 

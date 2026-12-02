@@ -67,6 +67,7 @@ import com.example.lockdowndpc.classroom.RestingScreen;
 import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SchoolHoursScheduler;
 import com.example.lockdowndpc.classroom.SessionClear;
+import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
@@ -422,6 +423,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 () -> startActivity(KioskAdminEntry.consoleIntent(this, KioskAdminEntry.SOURCE_KIOSK_SETTINGS)));
         // A paused or stopped host can still hold a live page. Watch until destruction.
         stopWatchingSessionClear = ClassroomStore.watchSessionClearStart(this, this::closeSessionPage);
+        SessionResetScheduler.catchUpPending(this);
         // Back is handled through the dispatcher rather than by overriding
         // onBackPressed: at targetSdk 33+ that override is no longer invoked for
         // a back *gesture*. The callback is permanently enabled, so back is
@@ -697,7 +699,9 @@ public final class KioskHostActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         closedScreenResumed = false;
-        stopWatchingSessionClear.run();
+        if (stopWatchingSessionClear != null) {
+            stopWatchingSessionClear.run();
+        }
         stopOfflineTimers();
         if (icons != null) {
             icons.shutdown();

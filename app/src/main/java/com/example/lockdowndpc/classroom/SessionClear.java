@@ -39,6 +39,7 @@ public final class SessionClear {
     public static final String TRIGGER_BUTTON = "button";
     public static final String TRIGGER_NIGHTLY = "nightly";
     public static final String TRIGGER_CATCH_UP = "catch-up";
+    static final String TRIGGER_RETRY = "retry";
     public static final String TRIGGER_CONSOLE = "console";
     /** The PIN-guarded ADB shell bridge ({@code session-clear}). */
     public static final String TRIGGER_SHELL = "shell";
@@ -55,15 +56,25 @@ public final class SessionClear {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             throw new IllegalStateException("session-clear-off-main-thread");
         }
-        boolean start = active == null;
+        ClearAttempt attempt = active;
+        boolean start = attempt == null;
         if (start) {
-            active = new ClearAttempt(context.getApplicationContext(), trigger);
+            attempt = new ClearAttempt(context.getApplicationContext(), trigger);
         }
         if (done != null) {
-            active.callbacks.add(done);
+            attempt.callbacks.add(done);
         }
         if (start) {
-            active.run();
+            active = attempt;
+            boolean dispatched = false;
+            try {
+                attempt.run();
+                dispatched = true;
+            } finally {
+                if (!dispatched) {
+                    attempt.finish("unexpected");
+                }
+            }
         }
     }
 
@@ -81,7 +92,13 @@ public final class SessionClear {
 
         void run() {
             // SharedPreferences delivers an on-main write to the live host on this call stack.
-            if (!tryClear(() -> ClassroomStore.recordSessionClearStarted(app))) {
+            boolean prepared;
+            try {
+                prepared = tryClear(() -> ClassroomStore.recordSessionClearStarted(app));
+            } finally {
+                SessionResetScheduler.schedulePendingRetry(app);
+            }
+            if (!prepared) {
                 finish("prepare");
                 return;
             }
@@ -109,13 +126,20 @@ public final class SessionClear {
                     if (active != this) {
                         return;
                     }
-                    boolean cookiesCleared = tryClear(() -> {
-                        cookies.flush();
-                        // Android also returns false for an already-empty jar.
-                        return (Boolean.TRUE.equals(removed) || (Boolean.FALSE.equals(removed) && !hadCookies))
-                                && !cookies.hasCookies();
-                    });
-                    finish(cookiesCleared ? (storageCleared ? null : "web-data") : "cookies");
+                    String failure = "cookies";
+                    try {
+                        boolean cookiesCleared = tryClear(() -> {
+                            cookies.flush();
+                            // Android also returns false for an already-empty jar.
+                            return (Boolean.TRUE.equals(removed) || (Boolean.FALSE.equals(removed) && !hadCookies))
+                                    && !cookies.hasCookies();
+                        });
+                        if (cookiesCleared) {
+                            failure = storageCleared ? null : "web-data";
+                        }
+                    } finally {
+                        finish(failure);
+                    }
                 });
             } catch (RuntimeException unavailable) {
                 finish("cookies");
@@ -126,30 +150,41 @@ public final class SessionClear {
             if (active != this) {
                 return;
             }
-            main.removeCallbacks(timeout);
-            if (failure == null && !tryClear(
-                    () -> ClassroomStore.recordSessionCleared(app, Instant.now().toEpochMilli(), trigger))) {
-                failure = "record";
-            }
-            if (failure != null) {
-                try {
-                    boolean audited = AuditLog.appendCommitted(app, AuditEvent.KIOSK_SESSION_CLEAR_FAILED, app.getString(
-                            R.string.audit_kiosk_session_clear_failed, FactoryResetProtectionLabels.isolate(trigger),
-                            FactoryResetProtectionLabels.isolate(failure)));
-                    if (!audited) {
-                        Log.w(TAG, "Could not persist the failed session clear audit: " + failure);
+            boolean cleared = false;
+            try {
+                main.removeCallbacks(timeout);
+                if (failure == null && !tryClear(
+                        () -> ClassroomStore.recordSessionCleared(app, Instant.now().toEpochMilli(), trigger))) {
+                    failure = "record";
+                }
+                if (failure == null) {
+                    cleared = true;
+                    SessionResetScheduler.schedulePendingRetry(app);
+                } else {
+                    auditFailure(failure);
+                }
+            } finally {
+                active = null;
+                for (Consumer<Boolean> callback : callbacks) {
+                    try {
+                        callback.accept(cleared);
+                    } catch (RuntimeException callbackFailed) {
+                        Log.w(TAG, "Session clear callback failed: " + callbackFailed.getClass().getSimpleName());
                     }
-                } catch (RuntimeException auditFailed) {
-                    Log.w(TAG, "Could not audit the failed session clear: " + failure);
                 }
             }
-            active = null;
-            for (Consumer<Boolean> callback : callbacks) {
-                try {
-                    callback.accept(failure == null);
-                } catch (RuntimeException callbackFailed) {
-                    Log.w(TAG, "Session clear callback failed: " + callbackFailed.getClass().getSimpleName());
+        }
+
+        private void auditFailure(String failure) {
+            try {
+                boolean audited = AuditLog.appendCommitted(app, AuditEvent.KIOSK_SESSION_CLEAR_FAILED, app.getString(
+                        R.string.audit_kiosk_session_clear_failed, FactoryResetProtectionLabels.isolate(trigger),
+                        FactoryResetProtectionLabels.isolate(failure)));
+                if (!audited) {
+                    Log.w(TAG, "Could not persist the failed session clear audit: " + failure);
                 }
+            } catch (RuntimeException auditFailed) {
+                Log.w(TAG, "Could not audit the failed session clear: " + failure);
             }
         }
     }
