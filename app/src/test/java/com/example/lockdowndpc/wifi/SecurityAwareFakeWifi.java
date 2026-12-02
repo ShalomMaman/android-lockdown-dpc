@@ -82,6 +82,26 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
         return legacyUnreadable ? null : ownNetworks();
     }
 
+    @Override
+    public Map<Integer, Security> securities() {
+        if (legacyUnreadable) {
+            return null;
+        }
+        return ownReadEmpty ? new HashMap<>() : new HashMap<>(securities);
+    }
+
+    /** A reboot that reloads the saved configurations and hands {@code a} and {@code b} each other's id. */
+    public void swapIds(int a, int b) {
+        String ssidA = ssids.remove(a);
+        String ssidB = ssids.remove(b);
+        Security securityA = securities.remove(a);
+        Security securityB = securities.remove(b);
+        ssids.put(b, ssidA);
+        securities.put(b, securityA);
+        ssids.put(a, ssidB);
+        securities.put(a, securityB);
+    }
+
     public Integer idOf(String ssid, Security security) {
         for (Map.Entry<Integer, String> entry : ssids.entrySet()) {
             if (entry.getValue().equals(ssid) && securities.get(entry.getKey()) == security) {

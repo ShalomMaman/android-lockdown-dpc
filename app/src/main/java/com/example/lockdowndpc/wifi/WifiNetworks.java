@@ -121,14 +121,16 @@ public final class WifiNetworks {
                     first = first == null ? "wifi:save-failed" : first;
                 }
             }
-            // Configurations replaced now or on an earlier pass whose removal is not
-            // confirmed yet: try again. Only what is still recorded after that counts.
-            boolean replacedPending = retryPendingRemovals(context, gateway) > 0;
             if (first != null) {
                 // A network failed to save: keep every network the tablet has, so it
                 // stays reachable; the owner re-sends the document once it is fixed.
+                // No cleanup either: a rejected replacement leaves the old entry
+                // tracked, and its pending record stays as the kiosk save leaves it.
                 return first;
             }
+            // Configurations replaced now or on an earlier pass whose removal is not
+            // confirmed yet: try again. Only what is still recorded after that counts.
+            boolean replacedPending = retryPendingRemovals(context, gateway) > 0;
             if (replacedPending) {
                 // Reported, but the document's other removals still go ahead.
                 first = "wifi:remove-failed";
@@ -208,22 +210,32 @@ public final class WifiNetworks {
     /**
      * Tries again to remove each configuration still pending removal. One the store
      * tracks again (same id, or same SSID and security) is live and forgotten, never
-     * removed. Call with the store lock held.
+     * removed. Within the boot that recorded it the stored id is used; after a
+     * reboot ids may have been handed out again, so only a readable list showing the
+     * SSID under the recorded security leads to a removal, and anything less keeps
+     * it pending (and reported). Call with the store lock held.
      *
      * @return how many are still pending
      */
     static int retryPendingRemovals(Context context, WifiNetworkInstaller.Gateway gateway) {
-        List<WifiNetworkStore.Entry> pending = WifiNetworkStore.readPendingRemovals(context);
+        List<WifiNetworkStore.Pending> pending = WifiNetworkStore.readPending(context);
         if (pending.isEmpty()) {
             return 0;
         }
         List<WifiNetworkStore.Entry> current = WifiNetworkStore.read(context);
-        List<WifiNetworkStore.Entry> left = new ArrayList<>();
-        for (WifiNetworkStore.Entry old : pending) {
+        List<WifiNetworkStore.Pending> left = new ArrayList<>();
+        for (WifiNetworkStore.Pending record : pending) {
+            WifiNetworkStore.Entry old = record.entry();
             boolean live = current.stream().anyMatch(entry -> entry.networkId() == old.networkId()
                     || (entry.ssid().equals(old.ssid()) && entry.security() == old.security()));
-            if (!live && !WifiNetworkInstaller.uninstallReplaced(gateway, old.ssid(), old.networkId())) {
-                left.add(old);
+            if (live) {
+                continue;
+            }
+            boolean gone = WifiNetworkStore.sameBoot(context, record)
+                    ? WifiNetworkInstaller.uninstallReplaced(gateway, old.ssid(), old.networkId())
+                    : WifiNetworkInstaller.uninstallReplacedAfterReboot(gateway, old.ssid(), old.security());
+            if (!gone) {
+                left.add(record);
             }
         }
         if (left.size() != pending.size() && !WifiNetworkStore.writePendingRemovals(context, left)) {

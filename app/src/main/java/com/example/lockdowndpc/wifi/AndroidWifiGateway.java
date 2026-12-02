@@ -134,6 +134,53 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
         return configs == null || configs.isEmpty() ? null : byId(configs);
     }
 
+    @Override
+    public Map<Integer, WifiNetworkSpec.Security> securities() {
+        if (wifi == null) {
+            return null;
+        }
+        List<WifiConfiguration> configs;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            configs = wifi.getCallerConfiguredNetworks();
+        } else {
+            try {
+                configs = configuredNetworks();
+            } catch (SecurityException refused) {
+                return null;
+            }
+            if (configs == null || configs.isEmpty()) {
+                return null;
+            }
+        }
+        if (configs == null) {
+            return null;
+        }
+        Map<Integer, WifiNetworkSpec.Security> securities = new HashMap<>();
+        for (WifiConfiguration config : configs) {
+            WifiNetworkSpec.Security security = securityOf(config);
+            if (security != null) {
+                securities.put(config.networkId, security);
+            }
+        }
+        return securities;
+    }
+
+    /** The one security type a configuration carries, or null when it carries none or several. */
+    private static WifiNetworkSpec.Security securityOf(WifiConfiguration config) {
+        java.util.BitSet keys = config.allowedKeyManagement;
+        if (keys == null) {
+            return null;
+        }
+        boolean none = keys.get(WifiConfiguration.KeyMgmt.NONE);
+        boolean psk = keys.get(WifiConfiguration.KeyMgmt.WPA_PSK);
+        boolean sae = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && keys.get(WifiConfiguration.KeyMgmt.SAE);
+        int kinds = (none ? 1 : 0) + (psk ? 1 : 0) + (sae ? 1 : 0);
+        if (kinds != 1) {
+            return null;
+        }
+        return none ? WifiNetworkSpec.Security.NONE : psk ? WifiNetworkSpec.Security.WPA : WifiNetworkSpec.Security.SAE;
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
     private List<WifiConfiguration> configuredNetworks() {
         return wifi.getConfiguredNetworks();

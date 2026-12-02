@@ -1419,7 +1419,13 @@ tell which app created a network, and only where the saved list is unreadable
 without that check and then read back what it can. The same rule applies when
 a network changes security type: the old configuration is recorded until its
 removal is confirmed, every later pass retries it, and that pending removal is
-reported without holding up the document's other removals.
+reported without holding up the document's other removals. Android may hand out
+network ids again when it reloads its saved networks after a reboot, so a pending
+removal is retried by its stored id alone only in the boot that recorded it.
+After a reboot it is removed only when a readable saved list shows exactly one
+network with its SSID and security type; otherwise it stays pending and reported.
+A replacement the platform refuses to save keeps the old network and its pending
+record as they were.
 
 **A network a teacher adds on the tablet stays outside the set too.** The kiosk
 settings sheet (⚙, after the administrator PIN) saves a network through the same

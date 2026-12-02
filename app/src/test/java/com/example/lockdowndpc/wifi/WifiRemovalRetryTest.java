@@ -7,9 +7,11 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.provider.Settings;
 
 import com.example.lockdowndpc.wifi.WifiNetworkSpec.Security;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -26,6 +28,15 @@ import java.util.Map;
 @Config(sdk = 34)
 public class WifiRemovalRetryTest {
     private final Context context = RuntimeEnvironment.getApplication();
+
+    @Before
+    public void bootCount() {
+        boot(3);
+    }
+
+    private void boot(int count) {
+        assertTrue(Settings.Global.putInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, count));
+    }
 
     private static Map<String, Object> network(String ssid, String security, String password) {
         Map<String, Object> map = new LinkedHashMap<>();
@@ -207,6 +218,105 @@ public class WifiRemovalRetryTest {
                 .filter("wifi:remove-pending"::equals).toList());
         assertTrue(pendingIds().isEmpty());
         assertFalse(wifi.ssids.containsKey(oldId));
+    }
+
+    @Test
+    public void aRejectedReplacementSaveInADocumentKeepsThePendingRecord() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        WifiNetworkStore.Entry before = stored("Staff");
+
+        wifi.refuseAdd = true;
+        assertEquals("wifi:save-failed",
+                WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi));
+        // As the kiosk sheet leaves it: old entry tracked, pending record kept.
+        assertEquals(before, stored("Staff"));
+        assertEquals(List.of(before.networkId()), pendingIds());
+        assertTrue(wifi.ssids.containsKey(before.networkId()));
+        assertEquals(0, wifi.removeCalls);
+    }
+
+    /** The old WPA configuration's removal is refused, so it is left pending in boot 3. */
+    private int[] replaceWithPendingRemoval(SecurityAwareFakeWifi wifi) {
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        int oldId = wifi.idOf("Staff", Security.WPA);
+        wifi.refuseRemove = true;
+        assertEquals("wifi:remove-failed",
+                WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi));
+        wifi.refuseRemove = false;
+        assertEquals(List.of(oldId), pendingIds());
+        return new int[] {oldId, wifi.idOf("Staff", Security.SAE)};
+    }
+
+    @Test
+    public void afterARebootAPendingIdIsNeverRemovedFromAnUnreadableList() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        int removeCalls = wifi.removeCalls;
+
+        // Reboot: the working replacement now carries the old configuration's id.
+        boot(4);
+        wifi.swapIds(ids[0], ids[1]);
+        wifi.legacyUnreadable = true;
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertEquals(Security.SAE, wifi.securities.get(ids[0]));
+        assertEquals(1, pendingIds().size());
+    }
+
+    @Test
+    public void afterARebootAPendingRemovalFollowsTheSsidAndSecurityNotTheId() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+
+        boot(4);
+        wifi.swapIds(ids[0], ids[1]);
+        assertEquals(List.of(), WifiNetworks.reconcile(context, wifi).stream()
+                .filter("wifi:remove-pending"::equals).toList());
+        assertTrue(pendingIds().isEmpty());
+        assertNull("the old WPA configuration is gone", wifi.idOf("Staff", Security.WPA));
+        assertEquals("the working replacement stays", Integer.valueOf(ids[0]), wifi.idOf("Staff", Security.SAE));
+    }
+
+    @Test
+    public void afterARebootAnUnknownSecurityKeepsThePendingRecord() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        int removeCalls = wifi.removeCalls;
+
+        boot(4);
+        wifi.securities.remove(ids[0]);
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertEquals(List.of(ids[0]), pendingIds());
+    }
+
+    @Test
+    public void aPendingRecordWithoutABootIsNotRetriedByIdAlone() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        // As an earlier build stored it: no boot.
+        WifiNetworkStore.Entry old = WifiNetworkStore.readPendingRemovals(context).get(0);
+        assertTrue(WifiNetworkStore.writePendingRemovals(context, List.of(new WifiNetworkStore.Pending(old, -1))));
+        int removeCalls = wifi.removeCalls;
+
+        wifi.legacyUnreadable = true;
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[0]));
+    }
+
+    @Test
+    public void anUnreadableBootCountIsNeverTheSameBoot() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        int removeCalls = wifi.removeCalls;
+
+        assertTrue(Settings.Global.putString(context.getContentResolver(), Settings.Global.BOOT_COUNT, null));
+        wifi.legacyUnreadable = true;
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertEquals(removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(ids[0]));
     }
 
     private List<Integer> pendingIds() {

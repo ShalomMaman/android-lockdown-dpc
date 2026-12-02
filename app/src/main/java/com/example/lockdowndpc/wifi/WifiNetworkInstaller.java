@@ -67,6 +67,15 @@ public final class WifiNetworkInstaller {
         default Map<Integer, String> savedNetworks() {
             return ownNetworks();
         }
+
+        /**
+         * The security type of each network in the list {@link #visibleNetworks}
+         * reads, id to type; a network whose type cannot be told apart is left out.
+         * Null when the list is unreadable or this gateway cannot tell.
+         */
+        default Map<Integer, WifiNetworkSpec.Security> securities() {
+            return null;
+        }
     }
 
     /** A gateway that can also say whether this device saves a security type at all. */
@@ -207,8 +216,9 @@ public final class WifiNetworkInstaller {
      * a reason to refuse: only the stored id is checked, and removed while it still
      * names {@code ssid}. A list that is unreadable or empty is ambiguous and
      * returns false, except on Android 8 to 11 with no readable list, where the
-     * stored id is removed as {@link #uninstall} does, on the first attempt and on
-     * every retry alike, so a pending removal there cannot stay pending for good.
+     * stored id is removed as {@link #uninstall} does. Ids are only stable within a
+     * boot, so call this for the save that replaced the configuration and for
+     * retries in the same boot; after a reboot use {@link #uninstallReplacedAfterReboot}.
      */
     public static boolean uninstallReplaced(Gateway gateway, String ssid, int networkId) {
         if (networkId < 0) {
@@ -233,6 +243,60 @@ public final class WifiNetworkInstaller {
             // Reported below from the read-back.
         }
         return goneAfterRemove(gateway, ssid, networkId);
+    }
+
+    /**
+     * {@link #uninstallReplaced} for a configuration recorded pending removal in an
+     * earlier boot. Android may hand out ids again when it reloads its saved
+     * configurations, so the stored id is not trusted: only a readable, non-empty
+     * list in which exactly one configuration has {@code ssid} and {@code security}
+     * leads to a removal, of that one. True when none with {@code ssid} and
+     * {@code security} is left; false (still pending) when the list or a candidate's
+     * security cannot be read, or the match is ambiguous.
+     */
+    public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid,
+                                                       WifiNetworkSpec.Security security) {
+        Map<Integer, String> visible = visibleNetworks(gateway);
+        if (visible == null || visible.isEmpty()) {
+            return false;
+        }
+        Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
+        int match = -1;
+        for (Map.Entry<Integer, String> entry : visible.entrySet()) {
+            if (!ssid.equals(entry.getValue())) {
+                continue;
+            }
+            WifiNetworkSpec.Security found = securities == null ? null : securities.get(entry.getKey());
+            if (found == null) {
+                // A configuration of this SSID whose security is unknown: never guess.
+                return false;
+            }
+            if (found == security) {
+                if (match >= 0) {
+                    return false;
+                }
+                match = entry.getKey();
+            }
+        }
+        if (match < 0) {
+            return true;
+        }
+        try {
+            if (gateway.remove(match)) {
+                return true;
+            }
+        } catch (RuntimeException refused) {
+            // Reported below from the read-back.
+        }
+        return goneAfterRemove(gateway, ssid, match);
+    }
+
+    private static Map<Integer, WifiNetworkSpec.Security> securities(Gateway gateway) {
+        try {
+            return gateway.securities();
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
     }
 
     /** After a refused remove: gone only when a non-empty list no longer maps the id to the SSID. */
