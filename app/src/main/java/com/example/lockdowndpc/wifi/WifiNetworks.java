@@ -138,7 +138,7 @@ public final class WifiNetworks {
             List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
             boolean removed = false;
             for (WifiNetworkStore.Entry entry : plan.remove) {
-                if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId())) {
+                if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId(), entry.security())) {
                     first = first == null ? "wifi:remove-failed" : first;
                     continue;
                 }
@@ -198,7 +198,8 @@ public final class WifiNetworks {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
-        if (WifiNetworkInstaller.uninstallReplaced(gateway, previous.ssid(), previous.networkId())) {
+        if (WifiNetworkInstaller.uninstallReplaced(gateway, previous.ssid(), previous.networkId(),
+                previous.security())) {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
@@ -216,7 +217,9 @@ public final class WifiNetworks {
      * same id is live too. After a reboot (or where either boot is unknown) ids may
      * have been handed out again, so an id match alone never clears a record: it is
      * removed only once the Android 12+ ownership read lists that exact id, SSID and
-     * security as this app's, and anything less keeps it pending (and reported).
+     * security as this app's (or forgotten once that complete read no longer carries
+     * the SSID and security at all), and anything less keeps it pending (and
+     * reported). Every decision is {@link WifiNetworkInstaller#presence}.
      * Call with the store lock held.
      *
      * @return how many are still pending
@@ -260,7 +263,7 @@ public final class WifiNetworks {
                 continue;
             }
             boolean gone = sameBoot
-                    ? WifiNetworkInstaller.uninstallReplaced(gateway, old.ssid(), old.networkId())
+                    ? WifiNetworkInstaller.uninstallReplaced(gateway, old.ssid(), old.networkId(), old.security())
                     : WifiNetworkInstaller.uninstallReplacedAfterReboot(gateway, old.ssid(), old.networkId(),
                             old.security());
             if (!gone) {

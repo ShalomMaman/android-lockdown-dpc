@@ -151,35 +151,72 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
         return sets;
     }
 
-    @Override
-    public boolean listsSecurity() {
-        return true;
-    }
-
     /** Names and security types from ONE read of the platform's list. */
     @Override
     public Map<Integer, WifiNetworkInstaller.Listed> listing() {
-        List<WifiConfiguration> configs = configsForSecurities();
-        if (configs == null) {
+        if (wifi == null) {
             return null;
         }
-        Map<Integer, String> names = byId(configs);
+        boolean legacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.S;
+        List<WifiConfiguration> configs;
+        try {
+            configs = legacy ? configuredNetworks() : wifi.getCallerConfiguredNetworks();
+        } catch (SecurityException refused) {
+            return null;
+        }
+        return listingOf(configs, legacy);
+    }
+
+    /**
+     * Android 12 and later list exactly the networks this app created
+     * ({@code getCallerConfiguredNetworks}); before that, {@code getConfiguredNetworks}
+     * lists every app's networks as far as the caller's permissions allow, with no
+     * guarantee that a readable answer is complete. See {@link WifiNetworkInstaller#presence}.
+     */
+    @Override
+    public boolean listingComplete() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+    }
+
+    /**
+     * One platform read as a listing. Null when the read is null, and on Android 8
+     * to 11 ({@code legacy}) also when it is empty: Android 10 and 11 return an empty
+     * list without location access, so there empty means unreadable. An id listed
+     * under different names gets a null name; every security type listed for an id
+     * is kept, and one this app cannot classify marks the entry unclassified.
+     */
+    static Map<Integer, WifiNetworkInstaller.Listed> listingOf(List<WifiConfiguration> configs, boolean legacy) {
+        if (configs == null || (legacy && configs.isEmpty())) {
+            return null;
+        }
+        Map<Integer, String> names = new HashMap<>();
+        java.util.Set<Integer> conflicting = new java.util.HashSet<>();
         Map<Integer, java.util.Set<WifiNetworkSpec.Security>> sets = new HashMap<>();
         java.util.Set<Integer> unclassified = new java.util.HashSet<>();
         for (WifiConfiguration config : configs) {
+            if (config == null) {
+                return null;
+            }
+            int id = config.networkId;
+            String name = unquote(config.SSID);
+            String previous = names.putIfAbsent(id, name);
+            if (previous != null && !previous.equals(name)) {
+                conflicting.add(id);
+            }
             WifiNetworkSpec.Security security = securityOf(config);
-            java.util.Set<WifiNetworkSpec.Security> set = sets.computeIfAbsent(config.networkId,
-                    id -> java.util.EnumSet.noneOf(WifiNetworkSpec.Security.class));
+            java.util.Set<WifiNetworkSpec.Security> set = sets.computeIfAbsent(id,
+                    key -> java.util.EnumSet.noneOf(WifiNetworkSpec.Security.class));
             if (security == null) {
-                unclassified.add(config.networkId);
+                unclassified.add(id);
             } else {
                 set.add(security);
             }
         }
         Map<Integer, WifiNetworkInstaller.Listed> out = new HashMap<>();
         for (Map.Entry<Integer, String> entry : names.entrySet()) {
-            out.put(entry.getKey(), new WifiNetworkInstaller.Listed(entry.getValue(),
-                    sets.get(entry.getKey()), unclassified.contains(entry.getKey())));
+            int id = entry.getKey();
+            out.put(id, new WifiNetworkInstaller.Listed(conflicting.contains(id) ? null : entry.getValue(),
+                    sets.get(id), unclassified.contains(id)));
         }
         return out;
     }

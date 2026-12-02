@@ -81,4 +81,104 @@ public class AndroidWifiGatewaySecurityTest {
         assertTrue(AndroidWifiGateway.uniqueSecurities(List.of(none, a)).isEmpty());
         assertTrue(AndroidWifiGateway.uniqueSecurities(List.of(a, none)).isEmpty());
     }
+
+    private static WifiConfiguration named(int id, String ssid, int keyMgmt) {
+        WifiConfiguration c = listed(id, keyMgmt);
+        c.SSID = AndroidWifiGateway.quote(ssid);
+        return c;
+    }
+
+    @Test
+    public void aNullReadIsNoListingAndALegacyEmptyReadIsNoListingEither() {
+        assertNull(AndroidWifiGateway.listingOf(null, false));
+        assertNull(AndroidWifiGateway.listingOf(null, true));
+        // Android 10 and 11 return an empty list without location access: unreadable.
+        assertNull(AndroidWifiGateway.listingOf(List.of(), true));
+        // Android 12+: an empty answer is a listing, which presence() still never trusts.
+        assertTrue(AndroidWifiGateway.listingOf(List.of(), false).isEmpty());
+    }
+
+    @Test
+    public void oneReadCarriesTheNameAndEveryTypeInEitherOrder() {
+        WifiConfiguration psk = named(7, "Staff", WifiConfiguration.KeyMgmt.WPA_PSK);
+        WifiConfiguration sae = named(7, "Staff", WifiConfiguration.KeyMgmt.SAE);
+        for (List<WifiConfiguration> order : List.of(List.of(psk, sae), List.of(sae, psk))) {
+            WifiNetworkInstaller.Listed entry = AndroidWifiGateway.listingOf(order, false).get(7);
+            assertEquals("Staff", entry.ssid());
+            assertEquals(java.util.EnumSet.of(WifiNetworkSpec.Security.WPA, WifiNetworkSpec.Security.SAE),
+                    entry.securities());
+            assertFalse(entry.confirmed());
+        }
+        WifiNetworkInstaller.Listed single = AndroidWifiGateway.listingOf(List.of(psk), false).get(7);
+        assertTrue(single.confirmed());
+    }
+
+    @Test
+    public void anUnclassifiedEntryNextToATypedOneIsNotConfirmedInEitherOrder() {
+        WifiConfiguration psk = named(7, "Staff", WifiConfiguration.KeyMgmt.WPA_PSK);
+        WifiConfiguration wep = named(7, "Staff", WifiConfiguration.KeyMgmt.NONE);
+        wep.wepKeys[0] = "\"abcde\"";
+        for (List<WifiConfiguration> order : List.of(List.of(psk, wep), List.of(wep, psk))) {
+            WifiNetworkInstaller.Listed entry = AndroidWifiGateway.listingOf(order, false).get(7);
+            assertTrue(entry.unclassified());
+            assertFalse(entry.confirmed());
+        }
+    }
+
+    @Test
+    public void anIdListedUnderTwoNamesHasNoName() {
+        WifiConfiguration a = named(7, "Staff", WifiConfiguration.KeyMgmt.WPA_PSK);
+        WifiConfiguration b = named(7, "Lab", WifiConfiguration.KeyMgmt.WPA_PSK);
+        assertNull(AndroidWifiGateway.listingOf(List.of(a, b), false).get(7).ssid());
+    }
+
+    /** A gateway over a fixed platform read, as AndroidWifiGateway would see it. */
+    private static final class Read implements WifiNetworkInstaller.Gateway {
+        final List<WifiConfiguration> configs;
+        final boolean legacy;
+        int removeCalls;
+
+        Read(List<WifiConfiguration> configs, boolean legacy) {
+            this.configs = configs;
+            this.legacy = legacy;
+        }
+
+        @Override public int add(WifiNetworkSpec spec, char[] secret) { return -1; }
+        @Override public boolean remove(int networkId) { removeCalls++; return true; }
+        @Override public boolean enable(int networkId, boolean connect) { return false; }
+        @Override public java.util.Map<Integer, String> ownNetworks() { return null; }
+        @Override public java.util.Map<Integer, WifiNetworkInstaller.Listed> listing() {
+            return AndroidWifiGateway.listingOf(configs, legacy);
+        }
+        @Override public boolean listingComplete() { return !legacy; }
+    }
+
+    private static WifiNetworkInstaller.Presence presence(List<WifiConfiguration> configs, boolean legacy,
+                                                          boolean idsFromThisBoot) {
+        return WifiNetworkInstaller.presence(new Read(configs, legacy), "Staff", 7,
+                WifiNetworkSpec.Security.WPA, idsFromThisBoot);
+    }
+
+    @Test
+    public void theConvertedListingDecidesPresence() {
+        WifiConfiguration staff = named(7, "Staff", WifiConfiguration.KeyMgmt.WPA_PSK);
+        WifiConfiguration staffSae = named(7, "Staff", WifiConfiguration.KeyMgmt.SAE);
+        WifiConfiguration lab = named(8, "Lab", WifiConfiguration.KeyMgmt.WPA_PSK);
+        WifiNetworkInstaller.Presence present = WifiNetworkInstaller.Presence.PRESENT;
+        WifiNetworkInstaller.Presence absent = WifiNetworkInstaller.Presence.ABSENT;
+        WifiNetworkInstaller.Presence unknown = WifiNetworkInstaller.Presence.UNKNOWN;
+
+        assertEquals(present, presence(List.of(staff, lab), false, true));
+        assertEquals(present, presence(List.of(staff, lab), false, false));
+        assertEquals(absent, presence(List.of(lab), false, true));
+        assertEquals(unknown, presence(null, false, true));
+        assertEquals(unknown, presence(List.of(), false, true));
+        assertEquals(unknown, presence(List.of(), true, true));
+        assertEquals(unknown, presence(List.of(staff, staffSae), false, true));
+        assertEquals(unknown, presence(List.of(staffSae, staff), false, true));
+        // Android 8 to 11: confirms the id within its boot, never absence, never after a reboot.
+        assertEquals(present, presence(List.of(staff, lab), true, true));
+        assertEquals(unknown, presence(List.of(staff, lab), true, false));
+        assertEquals(unknown, presence(List.of(lab), true, true));
+    }
 }
