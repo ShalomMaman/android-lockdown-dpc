@@ -179,7 +179,7 @@ public final class SetupPolicyStore {
     }
 
     /** Whether the last policy pass held hides back for setup. */
-    public static boolean lastPassDeferredHides(Context context) {
+    public static boolean readLastPassDeferredHides(Context context) {
         try {
             return prefs(context).getBoolean(KEY_LAST_PASS_DEFERRED, false);
         } catch (RuntimeException unreadable) {

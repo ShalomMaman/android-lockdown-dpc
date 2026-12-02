@@ -218,7 +218,7 @@ public final class DeviceHealthCollector {
             // for setup is stored with this flag (and, under local policy, as not
             // verified), and the flag clears with the first pass that applies them.
             String deferred = com.example.lockdowndpc.policy.SetupPolicyStore.HIDES_DEFERRED_FLAG;
-            if (com.example.lockdowndpc.policy.SetupPolicyStore.lastPassDeferredHides(context)) {
+            if (com.example.lockdowndpc.policy.SetupPolicyStore.readLastPassDeferredHides(context)) {
                 if (!errors.contains(deferred)) {
                     errors.add(deferred);
                 }

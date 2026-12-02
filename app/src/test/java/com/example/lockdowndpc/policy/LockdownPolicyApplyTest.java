@@ -282,7 +282,7 @@ public class LockdownPolicyApplyTest {
         LockdownPolicyController.apply(context);
         assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
         assertEquals(AllowedAppsStore.PolicyState.ACTIVE, AllowedAppsStore.getPolicyState(context));
-        assertFalse(SetupPolicyStore.lastPassDeferredHides(context));
+        assertFalse(SetupPolicyStore.readLastPassDeferredHides(context));
     }
 
     /**
