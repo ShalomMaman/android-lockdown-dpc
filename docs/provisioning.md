@@ -324,7 +324,19 @@ tiles come back at opening time. The alarm is exact when Android allows exact
 alarms (always before Android 12; on Android 14 and later only after **Alarms
 and reminders** is allowed for Device Guard in Settings). Otherwise Android may
 deliver it several minutes late, and the kiosk status readback says so
-(`kiosk-school-hours:alarm-inexact`).
+(`kiosk-school-hours:alarm-inexact`). The permission is checked again on every
+policy pass and kiosk restore, because Android cancels an exact alarm without
+telling the app when the permission is taken away.
+
+A closing counts as done only when the lock task allowlist reads back exactly
+as written and the resting screen is confirmed in front (or the screen is off
+with lock task holding Device Guard alone). Until then the status readback
+shows `kiosk-school-hours:close-host-unconfirmed` (or `close-unverified`,
+`open-unverified`, `open-withheld`, `readback-failed`) and the kiosk tries
+again a minute later. Openings and closings follow the wall clock across
+daylight-saving changes: a start time that falls in the skipped hour opens when
+the clock jumps, and one that falls in the repeated hour opens, closes and
+reopens with the wall clock.
 
 **End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
 an "End lesson" button below the tiles; a kiosk without a tiles screen (one

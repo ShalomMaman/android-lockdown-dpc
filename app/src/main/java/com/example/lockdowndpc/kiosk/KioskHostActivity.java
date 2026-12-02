@@ -65,6 +65,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.classroom.RestingScreen;
 import com.example.lockdowndpc.classroom.SchoolHours;
+import com.example.lockdowndpc.classroom.SchoolHoursScheduler;
 import com.example.lockdowndpc.classroom.SessionClear;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AuditEvent;
@@ -171,6 +172,59 @@ public final class KioskHostActivity extends AppCompatActivity {
     LinearLayout restView;
     private TextView restNext;
     private boolean renderedResting;
+    /** Between onResume and onPause. */
+    private boolean resumed;
+
+    /**
+     * A kiosk host is resumed on its resting (or safe error) screen, not on
+     * sites or app tiles. Read by the school-hours closing, which counts only
+     * once this is confirmed ({@link KioskController}).
+     */
+    private static volatile boolean closedScreenResumed;
+    /** How many Device Guard activities are resumed (any screen of this app). */
+    private static final java.util.concurrent.atomic.AtomicInteger OWN_RESUMED =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicBoolean OWN_WATCHED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Whether a kiosk host is resumed on its resting or safe error screen. */
+    static boolean closedScreenInFront() {
+        return closedScreenResumed;
+    }
+
+    /** Whether any Device Guard screen is resumed (watched once a kiosk host exists). */
+    static boolean ownScreenInFront() {
+        return OWN_RESUMED.get() > 0;
+    }
+
+    /** Robolectric shares statics between tests: forget screens left resumed. */
+    static void resetScreensForTesting() {
+        closedScreenResumed = false;
+        OWN_RESUMED.set(0);
+    }
+
+    private void noteClosedScreen() {
+        closedScreenResumed = resumed && (renderedResting || !renderedUsable);
+    }
+
+    private void watchOwnScreens() {
+        if (!OWN_WATCHED.compareAndSet(false, true)) {
+            return;
+        }
+        getApplication().registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(android.app.Activity activity) {
+                OWN_RESUMED.incrementAndGet();
+            }
+            @Override public void onActivityPaused(android.app.Activity activity) {
+                OWN_RESUMED.updateAndGet(count -> Math.max(0, count - 1));
+            }
+            @Override public void onActivityCreated(android.app.Activity activity, Bundle state) {}
+            @Override public void onActivityStarted(android.app.Activity activity) {}
+            @Override public void onActivityStopped(android.app.Activity activity) {}
+            @Override public void onActivitySaveInstanceState(android.app.Activity activity, Bundle state) {}
+            @Override public void onActivityDestroyed(android.app.Activity activity) {}
+        });
+    }
 
     private KioskIconLoader icons;
     private KioskPresentation presentation = KioskPresentation.DEFAULT;
@@ -254,6 +308,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             if (renderedResting != (renderedUsable && restingNow())) {
                 // School hours began or ended while this screen was showing.
                 render();
+                noteClosedScreen();
             }
             if (clock != null) {
                 clock.postDelayed(this, 10_000L);
@@ -278,6 +333,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        watchOwnScreens();
         bindStrings(KioskConfigStore.readPresentation(this).locale());
         icons = new KioskIconLoader(getCacheDir());
         buildViews();
@@ -312,9 +368,18 @@ public final class KioskHostActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         render();
         clock.removeCallbacks(tick);
         tick.run();
+        noteClosedScreen();
+        if (closedScreenResumed
+                && KioskController.CLOSE_HOST_UNCONFIRMED.equals(SchoolHoursScheduler.pendingProblem(this))) {
+            // A closing waits only for this screen to be confirmed in front:
+            // confirm it now rather than at the retry alarm. Any other problem
+            // waits for its retry, so this never loops with the host's start.
+            SchoolHoursScheduler.onChange(this, null);
+        }
         try {
             showBattery(ContextCompat.registerReceiver(this, batteryReceiver,
                     new IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED));
@@ -326,6 +391,8 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        resumed = false;
+        closedScreenResumed = false;
         clock.removeCallbacks(tick);
         // The sheet never outlives the screen it was opened on, nor its session.
         adminSheet.dismiss();
@@ -519,6 +586,7 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        closedScreenResumed = false;
         stopOfflineTimers();
         if (icons != null) {
             icons.shutdown();

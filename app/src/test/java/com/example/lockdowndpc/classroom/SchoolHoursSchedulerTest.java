@@ -79,6 +79,18 @@ public class SchoolHoursSchedulerTest {
     }
 
     @Test
+    public void aRecordedExactAlarmIsNotTrustedOnceThePermissionIsRevoked() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true);
+        assertEquals(SchoolHoursScheduler.AlarmMode.EXACT,
+                SchoolHoursScheduler.armAfterPass(context, at("2026-12-01T15:59:59")));
+        ShadowAlarmManager.setCanScheduleExactAlarms(false);
+        assertEquals(List.of("kiosk-school-hours:alarm-inexact"), SchoolHoursScheduler.statusProblems(context));
+        assertTrue(SchoolHoursScheduler.recheckExactAlarm(context));
+        assertEquals(SchoolHoursScheduler.AlarmMode.INEXACT, SchoolHoursScheduler.lastArmed(context).mode());
+        assertEquals(at("2026-12-01T16:00").toEpochMilli(), SchoolHoursScheduler.lastArmed(context).triggerMillis());
+    }
+
+    @Test
     public void aReArmAfterClosingTimeDoesNotSkipAClosingThatWasNotApplied() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true);
         // The last pass applied the hours just before closing.

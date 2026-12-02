@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import android.app.ActivityManager;
 import android.app.Application;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
@@ -12,6 +13,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.os.PowerManager;
 
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 import com.example.lockdowndpc.classroom.SchoolClock;
@@ -68,6 +70,7 @@ public final class KioskSchoolHoursDeviceTest {
     @Before
     public void setUp() {
         context = RuntimeEnvironment.getApplication();
+        KioskHostActivity.resetScreensForTesting();
         dpm = context.getSystemService(DevicePolicyManager.class);
         admin = LockdownAdminReceiver.componentName(context);
         Shadows.shadowOf(dpm).setDeviceOwner(admin);
@@ -108,8 +111,24 @@ public final class KioskSchoolHoursDeviceTest {
         Intent started = shadow.getNextStartedActivity();
         assertNotNull("host not brought forward", started);
         assertEquals(KioskHostActivity.class.getName(), started.getComponent().getClassName());
-        assertEquals(List.of(), SchoolHoursScheduler.statusProblems(context));
+        // Not yet a success: the host has not been seen in front, so the
+        // closing is reported and its retry stays armed.
+        assertEquals(List.of("kiosk-school-hours:close-host-unconfirmed"),
+                SchoolHoursScheduler.statusProblems(context));
+        assertTrue(SchoolHoursScheduler.applyProblemPending(context));
         assertEquals(at("2026-12-02T07:30").toEpochMilli(), SchoolHoursScheduler.lastArmed(context).triggerMillis());
+
+        // The retry finds lock task LOCKED to Device Guard alone with the screen
+        // off: no other app can be in front, so the closing is confirmed.
+        Shadows.shadowOf(context.getSystemService(ActivityManager.class))
+                .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED);
+        Shadows.shadowOf(context.getSystemService(PowerManager.class)).turnScreenOn(false);
+        shadow.clearNextStartedActivities();
+        KioskController.reconcileSchoolHours(context);
+        assertEquals(List.of(), SchoolHoursScheduler.statusProblems(context));
+        assertFalse(SchoolHoursScheduler.applyProblemPending(context));
+        assertEquals("a confirmed closing does not pull the host forward again",
+                null, shadow.getNextStartedActivity());
         for (String problem : KioskController.readBack(context, dpm, admin)) {
             assertFalse(problem, problem.startsWith("kiosk-readback:lock-task-"));
         }
@@ -119,6 +138,47 @@ public final class KioskSchoolHoursDeviceTest {
         KioskController.reconcileSchoolHours(context);
         assertTrue(dpm.isLockTaskPermitted(READER));
         assertEquals(at("2026-12-02T16:00").toEpochMilli(), SchoolHoursScheduler.lastArmed(context).triggerMillis());
+    }
+
+    @Test
+    public void tilesThatDoNotReturnDuringAnOverrideKeepTheRetryArmed() {
+        List<String> errors = new ArrayList<>();
+        clock("2026-12-01T20:00");
+        KioskController.reconcile(context, dpm, admin, errors);
+        assertFalse(dpm.isLockTaskPermitted(READER));
+        // Containment can no longer be vouched for, so the tiles are withheld.
+        assertTrue(KioskConfigStore.writeTileContainment(context, KioskConfigStore.readTileSuspended(context), false));
+        AdminAuthority authority = AdminAuthority.localSession(context);
+        assertNotNull(authority);
+        assertTrue(AuthorizedPolicyWriter.openOutsideSchoolHours(context, authority,
+                at("2026-12-01T20:30").toEpochMilli()));
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> true);
+        KioskController.reconcileSchoolHours(context);
+        // The override should bring the tile back; it did not, so that is
+        // reported and retried rather than recorded as applied.
+        assertFalse(dpm.isLockTaskPermitted(READER));
+        assertEquals(List.of("kiosk-school-hours:open-withheld"), SchoolHoursScheduler.statusProblems(context));
+        assertTrue(SchoolHoursScheduler.applyProblemPending(context));
+    }
+
+    @Test
+    public void aRevokedExactAlarmIsReArmedAndReportedOnTheNextPass() {
+        List<String> errors = new ArrayList<>();
+        KioskController.reconcile(context, dpm, admin, errors);
+        assertEquals(SchoolHoursScheduler.AlarmMode.EXACT, SchoolHoursScheduler.lastArmed(context).mode());
+        // Revoked later: Android cancels the exact alarm and sends nothing.
+        ShadowAlarmManager.setCanScheduleExactAlarms(false);
+        // The recorded EXACT is not trusted by the readback.
+        assertTrue(SchoolHoursScheduler.statusProblems(context).contains("kiosk-school-hours:alarm-inexact"));
+        // The next policy pass re-arms the window fallback.
+        KioskController.reconcile(context, dpm, admin, errors);
+        assertEquals(SchoolHoursScheduler.AlarmMode.INEXACT, SchoolHoursScheduler.lastArmed(context).mode());
+        assertEquals(at("2026-12-01T16:00").toEpochMilli(), SchoolHoursScheduler.lastArmed(context).triggerMillis());
+        // Granted again: exact once more on the next restore or pass.
+        ShadowAlarmManager.setCanScheduleExactAlarms(true);
+        assertTrue(SchoolHoursScheduler.recheckExactAlarm(context));
+        assertEquals(SchoolHoursScheduler.AlarmMode.EXACT, SchoolHoursScheduler.lastArmed(context).mode());
+        assertFalse(SchoolHoursScheduler.recheckExactAlarm(context));
     }
 
     private static void clock(String local) {

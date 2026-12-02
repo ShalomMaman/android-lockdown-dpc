@@ -14,15 +14,19 @@ import android.app.Instrumentation;
 import android.app.admin.DevicePolicyManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.webkit.WebView;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
 import androidx.test.runner.lifecycle.Stage;
 
+import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 import com.example.lockdowndpc.classroom.SchoolClock;
 import com.example.lockdowndpc.classroom.SchoolHours;
 import com.example.lockdowndpc.classroom.SchoolHoursScheduler;
@@ -36,6 +40,7 @@ import com.example.lockdowndpc.kiosk.KioskSite;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
 import com.example.lockdowndpc.policy.AdminAuthority;
 import com.example.lockdowndpc.policy.AuthorizedPolicyWriter;
+import com.example.lockdowndpc.policy.LockdownPackages;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.security.AdminSession;
 
@@ -104,6 +109,67 @@ public class SchoolHoursTileClosingTest {
         }
         assertTrue("could not select local management", ManagementModeStore.selectLocal(context));
         AdminSession.unlock();
+        requireFreshWebViewProcess();
+    }
+
+    /**
+     * The kiosk's tile containment suspends every browser, and on Android 8/9
+     * images Chrome is often the WebView provider. Suspending a package
+     * force-stops it, and Android kills every process that has loaded its code
+     * with it. When an earlier test in this process showed a WebView (the
+     * multi-site smoke test does), that is the instrumentation process itself,
+     * so the run would end in "Process crashed" rather than a result. The
+     * device matrix therefore runs this class in its own instrumentation
+     * process ({@code -e isolatedTileTest true}); run with other WebView tests
+     * in one process, it is skipped instead.
+     */
+    private void requireFreshWebViewProcess() {
+        PackageInfo provider;
+        try {
+            provider = WebView.getCurrentWebViewPackage();
+        } catch (RuntimeException unknown) {
+            return;
+        }
+        if (provider == null || provider.applicationInfo == null) {
+            return;
+        }
+        String packageName = provider.packageName;
+        boolean contained = LockdownPackages.ALWAYS_BLOCKED.contains(packageName)
+                || LockdownPackages.KNOWN_BROWSER_AND_SOCIAL.contains(packageName)
+                || KioskController.hasBrowserEvidence(context, packageName);
+        boolean suspended;
+        try {
+            suspended = dpm.isPackageSuspended(LockdownAdminReceiver.componentName(context), packageName);
+        } catch (PackageManager.NameNotFoundException gone) {
+            return;
+        }
+        if (!contained || suspended || !loadedInThisProcess(provider.applicationInfo.sourceDir)) {
+            return;
+        }
+        String message = "WebView provider " + packageName + " is loaded in this process and the tile"
+                + " containment will suspend it (Android kills this process with it); run this class alone:"
+                + " am instrument -e class " + getClass().getName() + " -e isolatedTileTest true";
+        if ("true".equals(InstrumentationRegistry.getArguments().getString("isolatedTileTest"))) {
+            fail(message);
+        }
+        assumeTrue(message, false);
+    }
+
+    private static boolean loadedInThisProcess(String sourceDir) {
+        if (sourceDir == null || sourceDir.isEmpty()) {
+            return false;
+        }
+        try (BufferedReader maps = new BufferedReader(new InputStreamReader(
+                new java.io.FileInputStream("/proc/self/maps"), StandardCharsets.UTF_8))) {
+            for (String line = maps.readLine(); line != null; line = maps.readLine()) {
+                if (line.endsWith(sourceDir)) {
+                    return true;
+                }
+            }
+        } catch (IOException unreadable) {
+            // Unknown: assume not loaded; a crash would still show in the run.
+        }
+        return false;
     }
 
     @After
@@ -221,15 +287,32 @@ public class SchoolHoursTileClosingTest {
 
     /**
      * The lock task allowlist reads back as the hours require (no tile while
-     * closed, the tile while open) and no closing or opening problem is recorded.
+     * closed, the tile while open) and no closing or opening problem is
+     * recorded. A closing counts only once the host is confirmed in front,
+     * which its resume reports on the policy thread, so this waits for it.
      */
     private void assertClosingVerified() {
-        List<String> status = KioskController.readBackForStatus(context);
-        assertNotNull(status);
-        for (String problem : status) {
-            assertFalse(status.toString(), problem.startsWith("kiosk-readback:lock-task-"));
-            assertFalse(status.toString(), problem.startsWith("kiosk-school-hours:")
-                    && !problem.startsWith("kiosk-school-hours:alarm-"));
+        List<String> last = new ArrayList<>();
+        try {
+            waitFor("closing or opening verified", () -> {
+                List<String> status = KioskController.readBackForStatus(context);
+                last.clear();
+                if (status == null) {
+                    last.add("no status (not device owner)");
+                    return false;
+                }
+                last.addAll(status);
+                for (String problem : status) {
+                    if (problem.startsWith("kiosk-readback:lock-task-")
+                            || problem.startsWith("kiosk-school-hours:")
+                            && !problem.startsWith("kiosk-school-hours:alarm-")) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        } catch (AssertionError timedOut) {
+            throw new AssertionError(timedOut.getMessage() + ": " + last, timedOut);
         }
     }
 

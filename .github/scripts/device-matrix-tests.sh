@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the instrumented suite (the kiosk smoke test and RemoteOnArtTest) on an
+# Runs the instrumented suite (the kiosk smoke test, RemoteOnArtTest and, in
+# its own process, the school-hours tile test) on an
 # already booted emulator with the app provisioned as device owner. Called by
 # .github/workflows/device-matrix.yml from inside
 # reactivecircus/android-emulator-runner; also usable by hand against a
@@ -64,15 +65,27 @@ adb logcat -v threadtime > "$OUT/logcat.txt" 2>&1 &
 logcat_pid=$!
 trap 'kill "$logcat_pid" 2>/dev/null || true' EXIT
 
+# The school-hours tile test runs in its own instrumentation process. Its
+# kiosk suspends every browser, and on Android 8/9 images Chrome is the WebView
+# provider: suspending it kills every process that loaded the WebView, which
+# after the multi-site smoke test is the shared instrumentation process.
+TILE_TEST="com.example.lockdowndpc.devicematrix.SchoolHoursTileClosingTest"
+
 set +e
-adb shell am instrument -w -e requireDeviceOwner true "$RUNNER" | tee "$OUT/instrument.txt"
+adb shell am instrument -w -e requireDeviceOwner true -e notClass "$TILE_TEST" "$RUNNER" \
+  | tee "$OUT/instrument.txt"
+adb shell am instrument -w -e requireDeviceOwner true -e isolatedTileTest true -e class "$TILE_TEST" "$RUNNER" \
+  | tee "$OUT/instrument-tile.txt"
 set -e
 
 elapsed=$(( $(date +%s) - started ))
 echo "API ${sdk}: on-device phase took ${elapsed}s" | tee "$OUT/timing.txt"
 
-# `am instrument` exits 0 even when tests fail; judge by its summary line.
-if grep -q '^OK (' "$OUT/instrument.txt" && ! grep -q 'OK (0 tests)' "$OUT/instrument.txt"; then
+# `am instrument` exits 0 even when tests fail; judge each run by its summary line.
+passed() {
+  grep -q '^OK (' "$1" && ! grep -q 'OK (0 tests)' "$1"
+}
+if passed "$OUT/instrument.txt" && passed "$OUT/instrument-tile.txt"; then
   echo "Instrumented tests passed on API ${sdk}."
   exit 0
 fi

@@ -36,7 +36,10 @@ import java.util.Locale;
  * {@code setWindow}, which Android may deliver several minutes late; that
  * fallback is recorded and reported by the kiosk status readback
  * ({@link #statusProblems}) so an administrator can grant "Alarms and
- * reminders".
+ * reminders". Android cancels an exact alarm when that permission is revoked
+ * without telling the app, so the permission is re-checked on every policy
+ * pass and kiosk restore ({@link #recheckExactAlarm}) and the readback never
+ * trusts a recorded EXACT alone.
  *
  * <p><b>One snapshot.</b> A kiosk pass computes the lock task allowlist and the
  * next alarm from the same instant ({@link #armAfterPass}). A re-arm that does
@@ -150,6 +153,57 @@ public final class SchoolHoursScheduler {
     }
 
     /**
+     * Re-checks the exact-alarm permission against how the alarm was last
+     * armed, and re-arms when they differ. Android cancels exact alarms when
+     * "Alarms and reminders" is revoked without sending the permission-change
+     * broadcast, so a recorded {@link AlarmMode#EXACT} is never trusted on its
+     * own: every policy pass and kiosk restore calls this, and a revoked
+     * permission re-arms the {@code setWindow} fallback (reported by
+     * {@link #statusProblems}). A permission granted since an inexact arm
+     * re-arms exact.
+     *
+     * @return true when the alarm was re-armed
+     */
+    public static boolean recheckExactAlarm(Context context) {
+        Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
+        AlarmMode recorded = lastArmed(app).mode();
+        if (recorded != AlarmMode.EXACT && recorded != AlarmMode.INEXACT) {
+            return false;
+        }
+        AlarmManager alarms = app.getSystemService(AlarmManager.class);
+        boolean exact;
+        try {
+            exact = alarms != null && exactPermitted(alarms);
+        } catch (RuntimeException unreadable) {
+            exact = false;
+        }
+        if (exact == (recorded == AlarmMode.EXACT)) {
+            return false;
+        }
+        Log.w(TAG, "Exact alarm permission changed (recorded " + recorded.wire() + "): re-arming");
+        schedule(app);
+        return true;
+    }
+
+    /**
+     * The mode the alarm effectively has now: a recorded EXACT whose permission
+     * has since been revoked has been cancelled by Android and counts as
+     * inexact until it is re-armed.
+     */
+    static AlarmMode effectiveMode(Context context) {
+        AlarmMode recorded = lastArmed(context).mode();
+        if (recorded != AlarmMode.EXACT) {
+            return recorded;
+        }
+        AlarmManager alarms = context.getApplicationContext().getSystemService(AlarmManager.class);
+        try {
+            return alarms != null && exactPermitted(alarms) ? AlarmMode.EXACT : AlarmMode.INEXACT;
+        } catch (RuntimeException unreadable) {
+            return AlarmMode.INEXACT;
+        }
+    }
+
+    /**
      * Records how the hours were last applied to the app tiles: null when the
      * write verified, otherwise the first problem. A problem arms a retry in
      * {@link #RETRY_MILLIS}; success cancels a pending one.
@@ -172,6 +226,16 @@ public final class SchoolHoursScheduler {
         }
     }
 
+    /** The problem of the last closing or opening that did not verify (a retry is armed), or null. */
+    public static String pendingProblem(Context context) {
+        return prefs(context.getApplicationContext()).getString(KEY_APPLY_ERROR, null);
+    }
+
+    /** Whether the last closing or opening did not verify (a retry is armed). */
+    public static boolean applyProblemPending(Context context) {
+        return pendingProblem(context) != null;
+    }
+
     /** The last armed alarm, as recorded. */
     public static Armed lastArmed(Context context) {
         SharedPreferences preferences = prefs(context.getApplicationContext());
@@ -191,7 +255,7 @@ public final class SchoolHoursScheduler {
      */
     public static List<String> statusProblems(Context context) {
         List<String> problems = new ArrayList<>();
-        AlarmMode mode = lastArmed(context).mode();
+        AlarmMode mode = effectiveMode(context);
         if (mode == AlarmMode.INEXACT || mode == AlarmMode.REFUSED) {
             problems.add("kiosk-school-hours:alarm-" + mode.wire());
         }
