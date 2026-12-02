@@ -69,7 +69,7 @@ val remoteEnrolmentInRelease = false
 android {
     namespace = "com.example.lockdowndpc"
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 1 }
     }
 
     defaultConfig {
