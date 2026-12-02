@@ -172,38 +172,93 @@ public final class WifiNetworkInstaller {
             return Result.failed("wifi:add-failed");
         }
         Map<Integer, String> own = ownNetworks(gateway);
-        boolean takenOver = false;
-        if (own == null || !own.containsKey(id)) {
-            // Another app created this configuration, or this release cannot say who
-            // did: take it over, so hiding that app can never delete it. This is the
-            // one removal not gated by presence(): the id is the one the platform
-            // returned for this very spec in the add just above (not a stored id), and
-            // it is saved again at once. Android 10 and 11 cannot list networks at all,
-            // so a listing gate here would end every takeover on those releases.
-            boolean removed;
-            try {
-                removed = gateway.remove(id);
-            } catch (RuntimeException refused) {
-                removed = false;
+        if (own != null && own.containsKey(id)) {
+            String code = enable(gateway, id, false) ? "wifi:saved" : "wifi:enable-failed";
+            return new Result(readBack(gateway, spec.ssid(), id), id, code);
+        }
+        return takeOver(gateway, spec, secret, id);
+    }
+
+    /**
+     * Makes the configuration {@code foreignId} (another app's, or one whose creator
+     * this release cannot read) the Device Owner's own, restoring the network when
+     * the save after the remove fails, and reporting a takeover that could not be
+     * repaired instead of failing silently.
+     *
+     * <p>Why the old configuration is removed first: saving the new configuration before removing the old one is not possible on
+     * any supported release (Android 8 to 16): the platform keeps ONE configuration
+     * per SSID and security type, so a second save with the same values only updates
+     * {@code foreignId} in place and keeps its creator. The order is therefore
+     * remove, then save, and every failure after the remove is repaired here:
+     *
+     * <ul>
+     *   <li>The remove returns false: nothing changed; the network stays saved under
+     *       {@code foreignId}, reported {@code wifi:not-owned}.</li>
+     *   <li>The remove throws: whether it went through is unknown, so the network is
+     *       saved again. An update of a configuration still there keeps its id
+     *       ({@code wifi:not-owned}); a new id means the remove did go through and the
+     *       network is now this app's (a completed takeover).</li>
+     *   <li>The re-save after a confirmed remove returns -1 or throws: the removed
+     *       configuration carried exactly the values the first add of
+     *       {@link #install} had just written, so it is restored by saving the same
+     *       values once more. A restored network is reported with the warning code
+     *       {@code wifi:takeover-restored}.</li>
+     *   <li>Nothing could be saved again: {@link State#FAILED} with
+     *       {@code wifi:takeover-failed}, never a silent loss. The provisioning seed
+     *       then retries on its fallback, and a policy apply removes nothing.</li>
+     * </ul>
+     *
+     * <p>This is the one removal not gated by {@link #presence}: the id is the one the
+     * platform returned for this very spec in the add just before (not a stored id),
+     * and it is saved again at once. Android 10 and 11 cannot list networks at all,
+     * so a listing gate here would end every takeover on those releases.
+     */
+    private static Result takeOver(Gateway gateway, WifiNetworkSpec spec, char[] secret, int foreignId) {
+        Boolean removed;
+        try {
+            removed = gateway.remove(foreignId);
+        } catch (RuntimeException uncertain) {
+            removed = null;
+        }
+        if (Boolean.FALSE.equals(removed)) {
+            // Saved with our values, but still (or possibly) owned by another app.
+            enable(gateway, foreignId, false);
+            return new Result(State.UNVERIFIED, foreignId, "wifi:not-owned");
+        }
+        int id = save(gateway, spec, secret);
+        String code = "wifi:saved";
+        if (removed == null) {
+            if (id < 0) {
+                // Possibly removed, and nothing could be saved in its place.
+                return Result.failed("wifi:takeover-failed");
             }
-            if (removed) {
-                try {
-                    id = gateway.add(spec, secret);
-                } catch (RuntimeException refused) {
-                    return Result.failed("wifi:add-failed:" + refused.getClass().getSimpleName());
-                }
-                if (id < 0) {
-                    return Result.failed("wifi:add-failed");
-                }
-                takenOver = true;
-            } else {
-                // Saved with our values, but still (or possibly) owned by another app.
+            if (id == foreignId) {
+                // The remove did not go through: the save updated the same configuration.
                 enable(gateway, id, false);
                 return new Result(State.UNVERIFIED, id, "wifi:not-owned");
             }
+        } else if (id < 0) {
+            // Removed, and the re-save failed: restore the configuration once.
+            id = save(gateway, spec, secret);
+            if (id < 0) {
+                return Result.failed("wifi:takeover-failed");
+            }
+            code = "wifi:takeover-restored";
         }
-        String code = enable(gateway, id, takenOver) ? "wifi:saved" : "wifi:enable-failed";
+        // The device may have been connected through the removed configuration: rejoin.
+        if (!enable(gateway, id, true) && code.equals("wifi:saved")) {
+            code = "wifi:enable-failed";
+        }
         return new Result(readBack(gateway, spec.ssid(), id), id, code);
+    }
+
+    /** The platform's add; -1 when it refused or threw. */
+    private static int save(Gateway gateway, WifiNetworkSpec spec, char[] secret) {
+        try {
+            return gateway.add(spec, secret);
+        } catch (RuntimeException refused) {
+            return -1;
+        }
     }
 
     /**
