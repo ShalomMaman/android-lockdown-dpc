@@ -74,4 +74,38 @@ public final class KioskSchoolHours {
         gone.remove(ownPackage);
         return gone;
     }
+
+    /**
+     * The configured tiles an opening did not put in lock task: compared with
+     * the configured list, not the filtered one written, so a tile dropped
+     * before the write (withheld or refused) keeps the opening's retry armed,
+     * as the status readback reports it missing. Empty while the tiles are
+     * closed.
+     *
+     * @param written the allowlist written and read back
+     */
+    public static List<String> notOpened(Collection<String> configured, Collection<String> written, boolean closed) {
+        if (closed || configured == null) {
+            return List.of();
+        }
+        List<String> missing = new java.util.ArrayList<>();
+        for (String packageName : configured) {
+            if (packageName != null && (written == null || !written.contains(packageName))) {
+                missing.add(packageName);
+            }
+        }
+        return List.copyOf(missing);
+    }
+
+    /**
+     * Whether a closing that is not yet confirmed holds back starting the
+     * host. Only when lock task is LOCKED to Device Guard alone, and then for
+     * a screen that is off or another Device Guard screen (not the kiosk host)
+     * in front. A host still on the sites is always brought to its resting
+     * screen. Holding back never confirms the closing.
+     */
+    public static boolean hostStartDeferred(boolean lockedToDeviceGuardOnly, boolean interactive,
+                                            boolean ownScreenInFront, boolean hostInFront) {
+        return lockedToDeviceGuardOnly && (!interactive || (ownScreenInFront && !hostInFront));
+    }
 }

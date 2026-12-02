@@ -119,11 +119,20 @@ public final class KioskSchoolHoursDeviceTest {
         assertEquals(at("2026-12-02T07:30").toEpochMilli(), SchoolHoursScheduler.lastArmed(context).triggerMillis());
 
         // The retry finds lock task LOCKED to Device Guard alone with the screen
-        // off: no other app can be in front, so the closing is confirmed.
+        // off: the host is not pulled forward again, but the resting screen is
+        // not seen either, so the closing is not yet a success.
         Shadows.shadowOf(context.getSystemService(ActivityManager.class))
                 .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED);
         Shadows.shadowOf(context.getSystemService(PowerManager.class)).turnScreenOn(false);
         shadow.clearNextStartedActivities();
+        KioskController.reconcileSchoolHours(context);
+        assertEquals(List.of("kiosk-school-hours:close-host-unconfirmed"),
+                SchoolHoursScheduler.statusProblems(context));
+        assertTrue(SchoolHoursScheduler.applyProblemPending(context));
+        assertEquals(null, shadow.getNextStartedActivity());
+
+        // The host reports its resting screen shown: now the closing is confirmed.
+        KioskHostActivity.setScreensForTesting(true, true, 1);
         KioskController.reconcileSchoolHours(context);
         assertEquals(List.of(), SchoolHoursScheduler.statusProblems(context));
         assertFalse(SchoolHoursScheduler.applyProblemPending(context));
@@ -138,6 +147,86 @@ public final class KioskSchoolHoursDeviceTest {
         KioskController.reconcileSchoolHours(context);
         assertTrue(dpm.isLockTaskPermitted(READER));
         assertEquals(at("2026-12-02T16:00").toEpochMilli(), SchoolHoursScheduler.lastArmed(context).triggerMillis());
+    }
+
+    @Test
+    public void aHostStillOnTheSitesDoesNotConfirmTheClosing() {
+        KioskController.reconcile(context, dpm, admin, new ArrayList<>());
+        lockedWithScreenOn();
+        // The kiosk host is resumed, but still on the school site, not resting.
+        KioskHostActivity.setScreensForTesting(false, true, 1);
+        ShadowApplication shadow = Shadows.shadowOf(context);
+        clock("2026-12-01T16:00");
+        for (int pass = 0; pass < 2; pass++) {
+            shadow.clearNextStartedActivities();
+            KioskController.reconcileSchoolHours(context);
+            assertFalse(dpm.isLockTaskPermitted(READER));
+            assertEquals(List.of("kiosk-school-hours:close-host-unconfirmed"),
+                    SchoolHoursScheduler.statusProblems(context));
+            assertTrue("retry cancelled before the resting screen was shown",
+                    SchoolHoursScheduler.applyProblemPending(context));
+            Intent started = shadow.getNextStartedActivity();
+            assertNotNull("host not sent to its resting screen", started);
+            assertEquals(KioskHostActivity.class.getName(), started.getComponent().getClassName());
+        }
+        KioskHostActivity.setScreensForTesting(true, true, 1);
+        KioskController.reconcileSchoolHours(context);
+        assertFalse(SchoolHoursScheduler.applyProblemPending(context));
+    }
+
+    @Test
+    public void anotherDeviceGuardScreenKeepsTheRetryArmedWithoutPullingItAway() {
+        KioskController.reconcile(context, dpm, admin, new ArrayList<>());
+        lockedWithScreenOn();
+        // The administrator console, opened from the resting screen, is in front.
+        KioskHostActivity.setScreensForTesting(false, false, 1);
+        ShadowApplication shadow = Shadows.shadowOf(context);
+        clock("2026-12-01T16:00");
+        KioskController.reconcileSchoolHours(context);
+        shadow.clearNextStartedActivities();
+        KioskController.reconcileSchoolHours(context);
+        assertEquals(List.of("kiosk-school-hours:close-host-unconfirmed"),
+                SchoolHoursScheduler.statusProblems(context));
+        assertTrue(SchoolHoursScheduler.applyProblemPending(context));
+        assertEquals("the console is not pulled away", null, shadow.getNextStartedActivity());
+    }
+
+    @Test
+    public void aTileDroppedBeforeTheOpeningWriteKeepsTheRetryArmed() {
+        KioskController.reconcile(context, dpm, admin, new ArrayList<>());
+        clock("2026-12-01T16:00");
+        KioskController.reconcileSchoolHours(context);
+        KioskHostActivity.setScreensForTesting(true, true, 1);
+        KioskController.reconcileSchoolHours(context);
+        assertFalse(SchoolHoursScheduler.applyProblemPending(context));
+        // The tile now looks like a browser: it is refused before the write.
+        becomeBrowser(READER);
+
+        clock("2026-12-02T07:30");
+        KioskController.reconcileSchoolHours(context);
+        assertFalse(dpm.isLockTaskPermitted(READER));
+        assertEquals(List.of("kiosk-school-hours:open-withheld"), SchoolHoursScheduler.statusProblems(context));
+        assertTrue("opening recorded as applied with a configured tile missing",
+                SchoolHoursScheduler.applyProblemPending(context));
+        assertTrue(KioskController.readBack(context, dpm, admin)
+                .contains("kiosk-readback:lock-task-missing:" + READER));
+    }
+
+    @Test
+    public void aTileDroppedBeforeAnOverrideWriteKeepsTheRetryArmed() {
+        clock("2026-12-01T20:00");
+        KioskController.reconcile(context, dpm, admin, new ArrayList<>());
+        assertFalse(dpm.isLockTaskPermitted(READER));
+        becomeBrowser(READER);
+        AdminAuthority authority = AdminAuthority.localSession(context);
+        assertNotNull(authority);
+        assertTrue(AuthorizedPolicyWriter.openOutsideSchoolHours(context, authority,
+                at("2026-12-01T20:30").toEpochMilli()));
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> true);
+        KioskController.reconcileSchoolHours(context);
+        assertFalse(dpm.isLockTaskPermitted(READER));
+        assertEquals(List.of("kiosk-school-hours:open-withheld"), SchoolHoursScheduler.statusProblems(context));
+        assertTrue(SchoolHoursScheduler.applyProblemPending(context));
     }
 
     @Test
@@ -183,6 +272,23 @@ public final class KioskSchoolHoursDeviceTest {
 
     private static void clock(String local) {
         SchoolClock.setForTesting(Clock.fixed(at(local), ON.zone()));
+    }
+
+    private void lockedWithScreenOn() {
+        Shadows.shadowOf(context.getSystemService(ActivityManager.class))
+                .setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED);
+        Shadows.shadowOf(context.getSystemService(PowerManager.class)).turnScreenOn(true);
+    }
+
+    /** Gives {@code packageName} a browser entry point, so kiosk refuses it as a tile. */
+    private void becomeBrowser(String packageName) {
+        ShadowPackageManager packages = Shadows.shadowOf(context.getPackageManager());
+        ComponentName browser = new ComponentName(packageName, packageName + ".Browser");
+        packages.addActivityIfNotPresent(browser);
+        IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+        filter.addCategory(Intent.CATEGORY_APP_BROWSER);
+        filter.addCategory(Intent.CATEGORY_DEFAULT);
+        packages.addIntentFilterForActivity(browser, filter);
     }
 
     private void install(String packageName) {

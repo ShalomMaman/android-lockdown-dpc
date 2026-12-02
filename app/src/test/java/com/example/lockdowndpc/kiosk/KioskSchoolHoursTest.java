@@ -132,4 +132,31 @@ public class KioskSchoolHoursTest {
         assertEquals(Set.of(), KioskSchoolHours.withdrawn(new String[]{OWN, READER, MATH}, SCHOOL.pinnedPackages(),
                 allowlist(at("2026-12-01T10:00"), 0L), OWN));
     }
+
+    @Test
+    public void anOpeningIsCheckedAgainstTheConfiguredTilesNotTheFilteredOnes() {
+        List<String> configured = List.of("org.example.reader", "org.example.maths");
+        // Validation dropped the maths tile before the write.
+        Set<String> written = Set.of("com.example.lockdowndpc", "org.example.reader");
+        assertEquals(List.of("org.example.maths"), KioskSchoolHours.notOpened(configured, written, false));
+        assertEquals(List.of(), KioskSchoolHours.notOpened(configured,
+                Set.of("com.example.lockdowndpc", "org.example.reader", "org.example.maths"), false));
+        // Closed: nothing is expected to open.
+        assertEquals(List.of(), KioskSchoolHours.notOpened(configured, written, true));
+        assertEquals(configured, KioskSchoolHours.notOpened(configured, null, false));
+    }
+
+    @Test
+    public void onlyAScreenOffOrAnotherDeviceGuardScreenHoldsBackTheHost() {
+        // Lock task not confined to Device Guard: always bring the host forward.
+        assertFalse(KioskSchoolHours.hostStartDeferred(false, false, true, false));
+        // Screen off.
+        assertTrue(KioskSchoolHours.hostStartDeferred(true, false, false, false));
+        // The administrator console in front.
+        assertTrue(KioskSchoolHours.hostStartDeferred(true, true, true, false));
+        // The kiosk host still on the sites: sent to its resting screen.
+        assertFalse(KioskSchoolHours.hostStartDeferred(true, true, true, true));
+        // Nothing of Device Guard in front with the screen on.
+        assertFalse(KioskSchoolHours.hostStartDeferred(true, true, false, false));
+    }
 }

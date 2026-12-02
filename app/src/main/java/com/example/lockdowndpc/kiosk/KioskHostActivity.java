@@ -181,6 +181,8 @@ public final class KioskHostActivity extends AppCompatActivity {
      * once this is confirmed ({@link KioskController}).
      */
     private static volatile boolean closedScreenResumed;
+    /** A kiosk host is resumed, on any of its screens. */
+    private static volatile boolean hostResumed;
     /** How many Device Guard activities are resumed (any screen of this app). */
     private static final java.util.concurrent.atomic.AtomicInteger OWN_RESUMED =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -192,6 +194,11 @@ public final class KioskHostActivity extends AppCompatActivity {
         return closedScreenResumed;
     }
 
+    /** Whether a kiosk host is resumed, on any of its screens. */
+    static boolean hostInFront() {
+        return hostResumed;
+    }
+
     /** Whether any Device Guard screen is resumed (watched once a kiosk host exists). */
     static boolean ownScreenInFront() {
         return OWN_RESUMED.get() > 0;
@@ -200,11 +207,32 @@ public final class KioskHostActivity extends AppCompatActivity {
     /** Robolectric shares statics between tests: forget screens left resumed. */
     static void resetScreensForTesting() {
         closedScreenResumed = false;
+        hostResumed = false;
         OWN_RESUMED.set(0);
+    }
+
+    /** Robolectric: what the closing check reads of the screens in front. */
+    static void setScreensForTesting(boolean closedScreen, boolean host, int ownResumed) {
+        closedScreenResumed = closedScreen;
+        hostResumed = host;
+        OWN_RESUMED.set(ownResumed);
     }
 
     private void noteClosedScreen() {
         closedScreenResumed = resumed && (renderedResting || !renderedUsable);
+    }
+
+    /**
+     * A closing waits only for this screen to be confirmed shown: confirm it
+     * now (on resume, or when this screen turns to resting) rather than at the
+     * retry alarm. Any other problem waits for its retry, so this never loops
+     * with the host's start.
+     */
+    private void confirmClosingIfPending() {
+        if (closedScreenResumed
+                && KioskController.CLOSE_HOST_UNCONFIRMED.equals(SchoolHoursScheduler.pendingProblem(this))) {
+            SchoolHoursScheduler.onChange(this, null);
+        }
     }
 
     private void watchOwnScreens() {
@@ -309,6 +337,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 // School hours began or ended while this screen was showing.
                 render();
                 noteClosedScreen();
+                confirmClosingIfPending();
             }
             if (clock != null) {
                 clock.postDelayed(this, 10_000L);
@@ -369,17 +398,12 @@ public final class KioskHostActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        hostResumed = true;
         render();
         clock.removeCallbacks(tick);
         tick.run();
         noteClosedScreen();
-        if (closedScreenResumed
-                && KioskController.CLOSE_HOST_UNCONFIRMED.equals(SchoolHoursScheduler.pendingProblem(this))) {
-            // A closing waits only for this screen to be confirmed in front:
-            // confirm it now rather than at the retry alarm. Any other problem
-            // waits for its retry, so this never loops with the host's start.
-            SchoolHoursScheduler.onChange(this, null);
-        }
+        confirmClosingIfPending();
         try {
             showBattery(ContextCompat.registerReceiver(this, batteryReceiver,
                     new IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED));
@@ -392,6 +416,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         resumed = false;
+        hostResumed = false;
         closedScreenResumed = false;
         clock.removeCallbacks(tick);
         // The sheet never outlives the screen it was opened on, nor its session.

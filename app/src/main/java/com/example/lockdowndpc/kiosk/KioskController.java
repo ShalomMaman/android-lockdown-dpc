@@ -1196,31 +1196,51 @@ public final class KioskController {
         if (written) {
             problem = verifyLockTaskPackages(context, dpm, admin, settings, packages, before, tilesClosed, errors);
         }
-        if (multiSite && !tilesClosed && problem == null && !apps.isEmpty()
-                && !packages.containsAll(apps)) {
-            // Open (school hours or an administrator override), but the tiles
-            // were withheld: they did not return, so the retry stays armed.
-            problem = "open-withheld";
+        if (multiSite && !tilesClosed && problem == null) {
+            // Open (school hours or an administrator override): every configured
+            // tile must be back, not only the ones that survived filtering. The
+            // status readback expects the configured list, so a tile withheld
+            // (containment unverified) or refused before the write is reported
+            // and the retry stays armed rather than recorded as applied.
+            List<String> notOpened = KioskSchoolHours.notOpened(
+                    settings.config().pinnedPackages(), packages, tilesClosed);
+            if (!notOpened.isEmpty()) {
+                for (String packageName : notOpened) {
+                    errors.add("kiosk-school-hours-tile-not-opened:" + packageName);
+                }
+                problem = "open-withheld";
+            }
         }
         // A closing that may have ended an open tile counts only once the host
-        // and its resting screen are confirmed in front.
+        // reports its resting (or safe error) screen shown. Nothing else
+        // confirms it: another Device Guard screen in front, the host still on
+        // the sites, or a screen that is off all keep the retry armed.
         boolean tileMayHaveBeenOpen = !settings.config().apps().isEmpty() || before == null
                 || KioskSchoolHours.withdrawsTile(before, packages, context.getPackageName());
-        if (tilesClosed && tileMayHaveBeenOpen && problem == null
-                && !closedScreenInFront(context, dpm, admin, packages)) {
+        if (tilesClosed && tileMayHaveBeenOpen && problem == null && !KioskHostActivity.closedScreenInFront()) {
             problem = CLOSE_HOST_UNCONFIRMED;
         }
-        if (tilesClosed && problem != null && !KioskHostActivity.closedScreenInFront()) {
-            // An app tile may still be open, or the host's return is not yet
-            // confirmed: bring the host and its resting screen forward. Its
-            // resume re-runs this check, and the retry alarm runs it again.
+        boolean startHostNow = tilesClosed && problem != null && !KioskHostActivity.closedScreenInFront()
+                && !(CLOSE_HOST_UNCONFIRMED.equals(problem) && hostStartDeferred(context, dpm, admin, packages));
+        if (multiSite) {
+            // A problem is reported in the status readback and retried shortly.
+            // Recorded before the host is started, so the host's resume sees it
+            // pending and confirms the closing at once.
+            SchoolHoursScheduler.recordApplied(context, now, problem);
+            if (CLOSE_HOST_UNCONFIRMED.equals(problem) && KioskHostActivity.closedScreenInFront()) {
+                // The host showed its resting screen while this pass ran, and its
+                // resume may have looked before the problem above was recorded.
+                startHostNow = false;
+                SchoolHoursScheduler.recordApplied(context, now, null);
+            }
+        }
+        if (startHostNow) {
+            // An app tile may still be open, or the resting screen is not yet
+            // confirmed shown: bring the host and its resting screen forward.
+            // Its resume re-runs this check, and the retry alarm runs it again.
             if (!startHost(context)) {
                 errors.add("kiosk-school-hours-host-start-refused");
             }
-        }
-        if (multiSite) {
-            // A problem is reported in the status readback and retried shortly.
-            SchoolHoursScheduler.recordApplied(context, now, problem);
         }
         // Every kiosk pass re-arms the next opening or closing, from the same instant.
         SchoolHoursScheduler.armAfterPass(context, now);
@@ -1318,29 +1338,32 @@ public final class KioskController {
     }
 
     /**
-     * Whether, at a closing, the kiosk host with its resting (or safe error)
-     * screen is confirmed in front: the host reports itself resumed on that
-     * screen. Otherwise lock task must be LOCKED to an allowlist that holds
-     * this app alone, so no other app's task can be in front, and either
-     * another Device Guard screen is resumed (an administrator opened the
-     * console from the resting screen; it is not pulled away) or the screen is
-     * off (the host renders the resting screen when it comes on).
+     * Whether, at a closing that is not yet confirmed, starting the host is
+     * held back: lock task is LOCKED to an allowlist that holds this app
+     * alone, so no other app's task can be in front, and either the screen is
+     * off (the host renders the resting screen when it comes on, and its
+     * resume confirms the closing) or another Device Guard screen, not the
+     * kiosk host, is resumed (an administrator opened the console from the
+     * resting screen; it is not pulled away). The closing is still not
+     * recorded as applied: its retry stays armed until the resting screen is
+     * shown.
      */
-    private static boolean closedScreenInFront(
+    private static boolean hostStartDeferred(
             Context context, DevicePolicyManager dpm, ComponentName admin, Set<String> allowlist) {
-        if (KioskHostActivity.closedScreenInFront()) {
-            return true;
-        }
         if (!allowlist.equals(Set.of(context.getPackageName()))) {
             return false;
         }
         try {
             android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
             ActivityManager activities = context.getSystemService(ActivityManager.class);
-            return power != null && (!power.isInteractive() || KioskHostActivity.ownScreenInFront())
-                    && activities != null
-                    && activities.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_LOCKED
-                    && Set.of(context.getPackageName()).equals(Set.of(dpm.getLockTaskPackages(admin)));
+            return power != null && activities != null
+                    && KioskSchoolHours.hostStartDeferred(
+                            activities.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_LOCKED
+                                    && Set.of(context.getPackageName()).equals(
+                                            Set.of(dpm.getLockTaskPackages(admin))),
+                            power.isInteractive(),
+                            KioskHostActivity.ownScreenInFront(),
+                            KioskHostActivity.hostInFront());
         } catch (RuntimeException unreadable) {
             return false;
         }
