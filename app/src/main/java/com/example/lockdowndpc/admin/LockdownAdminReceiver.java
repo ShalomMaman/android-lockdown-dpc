@@ -43,10 +43,8 @@ public final class LockdownAdminReceiver extends DeviceAdminReceiver {
                 Log.w("LockdownAdminReceiver", "remote-enrolment-disabled");
                 return;
             }
-            // The tablet's name is a label for the people looking after it, so a
-            // remotely enrolled tablet keeps the one its QR code gave it too.
-            ClassroomStore.recordNameFromProvisioning(context, intent);
             if (RemoteTransport.store(context, intent)) {
+                ClassroomStore.recordNameFromProvisioning(context, intent);
                 if (PolicyComplianceActivity.isComplianceDone(context)) {
                     RemoteTransport.schedule(context);
                     return;
