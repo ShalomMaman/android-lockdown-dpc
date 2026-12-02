@@ -2,14 +2,44 @@ package com.example.lockdowndpc.classroom;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import org.junit.Test;
 
 public class DeviceNameTest {
     /** "Class gimel - tablet 5" in Hebrew. */
     static final String HEBREW_NAME = "כיתה ג' – טאבלט 5";
+
+    @Test
+    public void forbiddenTableIsPackagedAsWellFormedRanges() throws IOException {
+        InputStream resource = DeviceName.class.getResourceAsStream("/device-name-forbidden.txt");
+        assertNotNull("Missing device-name-forbidden.txt", resource);
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(resource, StandardCharsets.US_ASCII))) {
+            String[] boundaries = reader.lines().map(String::trim)
+                    .filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                    .flatMap(line -> Arrays.stream(line.split("\\s+")))
+                    .toArray(String[]::new);
+            assertTrue("The forbidden table must have at least one range", boundaries.length > 0);
+            assertEquals("Expected pairs of range boundaries", 0, boundaries.length % 2);
+            int previous = -1;
+            for (String hex : boundaries) {
+                assertTrue("Invalid hex boundary: " + hex, hex.matches("[0-9A-Fa-f]{1,6}"));
+                int boundary = Integer.parseInt(hex, 16);
+                assertTrue("Boundary outside Unicode range: " + hex, boundary <= Character.MAX_CODE_POINT + 1);
+                assertTrue("Boundaries must be in strictly increasing order: " + hex, boundary > previous);
+                previous = boundary;
+            }
+        }
+    }
 
     @Test
     public void namesAreStrippedAndEmptyMeansNone() {
