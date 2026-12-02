@@ -259,6 +259,17 @@ public final class SetupPolicyStore {
             if (prefs.contains(key)) present++;
         }
         if (present == 0) {
+            // A deferral that ended on its first check has no timing fields and no
+            // sentinel, yet its saved end reason says it ended: never a fresh first run.
+            if (prefs.contains(KEY_DEFERRAL_END_REASON)) {
+                String reason;
+                try {
+                    reason = prefs.getString(KEY_DEFERRAL_END_REASON, "");
+                } catch (ClassCastException unparsable) {
+                    reason = "";
+                }
+                return endedState(reason == null || reason.isEmpty() ? END_STATE_LOST : reason);
+            }
             return null;
         }
         if (present != RECORD_KEYS.length) {
@@ -307,7 +318,8 @@ public final class SetupPolicyStore {
             return true;
         }
         try {
-            return prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
+            Deferral saved = readDeferral(context);
+            return saved != null && saved.capReached();
         } catch (RuntimeException unreadable) {
             return true;
         }

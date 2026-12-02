@@ -393,6 +393,22 @@ public class SetupDeferralCapTest {
     }
 
     @Test
+    public void aPartialRecordWithOnlyAnEndReasonIsEndedNotAFirstRun() {
+        setupValue("0");
+        // Ended on its first check: no sentinel, no timing fields, no cap flag.
+        assertFalse(SetupPolicyStore.deferralStartedBefore(context));
+        assertTrue(context.getSharedPreferences("setup_policy", Context.MODE_PRIVATE).edit()
+                .putString("deferral_end_reason", SetupPolicyStore.END_BOOT_UNKNOWN).commit());
+
+        SetupPolicyStore.Deferral read = SetupPolicyStore.readDeferral(context);
+        assertNotNull(read);
+        assertTrue(read.capReached());
+        assertEquals(SetupPolicyStore.END_BOOT_UNKNOWN, read.endReason());
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
+        assertFalse(deferring(T0, 0L, BOOT));
+    }
+
+    @Test
     public void anUnparsableMarkCountsAsTheCapReached() {
         assertDamagedRecordEndsTheDeferral("deferral_mark_realtime", true, false);
     }
