@@ -97,6 +97,9 @@ public class SchoolHoursSchedulerTest {
     public void aClosingThatDidNotVerifyIsReportedUntilAPassVerifies() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true);
         Instant now = at("2026-12-01T16:00");
+        // Arm with exact alarms permitted, so only the closing problem is reported
+        // (the alarm armed in @Before may have been the reported window fallback).
+        assertEquals(SchoolHoursScheduler.AlarmMode.EXACT, SchoolHoursScheduler.armAfterPass(context, now));
         SchoolHoursScheduler.recordApplied(context, now, "close-failed");
         assertEquals(List.of("kiosk-school-hours:close-failed"), SchoolHoursScheduler.statusProblems(context));
         SchoolHoursScheduler.recordApplied(context, now, null);
