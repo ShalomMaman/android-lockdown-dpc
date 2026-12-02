@@ -209,7 +209,7 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
             assertEquals(field, bodyPath, f.harness(JournalState(), projection).engine.commitBaseline(carrying))
         }
         // The local document still takes them.
-        schema.requireValid("localPolicy", mapOf("kiosk" to school + mapOf(
+        schema.requireValid("localPolicy", mapOf("schemaVersion" to 1L, "kiosk" to school + mapOf(
             "adminControls" to false, "brightness" to "auto", "volume" to 30L)))
     }
 
