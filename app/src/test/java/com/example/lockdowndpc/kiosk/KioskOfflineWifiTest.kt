@@ -13,8 +13,8 @@ import android.net.wifi.WifiManager
 import android.os.PersistableBundle
 import android.view.View
 import com.example.lockdowndpc.admin.LockdownAdminReceiver
-import com.example.lockdowndpc.policy.ManagementMode
-import com.example.lockdowndpc.policy.ManagementModeStore
+import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
+import com.example.lockdowndpc.policy.ManagementModeFixture
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
 import com.example.lockdowndpc.wifi.WifiNetworks
 import com.example.lockdowndpc.wifi.WifiProvisioningExtras
@@ -85,11 +85,7 @@ class KioskOfflineWifiTest {
     }
 
     private fun checkLoadedSiteReconnect(config: KioskConfig) {
-        assertTrue(context.createDeviceProtectedStorageContext()
-            .getSharedPreferences(ManagementModeStore.MARKER_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(ManagementModeStore.MARKER_KEY, true).commit())
-        assertTrue(context.getSharedPreferences(ManagementModeStore.MODE_PREFS, Context.MODE_PRIVATE)
-            .edit().putString(ManagementModeStore.MODE_KEY, ManagementMode.REMOTE.name).commit())
+        ManagementModeFixture.seedRemoteMode(context)
         context.packageManager.setComponentEnabledSetting(ComponentName(context, KioskHostActivity::class.java),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
         network(true)

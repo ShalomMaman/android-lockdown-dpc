@@ -134,8 +134,8 @@ public final class OfflineWifi {
      * As {@link #reconnect(WifiNetworkInstaller.Gateway, List, Runnable)}, but
      * {@code eligible} is asked immediately before each enable call and before the
      * reconnect request; once it says no (or throws) nothing further is done and
-     * {@link #NOT_ELIGIBLE} is returned. After each eligibility check, the exact
-     * target profile must still verify before it can be enabled.
+     * {@link #NOT_ELIGIBLE} is returned. Each exact target is verified before its
+     * eligibility check so a change during the saved-profile read can stop the enable.
      */
     public static String reconnect(WifiNetworkInstaller.Gateway gateway, List<Approved> approved, Runnable kick,
                                    BooleanSupplier eligible) {
@@ -150,11 +150,11 @@ public final class OfflineWifi {
         boolean attempted = false;
         int enabled = 0;
         for (Approved network : verified) {
-            if (!stillEligible(eligible)) {
-                return NOT_ELIGIBLE;
-            }
             if (!savedExactly(gateway, network)) {
                 continue;
+            }
+            if (!stillEligible(eligible)) {
+                return NOT_ELIGIBLE;
             }
             attempted = true;
             try {

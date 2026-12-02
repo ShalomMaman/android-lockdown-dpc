@@ -144,6 +144,21 @@ public final class OfflineWifiTest {
     }
 
     @Test
+    public void eligibilityLostDuringExactTargetVerificationPreventsEnable() {
+        Gateway gateway = Gateway.android12();
+        gateway.list(3, "Policy", WPA);
+        AtomicInteger listingReads = new AtomicInteger();
+        gateway.beforeListing = listingReads::incrementAndGet;
+
+        // The first read finds the candidate. Eligibility is lost during its final verification.
+        assertEquals(OfflineWifi.NOT_ELIGIBLE, OfflineWifi.reconnect(gateway,
+                List.of(approved("Policy", WPA, 3, false)), null, () -> listingReads.get() < 2));
+
+        assertEquals(2, listingReads.get());
+        assertEquals(List.of(), gateway.calls);
+    }
+
+    @Test
     public void aTargetThatChangesWhileAnotherProfileRemainsApprovedIsSkipped() {
         Gateway gateway = Gateway.android12();
         gateway.list(3, "Policy", WPA);
@@ -152,14 +167,15 @@ public final class OfflineWifiTest {
         List<OfflineWifi.Approved> approved = List.of(approved("Policy", WPA, 3, false),
                 approved("QR", SAE, 4, false), approved("Backup", WPA, 5, false));
         AtomicInteger kicks = new AtomicInteger();
+        gateway.beforeListing = () -> {
+            if (gateway.calls.contains("enable:3")) {
+                gateway.list(4, "QR", WifiNetworkSpec.Security.NONE);
+            }
+        };
 
         assertEquals(OfflineWifi.RECONNECTING,
-                OfflineWifi.reconnect(gateway, approved, kicks::incrementAndGet, () -> {
-                    if (gateway.calls.contains("enable:3")) {
-                        gateway.list(4, "QR", WifiNetworkSpec.Security.NONE);
-                    }
-                    return !OfflineWifi.verified(gateway, approved).isEmpty();
-                }));
+                OfflineWifi.reconnect(gateway, approved, kicks::incrementAndGet,
+                        () -> !OfflineWifi.verified(gateway, approved).isEmpty()));
 
         assertEquals(List.of("enable:3", "enable:5"), gateway.calls);
         assertEquals(1, kicks.get());
@@ -288,6 +304,7 @@ public final class OfflineWifiTest {
         boolean knowable;
         boolean refuse;
         boolean throwing;
+        Runnable beforeListing = () -> {};
 
         static Gateway android12() {
             Gateway gateway = new Gateway();
@@ -331,6 +348,7 @@ public final class OfflineWifiTest {
 
         @Override
         public Map<Integer, WifiNetworkInstaller.Listed> listing() {
+            beforeListing.run();
             if (throwing) {
                 throw new SecurityException("refused");
             }
