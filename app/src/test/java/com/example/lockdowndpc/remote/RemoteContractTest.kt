@@ -125,10 +125,18 @@ class RemoteContractTest {
             "journal" to setOf("cases", "readBackCases"),
             "dispatch" to setOf("initial", "cases"),
             "re-anchor" to setOf("signer", "envelope", "cases"),
-            "recovery" to setOf("testCode", "boot", "elapsedMs", "callsMadeOnPolicyThread", "initial", "cases")
+            "recovery" to setOf("testCode", "boot", "elapsedMs", "callsMadeOnPolicyThread", "initial", "cases"),
+            "refusals" to setOf("notice", "report", "cases")
         )
         assertEquals(replayed.keys.map { "$it.json" }.toSet(), f.vectorFiles())
         for ((name, sections) in replayed) assertEquals(name, sections, f.vectors(name).keys)
+    }
+
+    /** The engine walks a response in protocol.json `sync.order`: recovery before the fleet policy (#206). */
+    @Test fun syncProcessingOrderIsTheContractOrder() {
+        val protocol = WireJson.parse(File(contractDirectory, "protocol.json").readBytes()).asObject()
+        assertEquals(protocol.obj("sync").items("order"), RemoteSync.PROCESSING_ORDER.map { it.wire })
+        assertEquals(DocumentType.entries.toSet(), RemoteSync.PROCESSING_ORDER.toSet())
     }
 
     /** The APK carries its own copy of the schema; it must be the reviewed contract, byte for byte. */

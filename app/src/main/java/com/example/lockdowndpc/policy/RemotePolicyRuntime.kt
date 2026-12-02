@@ -26,6 +26,8 @@ import com.example.lockdowndpc.remote.RemoteFailure
 import com.example.lockdowndpc.remote.RemoteJournal
 import com.example.lockdowndpc.remote.RemoteJournalGuardFile
 import com.example.lockdowndpc.remote.RemoteOverride
+import com.example.lockdowndpc.remote.RemoteRefusalStore
+import com.example.lockdowndpc.remote.RemoteRefusals
 import com.example.lockdowndpc.remote.RemoteSchema
 import com.example.lockdowndpc.remote.RemoteSync
 import com.example.lockdowndpc.remote.RemoteTime
@@ -46,12 +48,14 @@ import kotlinx.coroutines.flow.asStateFlow
 internal object RemotePolicyRuntime {
     private data class Open(
         val projection: RemotePolicyProjection, val engine: RemoteEngine, val verifier: RemoteVerifier,
+        val refusals: RemoteRefusalStore,
         var sync: RemoteSync? = null, var syncErrors: List<String> = emptyList()
     )
 
     private var open: Open? = null
     private var guardMac: (ByteArray, Boolean) -> ByteArray = ::keystoreGuardMac
     private var pinMac: (ByteArray, Boolean) -> ByteArray = ::keystorePinMac
+    private var recoveryMac: (ByteArray, Boolean) -> ByteArray = ::keystoreRecoveryMac
     private val policyRefusal = MutableStateFlow<String?>(null)
     val policyRefusals = policyRefusal.asStateFlow()
 
@@ -115,6 +119,7 @@ internal object RemotePolicyRuntime {
     ): RemoteFailure? = onRemoteThread(context, DISABLED, WRITE_FAILED, resumeMode = false) {
         engine.installEnrolmentKeySet(verifier, RemoteBinding(device.fleetId, device.deviceId), pin, root,
             device.keySet, Build.VERSION.SDK_INT)?.let { return@onRemoteThread it }
+        refusals.clear()
         WRITE_FAILED.takeUnless { ManagementModeStore.commitRemote(context) }
     }
 
@@ -128,6 +133,7 @@ internal object RemotePolicyRuntime {
                 ManagementModeStore.read(app) == ManagementMode.ENROLLING
             if (!interrupted) {
                 engine.bindFleet(verifier, binding, pinnedId, rootSpki, sdk)?.let { return@onRemoteThread it }
+                refusals.clear()
             }
             WRITE_FAILED.takeUnless { ManagementModeStore.commitRemote(app) }
         }
@@ -158,6 +164,7 @@ internal object RemotePolicyRuntime {
             if (result == null) {
                 sync = null
                 policyRefusal.value = null
+                refusals.clear()
             }
             result
         }
@@ -225,6 +232,7 @@ internal object RemotePolicyRuntime {
         val policy = health.policy()
         val counts = policy.packages()
         val state = current.engine.state
+        val kept = current.refusals.read()
         return mapOf(
             "mode" to ManagementModeStore.read(context).name,
             "health" to mapOf("verification" to policy.verification().name, "ownership" to policy.ownership().name,
@@ -233,7 +241,9 @@ internal object RemotePolicyRuntime {
                     RemoteHealthReport.macDownMode(context)),
                 "homeFilter" to RemoteHealthReport.homeFilter(context)),
             "passErrors" to policy.verificationErrors(),
-            "syncErrors" to current.syncErrors,
+            // Older servers read the codes here; lastRefusals adds the type, version and time (#206).
+            "syncErrors" to (current.syncErrors + kept.values.map { it.code }).distinct(),
+            "lastRefusals" to RemoteRefusals.report(kept),
             "commands" to state.commands.values.filter { it.state.finished }.sortedBy { it.sequence }.map {
                 mapOf("sequence" to it.sequence, "kind" to it.kind, "state" to it.state.name, "code" to it.code,
                     "secureLock" to it.secureLock, "reapplyVerified" to it.reapplyVerified,
@@ -249,6 +259,13 @@ internal object RemotePolicyRuntime {
         engine.failure?.let { return@onRemoteThread RemoteSync.Response(it) }
         val pendingSync = sync ?: return@onRemoteThread RemoteSync.Response(RemoteFailure("sync-response-stale"))
         engine.receive(pendingSync, exchange, nonce, now(context), documents).also { response ->
+            // The record is a report only: failing to keep it never changes the response.
+            if (response.failure == null) try {
+                val typed = response.decisions.map { documents[it.index].type to it }
+                refusals.write(RemoteRefusals.next(refusals.read(), typed, engine.state::floor,
+                    System.currentTimeMillis() / 1000))
+            } catch (_: RuntimeException) {
+            }
             val policies = response.decisions.filter { documents[it.index].type == DocumentType.POLICY }
             val reason = policies.firstNotNullOfOrNull { it.failure?.code?.takeIf(::isInlinePolicyRefusal) }
             if (reason != null || policies.any { it.failure == null }) policyRefusal.value = reason
@@ -350,12 +367,12 @@ internal object RemotePolicyRuntime {
         val schema = context.assets.open("v1.schema.json").use { RemoteSchema(it.readBytes()) }
         val projection = RemotePolicyProjection(context)
         val journal = openJournal(context).also { it.preserveLegacyPin() }
-        val engine = RemoteEngine(journal, schema, projection, ::recoveryMac, recoveredModeReady = {
-            ManagementModeStore.read(context) == ManagementMode.REMOTE
-        })
+        val engine = RemoteEngine(journal, schema, projection, { data, create -> recoveryMac(data, create) },
+            recoveredModeReady = { ManagementModeStore.read(context) == ManagementMode.REMOTE })
         // Store writes are authorized only for the generation this journal holds.
         AdminAuthority.CommittedPolicy.bindJournal { if (engine.lost) null else engine.state.generation()?.sha256 }
-        Open(projection, engine, RemoteVerifier(schema)).also { open = it }
+        val refusals = RemoteRefusalStore(context.getSharedPreferences(RemoteRefusalStore.PREFS, Context.MODE_PRIVATE))
+        Open(projection, engine, RemoteVerifier(schema), refusals).also { open = it }
     }
 
     private fun openJournal(context: Context): RemoteJournal {
@@ -390,6 +407,10 @@ internal object RemotePolicyRuntime {
         pinMac = mac ?: ::keystorePinMac
     }
 
+    internal fun setRecoveryMacForTests(mac: ((ByteArray, Boolean) -> ByteArray)?) {
+        recoveryMac = mac ?: ::keystoreRecoveryMac
+    }
+
     const val RECOVERY_PIN_FILE = "remote-recovery-pin"
     const val JOURNAL_PREFS = "remote_policy_journal"
     const val JOURNAL_MARKER_PREFS = "remote_policy_journal_marker"
@@ -398,7 +419,7 @@ internal object RemotePolicyRuntime {
     private fun failed(failure: RemoteFailure) =
         LockdownPolicyController.PolicyResult(false, false, 0, 0, listOf(failure.code))
 
-    private fun recoveryMac(data: ByteArray, create: Boolean): ByteArray =
+    private fun keystoreRecoveryMac(data: ByteArray, create: Boolean): ByteArray =
         keystoreMac("remote_recovery_hmac", data, create)
 
     private fun keystoreGuardMac(data: ByteArray, create: Boolean): ByteArray =

@@ -237,6 +237,38 @@ def check_batch(case, sync, request_nonce=None):
     return {"processed": processed, "final": current}
 
 
+def check_refusals(case):
+    """The report's refusal record after one processed response (#206)."""
+    previous = {item["type"]: item for item in case["previous"]}
+    record = []
+    for kind in PROTOCOL["documents"]:
+        own = [entry for entry in case["decisions"] if entry["type"] == kind]
+        floor = case["committed"][kind]
+        kept = previous.get(kind)
+        if kept is not None:
+            if kept["version"] is None:
+                ended = any(entry["failureCode"] is None for entry in own)
+            else:
+                ended = floor >= kept["version"]
+            if ended:
+                kept = None
+        # A document the device already holds is not a new refusal.
+        refused = [entry for entry in own if entry["failureCode"] is not None
+                   and (entry["version"] is None or entry["version"] > floor)]
+        if refused:
+            def version_key(entry):
+                return -1 if entry["version"] is None else entry["version"]
+            latest = refused[0]
+            for entry in refused[1:]:
+                if version_key(entry) > version_key(latest):
+                    latest = entry
+            if kept is None or (kept["code"], kept["version"]) != (latest["failureCode"], latest["version"]):
+                kept = {"type": kind, "code": latest["failureCode"], "version": latest["version"], "at": case["now"]}
+        if kept is not None:
+            record.append(kept)
+    return record
+
+
 def check_nonce_events(case, sync):
     outstanding = None
     results = []
@@ -582,7 +614,8 @@ class RemoteContractTest(unittest.TestCase):
         design = (CONTRACT.parent / "remote-management.md").read_text(encoding="utf-8")
         section = design.split("### 5.6 Failure codes", 1)[1].split("## 6. Policy model", 1)[0]
         self.assertEqual(PROTOCOL["failureCodes"]["section5.6"], re.findall(r"`([a-z-]+)`", section))
-        self.assertEqual(DOC_ORDER, ["keyset", "fleet-policy", "recovery", "command"])
+        # Recovery precedes fleet-policy, so a kiosk policy and its first verifier commit together (#206).
+        self.assertEqual(DOC_ORDER, ["keyset", "recovery", "fleet-policy", "command"])
         self.assertEqual(SCHEMA["oneOf"], [{"$ref": "#/$defs/" + kind} for kind in PAYLOAD_TYPES])
         self.assertEqual(PROTOCOL["dispatch"]["kinds"], SCHEMA["$defs"]["command"]["properties"]["kind"]["enum"])
         codes = PROTOCOL["hashes"]["generationSha256"]["overrideCodes"]
@@ -748,6 +781,19 @@ class RemoteContractTest(unittest.TestCase):
             self.assertEqual(len(decode(nonce)), PROTOCOL["sync"]["nonce"]["bytes"])
         self.compare_cases(data["nonceCases"], lambda case: check_nonce_events(case, data))
         self.compare_cases(data["batches"], lambda case: check_batch(case, data))
+
+    def test_refusals(self):
+        data = vectors("refusals")
+        report = data["report"]
+        self.assertEqual(report["order"], list(PROTOCOL["documents"]))
+        self.assertEqual((report["field"], report["codesAlsoIn"]), ("lastRefusals", "syncErrors"))
+        for case in data["cases"]:
+            for item in case["previous"] + case["expected"]:
+                self.assertEqual(sorted(item), report["itemKeys"])
+            for entry in case["decisions"]:
+                self.assertIn(entry["type"], DOC_ORDER)
+                self.assertTrue(entry["failureCode"] is None or re.fullmatch(r"[a-z0-9-]+", entry["failureCode"]))
+        self.compare_cases(data["cases"], check_refusals)
 
     def test_dispatch(self):
         data = vectors("dispatch")

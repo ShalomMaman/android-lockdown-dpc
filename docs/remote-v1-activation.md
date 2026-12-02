@@ -89,9 +89,9 @@ Decisions made in that PR:
   commit with `remote-kiosk-needs-recovery` (at `/policy/kiosk`) while the
   device holds no verifier: none was staged yet, or the last code was used.
   The previous generation stays the target. Documents in one sync are
-  processed policy first, so when a fresh verifier arrives with the policy,
-  the policy is refused once and committed on the next sync. `fleet_admin.py
-  policy` warns on every kiosk policy.
+  processed recovery first (`protocol.json` `sync.order`), so a fresh
+  verifier that arrives in the same sync as the policy lets the policy
+  commit in that sync. `fleet_admin.py policy` warns on every kiosk policy.
 - **A remote kiosk holds the device only while kiosk-off can run**: the build
   gate is on, the journal has no failure and has converged after any
   re-anchor, and a verifier is held. Otherwise boot restore does not enter

@@ -10,7 +10,8 @@ internal class RemoteSync(private val verifier: RemoteVerifier, private val bind
         fun fresh(now: RemoteTime) = now.boot == sent.boot && now.elapsed in sent.elapsed until cutoff
     }
 
-    data class Decision(val index: Int, val failure: RemoteFailure?)
+    /** [version] is the document's own version once it authenticated, otherwise null. */
+    data class Decision(val index: Int, val failure: RemoteFailure?, val version: Long? = null)
     data class Response(val failure: RemoteFailure?, val decisions: List<Decision> = emptyList())
 
     private var outstanding: Exchange? = null
@@ -40,7 +41,7 @@ internal class RemoteSync(private val verifier: RemoteVerifier, private val bind
         if (!exchange.fresh(now) || responseNonce != exchange.nonce) return stale()
 
         val decisions = mutableListOf<Decision>()
-        for (type in DocumentType.entries) {
+        for (type in PROCESSING_ORDER) {
             val active = trust()
             val candidates = documents.withIndex().filter { it.value.type == type }.mapNotNull { (index, document) ->
                 try {
@@ -56,7 +57,7 @@ internal class RemoteSync(private val verifier: RemoteVerifier, private val bind
             var storeFailure: RemoteFailure? = null
             for ((index, doc) in ordered) {
                 if (storeFailure != null) {
-                    decisions.add(Decision(index, storeFailure))
+                    decisions.add(Decision(index, storeFailure, doc.version))
                     continue
                 }
                 val failure = try {
@@ -72,7 +73,7 @@ internal class RemoteSync(private val verifier: RemoteVerifier, private val bind
                 } catch (error: Refused) {
                     error.failure
                 }
-                decisions.add(Decision(index, failure))
+                decisions.add(Decision(index, failure, doc.version))
                 // A higher admissible version that hit a disk failure does not
                 // make an older candidate in the same step the selected policy.
                 if (failure?.code == "journal-write-failed") storeFailure = failure
@@ -85,5 +86,12 @@ internal class RemoteSync(private val verifier: RemoteVerifier, private val bind
 
     companion object {
         const val WINDOW_MS = 120_000L
+
+        /**
+         * protocol.json `sync.order`. Recovery precedes the fleet policy, so a kiosk
+         * policy and its first verifier in one response commit together. Kept apart
+         * from the enum order, which the journal guard serializes.
+         */
+        val PROCESSING_ORDER = listOf(DocumentType.KEY_SET, DocumentType.RECOVERY, DocumentType.POLICY, DocumentType.COMMAND)
     }
 }
