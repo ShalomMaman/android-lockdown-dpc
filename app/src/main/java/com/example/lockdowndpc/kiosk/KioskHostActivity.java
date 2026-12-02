@@ -893,7 +893,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         homeView.setVisibility(View.GONE);
         notice.setVisibility(View.GONE);
         SchoolHours hours = ClassroomStore.readSchoolHours(this);
-        java.time.ZonedDateTime opening = hours.nextOpening(java.time.Instant.now());
+        java.time.ZonedDateTime opening = hours.nextOpening(com.example.lockdowndpc.classroom.SchoolClock.now());
         if (opening == null) {
             restNext.setVisibility(View.GONE);
         } else {
@@ -1353,8 +1353,10 @@ public final class KioskHostActivity extends AppCompatActivity {
      * Settings. HOME (enabled for kiosks with app tiles) and the app finishing
      * both land back on this launcher; nothing relaunches the app on its own.
      * Outside school hours no tile opens, and lock task no longer permits one.
+     * Public only so the device-matrix test opens a tile through this same
+     * path (including the Android 8.x launch without lock task options).
      */
-    private void launchAppTile(String packageName) {
+    public void launchAppTile(String packageName) {
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
         boolean configured = settings.state() == KioskState.ACTIVE
                 && settings.config().mode() == KioskMode.MULTI_SITE
@@ -1368,7 +1370,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         if (KioskSchoolHours.tilesClosed(settings.config().mode(), ClassroomStore.readSchoolHours(this),
-                java.time.Instant.now(), ClassroomStore.readOverrideUntil(this))) {
+                com.example.lockdowndpc.classroom.SchoolClock.now(), ClassroomStore.readOverrideUntil(this))) {
             // A tile drawn just before closing time: the resting screen instead.
             render();
             return;

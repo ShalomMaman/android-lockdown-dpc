@@ -251,7 +251,8 @@ public final class AuthorizedPolicyWriter {
     public static boolean openOutsideSchoolHours(Context context, AdminAuthority authority, long untilMillis) {
         return AdminAuthority.permitsLocal(context, authority)
                 && ClassroomStore.setOverrideUntil(context, com.example.lockdowndpc.classroom.SchoolHours
-                        .capOverrideUntil(untilMillis, System.currentTimeMillis()));
+                        .capOverrideUntil(untilMillis,
+                                com.example.lockdowndpc.classroom.SchoolClock.now().toEpochMilli()));
     }
 
     /**

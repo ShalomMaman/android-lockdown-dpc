@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import com.example.lockdowndpc.classroom.SchoolHoursScheduler;
 import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.maintenance.MaintenanceGuard;
 import com.example.lockdowndpc.policy.AllowedAppsStore;
@@ -107,11 +108,36 @@ public final class PolicyRefreshReceiver extends BroadcastReceiver {
     }
 
     private void reconcileForSchedule(Context context, String action) {
+        boolean clockMoved = isClockChange(action);
         if (ManagementModeStore.read(context).usesLocalPolicy()
                 && !AllowedAppsStore.isProtectionEnabled(context)) {
+            if (clockMoved) {
+                // Managed filtering is paused, but a kiosk still follows school
+                // hours: its app tiles are re-checked against the new clock.
+                PendingResult pendingResult = goAsync();
+                boolean dispatched = false;
+                try {
+                    SchoolHoursScheduler.onChange(context, pendingResult::finish);
+                    dispatched = true;
+                } finally {
+                    if (!dispatched) {
+                        pendingResult.finish();
+                    }
+                }
+            }
             return;
         }
+        if (clockMoved) {
+            // The full pass below re-applies the kiosk too; this pass is the
+            // school-hours part alone, queued first on the same policy thread.
+            SchoolHoursScheduler.onChange(context, null);
+        }
         reconcile(context, action);
+    }
+
+    /** A wall-clock or time zone change: school hours are judged by the wall clock. */
+    static boolean isClockChange(String action) {
+        return Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_TIMEZONE_CHANGED.equals(action);
     }
 
     private void reconcile(Context context, String action) {

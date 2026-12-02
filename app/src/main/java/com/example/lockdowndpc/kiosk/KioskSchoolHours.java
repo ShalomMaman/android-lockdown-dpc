@@ -4,7 +4,9 @@ import com.example.lockdowndpc.classroom.SchoolHours;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * What school hours mean for the app tiles of a multi-site kiosk. Outside the
@@ -45,5 +47,31 @@ public final class KioskSchoolHours {
             }
         }
         return false;
+    }
+
+    /**
+     * The packages lock task must no longer permit after {@code after} is
+     * written: every configured tile and every package the previous allowlist
+     * held, minus the new allowlist and this app. Read back after a closing,
+     * so a write that did not take is caught rather than assumed.
+     *
+     * @param before the previous allowlist; null when unreadable (the tiles are still checked)
+     */
+    public static Set<String> withdrawn(String[] before, Collection<String> tiles,
+                                        Collection<String> after, String ownPackage) {
+        Set<String> gone = new LinkedHashSet<>();
+        if (tiles != null) {
+            gone.addAll(tiles);
+        }
+        if (before != null) {
+            for (String packageName : before) {
+                if (packageName != null) {
+                    gone.add(packageName);
+                }
+            }
+        }
+        gone.removeAll(after);
+        gone.remove(ownPackage);
+        return gone;
     }
 }

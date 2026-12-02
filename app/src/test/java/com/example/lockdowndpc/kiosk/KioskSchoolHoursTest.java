@@ -105,4 +105,31 @@ public class KioskSchoolHoursTest {
         assertFalse(KioskSchoolHours.tilesClosed(KioskMode.MULTI_SITE, SchoolHours.DEFAULT, night, 0L));
         assertFalse(KioskSchoolHours.withdrawsTile(null, new ArrayList<>(List.of(OWN)), OWN));
     }
+
+    @Test
+    public void aPassStraddlingClosingTimeArmsTheClosingItDidNotApply() {
+        // The allowlist and the next alarm come from one instant: a pass just
+        // before closing keeps the tiles open and arms closing time itself.
+        Instant justBefore = at("2026-12-01T16:00").minusMillis(1);
+        assertEquals(Set.of(OWN, READER, MATH), allowlist(justBefore, 0L));
+        assertEquals(at("2026-12-01T16:00"), ON.nextChange(justBefore, 0L).toInstant());
+        // Arming from a later instant than the allowlist would skip it.
+        assertEquals(at("2026-12-02T07:30"), ON.nextChange(at("2026-12-01T16:00"), 0L).toInstant());
+    }
+
+    @Test
+    public void aClosingReadsBackEveryTileAndEveryPreviouslyPermittedPackage() {
+        Set<String> closed = allowlist(at("2026-12-01T20:00"), 0L);
+        assertEquals(Set.of(READER, MATH),
+                KioskSchoolHours.withdrawn(new String[]{OWN, READER}, SCHOOL.pinnedPackages(), closed, OWN));
+        // An unreadable previous list still checks every configured tile.
+        assertEquals(Set.of(READER, MATH),
+                KioskSchoolHours.withdrawn(null, SCHOOL.pinnedPackages(), closed, OWN));
+        // A package left over from an earlier profile is checked too.
+        assertEquals(Set.of(READER, MATH, "org.example.old"),
+                KioskSchoolHours.withdrawn(new String[]{OWN, "org.example.old"}, SCHOOL.pinnedPackages(), closed, OWN));
+        // Nothing to check while open.
+        assertEquals(Set.of(), KioskSchoolHours.withdrawn(new String[]{OWN, READER, MATH}, SCHOOL.pinnedPackages(),
+                allowlist(at("2026-12-01T10:00"), 0L), OWN));
+    }
 }

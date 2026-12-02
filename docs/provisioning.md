@@ -317,6 +317,15 @@ the sites now for one hour", behind the PIN); the resting screen's
 ends by itself after an hour, or with "Close the sites again now". A
 single-app kiosk is not affected: its pinned app runs on its own.
 
+An app tile that is open at closing time is closed then: an alarm at each
+opening, closing and end of an opening takes the app tiles out of lock task,
+checks that they are gone, and brings the resting screen to the front; the
+tiles come back at opening time. The alarm is exact when Android allows exact
+alarms (always before Android 12; on Android 14 and later only after **Alarms
+and reminders** is allowed for Device Guard in Settings). Otherwise Android may
+deliver it several minutes late, and the kiosk status readback says so
+(`kiosk-school-hours:alarm-inexact`).
+
 **End lesson (סיום שיעור).** With `button` or `both`, the tiles screen shows
 an "End lesson" button below the tiles; a kiosk without a tiles screen (one
 site) shows a small "End lesson" pill in the bottom corner instead. A tap only
