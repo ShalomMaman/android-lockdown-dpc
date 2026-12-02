@@ -1442,24 +1442,41 @@ removed, so the tablet never loses the networks it can reach.
 
 Every removal reads the platform's network list once and acts only on what that
 one read shows for the stored network id, SSID and security type. It deletes the
-network only when the list shows exactly that network once, under its stored id
-with one security type. When the list is unreadable or empty, shows the SSID with
-several or unrecognised security types, or has the SSID under a different id,
-the DPC removes nothing. It keeps the tracked network or pending record and
-reports it, and every later pass tries again. Nothing is ever removed by its
-stored id alone. Android 10 and 11 cannot list networks without location access,
-so on those releases such removals stay pending and reported. The DPC counts a
-network as already gone only when the read is the Android 12+ list of the DPC's
-own networks, which is complete, and that list is not empty and lacks the
-network. The Android 8 to 11 list covers every app's networks, filtered by
-permissions, and is never treated as complete. The same rule applies when a
-network changes security type. The old configuration stays recorded until its
-removal is confirmed, every later pass retries it, and that pending removal is
-reported without holding up the document's other removals. Android may hand out
-network ids again when it reloads its saved networks after a reboot. After a
-reboot (or when the boot it was recorded in is unknown), a pending removal
-therefore matches its stored id only against the Android 12+ list of the DPC's
-own networks.
+network when the list shows exactly that network once, under its stored id with
+one security type. When the list shows the SSID with several or unrecognised
+security types, or has the SSID under a different id, the DPC removes nothing.
+The DPC counts a network as already gone only when the read is the Android 12+
+list of the DPC's own networks, which is complete, and that list is not empty and
+lacks the network. The Android 8 to 11 list covers every app's networks, filtered
+by permissions, and is never treated as complete.
+
+One case removes by the stored id alone. On Android 8 to 11, when the list cannot
+be read at all or comes back empty (Android 10 and 11 list nothing without
+location access, which the DPC does not hold), and the stored id was recorded in
+the current boot, the DPC removes the network by that id. Android does not hand a
+network id out again within a boot, so that id still names the network the DPC
+saved. The removal counts only when the platform confirms it; otherwise the record
+stays pending. This never applies to a list that is readable but ambiguous or
+conflicting, to Android 12 and later, or to an id from an earlier boot. An id is
+recorded with its boot when the DPC saves the network; a record from an older
+build carries no boot and never qualifies.
+
+A removal that is not done stays recorded as a pending removal and is reported
+(`wifi:remove-failed` from the document apply that tried it, `wifi:remove-pending`
+from the Wi-Fi read-back of every later policy pass); every later pass, including
+the recurring policy pass, tries it again. This
+holds both for a network a document leaves out and for the old configuration of
+a network that changed security type, and a pending removal never holds up the
+document's other removals. Android may hand out network ids again when it reloads
+its saved networks after a reboot. Outside the boot that recorded its id (or when
+that boot is unknown), a pending removal therefore matches its stored id only
+against the Android 12+ list of the DPC's own networks; on Android 8 to 11 it stays
+pending and reported.
+
+Taking over a network another app created is outside this list check: right
+after a save, when the configuration does not belong to the DPC (or the release
+cannot say who created it), the DPC removes the id the platform just returned for
+that save and saves the network again at once.
 A replacement the platform refuses to save keeps the old network and its pending
 record as they were.
 

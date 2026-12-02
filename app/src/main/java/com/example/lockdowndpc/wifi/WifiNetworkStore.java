@@ -29,6 +29,8 @@ public final class WifiNetworkStore {
     private static final String PREFS = "wifi_networks";
     private static final String KEY_NETWORKS = "networks";
     private static final String KEY_PENDING_REMOVALS = "pending_removals";
+    /** SSID and id of a tracked entry to the boot its id came from the platform in. */
+    private static final String KEY_ID_BOOTS = "id_boots";
 
     /** Where a saved network came from. */
     public enum Source {
@@ -66,16 +68,90 @@ public final class WifiNetworkStore {
         return decode(prefs(context).getString(KEY_NETWORKS, ""));
     }
 
+    /**
+     * Writes the tracked entries. The boot recorded for each entry's id is kept only
+     * while an entry still carries that SSID and id: an id a read-back changed has
+     * no recorded boot.
+     */
     static synchronized boolean write(Context context, List<Entry> entries) {
-        return prefs(context).edit().putString(KEY_NETWORKS, encode(entries)).commit();
+        Map<String, Integer> boots = readIdBoots(context);
+        Map<String, Integer> kept = new HashMap<>();
+        for (Entry entry : entries) {
+            Integer boot = boots.get(pendingKey(entry));
+            if (boot != null && entry.networkId() >= 0) {
+                kept.put(pendingKey(entry), boot);
+            }
+        }
+        return prefs(context).edit().putString(KEY_NETWORKS, encode(entries))
+                .putString(KEY_ID_BOOTS, encodeBoots(kept)).commit();
     }
 
-    /** Replaces the entry with the same SSID, or appends it. */
+    /**
+     * Replaces the entry with the same SSID, or appends it. Called with the id the
+     * platform's add just returned, so that id is recorded as from this boot.
+     */
     static synchronized boolean put(Context context, Entry entry) {
         List<Entry> entries = new ArrayList<>(read(context));
         entries.removeIf(existing -> existing.ssid().equals(entry.ssid()));
         entries.add(entry);
-        return write(context, entries);
+        Map<String, Integer> boots = readIdBoots(context);
+        int boot = currentBoot(context);
+        if (entry.networkId() >= 0 && boot >= 0) {
+            boots.put(pendingKey(entry), boot);
+        }
+        Map<String, Integer> kept = new HashMap<>();
+        for (Entry each : entries) {
+            Integer recorded = boots.get(pendingKey(each));
+            if (recorded != null && each.networkId() >= 0) {
+                kept.put(pendingKey(each), recorded);
+            }
+        }
+        return prefs(context).edit().putString(KEY_NETWORKS, encode(entries))
+                .putString(KEY_ID_BOOTS, encodeBoots(kept)).commit();
+    }
+
+    /**
+     * The boot the tracked {@code entry}'s id was recorded in (when the platform's add
+     * returned it), or -1 when unknown: an entry from an older build, an id a
+     * read-back changed, or an unreadable boot count.
+     */
+    static synchronized int idBoot(Context context, Entry entry) {
+        Integer boot = readIdBoots(context).get(pendingKey(entry));
+        return boot == null ? -1 : boot;
+    }
+
+    private static Map<String, Integer> readIdBoots(Context context) {
+        Map<String, Integer> boots = new HashMap<>();
+        String stored = prefs(context).getString(KEY_ID_BOOTS, "");
+        if (stored == null || stored.isEmpty()) {
+            return boots;
+        }
+        try {
+            JSONObject object = new JSONObject(stored);
+            java.util.Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                int boot = object.optInt(key, -1);
+                if (boot >= 0) {
+                    boots.put(key, boot);
+                }
+            }
+        } catch (JSONException unreadable) {
+            // No boots: every id counts as from an unknown boot.
+        }
+        return boots;
+    }
+
+    private static String encodeBoots(Map<String, Integer> boots) {
+        JSONObject object = new JSONObject();
+        try {
+            for (Map.Entry<String, Integer> entry : boots.entrySet()) {
+                object.put(entry.getKey(), (int) entry.getValue());
+            }
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        return object.toString();
     }
 
     /**
@@ -117,13 +193,23 @@ public final class WifiNetworkStore {
         return prefs(context).edit().putString(KEY_PENDING_REMOVALS, encodePending(pending)).commit();
     }
 
-    /** Records {@code entry} (by SSID and id) as pending removal, in this boot. */
+    /**
+     * Records the tracked {@code entry} (by SSID and id) as pending removal, with the
+     * boot its id was recorded in ({@link #idBoot}; -1 when unknown). That is the
+     * boot the id names this configuration in, not the boot of the removal request.
+     */
     static synchronized boolean addPendingRemoval(Context context, Entry entry) {
         List<Pending> pending = new ArrayList<>(readPending(context));
         pending.removeIf(existing -> samePending(existing.entry(), entry));
         pending.add(new Pending(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"),
-                currentBoot(context)));
+                idBoot(context, entry)));
         return writePendingRemovals(context, pending);
+    }
+
+    /** Whether the tracked {@code entry}'s id was recorded in this boot; an unknown boot on either side is not. */
+    static boolean idFromThisBoot(Context context, Entry entry) {
+        int now = currentBoot(context);
+        return now >= 0 && idBoot(context, entry) == now;
     }
 
     /** Forgets {@code entry} (by SSID and id) once its configuration is gone. */

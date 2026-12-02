@@ -99,7 +99,9 @@ public final class WifiNetworkInstaller {
          * entry, from ONE read of the platform's list, so they cannot disagree. Null
          * when the list is unreadable. The only input to {@link #presence}, and so
          * to every removal; a gateway that cannot list in one read keeps the default
-         * and never removes anything.
+         * and never removes anything, except where it declares no ownership API
+         * ({@link #ownershipKnowable} false) and the caller has an id recorded in the
+         * current boot ({@link #uninstall(Gateway, String, int, WifiNetworkSpec.Security, boolean)}).
          */
         default Map<Integer, Listed> listing() {
             return null;
@@ -206,7 +208,9 @@ public final class WifiNetworkInstaller {
 
     /**
      * What one platform listing says about a configuration this app saved. Every
-     * removal path asks {@link #presence} and removes only on {@link #PRESENT}.
+     * removal path asks {@link #presence} and removes only on {@link #PRESENT}, apart
+     * from the Android 8 to 11 current-boot id fallback for an unreadable listing
+     * ({@link #uninstall(Gateway, String, int, WifiNetworkSpec.Security, boolean)}).
      */
     public enum Presence {
         /** Listed exactly once, under the stored id, with that SSID and one security type that matches. */
@@ -251,20 +255,38 @@ public final class WifiNetworkInstaller {
      */
     public static Presence presence(Gateway gateway, String ssid, int networkId,
                                     WifiNetworkSpec.Security security, boolean idsFromThisBoot) {
+        return assess(gateway, ssid, networkId, security, idsFromThisBoot).presence();
+    }
+
+    /**
+     * {@link #presence}, and whether an {@link Presence#UNKNOWN} answer came only from
+     * a listing that could not be read at all (null, a throw, or empty). An ambiguous
+     * or conflicting readable listing is never {@code unreadable}.
+     */
+    private record Assessment(Presence presence, boolean unreadable) {
+        static final Assessment UNDECIDED = new Assessment(Presence.UNKNOWN, false);
+    }
+
+    private static Assessment assess(Gateway gateway, String ssid, int networkId,
+                                     WifiNetworkSpec.Security security, boolean idsFromThisBoot) {
         if (networkId < 0 || ssid == null || security == null) {
-            return Presence.UNKNOWN;
+            return Assessment.UNDECIDED;
         }
         Map<Integer, Listed> listed;
-        boolean complete;
         try {
             listed = gateway.listing();
-            complete = gateway.listingComplete();
         } catch (RuntimeException unreadable) {
-            return Presence.UNKNOWN;
+            return new Assessment(Presence.UNKNOWN, true);
         }
         if (listed == null || listed.isEmpty()) {
             // Unreadable, or possibly a timed-out read: not evidence of anything.
-            return Presence.UNKNOWN;
+            return new Assessment(Presence.UNKNOWN, true);
+        }
+        boolean complete;
+        try {
+            complete = gateway.listingComplete();
+        } catch (RuntimeException unknown) {
+            return Assessment.UNDECIDED;
         }
         int matches = 0;
         boolean atId = false;
@@ -274,7 +296,7 @@ public final class WifiNetworkInstaller {
             if (id == null || network == null || network.ssid() == null) {
                 if (id == null || id == networkId) {
                     // The stored id (or an unnamed entry) cannot be read cleanly.
-                    return Presence.UNKNOWN;
+                    return Assessment.UNDECIDED;
                 }
                 continue;
             }
@@ -284,7 +306,7 @@ public final class WifiNetworkInstaller {
             if (!network.confirmed()) {
                 // This SSID is listed with several, unclassifiable or unread security
                 // types: it may be the target, so nothing is decided.
-                return Presence.UNKNOWN;
+                return Assessment.UNDECIDED;
             }
             if (network.securities().contains(security)) {
                 matches++;
@@ -292,26 +314,46 @@ public final class WifiNetworkInstaller {
             }
         }
         if (matches == 0) {
-            return complete ? Presence.ABSENT : Presence.UNKNOWN;
+            return complete ? new Assessment(Presence.ABSENT, false) : Assessment.UNDECIDED;
         }
         if (matches == 1 && atId && (idsFromThisBoot || complete)) {
-            return Presence.PRESENT;
+            return new Assessment(Presence.PRESENT, false);
         }
         // Under another id (never guess which configuration to delete), more than
         // once, or an id from another boot against a listing of every app's networks.
-        return Presence.UNKNOWN;
+        return Assessment.UNDECIDED;
     }
 
     /**
      * Removes the network {@code ssid} with {@code security} this app saved as
      * {@code networkId} in the current boot; true when it is gone. An id below zero
-     * was never saved and counts as gone. Removes only on {@link Presence#PRESENT};
-     * {@link Presence#ABSENT} is already gone; {@link Presence#UNKNOWN} removes
-     * nothing and returns false, so the caller keeps its tracked entry or pending
-     * record and a later pass retries.
+     * was never saved and counts as gone. Same as {@link #uninstall(Gateway, String,
+     * int, WifiNetworkSpec.Security, boolean)} with {@code idFromThisBoot} true.
      */
     public static boolean uninstall(Gateway gateway, String ssid, int networkId, WifiNetworkSpec.Security security) {
-        return networkId < 0 || removeIfPresent(gateway, ssid, networkId, security, true);
+        return uninstall(gateway, ssid, networkId, security, true);
+    }
+
+    /**
+     * Removes the network {@code ssid} with {@code security} this app saved as
+     * {@code networkId}; true when it is gone. An id below zero was never saved and
+     * counts as gone. {@code idFromThisBoot} says whether the id was recorded in the
+     * current boot (a record without a boot never is).
+     *
+     * <p>Removes on {@link Presence#PRESENT}; {@link Presence#ABSENT} is already
+     * gone. On {@link Presence#UNKNOWN} it removes nothing and returns false, so the
+     * caller keeps its tracked entry or pending record and a later pass retries,
+     * with one exception: on Android 8 to 11 (no ownership API), when the listing
+     * itself is unreadable or empty (Android 10 and 11 list nothing without location
+     * access) and the id was recorded in the current boot, it removes by that id.
+     * Android does not hand a network id out again within a boot, so that id still
+     * names the configuration this app saved. True only when the platform's remove
+     * returns true. A readable listing that is ambiguous or conflicting never takes
+     * this path, and neither does an id from another or an unknown boot.
+     */
+    public static boolean uninstall(Gateway gateway, String ssid, int networkId,
+                                    WifiNetworkSpec.Security security, boolean idFromThisBoot) {
+        return networkId < 0 || removeIfPresent(gateway, ssid, networkId, security, idFromThisBoot);
     }
 
     /**
@@ -321,13 +363,13 @@ public final class WifiNetworkInstaller {
      */
     public static boolean uninstallReplaced(Gateway gateway, String ssid, int networkId,
                                             WifiNetworkSpec.Security security) {
-        return networkId < 0 || removeIfPresent(gateway, ssid, networkId, security, true);
+        return uninstall(gateway, ssid, networkId, security, true);
     }
 
     /**
      * {@link #uninstallReplaced} for a configuration recorded pending removal in an
      * earlier (or unknown) boot: the stored id is trusted only against a complete
-     * listing of this app's networks ({@link #presence}).
+     * listing of this app's networks ({@link #presence}), never alone.
      */
     public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid, int networkId,
                                                        WifiNetworkSpec.Security security) {
@@ -337,11 +379,20 @@ public final class WifiNetworkInstaller {
     /** The single removal step: remove on PRESENT, confirm a refused removal by the same query. */
     private static boolean removeIfPresent(Gateway gateway, String ssid, int networkId,
                                            WifiNetworkSpec.Security security, boolean idsFromThisBoot) {
-        Presence before = presence(gateway, ssid, networkId, security, idsFromThisBoot);
-        if (before == Presence.ABSENT) {
+        Assessment before = assess(gateway, ssid, networkId, security, idsFromThisBoot);
+        if (before.presence() == Presence.ABSENT) {
             return true;
         }
-        if (before != Presence.PRESENT) {
+        if (before.presence() != Presence.PRESENT) {
+            if (before.unreadable() && idsFromThisBoot && networkId >= 0 && !ownershipKnowable(gateway)) {
+                // Android 8 to 11 with no readable listing: the id recorded in this
+                // boot is the key on its own. Gone only when the platform says so.
+                try {
+                    return gateway.remove(networkId);
+                } catch (RuntimeException refused) {
+                    return false;
+                }
+            }
             return false;
         }
         try {

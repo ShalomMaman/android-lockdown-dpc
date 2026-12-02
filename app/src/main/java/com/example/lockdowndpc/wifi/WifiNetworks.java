@@ -138,8 +138,18 @@ public final class WifiNetworks {
             List<WifiNetworkStore.Entry> stored = new ArrayList<>(WifiNetworkStore.read(context));
             boolean removed = false;
             for (WifiNetworkStore.Entry entry : plan.remove) {
-                if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId(), entry.security())) {
+                boolean idFromThisBoot = WifiNetworkStore.idFromThisBoot(context, entry);
+                if (!WifiNetworkInstaller.uninstall(gateway, entry.ssid(), entry.networkId(), entry.security(),
+                        idFromThisBoot)) {
                     first = first == null ? "wifi:remove-failed" : first;
+                    // Not confirmed: the document no longer keeps this network, so it
+                    // becomes a pending removal (with the boot its id was recorded in)
+                    // that every later pass, the recurring one included, retries and
+                    // reports as wifi:remove-pending, exactly like a replaced
+                    // configuration. Without that record it stays tracked instead.
+                    if (WifiNetworkStore.addPendingRemoval(context, entry)) {
+                        removed |= stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
+                    }
                     continue;
                 }
                 removed |= stored.removeIf(existing -> existing.ssid().equals(entry.ssid()));
@@ -198,8 +208,10 @@ public final class WifiNetworks {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
-        if (WifiNetworkInstaller.uninstallReplaced(gateway, previous.ssid(), previous.networkId(),
-                previous.security())) {
+        // The pending record carries the boot the old id was recorded in: within it the
+        // id alone may remove where Android 8 to 11 cannot list networks.
+        if (WifiNetworkInstaller.uninstall(gateway, previous.ssid(), previous.networkId(),
+                previous.security(), WifiNetworkStore.sameBoot(context, pendingOf(context, previous)))) {
             WifiNetworkStore.dropPendingRemoval(context, previous);
             return new Saved(result, true);
         }
@@ -208,8 +220,20 @@ public final class WifiNetworks {
         return new Saved(result, false);
     }
 
+    /** The pending record for {@code entry} (by SSID and id), or one from an unknown boot. */
+    private static WifiNetworkStore.Pending pendingOf(Context context, WifiNetworkStore.Entry entry) {
+        for (WifiNetworkStore.Pending pending : WifiNetworkStore.readPending(context)) {
+            if (pending.entry().ssid().equals(entry.ssid()) && pending.entry().networkId() == entry.networkId()) {
+                return pending;
+            }
+        }
+        return new WifiNetworkStore.Pending(entry, -1);
+    }
+
     /**
-     * Tries again to remove each configuration still pending removal. One the store
+     * Tries again to remove each configuration still pending removal: one a save
+     * under another security type replaced, and one a document dropped whose
+     * removal was not confirmed. One the store
      * tracks again by SSID and security is live and never removed; it is forgotten at
      * once within the recording boot, and after an unknown or changed boot only once
      * the ownership read confirms the tracked network. Within
@@ -219,7 +243,11 @@ public final class WifiNetworks {
      * removed only once the Android 12+ ownership read lists that exact id, SSID and
      * security as this app's (or forgotten once that complete read no longer carries
      * the SSID and security at all), and anything less keeps it pending (and
-     * reported). Every decision is {@link WifiNetworkInstaller#presence}.
+     * reported). Every decision is {@link WifiNetworkInstaller#presence}, except that
+     * within the recording boot, on Android 8 to 11 with no readable listing, the
+     * stored id alone removes ({@link WifiNetworkInstaller#uninstall(WifiNetworkInstaller.Gateway,
+     * String, int, WifiNetworkSpec.Security, boolean)}); the record goes only when the
+     * platform's remove returns true.
      * Call with the store lock held.
      *
      * @return how many are still pending

@@ -302,18 +302,89 @@ public final class WifiNetworkInstallerTest {
         assertEquals(List.of("remove"), wifi.calls);
     }
 
-    /** Android 10 and 11: no list is readable, so nothing is removed by the stored id. */
+    /**
+     * Android 10 and 11: no list is readable. An id recorded in the current boot is
+     * the key on its own (ids are not handed out again within a boot); one from
+     * another or an unknown boot never is.
+     */
     @Test
-    public void uninstallRemovesNothingWhereNoListIsReadable() {
+    public void whereNoListIsReadableOnlyAnIdFromThisBootRemoves() {
         FakeWifi wifi = new FakeWifi();
         wifi.creatorKnown = false;
         wifi.savedReadable = false;
         wifi.put(12, "School", null);
-        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12, Security.WPA));
-        assertFalse(WifiNetworkInstaller.uninstallReplaced(wifi, "School", 12, Security.WPA));
         assertFalse(WifiNetworkInstaller.uninstallReplacedAfterReboot(wifi, "School", 12, Security.WPA));
-        assertEquals("School", wifi.ssids.get(12));
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12, Security.WPA, false));
         assertTrue(wifi.calls.isEmpty());
+        assertTrue(WifiNetworkInstaller.uninstall(wifi, "School", 12, Security.WPA, true));
+        assertFalse(wifi.ssids.containsKey(12));
+        assertEquals(List.of("remove"), wifi.calls);
+
+        FakeWifi replaced = new FakeWifi();
+        replaced.creatorKnown = false;
+        replaced.savedReadable = false;
+        replaced.put(12, "School", null);
+        assertTrue(WifiNetworkInstaller.uninstallReplaced(replaced, "School", 12, Security.WPA));
+        assertFalse(replaced.ssids.containsKey(12));
+    }
+
+    /** The current-boot fallback counts a removal only when the platform confirms it. */
+    @Test
+    public void whereNoListIsReadableARefusedRemovalIsNotGone() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.savedReadable = false;
+        wifi.refuseRemove = true;
+        wifi.put(12, "School", null);
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12, Security.WPA, true));
+        assertEquals(List.of("remove"), wifi.calls);
+        assertEquals("School", wifi.ssids.get(12));
+
+        FakeWifi throwing = new FakeWifi() {
+            @Override
+            public boolean remove(int networkId) {
+                throw new IllegalStateException("refused");
+            }
+        };
+        throwing.creatorKnown = false;
+        throwing.savedReadable = false;
+        throwing.put(12, "School", null);
+        assertFalse(WifiNetworkInstaller.uninstall(throwing, "School", 12, Security.WPA, true));
+    }
+
+    /** Android 12 and later: an unreadable listing never removes by id, whatever the boot. */
+    @Test
+    public void theIdFallbackNeverAppliesWhereOwnershipIsKnowable() {
+        FakeWifi plain = new FakeWifi() {
+            @Override
+            public Map<Integer, WifiNetworkInstaller.Listed> listing() {
+                return null;
+            }
+        };
+        plain.put(12, "School", FakeWifi.US);
+        assertFalse(WifiNetworkInstaller.uninstall(plain, "School", 12, Security.WPA, true));
+        assertTrue(plain.calls.isEmpty());
+    }
+
+    /** A readable legacy listing with the SSID under conflicting types is never a reason to remove by id. */
+    @Test
+    public void aReadableAmbiguousLegacyListingNeverRemovesInThisBoot() {
+        FakeWifi wifi = new FakeWifi() {
+            @Override
+            public Map<Integer, WifiNetworkInstaller.Listed> listing() {
+                Map<Integer, WifiNetworkInstaller.Listed> out = new HashMap<>(super.listing());
+                out.put(12, new WifiNetworkInstaller.Listed("School",
+                        java.util.EnumSet.of(Security.WPA, Security.SAE), false));
+                return out;
+            }
+        };
+        wifi.creatorKnown = false;
+        wifi.put(12, "School", null);
+        assertEquals(WifiNetworkInstaller.Presence.UNKNOWN,
+                WifiNetworkInstaller.presence(wifi, "School", 12, Security.WPA, true));
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12, Security.WPA, true));
+        assertTrue(wifi.calls.isEmpty());
+        assertEquals("School", wifi.ssids.get(12));
     }
 
     /** Before Android 12 with a readable saved list, a mismatched id is still left alone. */
