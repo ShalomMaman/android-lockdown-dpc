@@ -636,7 +636,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         homeParams.topMargin = dp(16);
         offlineView.addView(offlineHome, homeParams);
-        offlineView.addView(adminIcon(28f, mutedColor()), adminIconParams());
+        offlineView.addView(adminIcon(28f, mutedColor(), true), adminIconParams());
         siteView.addView(offlineView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -757,8 +757,10 @@ public final class KioskHostActivity extends AppCompatActivity {
         header.addView(time, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         // The settings icon sits next to the clock; it asks for the administrator PIN.
-        TextView settings = adminIcon(28f, mutedColor());
-        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(56), dp(56));
+        TextView settings = adminIcon(28f, mutedColor(), true);
+        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        settingsParams.gravity = Gravity.CENTER_VERTICAL;
         settingsParams.setMarginStart(dp(16));
         header.addView(settings, settingsParams);
         header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -825,7 +827,7 @@ public final class KioskHostActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(16);
         errorView.addView(errorHome, params);
-        errorView.addView(adminIcon(28f, mutedColor()), adminIconParams());
+        errorView.addView(adminIcon(28f, mutedColor(), true), adminIconParams());
         root.addView(errorView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -847,7 +849,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             render();
         });
         homeView.addView(resume);
-        homeView.addView(adminIcon(28f, mutedColor()), adminIconParams());
+        homeView.addView(adminIcon(28f, mutedColor(), true), adminIconParams());
         root.addView(homeView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -938,8 +940,27 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     /** A settings icon; hidden until {@link #updateAdminIcons} finds the controls available. */
     private TextView adminIcon(float sp, int color) {
-        TextView icon = text(str(R.string.kiosk_glyph_admin), sp, color, false);
+        return adminIcon(sp, color, false);
+    }
+
+    /**
+     * A settings icon, or with {@code labeled} the icon and its name ("⚙ Kiosk
+     * settings"): a bare glyph is easy to miss on a screen an administrator sees
+     * rarely. The site bar keeps the bare glyph; it has no room for a label.
+     */
+    private TextView adminIcon(float sp, int color, boolean labeled) {
+        String glyph = str(R.string.kiosk_glyph_admin);
+        TextView icon = text(labeled ? str(R.string.kiosk_admin_open_labeled, glyph, str(R.string.kiosk_admin_open)) : glyph,
+                labeled ? 20f : sp, color, false);
         icon.setContentDescription(str(R.string.kiosk_admin_open));
+        icon.setGravity(Gravity.CENTER);
+        if (labeled) {
+            icon.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
+            GradientDrawable outline = new GradientDrawable();
+            outline.setCornerRadius(dp(24));
+            outline.setStroke(dp(1), color);
+            icon.setBackground(outline);
+        }
         icon.setMinWidth(dp(48));
         icon.setMinHeight(dp(48));
         icon.setVisibility(View.GONE);
@@ -949,7 +970,8 @@ public final class KioskHostActivity extends AppCompatActivity {
     }
 
     private LinearLayout.LayoutParams adminIconParams() {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(56), dp(56));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(24);
         return params;
     }
