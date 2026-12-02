@@ -100,6 +100,11 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
     }
 
     @Override
+    public boolean ownershipKnowable() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+    }
+
+    @Override
     public Map<Integer, String> ownNetworks() {
         if (wifi == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             // Before Android 12 no public API says which app created a network.

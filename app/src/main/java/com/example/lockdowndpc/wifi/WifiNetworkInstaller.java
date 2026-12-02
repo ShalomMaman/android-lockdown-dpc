@@ -51,6 +51,15 @@ public final class WifiNetworkInstaller {
         Map<Integer, String> ownNetworks();
 
         /**
+         * Whether this platform release can say which app created a network (Android 12,
+         * API 31, and later). Where it can, a failed {@link #ownNetworks} read is a
+         * failure, never a reason to fall back to the full saved list or the stored id.
+         */
+        default boolean ownershipKnowable() {
+            return true;
+        }
+
+        /**
          * Every saved network this app may see, id to unquoted SSID; null when the
          * list is unreadable (Android 10 and 11 return nothing without location access).
          * Used for read-back only where {@link #ownNetworks} is null.
@@ -135,17 +144,21 @@ public final class WifiNetworkInstaller {
      * Removes the network {@code ssid} this app saved as {@code networkId}; true when
      * it is gone.
      *
-     * <p>Where the saved list is readable (this app's networks on Android 12 and
-     * later, or every saved network where the platform shows them), the id is
-     * removed only while it still maps to {@code ssid}: the platform may have
-     * reused the id for another network since it was stored.
+     * <p>Where the list is readable (this app's networks on Android 12 and later,
+     * or every saved network where the platform shows them), the id is removed only
+     * while it still maps to {@code ssid}: the platform may have reused the id for
+     * another network since it was stored.
      *
-     * <p>Where the list is unreadable (Android 10 and 11 without location access,
-     * and older releases that hide it), the platform gives no way to confirm that
-     * the id still names the same network. Removing nothing there would leave a
-     * network the documents dropped saved for good, so the stored id is removed as
-     * before and the result read back as far as the platform allows. The trade-off:
-     * on those releases a reused id is not caught before removal.
+     * <p>On Android 12 and later, if this app's networks cannot be read, nothing is
+     * removed and false is returned: the platform can tell which app created a
+     * network, so an unchecked id is never removed there.
+     *
+     * <p>Only on Android 8 to 11 (API 26 to 30), where no ownership API exists and
+     * the saved list is unreadable (Android 10 and 11 without location access), the
+     * stored id is removed unchecked and the result read back as far as the platform
+     * allows. Removing nothing there would leave a network the documents dropped
+     * saved for good. The trade-off: on those releases a reused id is not caught
+     * before removal.
      */
     public static boolean uninstall(Gateway gateway, String ssid, int networkId) {
         if (networkId < 0) {
@@ -153,6 +166,10 @@ public final class WifiNetworkInstaller {
         }
         Map<Integer, String> visible = visibleNetworks(gateway);
         if (visible == null) {
+            if (ownershipKnowable(gateway)) {
+                // This app's networks could not be read: leave everything untouched.
+                return false;
+            }
             return removeById(gateway, networkId);
         }
         int found = find(visible, ssid, networkId);
@@ -198,10 +215,13 @@ public final class WifiNetworkInstaller {
         return find(visible, ssid, networkId) >= 0 ? State.CONFIGURED : State.MISSING;
     }
 
-    /** This app's networks, or every readable saved network where the creator is unknowable. */
+    /**
+     * This app's networks, or every readable saved network where the creator is
+     * unknowable (before Android 12). Null when the list that applies is unreadable.
+     */
     public static Map<Integer, String> visibleNetworks(Gateway gateway) {
         Map<Integer, String> own = ownNetworks(gateway);
-        if (own != null) {
+        if (own != null || ownershipKnowable(gateway)) {
             return own;
         }
         try {
@@ -232,6 +252,15 @@ public final class WifiNetworkInstaller {
             return gateway.ownNetworks();
         } catch (RuntimeException unreadable) {
             return null;
+        }
+    }
+
+    private static boolean ownershipKnowable(Gateway gateway) {
+        try {
+            return gateway.ownershipKnowable();
+        } catch (RuntimeException unknown) {
+            // Fail closed: treat it as a release that can tell, so nothing unchecked is removed.
+            return true;
         }
     }
 

@@ -32,6 +32,8 @@ public final class WifiNetworkInstallerTest {
         final List<String> secretsSeen = new ArrayList<>();
         boolean creatorKnown = true;
         boolean savedReadable = true;
+        /** Android 12 and later, where the ownership read itself fails. */
+        boolean ownReadFails;
         boolean refuseAdd;
         boolean refuseRemove;
         int nextId = 10;
@@ -71,9 +73,17 @@ public final class WifiNetworkInstallerTest {
         }
 
         @Override
+        public boolean ownershipKnowable() {
+            return creatorKnown;
+        }
+
+        @Override
         public Map<Integer, String> ownNetworks() {
             if (!creatorKnown) {
                 return null;
+            }
+            if (ownReadFails) {
+                throw new SecurityException("unreadable");
             }
             Map<Integer, String> own = new HashMap<>();
             ssids.forEach((id, ssid) -> {
@@ -270,6 +280,44 @@ public final class WifiNetworkInstallerTest {
         assertEquals("Library", wifi.ssids.get(12));
         assertEquals("School", wifi.ssids.get(13));
         assertFalse(wifi.calls.contains("remove"));
+    }
+
+    /**
+     * Android 12 and later: the ownership read fails. The saved list shows the
+     * stored id under the same SSID, but nothing is removed and the failure is reported.
+     */
+    @Test
+    public void uninstallRemovesNothingWhenTheOwnershipReadFails() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ownReadFails = true;
+        wifi.ssids.put(12, "School");
+        wifi.creators.put(12, "other-app");
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertEquals("School", wifi.ssids.get(12));
+        assertFalse(wifi.calls.contains("remove"));
+    }
+
+    /** Android 12 and later with both lists unreadable: still no removal by id. */
+    @Test
+    public void uninstallRemovesNothingWhenNoListIsReadableOnAndroid12() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ownReadFails = true;
+        wifi.savedReadable = false;
+        wifi.ssids.put(12, "School");
+        wifi.creators.put(12, FakeWifi.US);
+        assertFalse(WifiNetworkInstaller.uninstall(wifi, "School", 12));
+        assertEquals("School", wifi.ssids.get(12));
+        assertTrue(wifi.calls.isEmpty());
+    }
+
+    /** A failed ownership read is never reported as a verified network. */
+    @Test
+    public void readBackIsUnverifiedWhenTheOwnershipReadFails() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ownReadFails = true;
+        wifi.ssids.put(12, "School");
+        assertEquals(State.UNVERIFIED, WifiNetworkInstaller.readBack(wifi, "School", 12));
+        assertNull(WifiNetworkInstaller.visibleNetworks(wifi));
     }
 
     @Test
