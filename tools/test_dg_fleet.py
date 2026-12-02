@@ -512,6 +512,27 @@ class FleetPushGuardTest(FleetPushFixture):
         self.assertEqual(1, len(self.uploads()))
         self.assertEqual(1, self.saved_state()["version"])
 
+    def test_removing_an_optional_kiosk_field_requires_kiosk_approval(self):
+        kiosk = {"mode": "SINGLE_SITE", "siteUrl": "https://kiosk.example.org/"}
+        self.write_document({**DOCUMENT, "kiosk": {**kiosk, "locked": True}})
+        self.run_dg("push", str(self.document), "--allow-kiosk")
+
+        self.write_document({**DOCUMENT, "kiosk": kiosk})
+        with patch("dg.fleet_admin_argv") as signer:
+            text, asked = self.run_dg("push", str(self.document), "--yes", status=2)
+            signer.assert_not_called()
+        self.assertIn("changes to kiosk require --allow-kiosk", text)
+        self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        self.assertEqual(1, self.saved_state()["version"])
+
+        text, asked = self.run_dg("push", str(self.document), "--allow-kiosk")
+        self.assertIn("/policy/kiosk/locked: true -> (absent)", text)
+        self.assertEqual(["Sign version 2 and upload it?"], asked)
+        self.assertEqual(2, len(self.uploads()))
+        _, document = dg.signed_policy(Path(self.saved_state()["envelope"]))
+        self.assertEqual(kiosk, document["policy"]["kiosk"])
+
     def test_a_newer_server_policy_controls_the_review_and_approval(self):
         self.write_document({**DOCUMENT, "kiosk": {"mode": "OFF"}})
         self.run_dg("push", str(self.document), "--allow-kiosk")
@@ -546,6 +567,23 @@ class FleetPushGuardTest(FleetPushFixture):
         text, _ = self.run_dg("push", str(self.document), "--previous", previous)
         self.assertIn("Field changes from version 1:", text)
         self.assertEqual(2, len(self.uploads()))
+
+    def test_previous_must_match_the_server_document_when_no_digest_is_returned(self):
+        with patch("fleet_admin.emit", wraps=fleet_admin.emit) as emit:
+            self.run_dg("push", str(self.document))
+        _, document, key = emit.call_args.args
+        different_policy = {**document["policy"], "systemControls": {"developer_options_and_adb": True}}
+        previous = self.directory / "different-envelope.json"
+        previous.write_bytes(fleet_admin.signed_envelope({**document, "policy": different_policy}, key))
+        self.server.omit_policy_digest = True
+
+        with patch("dg.fleet_admin_argv") as signer:
+            text, asked = self.run_dg("push", str(self.document), "--previous", str(previous), "--yes", status=2)
+            signer.assert_not_called()
+        self.assertIn("--previous does not match the latest policy document reported by the server", text)
+        self.assertEqual([], asked)
+        self.assertEqual(1, len(self.uploads()))
+        self.assertEqual(1, self.saved_state()["version"])
 
     def test_previous_needs_a_server_document_or_digest(self):
         self.run_dg("push", str(self.document))
