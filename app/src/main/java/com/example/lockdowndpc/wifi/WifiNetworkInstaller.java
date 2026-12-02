@@ -245,11 +245,22 @@ public final class WifiNetworkInstaller {
      * Whether a recorded state and code show this app created the configuration:
      * saved (not {@link State#FAILED} or {@link State#MISSING}) and not reported
      * {@link #OWNED_ELSEWHERE} (or, from an earlier build, {@code wifi:not-owned}
-     * or a {@code wifi:takeover-*} code).
+     * or a {@code wifi:takeover-*} code) or {@link #READBACK_UNPROVEN}.
      */
     public static boolean provenOwn(State state, String code) {
-        return state != null && state != State.FAILED && state != State.MISSING && !ownershipUnproven(code);
+        return state != null && state != State.FAILED && state != State.MISSING && !ownershipUnproven(code)
+                && !READBACK_UNPROVEN.equals(code);
     }
+
+    /**
+     * A tracked network that went missing and is listed again on Android 8 to 11
+     * where nothing proves the listed configuration is this app's
+     * ({@code WifiNetworks#readBack}). Uncertain, not final: unlike
+     * {@link #OWNED_ELSEWHERE} a later conclusive read (the id recorded in the current
+     * boot, or this app's own list on Android 12+) resolves it. Never proven this
+     * app's ({@link #provenOwn} is false), so it is never removed on that basis.
+     */
+    public static final String READBACK_UNPROVEN = "wifi:readback-unproven";
 
     /** Whether {@code code} says the configuration may belong to another app. */
     public static boolean ownershipUnproven(String code) {

@@ -161,7 +161,10 @@ public class WifiIdBootEvidenceTest {
     public void theRecordedIdFromAnUnprovenBootNeverPromotesAMissingEntry() {
         WifiNetworkStore.Entry missing = staff(5, State.MISSING, "wifi:readback-missing");
         WifiNetworkStore.Entry now = WifiNetworks.readBack(missing, Map.of(5, "Staff"), false, false);
-        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, now.code());
+        // Uncertain, not another app's: a later conclusive read may still confirm it.
+        assertEquals(WifiNetworks.READBACK_UNPROVEN, now.code());
+        assertEquals(State.UNVERIFIED, now.state());
+        assertFalse(WifiNetworkInstaller.ownershipUnproven(now.code()));
         assertFalse("never removable on that basis", WifiNetworkInstaller.provenOwn(now.state(), now.code()));
         assertFalse(WifiNetworkStore.mayRecordRemoval(now));
         // The boot-unknown overload is the same.
@@ -209,7 +212,9 @@ public class WifiIdBootEvidenceTest {
         boot(4);
         WifiNetworks.reconcile(context, legacyListWithStaff(21));
         WifiNetworkStore.Entry now = stored("Staff");
-        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, now.code());
+        assertEquals(WifiNetworks.READBACK_UNPROVEN, now.code());
+        assertEquals(State.UNVERIFIED, now.state());
+        assertFalse(WifiNetworkStore.mayRecordRemoval(now));
         assertFalse(WifiNetworkInstaller.provenOwn(now.state(), now.code()));
     }
 
@@ -221,7 +226,9 @@ public class WifiIdBootEvidenceTest {
         assertEquals(-1, WifiNetworkStore.idBoot(context, stored("Staff")));
         WifiNetworks.reconcile(context, legacyListWithStaff(21));
         WifiNetworkStore.Entry now = stored("Staff");
-        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, now.code());
+        assertEquals(WifiNetworks.READBACK_UNPROVEN, now.code());
+        assertEquals(State.UNVERIFIED, now.state());
+        assertFalse(WifiNetworkStore.mayRecordRemoval(now));
         assertFalse(WifiNetworkInstaller.provenOwn(now.state(), now.code()));
     }
 }

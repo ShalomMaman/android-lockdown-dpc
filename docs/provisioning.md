@@ -1489,6 +1489,20 @@ counts as the same, still wanted network only when its id was also issued in the
 current boot; a number match with any other tracked network keeps the removal
 pending and reported.
 
+Each pending removal is its own record with the boot its id was issued in. A
+later removal for the same SSID and id from another boot (or one whose boot is
+unknown) never replaces an earlier record: both stay, and each is removed only
+by its own evidence (its own listing match, or its own current-boot id).
+
+A tracked network that went missing and is listed again on Android 8 to 11,
+where its id was not recorded in the current boot, is not proven the DPC's: it
+is recorded `unverified` with the code `wifi:readback-unproven`. Unlike
+`wifi:owned-elsewhere` this is not final. A later read that proves it (the id
+recorded in the current boot, or the Android 12+ list of the DPC's own networks,
+for example after an OS upgrade) records it saved again. It is never removed on
+that basis: when a document drops it, it becomes a pending removal that only the
+Android 12+ list can confirm, and it is reported until then.
+
 A replacement the platform refuses to save keeps the old network and its pending
 record as they were. No removal path ever touches a configuration the DPC did not
 create (see below).
@@ -1543,7 +1557,7 @@ through the same check. The decision:
 |---|---|
 | 12 and later (API 31+) | The whole saved list (`getConfiguredNetworks`) and the DPC's own list both read, and every saved network is the DPC's own. An unreadable or empty whole list keeps the package visible. |
 | 8 to 11 (API 26–30) | Never. No API names a creator, and what the DPC recorded cannot rule out a network another app saved that the DPC never tracked, so the package always stays visible and every pass reports the warning. |
-| Every release | A tracked network reported `wifi:owned-elsewhere` keeps the package visible. |
+| Every release | A tracked network reported `wifi:owned-elsewhere` or `wifi:readback-unproven` keeps the package visible. |
 
 The cost is containment: in kiosk mode the wizard stays visible (Lock Task still
 keeps it from being navigated to). Connectivity wins because a kiosk the

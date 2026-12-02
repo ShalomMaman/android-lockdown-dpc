@@ -35,7 +35,8 @@ import java.util.Map;
  *       user added), so these packages always stay visible there and every pass
  *       reports the warning.</li>
  *   <li>On every release, a tracked network recorded as
- *       {@link WifiNetworkInstaller#OWNED_ELSEWHERE} keeps the wizard visible.</li>
+ *       {@link WifiNetworkInstaller#OWNED_ELSEWHERE}, or not yet proven this app's
+ *       ({@link WifiNetworkInstaller#READBACK_UNPROVEN}), keeps the wizard visible.</li>
  * </ul>
  */
 public final class SetupNetworkGuard {
@@ -58,7 +59,8 @@ public final class SetupNetworkGuard {
     public static boolean mayDeleteNetwork(WifiNetworkInstaller.Gateway gateway, List<Tracked> tracked) {
         try {
             for (Tracked network : tracked) {
-                if (WifiNetworkInstaller.ownershipUnproven(network.code())) {
+                if (WifiNetworkInstaller.ownershipUnproven(network.code())
+                        || WifiNetworkInstaller.READBACK_UNPROVEN.equals(network.code())) {
                     return true;
                 }
             }
