@@ -22,8 +22,10 @@ import com.example.lockdowndpc.remote.RemoteDocument
 import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteFailure
 import com.example.lockdowndpc.remote.RemoteOverride
+import com.example.lockdowndpc.remote.RemoteRefusalStore
 import com.example.lockdowndpc.remote.WireJson
 import com.example.lockdowndpc.remote.asObject
+import com.example.lockdowndpc.remote.items
 import com.example.lockdowndpc.remote.obj
 import com.example.lockdowndpc.remote.text
 import java.io.File
@@ -46,6 +48,7 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
     @After fun restoreGuardMac() {
         RemotePolicyRuntime.setGuardMacForTests(null)
         RemotePolicyRuntime.setPinMacForTests(null)
+        RemotePolicyRuntime.setRecoveryMacForTests(null)
     }
 
     /** The two-site school kiosk, as a signed fleet policy carries it. */
@@ -407,6 +410,67 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         assertNull(submit(DocumentType.POLICY, document + ("policy" to policy(filter = null, extra = mapOf(sync))), signer))
         assertEquals(120L, RemotePolicyRuntime.committedPullMinutes(context))
         assertNull(RemotePolicyRuntime.policyRefusals.value)
+    }
+
+    /**
+     * #206: a refusal stays in every report until a document of its type commits, and a
+     * kiosk policy delivered with the device's first recovery verifier commits in that sync.
+     */
+    @Test fun kioskRefusalIsKeptUntilThePolicyCommitsWithItsFirstVerifier() {
+        RemotePolicyRuntime.setGuardMacForTests(f::mac)
+        RemotePolicyRuntime.setPinMacForTests(f::mac)
+        RemotePolicyRuntime.setRecoveryMacForTests(f::mac)
+        assertTrue(Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 9))
+        val root = newKeyPair()
+        val signer = newKeyPair()
+        val rootSpki = RemoteCrypto.encode(root.public.encoded)
+        val binding = f.binding.copy(deviceId = RemoteCrypto.encode(ByteArray(32)))
+        assertNull(RemotePolicyRuntime.bindFleet(context, binding, RemoteCrypto.keyId(rootSpki), rootSpki))
+
+        fun submit(vararg documents: Pair<DocumentType, JsonObject>): List<RemoteFailure?> {
+            val exchange = requireNotNull(RemotePolicyRuntime.beginExchange(context))
+            val signed = documents.map { (type, body) ->
+                RemoteDocument(type, signedEnvelope(body, if (type == DocumentType.KEY_SET) root else signer))
+            }
+            return RemotePolicyRuntime.receive(context, exchange, exchange.nonce, signed).decisions
+                .sortedBy { it.index }.map { it.failure }
+        }
+        fun report(): JsonObject {
+            val request = requireNotNull(RemotePolicyRuntime.prepareSync(context))
+            RemotePolicyRuntime.discardExchange(context, request.exchange)
+            return WireJson.parse(request.body).asObject().obj("report")
+        }
+
+        val keySet = (f.doc("keyset-2-current-root") - "successorRoot") + mapOf(
+            "fleetPolicyKeys" to listOf(RemoteCrypto.encode(signer.public.encoded)),
+            "serverKey" to newRoot())
+        assertEquals(listOf<RemoteFailure?>(null), submit(DocumentType.KEY_SET to keySet))
+        val listed = "deviceIds" to listOf(binding.deviceId)
+        assertEquals(listOf<RemoteFailure?>(null),
+            submit(DocumentType.POLICY to f.doc("policy-5") + listed + ("policy" to policy(filter = null))))
+
+        val kiosk = f.doc("policy-6") + listed + ("policy" to policy(filter = null, extra = mapOf("kiosk" to school)))
+        assertEquals(listOf<RemoteFailure?>(RemoteEngine.KIOSK_NEEDS_RECOVERY), submit(DocumentType.POLICY to kiosk))
+        val refused = report()
+        val kept = refused.items("lastRefusals").single().asObject()
+        assertEquals(mapOf("type" to "fleet-policy", "code" to RemoteEngine.KIOSK_NEEDS_RECOVERY_CODE, "version" to 6L),
+            kept - "at")
+        assertEquals(listOf(RemoteEngine.KIOSK_NEEDS_RECOVERY_CODE), refused["syncErrors"])
+
+        // A response without the policy, and a process restart, keep the refusal in the report.
+        assertEquals(emptyList<RemoteFailure?>(), submit())
+        RemotePolicyRuntime.closeForTests()
+        val later = report()
+        assertEquals(listOf(kept), later["lastRefusals"])
+        assertEquals(listOf(RemoteEngine.KIOSK_NEEDS_RECOVERY_CODE), later["syncErrors"])
+
+        // The policy listed before its verifier in one response: recovery is processed first, both commit.
+        val verifier = f.doc("recovery-2") + ("deviceId" to binding.deviceId)
+        assertEquals(listOf<RemoteFailure?>(null, null),
+            submit(DocumentType.POLICY to kiosk, DocumentType.RECOVERY to verifier))
+        assertNull(RemotePolicyRuntime.policyRefusals.value)
+        assertEquals(emptyMap<DocumentType, Any>(), RemoteRefusalStore(
+            context.getSharedPreferences(RemoteRefusalStore.PREFS, Context.MODE_PRIVATE)).read())
     }
 
     /** A system package the fleet accepted by signer and version can be hidden, verified again and shown again. */

@@ -48,8 +48,8 @@
   "sync": {
     "order": [
       "keyset",
-      "fleet-policy",
       "recovery",
+      "fleet-policy",
       "command"
     ],
     "continueAfterRefusal": true,

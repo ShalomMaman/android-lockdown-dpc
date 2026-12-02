@@ -1546,8 +1546,8 @@ from R-1 step 4 (or a fresh one from `fleet_admin.py recovery`).
    filter stay as in v3, and the report lists `kiosk-off` with v3.
 7. Sign and upload **policy v4** (same kiosk) without a new verifier. The
    report refuses it with `remote-kiosk-needs-recovery`, since step 6 used the
-   code. Deliver a fresh verifier; on the next sync v4 commits, the override
-   clears, the tablet is back in the kiosk, and the report lists no override.
+   code. Deliver a fresh verifier; on the next sync v4 commits together with
+   it (recovery is processed before the fleet policy), the override clears, the tablet is back in the kiosk, and the report lists no override.
 8. Sign a policy with a single-app kiosk on a package that is not installed.
    The report refuses it with `doc-field-invalid` at `/policy/kiosk`, and the
    previous generation stays verified.

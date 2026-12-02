@@ -506,21 +506,23 @@ depends on wall-clock time.
 - **Response order.** The device processes the response strictly in this
   order, and each step uses only what earlier steps accepted:
   1. a newer `keyset`, verified by the root (or the named successor root);
-  2. the newest `fleet-policy` listing this device, verified with a fleet
-     policy key from the key set as it stands after step 1;
-  3. `recovery` documents, verified the same way;
+  2. `recovery` documents, verified with a fleet policy key from the key set
+     as it stands after step 1;
+  3. the newest `fleet-policy` listing this device, verified the same way;
   4. `command` documents, verified with the server key from the step-1 key
      set and bound to the request nonce.
 
   A refusal at one step does not stop later steps. Outside re-anchor recovery,
-  a command does not depend on the policy state.
+  a command does not depend on the policy state. Recovery comes before the
+  fleet policy so that a kiosk policy and the device's first recovery
+  verifier in one response commit together (#206).
 
   After a storage re-anchor, a bound device with verified trust and no
   committed generation sends JSON `null` for `fleetPolicyVersion`,
   `committedSha256`, `generationSha256` and `verifiedGeneration`, and `[]`
   for `overrides`. It reports its verified `keySetVersion` and stored command
   floor as usual. The server sends the newest fleet policy listing the device
-  in step 2 and omits recovery documents and commands. The device keeps its
+  in step 3 and omits recovery documents and commands. The device keeps its
   live restrictions and refuses commands until the replacement passes read-back.
 - **Hashes both sides can reproduce.** Every hash is a raw 32-byte SHA-256
   digest. On the wire, in reports and in the journal it is written as
@@ -803,6 +805,10 @@ Every sync carries a report signed with the device key:
 - `verifiedGeneration` (`verifiedSha256` with its own policy version,
   `committedSha256` and overrides);
 - the error codes of the last pass;
+- `syncErrors` and `lastRefusals`: the last refusal of each document type
+  (code, version, time) is kept until a document of that type commits at or
+  above that version, so a refusal is not lost when the next response does
+  not carry the document again (contract README, "Refusal record");
 - command outcomes;
 - recovery events;
 - the audit tail as event codes.

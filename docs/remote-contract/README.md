@@ -116,6 +116,24 @@ when a vector file or section is added without a Kotlin test that replays it.
   an accepted keyset, it becomes the current root. `sync.json` models decoded
   batches and request events. Transport framing and report serialization
   are left to PR 8.
+- **Order.** One response is processed keyset, recovery, fleet-policy,
+  command (`protocol.json` `sync.order`). Recovery precedes the fleet policy,
+  so a kiosk policy and the device's first recovery verifier in one response
+  commit together instead of the policy being refused once with
+  `remote-kiosk-needs-recovery`.
+- **Refusal record.** The signed report carries `syncErrors` (codes from the
+  last response, plus every kept refusal code, so a server that does not
+  read `lastRefusals` still sees them) and `lastRefusals`: at most one entry per
+  document type, in that order, with `type`, `code`, `version` (the
+  document's version when it authenticated, otherwise `null`) and `at`
+  (device wall clock, seconds, when first seen; not trusted). An entry is
+  replaced by a newer refusal of its type and removed once a document of
+  its type commits at or above its version (an unversioned entry: once one
+  is accepted). The committed version is the one the device applied, never
+  a reserved re-anchor floor. Within one response, decisions are taken in
+  processing order and a commit settles the refusals of its type before it,
+  except one of a newer version than the commit. A refused document the
+  device already holds is not recorded. `vectors/refusals.json` holds the cases.
 - **Awaiting policy.** A bound device with verified trust and no committed
   generation after storage re-anchor sends an awaiting-policy `POST /v1/sync`.
   `fleetPolicyVersion`, `committedSha256`, `generationSha256` and
@@ -379,6 +397,7 @@ then returns to `REMOTE`.
 | `vectors/journal.json` | The eight section 5.5 crash scenarios, each projection checkpoint, write failures and section 15 read-back requirements |
 | `vectors/recovery.json` | Code derivation, lockout, atomic-use outcomes, replay, in-flight commands and override lifetime |
 | `vectors/re-anchor.json` | Pinned-root signature, fleet and device binding, console nonce and replay floors |
+| `vectors/refusals.json` | The report's `lastRefusals` record: kept per document type until that type commits at or above the refused version (#206) |
 
 Shape fixtures apply a JSON Pointer mutation to a decoded signed document.
 Their outcomes describe schema and decoder validation. `device-id-range`

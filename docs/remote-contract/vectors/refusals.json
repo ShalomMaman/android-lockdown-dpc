@@ -1,0 +1,480 @@
+{
+  "notice": "Device report diagnostics, not signed and never used for a decision. Each case is one processed sync response.",
+  "report": {
+    "field": "lastRefusals",
+    "itemKeys": [
+      "at",
+      "code",
+      "type",
+      "version"
+    ],
+    "order": [
+      "keyset",
+      "fleet-policy",
+      "recovery",
+      "command"
+    ],
+    "codesAlsoIn": "syncErrors",
+    "at": "device wall clock, seconds"
+  },
+  "cases": [
+    {
+      "id": "kiosk-refusal-is-recorded",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": 4,
+          "failureCode": "remote-kiosk-needs-recovery"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000000,
+      "expected": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "kept-when-the-next-response-does-not-carry-it",
+      "previous": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ],
+      "decisions": [],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000600,
+      "expected": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "same-refusal-again-keeps-the-first-time",
+      "previous": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": 4,
+          "failureCode": "remote-kiosk-needs-recovery"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000600,
+      "expected": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "cleared-when-that-version-commits",
+      "previous": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ],
+      "decisions": [
+        {
+          "type": "recovery",
+          "version": 2,
+          "failureCode": null
+        },
+        {
+          "type": "fleet-policy",
+          "version": 4,
+          "failureCode": null
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 4,
+        "recovery": 2,
+        "command": 7
+      },
+      "now": 1700000600,
+      "expected": []
+    },
+    {
+      "id": "cleared-when-a-later-version-commits",
+      "previous": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": 5,
+          "failureCode": null
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 5,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000600,
+      "expected": []
+    },
+    {
+      "id": "an-older-commit-does-not-clear-a-newer-refusal",
+      "previous": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 6,
+          "at": 1700000000
+        }
+      ],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": 6,
+          "failureCode": "remote-kiosk-needs-recovery"
+        },
+        {
+          "type": "fleet-policy",
+          "version": 5,
+          "failureCode": null
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 5,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000600,
+      "expected": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 6,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "a-held-version-delivered-again-is-not-a-refusal",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": 3,
+          "failureCode": "doc-version-rollback"
+        },
+        {
+          "type": "command",
+          "version": 7,
+          "failureCode": "doc-version-rollback"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000000,
+      "expected": []
+    },
+    {
+      "id": "a-different-refusal-replaces-the-record",
+      "previous": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": 5,
+          "failureCode": "doc-field-invalid"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000600,
+      "expected": [
+        {
+          "type": "fleet-policy",
+          "code": "doc-field-invalid",
+          "version": 5,
+          "at": 1700000600
+        }
+      ]
+    },
+    {
+      "id": "the-highest-refused-version-in-a-response-is-kept",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": 7,
+          "failureCode": "doc-device-not-listed"
+        },
+        {
+          "type": "fleet-policy",
+          "version": 6,
+          "failureCode": "remote-kiosk-needs-recovery"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000000,
+      "expected": [
+        {
+          "type": "fleet-policy",
+          "code": "doc-device-not-listed",
+          "version": 7,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "an-unauthenticated-refusal-has-no-version",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "command",
+          "version": null,
+          "failureCode": "doc-signature-invalid"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000000,
+      "expected": [
+        {
+          "type": "command",
+          "code": "doc-signature-invalid",
+          "version": null,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "an-unversioned-refusal-ends-with-an-accepted-document-of-its-type",
+      "previous": [
+        {
+          "type": "command",
+          "code": "doc-signature-invalid",
+          "version": null,
+          "at": 1700000000
+        },
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ],
+      "decisions": [
+        {
+          "type": "command",
+          "version": 8,
+          "failureCode": null
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 8
+      },
+      "now": 1700000600,
+      "expected": [
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "types-are-recorded-independently-in-type-order",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "command",
+          "version": 8,
+          "failureCode": "command-nonce-mismatch"
+        },
+        {
+          "type": "recovery",
+          "version": 2,
+          "failureCode": "doc-device-not-listed"
+        },
+        {
+          "type": "fleet-policy",
+          "version": 4,
+          "failureCode": "remote-kiosk-needs-recovery"
+        },
+        {
+          "type": "keyset",
+          "version": 3,
+          "failureCode": "doc-key-unknown"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 7
+      },
+      "now": 1700000000,
+      "expected": [
+        {
+          "type": "keyset",
+          "code": "doc-key-unknown",
+          "version": 3,
+          "at": 1700000000
+        },
+        {
+          "type": "fleet-policy",
+          "code": "remote-kiosk-needs-recovery",
+          "version": 4,
+          "at": 1700000000
+        },
+        {
+          "type": "recovery",
+          "code": "doc-device-not-listed",
+          "version": 2,
+          "at": 1700000000
+        },
+        {
+          "type": "command",
+          "code": "command-nonce-mismatch",
+          "version": 8,
+          "at": 1700000000
+        }
+      ]
+    },
+    {
+      "id": "a-commit-in-the-same-response-clears-an-earlier-refusal-of-its-type",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": null,
+          "failureCode": "doc-signature-invalid"
+        },
+        {
+          "type": "command",
+          "version": 8,
+          "failureCode": "command-nonce-mismatch"
+        },
+        {
+          "type": "fleet-policy",
+          "version": 4,
+          "failureCode": null
+        },
+        {
+          "type": "command",
+          "version": 9,
+          "failureCode": null
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 4,
+        "recovery": 1,
+        "command": 9
+      },
+      "now": 1700000000,
+      "expected": []
+    },
+    {
+      "id": "a-refusal-after-the-last-commit-of-its-type-is-kept",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "command",
+          "version": 8,
+          "failureCode": null
+        },
+        {
+          "type": "command",
+          "version": null,
+          "failureCode": "doc-signature-invalid"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 8
+      },
+      "now": 1700000000,
+      "expected": [
+        {
+          "type": "command",
+          "code": "doc-signature-invalid",
+          "version": null,
+          "at": 1700000000
+        }
+      ]
+    }
+  ]
+}

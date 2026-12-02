@@ -177,9 +177,8 @@ internal class RemoteEngine(
      * A kiosk's only local way out is the kiosk-off override, which needs a recovery
      * verifier on the device. Without one (none staged yet, or the last code was
      * used) a kiosk policy is refused before commit, so the previous generation stays
-     * the target. A verifier and a kiosk policy in one batch: the policy is refused
-     * (documents are processed policy first), the verifier is stored, and the next
-     * sync commits the policy, since a refusal does not advance the floor.
+     * the target. A verifier and a kiosk policy in one batch commit together:
+     * documents are processed recovery first ([RemoteSync.PROCESSING_ORDER]).
      */
     private fun kioskWithoutRecovery(policy: JsonObject): RemoteFailure? {
         val mode = (policy["kiosk"] as? Map<*, *>)?.get("mode") ?: "OFF"

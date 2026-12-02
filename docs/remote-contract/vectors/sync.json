@@ -586,12 +586,12 @@
             "failureCode": null
           },
           {
-            "document": "policy-5",
+            "document": "recovery-2",
             "outcome": "accepted",
             "failureCode": null
           },
           {
-            "document": "recovery-2",
+            "document": "policy-5",
             "outcome": "accepted",
             "failureCode": null
           },
@@ -709,12 +709,12 @@
             "failureCode": "doc-key-unknown"
           },
           {
-            "document": "policy-1",
+            "document": "recovery-1",
             "outcome": "accepted",
             "failureCode": null
           },
           {
-            "document": "recovery-1",
+            "document": "policy-1",
             "outcome": "accepted",
             "failureCode": null
           },
@@ -853,12 +853,12 @@
       "expected": {
         "processed": [
           {
-            "document": "policy-7-other",
+            "document": "recovery-3-other",
             "outcome": "refused",
             "failureCode": "doc-device-not-listed"
           },
           {
-            "document": "recovery-3-other",
+            "document": "policy-7-other",
             "outcome": "refused",
             "failureCode": "doc-device-not-listed"
           },
@@ -906,12 +906,12 @@
             "failureCode": "doc-version-rollback"
           },
           {
-            "document": "policy-5",
+            "document": "recovery-2",
             "outcome": "refused",
             "failureCode": "doc-version-rollback"
           },
           {
-            "document": "recovery-2",
+            "document": "policy-5",
             "outcome": "refused",
             "failureCode": "doc-version-rollback"
           },
@@ -1133,12 +1133,12 @@
             "failureCode": "doc-field-invalid"
           },
           {
-            "document": "foreign-policy",
+            "document": "foreign-recovery",
             "outcome": "refused",
             "failureCode": "doc-field-invalid"
           },
           {
-            "document": "foreign-recovery",
+            "document": "foreign-policy",
             "outcome": "refused",
             "failureCode": "doc-field-invalid"
           },
