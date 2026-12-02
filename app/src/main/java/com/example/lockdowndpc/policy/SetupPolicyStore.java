@@ -104,8 +104,16 @@ public final class SetupPolicyStore {
      */
     record Deferral(long startedAtWall, long countedMillis, long markRealtime, long markBoot,
                     boolean capReached, String endReason) {
-        Deferral {
-            endReason = endReason == null ? "" : endReason;
+        // Explicit canonical constructor: Android lint's VersionChecks crashes on a
+        // compact record constructor (it has no parameter list in PSI).
+        Deferral(long startedAtWall, long countedMillis, long markRealtime, long markBoot,
+                 boolean capReached, String endReason) {
+            this.startedAtWall = startedAtWall;
+            this.countedMillis = countedMillis;
+            this.markRealtime = markRealtime;
+            this.markBoot = markBoot;
+            this.capReached = capReached;
+            this.endReason = endReason == null ? "" : endReason;
         }
 
         boolean holds() {
