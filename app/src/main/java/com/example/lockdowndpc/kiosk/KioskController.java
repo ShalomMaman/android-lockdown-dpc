@@ -1050,7 +1050,10 @@ public final class KioskController {
         Instant now = SchoolClock.now();
         KioskConfigStore.Settings settings = KioskConfigStore.read(context);
         DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
-        if (settings.state() != KioskState.ACTIVE || settings.config().mode() != KioskMode.MULTI_SITE
+        // ACTIVE or FAULT, as in reconcile(): a faulted kiosk still holds lock
+        // task, and its held-back opening is reported and retried there.
+        if (!KioskConfigStore.isContainmentState(settings.state())
+                || settings.config().mode() != KioskMode.MULTI_SITE
                 || dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
             SchoolHoursScheduler.armAfterPass(context, now);
             return;
