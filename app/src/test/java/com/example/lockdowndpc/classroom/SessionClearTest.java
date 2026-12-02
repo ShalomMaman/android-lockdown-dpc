@@ -19,6 +19,7 @@ import android.webkit.RoboCookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebStorage;
 
+import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
@@ -35,6 +36,7 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAlarmManager.ScheduledAlarm;
+import org.robolectric.shadows.ShadowSystemClock;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -175,6 +177,129 @@ public class SessionClearTest {
     }
 
     @Test
+    public void sixFailedRetriesKeepTheSitesClosedAndTheNextNightlyRunSummarizesThem() {
+        webStorageUnavailable = true;
+        SessionClear.clear(context, SessionClear.TRIGGER_NIGHTLY, null);
+
+        ScheduledAlarm lastRetry = null;
+        for (int retry = 0; retry < 6; retry++) {
+            lastRetry = retryAlarm();
+            assertNotNull(lastRetry);
+            fire(lastRetry);
+        }
+
+        assertNull(retryAlarm());
+        assertTrue(ClassroomStore.isSessionClearPending(context));
+        assertEquals(7L, ClassroomStore.readSessionClearAttempt(context));
+        assertEquals(List.of(AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code()), sessionAuditCodes());
+
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(15));
+        deliver(lastRetry);
+        SessionResetScheduler.catchUpPending(context);
+        SessionResetScheduler.onSystemEvent(context, Intent.ACTION_MY_PACKAGE_REPLACED);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        assertTrue(ClassroomStore.isSessionClearPending(context));
+        assertEquals(7L, ClassroomStore.readSessionClearAttempt(context));
+        assertNull(retryAlarm());
+        assertEquals(List.of(AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code()), sessionAuditCodes());
+
+        new SessionResetScheduler.SessionResetReceiver().onReceive(context,
+                new Intent(SessionResetScheduler.ACTION_NIGHTLY));
+
+        assertEquals(1L, ClassroomStore.readSessionClearAttempt(context));
+        assertNotNull(retryAlarm());
+        assertEquals(List.of(AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code(),
+                AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code()), sessionAuditCodes());
+        assertTrue(AuditLog.formatted(context).contains(repeatSummary(6)));
+    }
+
+    @Test
+    public void restartingTheKioskRestoresTheAlarmWithoutShorteningOrExtendingItsDeadline() {
+        webStorageUnavailable = true;
+        SessionClear.clear(context, SessionClear.TRIGGER_CONSOLE, null);
+        ScheduledAlarm original = retryAlarm();
+        assertNotNull(original);
+        long deadline = original.getTriggerAtMs();
+        context.getSystemService(AlarmManager.class).cancel(original.operation);
+        assertNull(retryAlarm());
+
+        webStorageUnavailable = false;
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(1));
+        SessionResetScheduler.catchUpPending(context);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(ClassroomStore.isSessionClearPending(context));
+        assertNotNull(retryAlarm());
+        assertEquals(deadline, retryAlarm().getTriggerAtMs());
+
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(59));
+        SessionResetScheduler.catchUpPending(context);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1L, ClassroomStore.readSessionClearAttempt(context));
+        assertEquals(deadline, retryAlarm().getTriggerAtMs());
+
+        fire(retryAlarm());
+        assertFalse(ClassroomStore.isSessionClearPending(context));
+        assertEquals(1L, ClassroomStore.readSessionGeneration(context));
+        assertNull(retryAlarm());
+    }
+
+    @Test
+    public void endLessonFailuresAndSuccessesUseThePinlessCountersIncludingTheirRetries() {
+        AuditLog.append(context, AuditEvent.PIN_SET, "Retained security entry");
+        webStorageUnavailable = true;
+        for (int click = 0; click < 60; click++) {
+            SessionClear.clear(context, SessionClear.TRIGGER_BUTTON, null);
+        }
+        fire(retryAlarm());
+
+        assertTrue(ClassroomStore.isSessionClearPending(context));
+        assertTrue(AuditLog.formatted(context).contains("kiosk.session.clear.failed ×61 (retry-web-data)"));
+        assertTrue(sessionAuditCodes().isEmpty());
+
+        webStorageUnavailable = false;
+        fire(retryAlarm());
+        assertFalse(ClassroomStore.isSessionClearPending(context));
+        assertTrue(AuditLog.formatted(context).contains("retry-cleared-61-additional-failures"));
+
+        for (int click = 0; click < 60; click++) {
+            SessionClear.clear(context, SessionClear.TRIGGER_BUTTON, null);
+        }
+        assertEquals(List.of(AuditEvent.PIN_SET.code()),
+                AuditLog.codes(context).stream().map(AuditLog.CodeEntry::code).toList());
+        assertTrue(AuditLog.formatted(context).contains("kiosk.session.cleared ×61 (button-cleared)"));
+        assertEquals(61L, ClassroomStore.readSessionGeneration(context));
+        assertNull(retryAlarm());
+    }
+
+    @Test
+    public void successfulManualClearSummarizesFailuresAndResetsTheRetryAndAuditCounters() {
+        webStorageUnavailable = true;
+        SessionClear.clear(context, SessionClear.TRIGGER_NIGHTLY, null);
+        fire(retryAlarm());
+        fire(retryAlarm());
+        assertEquals(List.of(AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code()), sessionAuditCodes());
+
+        webStorageUnavailable = false;
+        List<Boolean> results = new ArrayList<>();
+        SessionClear.clear(context, SessionClear.TRIGGER_CONSOLE, results::add);
+
+        assertEquals(List.of(true), results);
+        assertEquals(0L, ClassroomStore.readSessionClearAttempt(context));
+        assertEquals(0L, ClassroomStore.readSessionClearRetryAt(context));
+        assertNull(retryAlarm());
+        assertTrue(AuditLog.formatted(context).lines().findFirst().orElseThrow().contains(repeatSummary(2)));
+
+        webStorageUnavailable = true;
+        SessionClear.clear(context, SessionClear.TRIGGER_NIGHTLY, null);
+        assertEquals(1L, ClassroomStore.readSessionClearAttempt(context));
+        assertEquals(SystemClock.elapsedRealtime() + Duration.ofMinutes(2).toMillis(), retryAlarm().getTriggerAtMs());
+        assertEquals(List.of(AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code(), AuditEvent.KIOSK_SESSION_CLEARED.code(),
+                AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code()), sessionAuditCodes());
+        assertFalse(AuditLog.formatted(context).lines().findFirst().orElseThrow().contains(repeatSummary(2)));
+    }
+
+    @Test
     public void packageReplacementResumesAnInterruptedClearEvenIfNightlyResetIsOff() {
         assertTrue(ClassroomStore.recordSessionClearStarted(context));
         assertNull(retryAlarm());
@@ -245,6 +370,7 @@ public class SessionClearTest {
     }
 
     private void fire(ScheduledAlarm alarm) {
+        ShadowSystemClock.advanceBy(Duration.ofMillis(alarm.getTriggerAtMs() - SystemClock.elapsedRealtime()));
         shadowOf(context.getSystemService(AlarmManager.class)).fireAlarm(alarm);
         shadowOf(Looper.getMainLooper()).idle();
     }
@@ -259,10 +385,17 @@ public class SessionClearTest {
         assertTrue(ClassroomStore.isSessionClearPending(context));
         assertEquals(0L, ClassroomStore.readSessionGeneration(context));
         assertEquals(0L, ClassroomStore.readLastSessionClear(context));
-        assertEquals(List.of(AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code()),
-                AuditLog.codes(context).stream().map(AuditLog.CodeEntry::code)
-                        .filter(code -> code.startsWith("kiosk.session.")).toList());
+        assertEquals(List.of(AuditEvent.KIOSK_SESSION_CLEAR_FAILED.code()), sessionAuditCodes());
         assertTrue(AuditLog.formatted(context).contains(reason));
+    }
+
+    private List<String> sessionAuditCodes() {
+        return AuditLog.codes(context).stream().map(AuditLog.CodeEntry::code)
+                .filter(code -> code.startsWith("kiosk.session.")).toList();
+    }
+
+    private String repeatSummary(long count) {
+        return context.getString(R.string.audit_kiosk_session_clear_repeats, "", count).trim();
     }
 
     @Test

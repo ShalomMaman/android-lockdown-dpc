@@ -581,6 +581,7 @@
     <string name="audit_classroom_reset_saved">סיום השיעור הוגדר: %1$s</string>
     <string name="audit_kiosk_session_cleared">ההתחברויות והנתונים של אתרי הקיוסק נמחקו (%1$s)</string>
     <string name="audit_kiosk_session_clear_failed">מחיקת נתוני אתרי הקיוסק לא הושלמה (%1$s, %2$s)</string>
+    <string name="audit_kiosk_session_clear_repeats">%1$s (%2$d ניסיונות נוספים נכשלו)</string>
     <string name="kiosk_rest_title">הטאבלט במנוחה</string>
     <string name="kiosk_rest_body">האתרים ייפתחו שוב בשעות הלימודים.</string>
     <string name="kiosk_rest_next">ייפתח שוב: %1$s</string>

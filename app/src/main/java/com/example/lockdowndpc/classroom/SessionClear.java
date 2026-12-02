@@ -9,12 +9,9 @@ import android.webkit.GeolocationPermissions;
 import android.webkit.WebStorage;
 import android.webkit.WebViewDatabase;
 
-import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
-import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
 import com.example.lockdowndpc.policy.ClassroomStore;
-import com.example.lockdowndpc.policy.FactoryResetProtectionLabels;
 
 import java.io.File;
 import java.time.Instant;
@@ -84,6 +81,7 @@ public final class SessionClear {
         private final List<Consumer<Boolean>> callbacks = new ArrayList<>();
         private final Handler main = new Handler(Looper.getMainLooper());
         private final Runnable timeout = () -> finish("cookies-timeout");
+        private boolean pinless;
 
         ClearAttempt(Context app, String trigger) {
             this.app = app;
@@ -91,12 +89,26 @@ public final class SessionClear {
         }
 
         void run() {
+            boolean retry = TRIGGER_RETRY.equals(trigger) && ClassroomStore.readSessionClearRetryAt(app) != 0L;
+            pinless = TRIGGER_BUTTON.equals(trigger) || (retry && ClassroomStore.isSessionClearPinless(app));
+            long attempt = retry ? ClassroomStore.readSessionClearAttempt(app) + 1L : 1L;
+            long retryAt = SessionResetScheduler.retryDeadline(attempt);
+            if (!retry && !pinless) {
+                try {
+                    AuditLog.startSessionClearRun(app);
+                } catch (RuntimeException auditFailed) {
+                    Log.w(TAG, "Could not reset the session clear audit");
+                }
+            }
             // SharedPreferences delivers an on-main write to the live host on this call stack.
             boolean prepared;
             try {
-                prepared = tryClear(() -> ClassroomStore.recordSessionClearStarted(app));
+                prepared = tryClear(() -> ClassroomStore.recordSessionClearStarted(app, attempt, retryAt, pinless));
             } finally {
-                SessionResetScheduler.schedulePendingRetry(app);
+                // If preparing the new mark failed before updating it, the old deadline may be overdue.
+                if (ClassroomStore.readSessionClearRetryAt(app) == retryAt) {
+                    SessionResetScheduler.schedulePendingRetry(app);
+                }
             }
             if (!prepared) {
                 finish("prepare");
@@ -177,9 +189,7 @@ public final class SessionClear {
 
         private void auditFailure(String failure) {
             try {
-                boolean audited = AuditLog.appendCommitted(app, AuditEvent.KIOSK_SESSION_CLEAR_FAILED, app.getString(
-                        R.string.audit_kiosk_session_clear_failed, FactoryResetProtectionLabels.isolate(trigger),
-                        FactoryResetProtectionLabels.isolate(failure)));
+                boolean audited = AuditLog.recordSessionClearFailure(app, trigger, failure, pinless);
                 if (!audited) {
                     Log.w(TAG, "Could not persist the failed session clear audit: " + failure);
                 }

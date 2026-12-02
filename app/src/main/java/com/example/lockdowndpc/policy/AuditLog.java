@@ -18,6 +18,8 @@ public final class AuditLog {
     private static final int MAX_ENTRIES = 50;
     /** Per-day counters of PIN-less actions ({@link PinlessAttempts}), apart from {@link #KEY_ENTRIES}. */
     private static final String KEY_PINLESS = "pinless_attempts";
+    private static final String KEY_SESSION_FAILURE_RECORDED = "session_failure_recorded";
+    private static final String KEY_SESSION_FAILURE_REPEATS = "session_failure_repeats";
 
     private AuditLog() {}
 
@@ -44,8 +46,8 @@ public final class AuditLog {
     }
 
     /**
-     * Counts one attempt at an action anyone can repeat without a PIN (the kiosk's
-     * offline "Connect to Wi-Fi"). Attempts go to their own small bounded buffer of
+     * Counts one attempt at an action anyone can repeat without a PIN. Attempts
+     * go to their own small bounded buffer of
      * per-day counter rows ({@link PinlessAttempts}), never to the security log, so
      * however often the action is repeated no security log entry is displaced.
      * {@code outcome} is a stable machine code, never a value.
@@ -58,6 +60,57 @@ public final class AuditLog {
                                                   long now) {
         return prefs.edit().putString(KEY_PINLESS,
                 PinlessAttempts.record(prefs.getString(KEY_PINLESS, ""), event.code(), outcome, now));
+    }
+
+    /** Allows the next failure to open a new audited run, retaining any unreported failures. */
+    public static synchronized void startSessionClearRun(Context context) {
+        SharedPreferences prefs = preferences(context);
+        if (prefs.contains(KEY_SESSION_FAILURE_RECORDED)) {
+            prefs.edit().remove(KEY_SESSION_FAILURE_RECORDED).commit();
+        }
+    }
+
+    public static synchronized boolean recordSessionClearFailure(
+            Context context, String trigger, String failure, boolean pinless) {
+        SharedPreferences prefs = preferences(context);
+        AuditEvent event = AuditEvent.KIOSK_SESSION_CLEAR_FAILED;
+        long repeats = prefs.getLong(KEY_SESSION_FAILURE_REPEATS, 0L);
+        if (!pinless && !prefs.getBoolean(KEY_SESSION_FAILURE_RECORDED, false)) {
+            String text = context.getString(R.string.audit_kiosk_session_clear_failed,
+                    FactoryResetProtectionLabels.isolate(trigger), FactoryResetProtectionLabels.isolate(failure));
+            return edit(prefs, event, withSessionClearRepeats(context, text, repeats))
+                    .putBoolean(KEY_SESSION_FAILURE_RECORDED, true)
+                    .remove(KEY_SESSION_FAILURE_REPEATS)
+                    .commit();
+        }
+        SharedPreferences.Editor update = pinless
+                ? recordPinless(prefs, event, trigger + "-" + failure, System.currentTimeMillis())
+                : prefs.edit();
+        return update.putLong(KEY_SESSION_FAILURE_REPEATS, repeats == Long.MAX_VALUE ? repeats : repeats + 1L)
+                .commit();
+    }
+
+    public static synchronized void recordSessionClearSuccess(Context context, String trigger, boolean pinless) {
+        SharedPreferences prefs = preferences(context);
+        AuditEvent event = AuditEvent.KIOSK_SESSION_CLEARED;
+        long repeats = prefs.getLong(KEY_SESSION_FAILURE_REPEATS, 0L);
+        SharedPreferences.Editor update;
+        if (pinless) {
+            String outcome = trigger + "-cleared";
+            if (repeats > 0L) {
+                outcome += "-" + repeats + "-additional-failures";
+            }
+            update = recordPinless(prefs, event, outcome, System.currentTimeMillis());
+        } else {
+            String text = context.getString(R.string.audit_kiosk_session_cleared,
+                    FactoryResetProtectionLabels.isolate(trigger));
+            update = edit(prefs, event, withSessionClearRepeats(context, text, repeats));
+        }
+        update.remove(KEY_SESSION_FAILURE_RECORDED).remove(KEY_SESSION_FAILURE_REPEATS).apply();
+    }
+
+    private static String withSessionClearRepeats(Context context, String text, long repeats) {
+        return repeats == 0L ? text : context.getString(R.string.audit_kiosk_session_clear_repeats, text, repeats);
     }
 
     /** The PIN-less attempt counters, oldest update first. */

@@ -568,6 +568,7 @@
     <string name="audit_classroom_reset_saved">End of lesson set to %1$s</string>
     <string name="audit_kiosk_session_cleared">Kiosk site sign-ins and data cleared (%1$s)</string>
     <string name="audit_kiosk_session_clear_failed">Kiosk site data clear incomplete (%1$s, %2$s)</string>
+    <string name="audit_kiosk_session_clear_repeats">%1$s (%2$d additional failed attempts)</string>
     <string name="kiosk_glyph_rest" translatable="false">🌙</string>
     <string name="kiosk_rest_title">The tablet is resting</string>
     <string name="kiosk_rest_body">The sites open again during school hours.</string>

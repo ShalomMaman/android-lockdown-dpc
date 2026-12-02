@@ -11,6 +11,7 @@ import androidx.core.content.IntentCompat;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.classroom.DeviceName;
 import com.example.lockdowndpc.classroom.SchoolHours;
+import com.example.lockdowndpc.classroom.SessionClear;
 import com.example.lockdowndpc.classroom.SessionReset;
 import com.example.lockdowndpc.classroom.SessionResetScheduler;
 import com.example.lockdowndpc.classroom.UpdateRollout;
@@ -43,6 +44,8 @@ public final class ClassroomStore {
     private static final String KEY_LAST_CLEARED = "session_last_cleared";
     private static final String KEY_GENERATION = "session_generation";
     private static final String KEY_CLEAR_PENDING = "session_clear_pending";
+    private static final String KEY_CLEAR_RETRY_AT = "session_clear_retry_at";
+    private static final String KEY_CLEAR_PINLESS = "session_clear_pinless";
 
     public static final String EXTRA_SCHOOL_HOURS = "dg.class.hours";
     public static final String EXTRA_SCHOOL_HOURS_ZONE = "dg.class.hours.zone";
@@ -225,12 +228,28 @@ public final class ClassroomStore {
         return prefs(context).getLong(KEY_CLEAR_PENDING, 0L);
     }
 
-    /** Called on the main thread so the live kiosk's listener runs before storage is touched. */
+    /** Elapsed-time deadline for the pending run, or zero without retry metadata. */
+    public static long readSessionClearRetryAt(Context context) {
+        return prefs(context).getLong(KEY_CLEAR_RETRY_AT, 0L);
+    }
+
+    /** Retries inherit the audit treatment of the action that started the run. */
+    public static boolean isSessionClearPinless(Context context) {
+        return prefs(context).getBoolean(KEY_CLEAR_PINLESS, false);
+    }
+
+    /** Records an interrupted clear using a pending mark without retry metadata. */
     public static boolean recordSessionClearStarted(Context context) {
-        SharedPreferences preferences = prefs(context);
-        // A retry must signal the host again even if the previous attempt left it blocked.
-        long attempt = preferences.getLong(KEY_CLEAR_PENDING, 0L) + 1L;
-        return preferences.edit().putLong(KEY_CLEAR_PENDING, attempt).commit();
+        return prefs(context).edit().putLong(KEY_CLEAR_PENDING, readSessionClearAttempt(context) + 1L).commit();
+    }
+
+    /** Called on the main thread so the live kiosk's listener runs before storage is touched. */
+    public static boolean recordSessionClearStarted(Context context, long attempt, long retryAt, boolean pinless) {
+        return prefs(context).edit()
+                .putLong(KEY_CLEAR_PENDING, attempt)
+                .putLong(KEY_CLEAR_RETRY_AT, retryAt)
+                .putBoolean(KEY_CLEAR_PINLESS, pinless)
+                .commit();
     }
 
     /** Watches the start of a clear for the lifetime of the kiosk's WebView. */
@@ -259,15 +278,18 @@ public final class ClassroomStore {
      */
     public static synchronized boolean recordSessionCleared(Context context, long atMillis, String trigger) {
         SharedPreferences preferences = prefs(context);
+        boolean pinless = SessionClear.TRIGGER_BUTTON.equals(trigger) || isSessionClearPinless(context);
         SharedPreferences.Editor editor = preferences.edit()
                 .putLong(KEY_LAST_CLEARED, atMillis)
                 .putLong(KEY_GENERATION, preferences.getLong(KEY_GENERATION, 0L) + 1L)
-                .remove(KEY_CLEAR_PENDING);
-        if (!DurablePreferences.commit(preferences, editor, KEY_LAST_CLEARED, KEY_GENERATION, KEY_CLEAR_PENDING)) {
+                .remove(KEY_CLEAR_PENDING)
+                .remove(KEY_CLEAR_RETRY_AT)
+                .remove(KEY_CLEAR_PINLESS);
+        if (!DurablePreferences.commit(preferences, editor, KEY_LAST_CLEARED, KEY_GENERATION, KEY_CLEAR_PENDING,
+                KEY_CLEAR_RETRY_AT, KEY_CLEAR_PINLESS)) {
             return false;
         }
-        AuditLog.append(context, AuditEvent.KIOSK_SESSION_CLEARED,
-                context.getString(R.string.audit_kiosk_session_cleared, FactoryResetProtectionLabels.isolate(trigger)));
+        AuditLog.recordSessionClearSuccess(context, trigger, pinless);
         return true;
     }
 
@@ -332,12 +354,12 @@ public final class ClassroomStore {
         recordName(context, extras);
         String mode = extras.get(EXTRA_SESSION_RESET);
         String time = extras.get(EXTRA_SESSION_RESET_TIME);
-        SessionReset current = readProvisioningSessionReset(context);
-        SessionReset reset = current;
+        SessionReset currentReset = readProvisioningSessionReset(context);
+        SessionReset reset = currentReset;
         try {
             reset = new SessionReset(
-                    mode == null ? current.mode() : SessionReset.Mode.fromWire(mode),
-                    time == null ? current.nightlyAt() : SessionReset.parseTime(time));
+                    mode == null ? currentReset.mode() : SessionReset.Mode.fromWire(mode),
+                    time == null ? currentReset.nightlyAt() : SessionReset.parseTime(time));
         } catch (IllegalArgumentException invalid) {
             provisioningInvalid(context, EXTRA_SESSION_RESET);
         }
