@@ -812,6 +812,7 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         offlineBanner = text(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
                 str(R.string.kiosk_offline_banner)), 16f, Color.WHITE, true);
+        offlineBanner.setGravity(Gravity.CENTER);
         offlineBanner.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
         GradientDrawable bannerShape = new GradientDrawable();
         bannerShape.setColor(Color.parseColor("#E6B3261E"));
@@ -819,6 +820,8 @@ public final class KioskHostActivity extends AppCompatActivity {
         offlineBanner.setBackground(bannerShape);
         offlineBanner.setElevation(dp(8));
         offlineBanner.setVisibility(View.GONE);
+        offlineBanner.setOnClickListener(view -> openOfflineWifi());
+        offlineBanner.setClickable(false);
         offlineBanner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         FrameLayout.LayoutParams bannerParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1262,7 +1265,6 @@ public final class KioskHostActivity extends AppCompatActivity {
         if (isDestroyed()) {
             return;
         }
-        showNetworkStatus();
         if (siteView.getVisibility() == View.VISIBLE && offlineState.phase() != KioskOfflineState.Phase.IDLE) {
             if (!hasNetwork()) {
                 handle(offlineState.networkLost());
@@ -1272,7 +1274,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             root.removeCallbacks(networkSettled);
             root.postDelayed(networkSettled, 1_500L);
         }
-        showOfflineIndicators();
+        showNetworkStatus();
     }
 
     private final Runnable networkSettled = () -> {
@@ -1280,15 +1282,15 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         handle(hasNetwork() ? offlineState.networkAvailable() : offlineState.networkLost());
-        showOfflineIndicators();
+        showNetworkStatus();
     };
 
     private void showNetworkStatus() {
         if (networkStatus == null || adminSheet == null || presentation == null) {
             return;
         }
-        // On a remotely managed kiosk with no working network the status is the way
-        // back online: it becomes a button. Otherwise it only reports.
+        // The launcher status and the banner over the page can both offer the same
+        // reconnect action as the full-screen offline message.
         boolean offered = KioskAdminControls.offlineWifiAvailable(this, presentation);
         boolean online = hasNetwork();
         networkStatus.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
@@ -1299,9 +1301,12 @@ public final class KioskHostActivity extends AppCompatActivity {
         int inset = offered ? dp(16) : 0;
         networkStatus.setPaddingRelative(inset, offered ? dp(8) : 0, inset, offered ? dp(8) : 0);
         networkStatus.setMinHeight(offered ? dp(48) : 0);
-        if (offlineWifiButton != null) {
-            offlineWifiButton.setVisibility(offered ? View.VISIBLE : View.GONE);
-        }
+        offlineWifiButton.setVisibility(offered ? View.VISIBLE : View.GONE);
+        offlineBanner.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
+                str(offered ? R.string.kiosk_offline_wifi_open : R.string.kiosk_offline_banner)));
+        offlineBanner.setClickable(offered);
+        offlineBanner.setMinHeight(offered ? dp(48) : 0);
+        showOfflineIndicators(online);
         if (!offered) {
             adminSheet.closeOffline();
         }
@@ -1847,7 +1852,6 @@ public final class KioskHostActivity extends AppCompatActivity {
             // Resumed while loading: the watchdog is armed again.
             handle(KioskOfflineState.Action.NONE);
         }
-        showOfflineIndicators();
     }
 
     /** Back may only select the immediately preceding history item on an allowed origin. */
@@ -1909,7 +1913,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             siteView.removeCallbacks(loadTimeout);
             siteView.postDelayed(loadTimeout, KioskOfflineState.TIMEOUT_MILLIS);
         }
-        showOfflineIndicators();
+        showOfflineIndicators(hasNetwork());
     }
 
     private final Runnable loadTimeout = () -> handle(offlineState.timeout());
@@ -1951,13 +1955,14 @@ public final class KioskHostActivity extends AppCompatActivity {
         root.removeCallbacks(networkSettled);
     }
 
-    /** The status line on the message and the banner over a visible page. */
-    private void showOfflineIndicators() {
-        boolean online = hasNetwork();
+    /** The status line on the message and the banner or reconnect button over the page. */
+    private void showOfflineIndicators(boolean online) {
         offlineStatus.setText(str(online ? R.string.kiosk_offline_status_retrying
                 : R.string.kiosk_offline_status_waiting));
-        offlineBanner.setVisibility(!online && siteView.getVisibility() == View.VISIBLE
-                && offlineState.phase() == KioskOfflineState.Phase.VISIBLE ? View.VISIBLE : View.GONE);
+        boolean showBanner = offlineBanner.isClickable()
+                || (!online && offlineState.phase() == KioskOfflineState.Phase.VISIBLE);
+        offlineBanner.setVisibility(siteView.getVisibility() == View.VISIBLE
+                && offlineView.getVisibility() != View.VISIBLE && showBanner ? View.VISIBLE : View.GONE);
     }
 
     private void reloadSite() {

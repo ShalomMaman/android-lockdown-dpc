@@ -107,13 +107,17 @@ public final class OfflineWifi {
         Set<Integer> ids = new HashSet<>();
         for (Approved network : approved == null ? List.<Approved>of() : approved) {
             if (network != null && !ids.contains(network.networkId())
-                    && WifiNetworkInstaller.savedExactly(gateway, network.ssid(), network.networkId(),
-                            network.security(), network.idFromThisBoot())) {
+                    && savedExactly(gateway, network)) {
                 ids.add(network.networkId());
                 verified.add(network);
             }
         }
         return List.copyOf(verified);
+    }
+
+    private static boolean savedExactly(WifiNetworkInstaller.Gateway gateway, Approved network) {
+        return WifiNetworkInstaller.savedExactly(gateway, network.ssid(), network.networkId(),
+                network.security(), network.idFromThisBoot());
     }
 
     /**
@@ -130,7 +134,8 @@ public final class OfflineWifi {
      * As {@link #reconnect(WifiNetworkInstaller.Gateway, List, Runnable)}, but
      * {@code eligible} is asked immediately before each enable call and before the
      * reconnect request; once it says no (or throws) nothing further is done and
-     * {@link #NOT_ELIGIBLE} is returned.
+     * {@link #NOT_ELIGIBLE} is returned. After each eligibility check, the exact
+     * target profile must still verify before it can be enabled.
      */
     public static String reconnect(WifiNetworkInstaller.Gateway gateway, List<Approved> approved, Runnable kick,
                                    BooleanSupplier eligible) {
@@ -142,11 +147,16 @@ public final class OfflineWifi {
             return NO_APPROVED_NETWORK;
         }
         boolean single = verified.size() == 1;
+        boolean attempted = false;
         int enabled = 0;
         for (Approved network : verified) {
             if (!stillEligible(eligible)) {
                 return NOT_ELIGIBLE;
             }
+            if (!savedExactly(gateway, network)) {
+                continue;
+            }
+            attempted = true;
             try {
                 if (gateway.enable(network.networkId(), single)) {
                     enabled++;
@@ -156,7 +166,7 @@ public final class OfflineWifi {
             }
         }
         if (enabled == 0) {
-            return REFUSED;
+            return attempted ? REFUSED : NO_APPROVED_NETWORK;
         }
         if (!single && kick != null) {
             if (!stillEligible(eligible)) {

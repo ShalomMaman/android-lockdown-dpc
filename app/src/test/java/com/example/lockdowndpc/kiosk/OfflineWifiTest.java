@@ -144,6 +144,28 @@ public final class OfflineWifiTest {
     }
 
     @Test
+    public void aTargetThatChangesWhileAnotherProfileRemainsApprovedIsSkipped() {
+        Gateway gateway = Gateway.android12();
+        gateway.list(3, "Policy", WPA);
+        gateway.list(4, "QR", SAE);
+        gateway.list(5, "Backup", WPA);
+        List<OfflineWifi.Approved> approved = List.of(approved("Policy", WPA, 3, false),
+                approved("QR", SAE, 4, false), approved("Backup", WPA, 5, false));
+        AtomicInteger kicks = new AtomicInteger();
+
+        assertEquals(OfflineWifi.RECONNECTING,
+                OfflineWifi.reconnect(gateway, approved, kicks::incrementAndGet, () -> {
+                    if (gateway.calls.contains("enable:3")) {
+                        gateway.list(4, "QR", WifiNetworkSpec.Security.NONE);
+                    }
+                    return !OfflineWifi.verified(gateway, approved).isEmpty();
+                }));
+
+        assertEquals(List.of("enable:3", "enable:5"), gateway.calls);
+        assertEquals(1, kicks.get());
+    }
+
+    @Test
     public void aProfileUnderAnotherIdOrSecurityTypeIsNeitherOfferedNorEnabled() {
         // The approved SSID is now listed under another id: never followed by name.
         Gateway moved = Gateway.android12();

@@ -369,10 +369,11 @@ public final class KioskWifi {
                     return Outcome.failed(OfflineWifi.NO_APPROVED_NETWORK);
                 }
                 WifiManager wifi = wifi(context);
+                boolean enableRadio = wifi != null && !wifi.isWifiEnabled();
                 if (!OfflineWifi.stillEligible(eligible)) {
                     return Outcome.failed(OfflineWifi.NOT_ELIGIBLE);
                 }
-                if (wifi != null && !wifi.isWifiEnabled() && !wifi.setWifiEnabled(true)) {
+                if (enableRadio && !wifi.setWifiEnabled(true)) {
                     return Outcome.failed("wifi-off");
                 }
                 // Eligibility and the profile are verified again by reconnect itself,
