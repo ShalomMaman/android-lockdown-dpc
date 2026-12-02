@@ -270,6 +270,73 @@ public final class KioskWifi {
         }
     }
 
+    // ------------------------------------------------------------ reconnect
+
+    /** Brings back the approved saved profiles. Replaced in tests with {@link #installReconnector}. */
+    public interface Reconnector {
+        Outcome reconnect(Context context);
+    }
+
+    private static volatile Reconnector reconnector = new StoreReconnector();
+
+    /** Installs the reconnector the offline sheet uses; {@code null} restores the platform one. */
+    public static void installReconnector(Reconnector replacement) {
+        reconnector = replacement == null ? new StoreReconnector() : replacement;
+    }
+
+    /** The approved profiles stored on this device now ({@link OfflineWifi#approved}). */
+    public static List<OfflineWifi.Approved> approved(Context context) {
+        try {
+            return OfflineWifi.approved(WifiNetworkStore.read(context));
+        } catch (RuntimeException unreadable) {
+            return List.of();
+        }
+    }
+
+    /**
+     * Asks the platform to reconnect to the approved profiles, through the
+     * installed {@link Reconnector}. Takes no network and no passphrase: it can
+     * only enable configurations that are already saved, with their stored
+     * credentials. Never adds, updates or removes a configuration.
+     */
+    public static Outcome reconnect(Context context) {
+        try {
+            return reconnector.reconnect(context);
+        } catch (RuntimeException exception) {
+            return Outcome.failed("wifi-reconnect:" + exception.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * The platform reconnector: as the Device Owner, turns the radio on and
+     * enables the approved profiles through the Wi-Fi store's gateway
+     * ({@link OfflineWifi#reconnect}).
+     */
+    static final class StoreReconnector implements Reconnector {
+        @Override
+        @SuppressWarnings("deprecation")
+        public Outcome reconnect(Context context) {
+            DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+            if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) {
+                return Outcome.failed("not-device-owner");
+            }
+            List<OfflineWifi.Approved> approved = approved(context);
+            if (approved.isEmpty()) {
+                return Outcome.failed(OfflineWifi.NO_APPROVED_NETWORK);
+            }
+            WifiManager wifi = wifi(context);
+            if (wifi != null && !wifi.isWifiEnabled() && !wifi.setWifiEnabled(true)) {
+                return Outcome.failed("wifi-off");
+            }
+            String code;
+            synchronized (WifiNetworkStore.class) {
+                code = OfflineWifi.reconnect(new AndroidWifiGateway(context), approved,
+                        wifi == null ? null : wifi::reconnect);
+            }
+            return new Outcome(OfflineWifi.RECONNECTING.equals(code), code);
+        }
+    }
+
     /** The SSID of the current Wi-Fi network for the administrator sheet, or "". */
     @SuppressWarnings("deprecation")
     public static String currentSsid(Context context) {

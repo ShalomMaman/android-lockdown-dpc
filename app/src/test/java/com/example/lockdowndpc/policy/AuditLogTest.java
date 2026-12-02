@@ -87,6 +87,35 @@ public final class AuditLogTest {
         assertEquals("pin.replaced", codes.get(49).code());
     }
 
+    @Test
+    public void coalescedAttemptsTakeOneRowPerWindowAndPushNothingOut() {
+        Map<String, Object> stored = new HashMap<>();
+        stored.put("entries_have_codes", true);
+        stored.put("entries", IntStream.rangeClosed(1, 49)
+                .mapToObj(time -> time + "|pin.set|security event " + time)
+                .collect(Collectors.joining("\n")));
+        SharedPreferences prefs = preferences(stored);
+
+        for (int attempt = 1; attempt <= 300; attempt++) {
+            AuditLog.Coalesced result = AuditLog.coalesce(prefs, AuditEvent.KIOSK_WIFI_RECONNECT, 10_000L,
+                    1_000L + attempt, count -> "attempts " + count);
+            assertEquals(attempt, result.count());
+            assertTrue(result.editor().commit());
+        }
+        List<AuditLog.CodeEntry> codes = AuditLog.readCodes(prefs);
+        assertEquals(50, codes.size());
+        assertEquals(new AuditLog.CodeEntry(1, "pin.set"), codes.get(0));
+        assertEquals(new AuditLog.CodeEntry(1_001L, "kiosk.wifi.reconnect"), codes.get(49));
+        assertTrue(((String) stored.get("entries")).endsWith("|kiosk.wifi.reconnect|attempts 300"));
+
+        // A new window adds exactly one row.
+        assertTrue(AuditLog.coalesce(prefs, AuditEvent.KIOSK_WIFI_RECONNECT, 10_000L, 20_000L,
+                count -> "attempts " + count).editor().commit());
+        codes = AuditLog.readCodes(prefs);
+        assertEquals(new AuditLog.CodeEntry(2, "pin.set"), codes.get(0));
+        assertEquals(new AuditLog.CodeEntry(20_000L, "kiosk.wifi.reconnect"), codes.get(49));
+    }
+
     private static SharedPreferences preferences(Map<String, Object> stored) {
         return proxy(SharedPreferences.class, (instance, method, args) -> switch (method.getName()) {
             case "getString", "getBoolean" -> stored.getOrDefault(args[0], args[1]);

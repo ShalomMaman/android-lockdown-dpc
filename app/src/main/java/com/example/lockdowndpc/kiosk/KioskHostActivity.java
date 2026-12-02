@@ -1166,7 +1166,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
     }
 
-    /** Opens the Wi-Fi list without a PIN, only where the offline button is offered. */
+    /** Opens the reconnect-only Wi-Fi sheet without a PIN, only where the offline button is offered. */
     void openOfflineWifi() {
         adminSheet.openOfflineWifi();
     }

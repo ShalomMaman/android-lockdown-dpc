@@ -16,6 +16,8 @@ public final class AuditLog {
     private static final String KEY_ENTRIES = "entries";
     private static final String KEY_HAS_CODES = "entries_have_codes";
     private static final int MAX_ENTRIES = 50;
+    /** Per event code: "atMillis:count" of the entry that repeated attempts fold into. */
+    private static final String KEY_COALESCED_PREFIX = "coalesced:";
 
     private AuditLog() {}
 
@@ -41,6 +43,39 @@ public final class AuditLog {
         return edit(preferences(context), event, text).commit();
     }
 
+    /**
+     * Appends an entry for an action anyone can repeat without a PIN, folding
+     * repeats into one entry per window so they can never push earlier security
+     * events out of the bounded log. The first attempt in a window appends a row
+     * (timestamped then); every later one within {@code windowMillis} of it
+     * rewrites that row in place with the new count instead of adding a row.
+     * {@code text} receives the number of attempts in the window so far.
+     *
+     * @return how many attempts the window's entry now records
+     */
+    public static synchronized int appendCoalesced(Context context, AuditEvent event, long windowMillis,
+                                                   java.util.function.IntFunction<String> text) {
+        SharedPreferences prefs = preferences(context);
+        Coalesced result = coalesce(prefs, event, windowMillis, System.currentTimeMillis(), text);
+        result.editor().apply();
+        return result.count();
+    }
+
+    record Coalesced(SharedPreferences.Editor editor, int count) {}
+
+    static Coalesced coalesce(SharedPreferences prefs, AuditEvent event, long windowMillis, long now,
+                              java.util.function.IntFunction<String> text) {
+        String key = KEY_COALESCED_PREFIX + event.code();
+        // Before the code migration the rows cannot be matched: start a new window.
+        List<String> entries = prefs.getBoolean(KEY_HAS_CODES, false) ? rawEntries(prefs) : null;
+        AuditCoalescer.Result result = AuditCoalescer.coalesce(
+                entries, prefs.getString(key, ""), event.code(), windowMillis, now, text);
+        SharedPreferences.Editor editor = result.appended()
+                ? edit(prefs, event, List.of(result.text()), result.windowStart())
+                : prefs.edit().putString(KEY_ENTRIES, String.join("\n", result.entries()));
+        return new Coalesced(editor.putString(key, result.marker()), result.count());
+    }
+
     /** Writes all rows of one transition together, so the caller can retry the whole transition. */
     static boolean appendBatchCommitted(Context context, AuditEvent event, List<String> lines) {
         return appendBatchCommitted(preferences(context), event, lines);
@@ -55,6 +90,11 @@ public final class AuditLog {
     }
 
     private static SharedPreferences.Editor edit(SharedPreferences prefs, AuditEvent event, List<String> lines) {
+        return edit(prefs, event, lines, System.currentTimeMillis());
+    }
+
+    private static SharedPreferences.Editor edit(SharedPreferences prefs, AuditEvent event, List<String> lines,
+                                                 long now) {
         ArrayList<String> entries = new ArrayList<>(rawEntries(prefs));
         // Old text could begin with a code and a pipe. Migrate using the
         // preference marker, and write the marker and all rows in one edit.
@@ -65,7 +105,7 @@ public final class AuditLog {
             });
         }
         for (String line : lines) {
-            entries.add(new Entry(System.currentTimeMillis(), event.code(), line).encode());
+            entries.add(new Entry(now, event.code(), line).encode());
         }
         int first = Math.max(0, entries.size() - MAX_ENTRIES);
         return prefs.edit()

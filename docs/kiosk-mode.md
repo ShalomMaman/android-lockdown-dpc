@@ -218,15 +218,36 @@ under a local PIN (`LOCAL_PIN` mode with a PIN set) and only while
 `kiosk.adminControls` is not `false`.
 
 A remotely managed tablet has no local PIN, so it never shows the icon. There,
-while the kiosk holds the device and it has no working network (no default
-network with validated internet access), the read-only network status becomes a
-"Connect to Wi-Fi" button, also shown on the offline screen. A tap opens the
-Wi-Fi part of the sheet only, with no PIN: the visible networks and "Add a
-network". Brightness and volume are not offered. The button goes back to a
-read-only status as soon as the network works, and the sheet closes. Without it,
-a remote kiosk that loses its network can be reached again only by spending an
-emergency recovery code. Each add is audited (`kiosk.wifi.added` /
-`kiosk.wifi.failed`) without the passphrase.
+a "Connect to Wi-Fi" button lets anyone at the tablet bring back a network the
+school **already approved**, and nothing else:
+
+- **Offered** only while all of these hold: the device is `REMOTE` (or has a
+  committed remote intent), the kiosk is configured to hold the device and lock
+  task is active, there is no working network (no default network with validated
+  internet access), at least one approved profile is saved, and
+  `kiosk.adminControls` is not `false`. It replaces the read-only network status
+  and also shows on the offline screen.
+- **Approved profiles** are the networks a policy document (`wifi.networks`) or
+  the provisioning QR code saved: owned by this Device Owner, with their stored
+  credentials. A network added from the PIN sheet is not one of them.
+- **The sheet** lists the approved networks by name and offers one action,
+  "Try now", which enables them (one is joined at once; several are enabled for
+  auto-join and the platform is asked to reconnect). It needs no scan results, so
+  it works on API 26-32 tablets that list no nearby networks. There is no "Add a
+  network", no name field and no password field.
+- **It never writes credentials**: no new network, and no changed password or
+  security type on any profile. Adding a network or changing a password still
+  needs an administrator: the local PIN, or a network delivered in policy.
+- **Re-checked at the moment of use**: every tap re-reads lock task, management
+  mode and the network; when the offer no longer holds, nothing is done and the
+  sheet closes. It also closes as soon as the network works.
+- **Audited** as `kiosk.wifi.reconnect`, coalesced: repeated attempts within 24
+  hours rewrite one row with a count and the last result, so they cannot push
+  earlier security events out of the bounded audit log.
+
+Without the button, a remote kiosk that loses its network can be reached again
+only by spending an emergency recovery code. A fleet-policy switch for the button
+and a dedicated "rescue network" are not part of this change.
 
 Brightness and volume are stored as `kiosk.brightness` and `kiosk.volume`, the
 same fields a policy document sets, so `get-policy` shows what the sheet chose.
@@ -585,7 +606,7 @@ Kiosk writes to the same `AuditLog` as the rest of the console:
 | `audit_kiosk_admin_controls_opened` / `_refused` | The settings icon's PIN matched / was wrong |
 | `audit_kiosk_brightness` / `audit_kiosk_volume` | The sheet changed the brightness / media volume |
 | `audit_kiosk_wifi_added` / `_failed` | The sheet added a Wi-Fi network (SSID and security type; never the password) |
-| `audit_kiosk_wifi_added_offline` / `_failed_offline` | "Connect to Wi-Fi" added a network on a remotely managed kiosk that had no network (same event codes; no PIN is involved) |
+| `audit_kiosk_wifi_reconnect_offline` | "Connect to Wi-Fi" (no PIN) asked to reconnect to the approved networks; event `kiosk.wifi.reconnect`, one row per 24-hour window with the attempt count and last result |
 
 What is deliberately **not** logged: administrator PINs and recovery codes (they
 never reach this layer at all), and the path, query and fragment of a single-site

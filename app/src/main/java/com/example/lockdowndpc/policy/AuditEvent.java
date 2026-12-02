@@ -73,6 +73,8 @@ public enum AuditEvent {
     KIOSK_VOLUME_CHANGED("kiosk.volume.changed"),
     KIOSK_WIFI_ADDED("kiosk.wifi.added"),
     KIOSK_WIFI_FAILED("kiosk.wifi.failed"),
+    /** "Connect to Wi-Fi" without a PIN asked for the approved saved networks; coalesced per window. */
+    KIOSK_WIFI_RECONNECT("kiosk.wifi.reconnect"),
     CLASSROOM_NAME_CHANGED("policy.classroom.name.changed"),
     CLASSROOM_PROVISIONING_INVALID("policy.classroom.provisioning.invalid"),
     CLASSROOM_SESSION_RESET_CHANGED("policy.classroom.reset.changed"),
