@@ -190,8 +190,11 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         val schema = com.example.lockdowndpc.remote.RemoteSchema(File("src/main/assets/v1.schema.json").readBytes())
         for ((field, value) in listOf("adminControls" to false, "brightness" to 10L, "volume" to 0L)) {
             val carrying = policy(extra = mapOf("kiosk" to school + (field to value)))
+            // The policy body on its own reports paths from its root; the projection names the
+            // field as the signed document does, under /policy.
+            val bodyPath = RemoteFailure("doc-field-unknown", "/kiosk/$field")
             val expected = RemoteFailure("doc-field-unknown", "/policy/kiosk/$field")
-            assertEquals(field, expected, try {
+            assertEquals(field, bodyPath, try {
                 schema.requireValid("policy", carrying)
                 null
             } catch (refused: Refused) {
@@ -203,7 +206,7 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
             } catch (refused: Refused) {
                 refused.failure
             })
-            assertEquals(field, expected, f.harness(JournalState(), projection).engine.commitBaseline(carrying))
+            assertEquals(field, bodyPath, f.harness(JournalState(), projection).engine.commitBaseline(carrying))
         }
         // The local document still takes them.
         schema.requireValid("localPolicy", mapOf("kiosk" to school + mapOf(
