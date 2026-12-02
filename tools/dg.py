@@ -23,6 +23,8 @@ local document a fleet policy can carry, the kiosk included. The server only rel
 `dg.py fleet push FILE` runs the whole remote path: fleet.json (in the user's config
 folder) names the signing inputs, the token sits in the credential store as
 DeviceGuard/fleet/admin-token, and fleet-state.json keeps the last signed version.
+The review uses the server's latest policy. Changes to kiosk or network filtering
+need --allow-kiosk or --allow-network respectively, even with --yes.
 
 The administrator PIN comes from Windows Credential Manager or the macOS Keychain,
 under the name DeviceGuard/<model>/admin-pin (for example DeviceGuard/SM-X230/admin-pin).
@@ -741,9 +743,12 @@ class FleetServer:
                               f"(HTTP 404 {plain(refusal.code)}).\n{ENROL_FIRST}") from None
             raise
 
-    def devices(self, fleet: str | None = None) -> list[str]:
-        listed = self.request("GET", "/v1/admin/devices").get("devices") or []
-        return [item["deviceId"] for item in listed
+    def devices(self, fleet: str | None = None, *, require_complete: bool = False) -> list[str]:
+        answer = self.request("GET", "/v1/admin/devices")
+        listed = answer.get("devices")
+        if require_complete and (not isinstance(listed, list) or answer.get("truncated")):
+            raise DgError("the server did not return a complete device list for policy review")
+        return [item["deviceId"] for item in (listed or [])
                 if isinstance(item, dict) and DEVICE_ID.fullmatch(str(item.get("deviceId")))
                 and (fleet is None or item.get("fleetId") == fleet)]
 
@@ -772,17 +777,20 @@ class FleetServer:
             raise DgError(f"the token stored as {self.token_name} is for fleet {plain(own_fleet)}, not {fleet}.\n"
                           f"האסימון השמור שייך לצי אחר.\n{ISSUE_FLEET_TOKEN}")
 
-    def fleet_version(self, fleet: str, targets: Sequence[str]) -> int:
-        """The newest fleet policy version the server holds for the fleet (it refuses any not above it)."""
-        newest = 0
-        for device_id in dict.fromkeys([*targets, *self.devices(fleet)]):
+    def fleet_policies(self, fleet: str, targets: Sequence[str]) -> dict[str, dict | None]:
+        """Read the latest policy record per device, including devices outside this push's targets."""
+        policies = {}
+        for device_id in dict.fromkeys([*targets, *self.devices(fleet, require_complete=True)]):
             answer = self.device_policy(device_id)
             if answer.get("fleetId") != fleet:
                 raise DgError(f"the server has device {device_id} in another fleet")
-            latest = answer.get("latest") if isinstance(answer.get("latest"), dict) else {}
-            if type(latest.get("version")) is int:
-                newest = max(newest, latest["version"])
-        return newest
+            latest = answer.get("latest")
+            if "latest" not in answer or (latest is not None and (
+                    not isinstance(latest, dict) or type(latest.get("version")) is not int
+                    or latest["version"] < 1)):
+                raise DgError(f"the server did not return a valid latest policy record for {device_id}")
+            policies[device_id] = latest
+        return policies
 
     def upload_policy(self, envelope: bytes) -> dict:
         return self.request("POST", FLEET_POLICY_UPLOAD, envelope)
@@ -873,7 +881,7 @@ def signed_policy(path: Path) -> dict:
         raise DgError(f"{path}: {exc}") from None
 
 
-def fleet_admin_argv(settings: dict, body: Path, output: Path, version: int, previous: Path | None,
+def fleet_admin_argv(settings: dict, body: Path, output: Path, version: int,
                      audit_note: str | None, allow_untrusted: bool = False) -> list[str]:
     # --option=value: a base64url device ID may start with "-".
     argv = ["policy", f"--body={body}", f"--output={output}", f"--version={version}"]
@@ -885,8 +893,6 @@ def fleet_admin_argv(settings: dict, body: Path, output: Path, version: int, pre
             argv += [f"{option}={item}" for item in value]
         else:
             argv.append(f"{option}={value}")
-    if previous is not None:
-        argv.append(f"--previous={previous}")
     if audit_note is not None:
         argv.append(f"--audit-note={audit_note}")
     if allow_untrusted:
@@ -894,8 +900,8 @@ def fleet_admin_argv(settings: dict, body: Path, output: Path, version: int, pre
     return argv
 
 
-def upload(server: FleetServer, path: Path, document: dict, state_file: Path) -> None:
-    answer = server.upload_policy(path.read_bytes())
+def upload(server: FleetServer, envelope: bytes, document: dict, state_file: Path) -> None:
+    answer = server.upload_policy(envelope)
     if answer.get("fleetId") != document["fleetId"] or answer.get("version") != document["fleetPolicyVersion"]:
         raise DgError("the server stored something other than this policy; check `dg.py fleet status`")
     state = load_state(state_file)
@@ -905,6 +911,67 @@ def upload(server: FleetServer, path: Path, document: dict, state_file: Path) ->
         save_state(state_file, state)
     print(f"Uploaded fleet policy version {document['fleetPolicyVersion']} to {server.base} for relay. "
           "Each tablet applies it at its next sync; check with `dg.py fleet status`.")
+
+
+def review_bases(fleet_admin, fleet: str, records: dict[str, dict | None], devices: Sequence[str],
+                 previous: Path | None) -> tuple[int, list[dict]]:
+    latest = max((record for record in records.values() if record is not None),
+                 key=lambda record: record["version"], default=None)
+    version = latest["version"] if latest else 0
+    supplied = None
+    if previous is not None:
+        raw = fleet_admin.read_bytes(previous, fleet_admin.PROTOCOL["envelope"]["maxEncodedBytes"])
+        supplied = fleet_admin.signed_payload(fleet_admin.parse_envelope(raw)[1], "fleet-policy")
+        if latest is None or supplied["fleetId"] != fleet or supplied["fleetPolicyVersion"] != version:
+            raise DgError("--previous must be the latest policy version reported by the server for this fleet")
+        digest = latest.get("envelopeSha256")
+        if digest is not None and hashlib.sha256(raw).hexdigest() != digest:
+            raise DgError("--previous does not match the latest envelope reported by the server")
+
+    bases = {}
+    # Review the latest fleet document and each distinct prior version among the targets.
+    for record in (latest, *(records[device_id] for device_id in devices)):
+        if record is None:
+            bases.setdefault(0, {})
+            continue
+        number = record["version"]
+        if number in bases:
+            continue
+        before = record.get("document")
+        if before is None:
+            if number != version:
+                raise DgError(f"the server did not return the policy for target version {number}; "
+                              "every target's current policy is needed for review")
+            if supplied is None:
+                raise DgError(f"the server did not return the policy document for version {number}; "
+                              "supply its latest envelope with --previous")
+            before = supplied
+        fleet_admin.check_document(before)
+        if before["type"] != "fleet-policy" or before["fleetId"] != fleet or before["fleetPolicyVersion"] != number:
+            raise DgError("the server's policy document does not match its fleet or version")
+        if (supplied is not None and number == version
+                and fleet_admin.canonical(before) != fleet_admin.canonical(supplied)):
+            raise DgError("--previous does not match the latest policy document reported by the server")
+        bases[number] = before
+    return version, list(bases.values())
+
+
+def push_approvals(fleet_admin, args: argparse.Namespace, body: dict, bases: list[dict]) -> list[str]:
+    approvals = []
+    blocked = []
+    for sections, flag, allowed in (
+            (("kiosk",), "--allow-kiosk", args.allow_kiosk),
+            (("filter", "homeFilter"), "--allow-network", args.allow_network)):
+        changed = [section for section in sections if any(
+            fleet_admin.canonical(before.get("policy", {}).get(section)) != fleet_admin.canonical(body.get(section))
+            for before in bases)]
+        if allowed:
+            approvals.append(f"{flag} granted for {', '.join(sections)}")
+        elif changed:
+            blocked.append(f"changes to {', '.join(changed)} require {flag}")
+    if blocked:
+        raise DgError("; ".join(blocked))
+    return approvals
 
 
 def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
@@ -933,43 +1000,49 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
         print("Every target has a verified enrolment record; --allow-untrusted is not needed and is not used.")
     state_file = state_path(args)
     entry = load_state(state_file)["fleets"].get(fleet)
-    on_server = server.fleet_version(fleet, devices)
+    records = server.fleet_policies(fleet, devices)
+    try:
+        on_server, bases = review_bases(fleet_admin, fleet, records, devices,
+                                        Path(args.previous) if args.previous else None)
+    except (OSError, ValueError) as exc:
+        raise DgError(f"cannot read the policy for review: {exc}") from None
     if args.version is not None and args.version < 1:
         raise DgError("--version must be 1 or more")
     version = args.version or max(entry["version"] if entry else 0, on_server) + 1
     if version <= on_server:
         raise DgError(f"the server already holds fleet policy version {on_server}; choose a higher --version")
-    previous = Path(args.previous) if args.previous else None
-    if previous is None and entry and Path(entry["envelope"]).is_file():
-        previous = Path(entry["envelope"])
     if entry and not entry["uploaded"]:
         print(f"Note: version {entry['version']} was signed but never uploaded; this push supersedes it.")
     output = envelope_path(state_file, fleet, version)
-    if output.exists():
+    if output.exists() or output.is_symlink():
         raise DgError(f"{output} already exists; pass a higher --version")
 
     document = {**fleet_admin.header(fleet, "fleet-policy"), "keySetVersion": settings["keySetVersion"],
                 "fleetPolicyVersion": version, "deviceIds": devices, "policy": body}
-    if args.audit_note is not None:
-        document["auditNote"] = args.audit_note
-    before = {}
     try:
+        approvals = push_approvals(fleet_admin, args, body, bases)
+        note_parts = ([args.audit_note] if args.audit_note is not None else []) + approvals
+        audit_note = "; ".join(note_parts) if note_parts else None
+        if audit_note is not None:
+            document["auditNote"] = audit_note
+        fleet_admin.check_output(output)
         fleet_admin.check_document(document)
         fleet_admin.validate_policy_body(body)
-        if previous is not None:
-            before = fleet_admin.signed_payload(fleet_admin.read_envelope(previous)[1], "fleet-policy")
-    except (fleet_admin.FleetError, OSError, ValueError) as exc:
+        if untrusted:
+            document["auditNote"] = fleet_admin.untrusted_audit_note(audit_note, untrusted)
+        reviewed = fleet_admin.canonical(document)
+    except (OSError, ValueError) as exc:
         raise DgError(str(exc)) from None
-    if before and (before["fleetId"] != fleet or before["fleetPolicyVersion"] >= version):
-        raise DgError("the previous policy must be for the same fleet and have a lower version")
 
     print(f"Fleet {fleet}, policy version {version}, {len(devices)} device(s), server {server.base}.")
-    print(f"Field changes from version {before['fleetPolicyVersion']}:" if before else "Policy fields:")
     fields = ("deviceIds", "policy", "auditNote")
-    lines = fleet_admin.policy_diff({field: before[field] for field in fields if field in before},
-                                    {field: document[field] for field in fields if field in document})
-    print("\n".join(lines) if lines else "No field changes.")
-    # fleet_admin repeats these after signing; they matter before the question.
+    reviewed_fields = {field: document[field] for field in fields if field in document}
+    for before in bases:
+        print(f"Field changes from version {before['fleetPolicyVersion']}:" if before else "Policy fields:")
+        lines = fleet_admin.policy_diff({field: before[field] for field in fields if field in before},
+                                        reviewed_fields)
+        print("\n".join(lines) if lines else "No field changes.")
+    # The warnings matter before the question.
     if body.get("systemControls", {}).get("app_stores_and_installers") is False:
         print("GLOBAL INSTALL EXPOSURE: app stores and installers are allowed.")
     if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
@@ -991,21 +1064,35 @@ def cmd_fleet_push(device: Device | None, args: argparse.Namespace) -> int:
         print("The number did not match. Nothing was signed or uploaded.")
         return 1
 
-    output.parent.mkdir(parents=True, exist_ok=True)
     if untrusted:
         # Recorded before signing, so no signature for untrusted targets can lack its entry.
         record_untrusted(state_file, fleet, version, len(untrusted))
     with tempfile.TemporaryDirectory(prefix="dg-fleet-") as folder:
         body_file = Path(folder) / "policy-body.json"
-        body_file.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
-        signed = fleet_admin.main(fleet_admin_argv(settings, body_file, output, version, previous, args.audit_note,
-                                                   allow_untrusted=bool(untrusted)))
-    if signed != 0:
-        raise DgError("fleet_admin.py did not sign the policy (its reason is above); nothing was uploaded")
+        staged = Path(folder) / "signed-policy.json"
+        try:
+            body_file.write_bytes(fleet_admin.canonical(body))
+            signed = fleet_admin.main(fleet_admin_argv(settings, body_file, staged, version, audit_note,
+                                                       allow_untrusted=bool(untrusted)), show_policy_diff=False)
+            if signed != 0:
+                raise DgError("fleet_admin.py did not sign the policy (its reason is above); nothing was uploaded")
+            envelope = fleet_admin.read_bytes(staged, fleet_admin.PROTOCOL["envelope"]["maxEncodedBytes"])
+            payload = fleet_admin.signed_payload(fleet_admin.parse_envelope(envelope)[1], "fleet-policy")
+        except (OSError, ValueError) as exc:
+            raise DgError(f"cannot verify the signed policy for upload: {exc}") from None
+    if fleet_admin.canonical(payload) != reviewed:
+        raise DgError("the signed payload does not match the reviewed policy, device IDs or metadata; "
+                      "nothing was uploaded")
+    if server.fleet_policies(fleet, devices) != records:
+        raise DgError("the server's policy records changed during review; rerun the push to review the latest policies")
+    try:
+        fleet_admin.publish_update.write_atomic(output, envelope, force=False)
+    except (OSError, fleet_admin.publish_update.PublishError) as exc:
+        raise DgError(f"cannot save the signed policy: {exc}") from None
     state = load_state(state_file)
     state["fleets"][fleet] = {"version": version, "envelope": str(output.resolve()), "uploaded": False}
     save_state(state_file, state)
-    upload(server, output, signed_policy(output), state_file)
+    upload(server, envelope, payload, state_file)
     return 0
 
 
@@ -1018,7 +1105,7 @@ def cmd_fleet_upload(device: Device | None, args: argparse.Namespace) -> int:
           f"{len(document['deviceIds'])} device(s).")
     server = fleet_server(settings)
     server.check_scope(document["fleetId"], upload=True, bootstrap=args.bootstrap)
-    upload(server, path, document, state_path(args))
+    upload(server, path.read_bytes(), document, state_path(args))
     return 0
 
 
@@ -1109,10 +1196,12 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
 
     push = common(actions.add_parser("push", help="fleet body, review, sign with fleet_admin.py, upload"))
     push.add_argument("file", help="the local policy document (the same file `dg.py apply` takes)")
-    push.add_argument("--yes", action="store_true", help="sign and upload without asking (scripts)")
+    push.add_argument("--yes", action="store_true", help="skip the general confirmation only (scripts)")
     push.add_argument("--version", type=int, help="fleet policy version (default: last signed or uploaded + 1)")
-    push.add_argument("--previous", help="previous envelope for the field diff (default: the last one signed)")
+    push.add_argument("--previous", help="latest server envelope file if the API omits its policy document")
     push.add_argument("--audit-note")
+    push.add_argument("--allow-kiosk", action="store_true", help="approve changes to the kiosk section")
+    push.add_argument("--allow-network", action="store_true", help="approve changes to filter and homeFilter")
     push.add_argument("--allow-untrusted", action="store_true",
                       help="sign for targets without a verified enrolment record: loud warning, the owner types "
                            "their number (--yes does not skip it), and an audit entry in the state file")

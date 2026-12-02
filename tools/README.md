@@ -164,13 +164,20 @@ py tools\dg.py fleet status                 # what each tablet reported back
 
 1. It builds the fleet body (`fleet-body`), lists the sections a v1 fleet
    policy cannot carry and leaves them out.
-2. It shows `fleet_admin.py`'s field diff against the last envelope it signed
-   and asks before anything is signed (`--yes` skips the question for scripts;
-   with no terminal it refuses without `--yes`). Then it calls
-   `fleet_admin.py policy` in-process, with all of its checks: schema, trusted
-   enrolment, the ADB drill guard, and refusal of contract fixture keys.
-3. It uploads the exact envelope to `POST /v1/admin/documents/fleet-policy`.
-   The server only relays it (ADR 43); it never signs or changes a policy.
+2. It shows the field diff against the latest policy the admin API reports for
+   the fleet and any different latest versions held for the targets. When the
+   API reports the latest fleet version without its document, supply the
+   matching signed file with `--previous FILE`. A first push has an empty baseline.
+3. Additions, edits and removals under `kiosk` require `--allow-kiosk`.
+   Changes under `filter` or `homeFilter` require `--allow-network`. The
+   signed audit note records the approvals alongside any `--audit-note`
+   text. `--yes` skips the general confirmation only.
+4. It calls `fleet_admin.py policy` in-process with its schema, enrolment,
+   ADB drill and contract fixture key checks. Before uploading, it verifies
+   that the signed payload matches the review, including the policy and
+   target IDs, and checks that the server policy records are still current.
+   It sends the verified envelope to `POST /v1/admin/documents/fleet-policy`
+   for relay (ADR 43).
 
 The signing inputs live in `fleet.json`, in the user's config folder
 (`%APPDATA%\DeviceGuard`, `~/Library/Application Support/DeviceGuard`, or
@@ -240,10 +247,9 @@ of the same `fleet_admin.py` name that overrides it:
 - The state file (`fleet-state.json` next to the default `fleet.json`, or
   `--state`) keeps, per fleet, the last signed version, its envelope path and
   whether it was uploaded. The next version is one more than the larger of that
-  and the newest version the server holds for any device of the fleet (it
-  refuses a version that is not above it); that envelope is the
-  `--previous` for the diff. Signed envelopes are kept under
-  `fleet-policies/<fleetId>/` next to the state file. If the upload fails, the
+  and the newest version the server holds for any device of the fleet. The
+  state file is used for version allocation and upload tracking. Signed envelopes
+  are kept under `fleet-policies/<fleetId>/` next to the state file. If the upload fails, the
   signed envelope stays; send it with `py tools\dg.py fleet upload <envelope>`.
 - `fleet status [DEVICE_ID ...]` reads `GET /v1/admin/devices/<id>` and
   `GET /v1/admin/devices/<id>/policy` (default: `deviceIds`, else every device the

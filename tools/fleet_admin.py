@@ -11,6 +11,7 @@ import re
 import secrets
 import sys
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -195,7 +196,10 @@ def keyset(args: argparse.Namespace) -> None:
 
 
 def read_envelope(path: Path) -> tuple[dict, bytes]:
-    raw = read_bytes(path, PROTOCOL["envelope"]["maxEncodedBytes"])
+    return parse_envelope(read_bytes(path, PROTOCOL["envelope"]["maxEncodedBytes"]))
+
+
+def parse_envelope(raw: bytes) -> tuple[dict, bytes]:
     if envelope_error(raw):
         raise FleetError("invalid signed document envelope")
     envelope = parse_wire(raw)
@@ -481,7 +485,12 @@ def validate_policy_body(body: dict) -> None:
             raise FleetError("homeFilter CA must be a single DER X.509 CA certificate")
 
 
-def policy(args: argparse.Namespace) -> None:
+def untrusted_audit_note(note: str | None, devices: Iterable[str]) -> str:
+    exception = "--allow-untrusted used for " + ", ".join(sorted(devices))
+    return f"{note}; {exception}" if note else exception
+
+
+def policy(args: argparse.Namespace, *, show_diff: bool = True) -> None:
     inputs = [args.body, *args.enrolment_record, *args.inventory]
     inputs.extend(path for path in (args.attestation_roots, args.revocation_list,
                                     args.previous, args.drill_evidence) if path is not None)
@@ -527,8 +536,7 @@ def policy(args: argparse.Namespace) -> None:
     if untrusted:
         if not args.allow_untrusted:
             raise FleetError("untrusted device: each target requires a verified enrolment record")
-        exception = "--allow-untrusted used for " + ", ".join(sorted(untrusted))
-        document["auditNote"] = f"{args.audit_note}; {exception}" if args.audit_note else exception
+        document["auditNote"] = untrusted_audit_note(args.audit_note, untrusted)
 
     controls = body.get("systemControls", {})
     if "locale" in body and any(sdk < 33 for _, sdk in verified.values()):
@@ -551,6 +559,8 @@ def policy(args: argparse.Namespace) -> None:
               "`fleet_admin.py recovery` verifier to every target before or with this policy; "
               "one uploaded with it is processed first, in the same sync.",
               file=sys.stderr)
+    if not show_diff:
+        return
     if previous is None:
         print("Policy fields:")
         comparison = {}
@@ -726,10 +736,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, show_policy_diff: bool = True) -> int:
     args = parse_args(argv)
     try:
-        args.run(args)
+        if args.run is policy:
+            policy(args, show_diff=show_policy_diff)
+        else:
+            args.run(args)
     except (FleetError, attestation.AttestationError, publish_update.PublishError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
