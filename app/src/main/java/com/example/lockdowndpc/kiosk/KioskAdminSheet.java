@@ -457,14 +457,26 @@ final class KioskAdminSheet {
                     endSession();
                     return;
                 }
-                if (!outcome.added()) {
-                    message(str(R.string.kiosk_admin_wifi_failed, outcome.code()));
+                int notice = joinNotice(outcome);
+                if (notice != 0) {
+                    message(str(notice, outcome.code()));
                 }
                 if (wifiList != null) {
                     wifiList.postDelayed(this::refreshWifi, 4_000L);
                 }
             });
         }).start();
+    }
+
+    /**
+     * The message an add leaves on the sheet, or 0 for none: a failure, or a save
+     * whose replaced configuration (another security type) is still pending removal.
+     */
+    static int joinNotice(KioskWifi.Outcome outcome) {
+        if (!outcome.added()) {
+            return R.string.kiosk_admin_wifi_failed;
+        }
+        return KioskWifi.REPLACED_PENDING.equals(outcome.code()) ? R.string.kiosk_admin_wifi_replaced_pending : 0;
     }
 
     // ---------------------------------------------------------------- views

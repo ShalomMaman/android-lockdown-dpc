@@ -206,18 +206,17 @@ public final class WifiNetworkInstaller {
      * {@link #uninstall}, the same SSID under another id (its replacement) is not
      * a reason to refuse: only the stored id is checked, and removed while it still
      * names {@code ssid}. A list that is unreadable or empty is ambiguous and
-     * returns false. With {@code legacyFallback}, Android 8 to 11 with no readable
-     * list remove by the stored id as {@link #uninstall} does; a retry on a later
-     * pass passes false, so an id that may have been reused since is never removed
-     * unchecked again.
+     * returns false, except on Android 8 to 11 with no readable list, where the
+     * stored id is removed as {@link #uninstall} does, on the first attempt and on
+     * every retry alike, so a pending removal there cannot stay pending for good.
      */
-    public static boolean uninstallReplaced(Gateway gateway, String ssid, int networkId, boolean legacyFallback) {
+    public static boolean uninstallReplaced(Gateway gateway, String ssid, int networkId) {
         if (networkId < 0) {
             return true;
         }
         Map<Integer, String> visible = visibleNetworks(gateway);
         if (visible == null) {
-            return legacyFallback && !ownershipKnowable(gateway) && removeById(gateway, networkId);
+            return !ownershipKnowable(gateway) && removeById(gateway, networkId);
         }
         if (visible.isEmpty()) {
             return false;

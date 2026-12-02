@@ -16,6 +16,12 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     public final Map<Integer, Security> securities = new HashMap<>();
     public boolean ownReadEmpty;
     public boolean refuseRemove;
+    /** Refuses this many removals, then removes normally. */
+    public int refuseRemovesLeft;
+    /** Refuses every save (the platform returns -1). */
+    public boolean refuseAdd;
+    /** Android 8 to 11 with no readable saved list: no ownership API, nothing listed. */
+    public boolean legacyUnreadable;
     public int removeCalls;
     private int nextId = 10;
 
@@ -26,6 +32,9 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
 
     @Override
     public int add(WifiNetworkSpec spec, char[] secret) {
+        if (refuseAdd) {
+            return -1;
+        }
         Integer existing = idOf(spec.ssid(), spec.security());
         if (existing != null) {
             return existing;
@@ -42,6 +51,10 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
         if (refuseRemove) {
             return false;
         }
+        if (refuseRemovesLeft > 0) {
+            refuseRemovesLeft--;
+            return false;
+        }
         securities.remove(networkId);
         return ssids.remove(networkId) != null;
     }
@@ -53,7 +66,20 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
 
     @Override
     public Map<Integer, String> ownNetworks() {
+        if (legacyUnreadable) {
+            return null;
+        }
         return ownReadEmpty ? new HashMap<>() : new HashMap<>(ssids);
+    }
+
+    @Override
+    public boolean ownershipKnowable() {
+        return !legacyUnreadable;
+    }
+
+    @Override
+    public Map<Integer, String> savedNetworks() {
+        return legacyUnreadable ? null : ownNetworks();
     }
 
     public Integer idOf(String ssid, Security security) {

@@ -1416,7 +1416,10 @@ networks; if that read fails, it removes nothing and reports the removal as
 failed, to retry on the next pass. Only on Android 8 to 11, which have no way to
 tell which app created a network, and only where the saved list is unreadable
 (Android 10 and 11 without location access), does the DPC remove the stored id
-without that check and then read back what it can.
+without that check and then read back what it can. The same rule applies when
+a network changes security type: the old configuration is recorded until its
+removal is confirmed, every later pass retries it, and that pending removal is
+reported without holding up the document's other removals.
 
 **A network a teacher adds on the tablet stays outside the set too.** The kiosk
 settings sheet (⚙, after the administrator PIN) saves a network through the same

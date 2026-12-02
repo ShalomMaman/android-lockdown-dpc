@@ -443,6 +443,7 @@
     <string name="kiosk_admin_wifi_unsupported">הרשת הזאת משתמשת באבטחה שהקיוסק לא יכול להצטרף אליה (ארגונית או WEP).</string>
     <string name="kiosk_admin_wifi_joining">מתחבר לרשת %1$s…</string>
     <string name="kiosk_admin_wifi_failed">לא ניתן היה להוסיף את הרשת (%1$s).</string>
+    <string name="kiosk_admin_wifi_replaced_pending">הרשת נוספה, אך לא ניתן היה עדיין להסיר את ההגדרה הקודמת שלה (סוג אבטחה אחר) (%1$s). ההסרה תנוסה שוב אוטומטית.</string>
     <string name="kiosk_admin_wifi_invalid_ssid">יש להזין שם רשת באורך 1 עד 32 תווים.</string>
     <string name="kiosk_admin_wifi_invalid_password">הסיסמה צריכה להכיל 8 עד 63 תווים.</string>
     <string name="kiosk_admin_brightness">בהירות המסך</string>

@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 
+import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.wifi.SecurityAwareFakeWifi;
 import com.example.lockdowndpc.wifi.WifiNetworkSpec;
 import com.example.lockdowndpc.wifi.WifiNetworkSpec.Security;
@@ -61,5 +62,31 @@ public class KioskWifiReplaceTest {
         assertTrue(saved.replacedRemoved());
         assertTrue(WifiNetworkStore.readPendingRemovals(context).isEmpty());
         assertNull(wifi.idOf("Hall", Security.WPA));
+    }
+
+    @Test
+    public void aRejectedReplacementFromTheSheetKeepsTheOldEntryAndPendingRecord() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        KioskWifi.saveFromSheet(context, wifi, new WifiNetworkSpec("Hall", Security.WPA, false),
+                "hall-pass-1".toCharArray());
+        WifiNetworkStore.Entry before = WifiNetworks.tracked(WifiNetworkStore.read(context), "Hall");
+
+        wifi.refuseAdd = true;
+        WifiNetworks.Saved saved = KioskWifi.saveFromSheet(context, wifi,
+                new WifiNetworkSpec("Hall", Security.SAE, false), "hall-pass-2".toCharArray());
+        assertEquals(-1, saved.result().networkId());
+        assertEquals(before, WifiNetworks.tracked(WifiNetworkStore.read(context), "Hall"));
+        assertEquals(List.of(before.networkId()), WifiNetworkStore.readPendingRemovals(context).stream()
+                .map(WifiNetworkStore.Entry::networkId).toList());
+        assertTrue(wifi.ssids.containsKey(before.networkId()));
+    }
+
+    @Test
+    public void theSheetWarnsWhenASaveLeavesTheOldConfigurationPending() {
+        assertEquals(R.string.kiosk_admin_wifi_replaced_pending,
+                KioskAdminSheet.joinNotice(new KioskWifi.Outcome(true, KioskWifi.REPLACED_PENDING)));
+        assertEquals(R.string.kiosk_admin_wifi_failed,
+                KioskAdminSheet.joinNotice(new KioskWifi.Outcome(false, "wifi:add-failed")));
+        assertEquals(0, KioskAdminSheet.joinNotice(new KioskWifi.Outcome(true, "wifi:saved")));
     }
 }
