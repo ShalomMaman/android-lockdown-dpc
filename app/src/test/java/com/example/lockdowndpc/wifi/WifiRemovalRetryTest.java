@@ -446,6 +446,47 @@ public class WifiRemovalRetryTest {
         assertTrue(wifi.ssids.containsKey(ids[0]));
     }
 
+    @Test
+    public void reapplyingAValidPolicyAfterARebootOnAnOlderReleaseOnlyWarns() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        WifiNetworkStore.Entry before = stored("Staff");
+        wifi.refuseAdd = true;
+        assertEquals("wifi:save-failed",
+                WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi));
+        wifi.refuseAdd = false;
+        assertEquals(List.of(before.networkId()), pendingIds());
+
+        // Reboot on Android 8 to 11: ownership cannot be read, the original stays tracked.
+        boot(4);
+        wifi.legacyReadable = true;
+        int removeCalls = wifi.removeCalls;
+        assertNull("the original network is kept: no failure, later sections run",
+                WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        assertEquals(before.networkId(), stored("Staff").networkId());
+        assertEquals("the warning stays", List.of(before.networkId()), pendingIds());
+        assertEquals("a tracked network is never removed", removeCalls, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(before.networkId()));
+    }
+
+    @Test
+    public void aNetworkListedAsWpa2AndWpa3UnderOneIdConfirmsTheWarning() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        int[] ids = replaceWithPendingRemoval(wifi);
+        boot(4);
+        assertTrue(WifiNetworkStore.put(context, new WifiNetworkStore.Entry("Staff", Security.WPA, false,
+                WifiNetworkStore.Source.POLICY, ids[0], WifiNetworkInstaller.State.CONFIGURED, "wifi:saved")));
+        // The platform lists the tracked id with the WPA3 type first, WPA2 as well.
+        wifi.securities.put(ids[0], Security.SAE);
+        wifi.alsoListedAs.put(ids[0], Security.WPA);
+        int removeCalls = wifi.removeCalls;
+        assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
+        assertTrue(pendingIds().isEmpty());
+        assertEquals(removeCalls, wifi.removeCalls);
+        // Deletion stays strict: the same ambiguous listing never authorises a removal.
+        assertFalse(WifiNetworkInstaller.ownedAs(wifi, "Staff", ids[0], Security.WPA));
+    }
+
     private List<Integer> pendingIds() {
         return WifiNetworkStore.readPendingRemovals(context).stream().map(WifiNetworkStore.Entry::networkId).toList();
     }

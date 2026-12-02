@@ -27,6 +27,8 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     /** Other apps' networks, visible only in the legacy saved list. */
     public final Map<Integer, String> foreignSsids = new LinkedHashMap<>();
     public final Map<Integer, Security> foreignSecurities = new HashMap<>();
+    /** Extra types the platform lists under an id (WPA3 auto-upgrade lists WPA2 and WPA3 together). */
+    public final Map<Integer, Security> alsoListedAs = new HashMap<>();
     public int removeCalls;
     private int nextId = 10;
 
@@ -103,6 +105,24 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
             return all;
         }
         return ownReadEmpty ? new HashMap<>() : new HashMap<>(securities);
+    }
+
+    @Override
+    public Map<Integer, java.util.Set<Security>> securitySets() {
+        Map<Integer, Security> single = securities();
+        if (single == null) {
+            return null;
+        }
+        Map<Integer, java.util.Set<Security>> sets = new HashMap<>();
+        for (Map.Entry<Integer, Security> entry : single.entrySet()) {
+            java.util.Set<Security> all = java.util.EnumSet.of(entry.getValue());
+            Security extra = alsoListedAs.get(entry.getKey());
+            if (extra != null) {
+                all.add(extra);
+            }
+            sets.put(entry.getKey(), all);
+        }
+        return sets;
     }
 
     /** A reboot that reloads the saved configurations and hands {@code a} and {@code b} each other's id. */

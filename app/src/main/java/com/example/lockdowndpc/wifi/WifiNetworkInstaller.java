@@ -76,6 +76,23 @@ public final class WifiNetworkInstaller {
         default Map<Integer, WifiNetworkSpec.Security> securities() {
             return null;
         }
+
+        /**
+         * Every security type listed for each id, for confirming a warning only: with
+         * WPA3 auto-upgrade the platform can list a WPA2 and a WPA3 entry under one
+         * id. By default the single type of {@link #securities}.
+         */
+        default Map<Integer, java.util.Set<WifiNetworkSpec.Security>> securitySets() {
+            Map<Integer, WifiNetworkSpec.Security> single = securities();
+            if (single == null) {
+                return null;
+            }
+            Map<Integer, java.util.Set<WifiNetworkSpec.Security>> sets = new java.util.HashMap<>();
+            for (Map.Entry<Integer, WifiNetworkSpec.Security> entry : single.entrySet()) {
+                sets.put(entry.getKey(), java.util.Collections.singleton(entry.getValue()));
+            }
+            return sets;
+        }
     }
 
     /** A gateway that can also say whether this device saves a security type at all. */
@@ -285,6 +302,28 @@ public final class WifiNetworkInstaller {
         }
         Map<Integer, WifiNetworkSpec.Security> securities = securities(gateway);
         return securities != null && securities.get(networkId) == security;
+    }
+
+    /**
+     * Like {@link #ownedAs}, but true when the id is listed with {@code security}
+     * among possibly several types. Used only to confirm a still-tracked network
+     * (a warning), never to delete one.
+     */
+    public static boolean ownedAsAmong(Gateway gateway, String ssid, int networkId,
+                                       WifiNetworkSpec.Security security) {
+        if (networkId < 0 || security == null || !ownershipKnowable(gateway)) {
+            return false;
+        }
+        Map<Integer, String> own = ownNetworks(gateway);
+        if (own == null || own.isEmpty() || !ssid.equals(own.get(networkId))) {
+            return false;
+        }
+        try {
+            Map<Integer, java.util.Set<WifiNetworkSpec.Security>> sets = gateway.securitySets();
+            return sets != null && sets.get(networkId) != null && sets.get(networkId).contains(security);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
     }
 
     private static Map<Integer, WifiNetworkSpec.Security> securities(Gateway gateway) {

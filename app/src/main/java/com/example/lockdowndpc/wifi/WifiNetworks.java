@@ -130,7 +130,7 @@ public final class WifiNetworks {
             }
             // Configurations replaced now or on an earlier pass whose removal is not
             // confirmed yet: try again. Only what is still recorded after that counts.
-            boolean replacedPending = retryPendingRemovals(context, gateway) > 0;
+            boolean replacedPending = retryPending(context, gateway)[1] > 0;
             if (replacedPending) {
                 // Reported, but the document's other removals still go ahead.
                 first = "wifi:remove-failed";
@@ -222,10 +222,22 @@ public final class WifiNetworks {
      * @return how many are still pending
      */
     static int retryPendingRemovals(Context context, WifiNetworkInstaller.Gateway gateway) {
+        return retryPending(context, gateway)[0];
+    }
+
+    /**
+     * {@link #retryPendingRemovals} with a second count: {index 0} records still
+     * pending, {index 1} of them whose removal failed. A record only kept because
+     * the network the store tracks again is not confirmed yet (a rejected security
+     * change followed by a reboot, on a release that cannot read ownership) is
+     * a warning, not a failure: the original network is live and later sections go on.
+     */
+    private static int[] retryPending(Context context, WifiNetworkInstaller.Gateway gateway) {
         List<WifiNetworkStore.Pending> pending = WifiNetworkStore.readPending(context);
         if (pending.isEmpty()) {
-            return 0;
+            return new int[] {0, 0};
         }
+        int failed = 0;
         List<WifiNetworkStore.Entry> current = WifiNetworkStore.read(context);
         List<WifiNetworkStore.Pending> left = new ArrayList<>();
         for (WifiNetworkStore.Pending record : pending) {
@@ -241,7 +253,7 @@ public final class WifiNetworks {
                 // Never removed. After an unknown or changed boot the stored ids cannot
                 // be trusted, so the record (and the warning) stays until the ownership
                 // read lists the tracked network itself.
-                if (!sameBoot && trackedAgain != null && !WifiNetworkInstaller.ownedAs(gateway,
+                if (!sameBoot && trackedAgain != null && !WifiNetworkInstaller.ownedAsAmong(gateway,
                         trackedAgain.ssid(), trackedAgain.networkId(), trackedAgain.security())) {
                     left.add(record);
                 }
@@ -253,12 +265,13 @@ public final class WifiNetworks {
                             old.security());
             if (!gone) {
                 left.add(record);
+                failed++;
             }
         }
         if (left.size() != pending.size() && !WifiNetworkStore.writePendingRemovals(context, left)) {
-            return pending.size();
+            return new int[] {pending.size(), pending.size()};
         }
-        return left.size();
+        return new int[] {left.size(), failed};
     }
 
     /** Saves one network through the platform, records it (no passphrase) and audits it. */

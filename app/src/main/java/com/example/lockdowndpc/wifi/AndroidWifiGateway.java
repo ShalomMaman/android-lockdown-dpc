@@ -135,6 +135,38 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
     }
 
     @Override
+    public Map<Integer, java.util.Set<WifiNetworkSpec.Security>> securitySets() {
+        List<WifiConfiguration> configs = configsForSecurities();
+        if (configs == null) {
+            return null;
+        }
+        Map<Integer, java.util.Set<WifiNetworkSpec.Security>> sets = new HashMap<>();
+        for (WifiConfiguration config : configs) {
+            WifiNetworkSpec.Security security = securityOf(config);
+            if (security != null) {
+                sets.computeIfAbsent(config.networkId, id -> java.util.EnumSet.noneOf(WifiNetworkSpec.Security.class))
+                        .add(security);
+            }
+        }
+        return sets;
+    }
+
+    private List<WifiConfiguration> configsForSecurities() {
+        if (wifi == null) {
+            return null;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return wifi.getCallerConfiguredNetworks();
+        }
+        try {
+            List<WifiConfiguration> configs = configuredNetworks();
+            return configs == null || configs.isEmpty() ? null : configs;
+        } catch (SecurityException refused) {
+            return null;
+        }
+    }
+
+    @Override
     public Map<Integer, WifiNetworkSpec.Security> securities() {
         if (wifi == null) {
             return null;
