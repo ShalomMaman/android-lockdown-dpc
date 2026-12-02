@@ -261,8 +261,7 @@ internal object RemotePolicyRuntime {
         engine.receive(pendingSync, exchange, nonce, now(context), documents).also { response ->
             // The record is a report only: failing to keep it never changes the response.
             if (response.failure == null) try {
-                val typed = response.decisions.map { documents[it.index].type to it }
-                refusals.write(RemoteRefusals.next(refusals.read(), typed, engine.state::floor,
+                refusals.write(RemoteRefusals.afterResponse(refusals.read(), documents, response, engine.state,
                     System.currentTimeMillis() / 1000))
             } catch (_: RuntimeException) {
             }

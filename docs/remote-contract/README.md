@@ -129,8 +129,11 @@ when a vector file or section is added without a Kotlin test that replays it.
   (device wall clock, seconds, when first seen; not trusted). An entry is
   replaced by a newer refusal of its type and removed once a document of
   its type commits at or above its version (an unversioned entry: once one
-  is accepted). A refused document the device already holds is not
-  recorded. `vectors/refusals.json` holds the cases.
+  is accepted). The committed version is the one the device applied, never
+  a reserved re-anchor floor. Within one response, decisions are taken in
+  processing order and a commit settles the refusals of its type before it,
+  except one of a newer version than the commit. A refused document the
+  device already holds is not recorded. `vectors/refusals.json` holds the cases.
 - **Awaiting policy.** A bound device with verified trust and no committed
   generation after storage re-anchor sends an awaiting-policy `POST /v1/sync`.
   `fleetPolicyVersion`, `committedSha256`, `generationSha256` and

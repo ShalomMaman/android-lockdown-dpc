@@ -252,9 +252,17 @@ def check_refusals(case):
                 ended = floor >= kept["version"]
             if ended:
                 kept = None
-        # A document the device already holds is not a new refusal.
-        refused = [entry for entry in own if entry["failureCode"] is not None
-                   and (entry["version"] is None or entry["version"] > floor)]
+        # A document the device already holds is not a new refusal. Decisions are in
+        # processing order: a commit settles the refusals of its type before it,
+        # except one of a newer version than the commit.
+        def settled(index, entry):
+            for later in own[index + 1:]:
+                if later["failureCode"] is None and (entry["version"] is None or later["version"] is None
+                                                     or later["version"] >= entry["version"]):
+                    return True
+            return False
+        refused = [entry for index, entry in enumerate(own) if entry["failureCode"] is not None
+                   and (entry["version"] is None or entry["version"] > floor) and not settled(index, entry)]
         if refused:
             def version_key(entry):
                 return -1 if entry["version"] is None else entry["version"]

@@ -410,6 +410,71 @@
           "at": 1700000000
         }
       ]
+    },
+    {
+      "id": "a-commit-in-the-same-response-clears-an-earlier-refusal-of-its-type",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "fleet-policy",
+          "version": null,
+          "failureCode": "doc-signature-invalid"
+        },
+        {
+          "type": "command",
+          "version": 8,
+          "failureCode": "command-nonce-mismatch"
+        },
+        {
+          "type": "fleet-policy",
+          "version": 4,
+          "failureCode": null
+        },
+        {
+          "type": "command",
+          "version": 9,
+          "failureCode": null
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 4,
+        "recovery": 1,
+        "command": 9
+      },
+      "now": 1700000000,
+      "expected": []
+    },
+    {
+      "id": "a-refusal-after-the-last-commit-of-its-type-is-kept",
+      "previous": [],
+      "decisions": [
+        {
+          "type": "command",
+          "version": 8,
+          "failureCode": null
+        },
+        {
+          "type": "command",
+          "version": null,
+          "failureCode": "doc-signature-invalid"
+        }
+      ],
+      "committed": {
+        "keyset": 2,
+        "fleet-policy": 3,
+        "recovery": 1,
+        "command": 8
+      },
+      "now": 1700000000,
+      "expected": [
+        {
+          "type": "command",
+          "code": "doc-signature-invalid",
+          "version": null,
+          "at": 1700000000
+        }
+      ]
     }
   ]
 }

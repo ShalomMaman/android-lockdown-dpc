@@ -32,6 +32,25 @@ class RemoteRefusalsTest {
         }
     }
 
+    /** #206: within one response a later commit of a type settles that type's earlier refusals. */
+    @Test fun aCommitLaterInTheResponseClearsAnEarlierRefusalOfItsType() {
+        val committed = mapOf(DocumentType.KEY_SET to 2L, DocumentType.POLICY to 5L,
+            DocumentType.RECOVERY to 1L, DocumentType.COMMAND to 7L)
+        fun after(vararg decisions: Pair<DocumentType, RemoteSync.Decision>) = RemoteRefusals.next(
+            emptyMap(), decisions.toList(), committed::getValue, 1_700_000_000)
+        val unsigned = RemoteSync.Decision(0, RemoteFailure("doc-signature-invalid"))
+        val policy5 = RemoteSync.Decision(1, null, 5)
+        // An unauthenticated policy, then a valid one that commits: nothing is kept.
+        assertEquals(emptyMap<DocumentType, RemoteRefusal>(),
+            after(DocumentType.POLICY to unsigned, DocumentType.POLICY to policy5))
+        // A refusal after the type's last commit is kept.
+        assertEquals(setOf(DocumentType.POLICY),
+            after(DocumentType.POLICY to policy5, DocumentType.POLICY to unsigned.copy(index = 2)).keys)
+        // A newer refused version stays: the commit did not apply it.
+        val kiosk6 = RemoteSync.Decision(0, RemoteEngine.KIOSK_NEEDS_RECOVERY, 6)
+        assertEquals(6L, after(DocumentType.POLICY to kiosk6, DocumentType.POLICY to policy5)[DocumentType.POLICY]?.version)
+    }
+
     @Test fun storeKeepsTheRecordAndReadsDamageAsEmpty() {
         val memory = MemoryPreferences(emptyMap<String, Any>()).apply { failCommit = false }
         val prefs = memory.preferences()

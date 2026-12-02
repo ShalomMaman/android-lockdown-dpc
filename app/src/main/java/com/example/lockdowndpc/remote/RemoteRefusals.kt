@@ -19,8 +19,8 @@ internal data class RemoteRefusal(val type: DocumentType, val code: String, val 
 internal object RemoteRefusals {
     /**
      * The record after one processed response. [decisions] are that response's
-     * decisions with their document types; [committed] is each type's committed
-     * version after the response; [now] is the device wall clock in seconds.
+     * decisions with their document types; [committed] is each type's applied
+     * version after the response (never a reserved re-anchor floor); [now] is the device wall clock in seconds.
      */
     fun next(
         previous: Map<DocumentType, RemoteRefusal>, decisions: List<Pair<DocumentType, RemoteSync.Decision>>,
@@ -35,8 +35,12 @@ internal object RemoteRefusals {
                 old.version?.let { floor >= it } ?: own.any { it.failure == null }
             }
             // A document the device already holds (a re-delivery or an older one) is not a new refusal.
-            val latest = own.filter { it.failure != null && (it.version ?: Long.MAX_VALUE) > floor }
-                .maxWithOrNull(compareBy(nullsFirst()) { it.version })
+            // [decisions] are in processing order: a commit settles the refusals of its type before
+            // it, except one of a newer version than the commit (it is still not applied).
+            val latest = own.withIndex().filter { (index, decision) ->
+                decision.failure != null && (decision.version ?: Long.MAX_VALUE) > floor &&
+                    own.subList(index + 1, own.size).none { later -> later.failure == null && settles(later, decision) }
+            }.map { it.value }.maxWithOrNull(compareBy(nullsFirst()) { it.version })
             if (latest != null) {
                 val code = requireNotNull(latest.failure).code
                 if (kept == null || kept.code != code || kept.version != latest.version) {
@@ -46,6 +50,22 @@ internal object RemoteRefusals {
             kept?.let { next[type] = it }
         }
         return next
+    }
+
+    /**
+     * The record after [response] to [documents], with each type's version as [state]
+     * applied it. Never the reserved re-anchor floor: a refusal at that floor (a resent
+     * keyset that hit a disk failure) stays until a document of its type really commits.
+     */
+    fun afterResponse(
+        previous: Map<DocumentType, RemoteRefusal>, documents: List<RemoteDocument>,
+        response: RemoteSync.Response, state: JournalState, now: Long,
+    ): Map<DocumentType, RemoteRefusal> =
+        next(previous, response.decisions.map { documents[it.index].type to it }, state::appliedFloor, now)
+
+    private fun settles(commit: RemoteSync.Decision, refusal: RemoteSync.Decision): Boolean {
+        val refused = refusal.version ?: return true
+        return commit.version?.let { it >= refused } ?: true
     }
 
     fun report(records: Map<DocumentType, RemoteRefusal>): List<JsonObject> =
