@@ -1511,8 +1511,9 @@ public final class LockdownPolicyController {
             // Hide the wizard in the first pass after setup ends, not at the next reboot.
             SetupCompleteJobService.schedule(context);
         }
-        // setup.deferHides: nothing in the hide set changes until setup completes.
-        boolean deferHides = !userSetupComplete && SetupPolicyStore.readDeferHides(context);
+        // setup.deferHides: nothing in the hide set changes until setup completes or
+        // the deferral reaches its cap (SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS).
+        boolean deferHides = deferringHides(context);
 
         for (String packageName : packageNames) {
             // While the Chrome exemption is in scope, ChromeFilterExemption owns
@@ -1755,15 +1756,65 @@ public final class LockdownPolicyController {
     }
 
     /**
-     * Whether this pass must hide nothing: setup is incomplete and the owner's
-     * {@code setup.deferHides} switch is on (the default). Arms the end-of-setup pass.
+     * What {@code user_setup_complete} says for the setup deferral. Absent (Android
+     * writes it only when setup ends) or an integer other than 1 is incomplete, as
+     * before. A value that cannot be read or is not an integer counts as complete
+     * here, so it never holds hides back; {@link #isUserSetupComplete} keeps the
+     * opposite default for leaving the setup wizard alone.
+     */
+    static boolean setupReportedIncomplete(Context context) {
+        try {
+            String raw = android.provider.Settings.Secure.getString(
+                    context.getContentResolver(), "user_setup_complete");
+            if (raw == null) {
+                return true;
+            }
+            return Integer.parseInt(raw.trim()) != 1;
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether this pass must hide nothing: Android reports setup incomplete, the
+     * owner's {@code setup.deferHides} switch is on (the default) and the deferral
+     * has not run past {@link SetupPolicyStore#SETUP_DEFERRAL_CAP_MILLIS}. Starts the
+     * deferral clock on the first such pass and arms the end-of-setup and cap passes.
      */
     static boolean deferringHides(Context context) {
-        if (isUserSetupComplete(context) || !SetupPolicyStore.readDeferHides(context)) {
+        return deferringHides(context, System.currentTimeMillis());
+    }
+
+    static boolean deferringHides(Context context, long nowMillis) {
+        if (!setupReportedIncomplete(context) || !SetupPolicyStore.readDeferHides(context)) {
+            return false;
+        }
+        long startedAt = SetupPolicyStore.startDeferralIfAbsent(context, nowMillis);
+        if (startedAt <= 0L || !SetupPolicyStore.withinDeferralCap(startedAt, nowMillis)) {
+            // Past the cap, or a start that could not be saved: hide as if setup were
+            // complete rather than defer without a bound.
             return false;
         }
         SetupCompleteJobService.schedule(context);
+        SetupCompleteJobService.scheduleCap(context,
+                startedAt + SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS - nowMillis);
+        Log.w(TAG, SetupPolicyStore.HIDES_DEFERRED_FLAG);
         return true;
+    }
+
+    /**
+     * Whether hides are deferred for setup right now, for health. Writes nothing and
+     * schedules nothing; a deferral no pass has started yet counts as holding, since
+     * the next pass would start it.
+     */
+    public static boolean hidesDeferredForSetup(Context context, long nowMillis) {
+        try {
+            return setupReportedIncomplete(context) && SetupPolicyStore.readDeferHides(context)
+                    && SetupPolicyStore.withinDeferralCap(
+                            SetupPolicyStore.readDeferralStartedAt(context), nowMillis);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
     }
 
     static boolean reconcilePackageVisibility(

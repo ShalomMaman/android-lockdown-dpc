@@ -109,6 +109,33 @@ public final class DeviceHealthAssessorTest {
     }
 
     @Test
+    public void hidesDeferredForSetupIsReportedAsUnverifiedNotAsAFault() {
+        // setup.deferHides: the pass verified, but what it held back is not in force.
+        DeviceHealthSnapshot snapshot = withPolicy(proven(), policy(
+                PolicyVerification.VERIFIED, Ownership.DEVICE_OWNER, NOW - HOUR,
+                List.of("hides-deferred:setup")));
+
+        Assessment assessment = assess(snapshot);
+
+        assertEquals(DeviceHealthStatus.UNVERIFIED, assessment.status());
+        assertTrue(assessment.has(Finding.POLICY_HIDES_DEFERRED_SETUP));
+        assertFalse(assessment.has(Finding.POLICY_VERIFICATION_FAILED));
+    }
+
+    @Test
+    public void hidesDeferredDoesNotMaskAnotherPassError() {
+        DeviceHealthSnapshot snapshot = withPolicy(proven(), policy(
+                PolicyVerification.VERIFIED, Ownership.DEVICE_OWNER, NOW - HOUR,
+                List.of("hides-deferred:setup", "link-filter-target-unverified")));
+
+        Assessment assessment = assess(snapshot);
+
+        assertEquals(DeviceHealthStatus.FAILED, assessment.status());
+        assertTrue(assessment.has(Finding.POLICY_VERIFICATION_FAILED));
+        assertTrue(assessment.has(Finding.POLICY_HIDES_DEFERRED_SETUP));
+    }
+
+    @Test
     public void verifiedWhileStillCarryingErrorsIsReadAsFaulted() {
         // The two halves of the stored state contradict each other. The stricter
         // reading wins, because the optimistic one is the one that hides a fault.

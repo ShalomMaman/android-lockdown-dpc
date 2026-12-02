@@ -138,6 +138,7 @@
     <string name="health_finding_policy_not_requested">ההגנה כבויה. שום דבר אינו נאכף במכשיר הזה.</string>
     <string name="health_finding_policy_verification_stale">מעבר המדיניות המאומת האחרון ישן דיו כדי שלא יתאר עוד את המכשיר הזה.</string>
     <string name="health_finding_policy_verified">המדיניות הוחלה ונקראה בחזרה מהפלטפורמה.</string>
+    <string name="health_finding_policy_hides_deferred_setup">ההגדרה הראשונית עדיין רצה, ולכן אפליקציות שאמורות להיות מוסתרות עוד לא הוסתרו. הן יוסתרו כשההגדרה תסתיים, ולכל המאוחר 30 דקות אחרי הרישום.</string>
     <string name="health_finding_system_control_faulted">בקרת מערכת קריטית שמנהל ביקש אינה נאכפת.</string>
     <string name="health_finding_system_control_advisory_failed">בקרת מערכת נדחתה. היא ברמת התראה, ולכן אינה מכשילה את ההגנה.</string>
     <string name="health_finding_system_control_unsupported">גרסת ⁦Android⁩ הזאת אינה מממשת את כל הבקרות שהתבקשו. מכשיר ישן אינו מכשיר תקול.</string>

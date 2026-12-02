@@ -262,6 +262,34 @@ public class LockdownPolicyApplyTest {
         packages.addIntentFilterForActivity(browser, main);
     }
 
+    /** Issue #177: the deferral holds before its cap, measured from the first deferring pass. */
+    @Test
+    public void deferHidesStillHoldsBeforeTheCap() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        long started = System.currentTimeMillis() - SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS / 2;
+        assertEquals(started, SetupPolicyStore.startDeferralIfAbsent(context, started));
+        LockdownPolicyController.apply(context);
+        assertFalse(dpm.isApplicationHidden(admin, BLOCKED));
+    }
+
+    /** Issue #177: past the cap the hides apply although Android still reports setup incomplete. */
+    @Test
+    public void hidesApplyAfterTheDeferralCapEvenIfSetupNeverCompletes() throws Exception {
+        android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);
+        long started = System.currentTimeMillis() - SetupPolicyStore.SETUP_DEFERRAL_CAP_MILLIS - 1_000L;
+        assertEquals(started, SetupPolicyStore.startDeferralIfAbsent(context, started));
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+    }
+
+    /** Issue #177: a user_setup_complete that cannot be read as a number does not defer. */
+    @Test
+    public void anUnreadableSetupValueDoesNotDeferHides() throws Exception {
+        android.provider.Settings.Secure.putString(context.getContentResolver(), "user_setup_complete", "x");
+        LockdownPolicyController.apply(context);
+        assertTrue(dpm.isApplicationHidden(admin, BLOCKED));
+    }
+
     @Test
     public void withDeferHidesOffTheHideSetAppliesDuringSetup() throws Exception {
         android.provider.Settings.Secure.putInt(context.getContentResolver(), "user_setup_complete", 0);

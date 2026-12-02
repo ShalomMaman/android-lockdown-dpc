@@ -210,7 +210,16 @@ public final class DeviceHealthCollector {
                 case FAILED -> DeviceHealthSnapshot.PolicyVerification.FAILED;
             };
             String error = AllowedAppsStore.getPolicyError(context);
-            List<String> errors = error == null || error.isBlank() ? List.of() : List.of(error);
+            List<String> errors = new java.util.ArrayList<>();
+            if (error != null && !error.isBlank()) {
+                errors.add(error);
+            }
+            // Read live, not from the last pass: the flag clears the moment setup
+            // completes or the deferral reaches its cap.
+            if (com.example.lockdowndpc.policy.LockdownPolicyController.hidesDeferredForSetup(
+                    context, System.currentTimeMillis())) {
+                errors.add(com.example.lockdowndpc.policy.SetupPolicyStore.HIDES_DEFERRED_FLAG);
+            }
             return new DeviceHealthSnapshot.Policy(
                     verification,
                     readOwnership(context),

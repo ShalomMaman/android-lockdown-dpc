@@ -497,6 +497,7 @@ public final class DeviceHealthReport {
             case POLICY_NOT_REQUESTED -> R.string.health_finding_policy_not_requested;
             case POLICY_VERIFICATION_STALE -> R.string.health_finding_policy_verification_stale;
             case POLICY_VERIFIED -> R.string.health_finding_policy_verified;
+            case POLICY_HIDES_DEFERRED_SETUP -> R.string.health_finding_policy_hides_deferred_setup;
             case SYSTEM_CONTROL_FAULTED -> R.string.health_finding_system_control_faulted;
             case SYSTEM_CONTROL_ADVISORY_FAILED ->
                     R.string.health_finding_system_control_advisory_failed;

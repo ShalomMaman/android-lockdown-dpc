@@ -136,6 +136,7 @@
     <string name="health_finding_policy_not_requested">Protection is off. Nothing is being enforced on this device.</string>
     <string name="health_finding_policy_verification_stale">The last verified policy pass is old enough that it no longer describes this device.</string>
     <string name="health_finding_policy_verified">The policy was applied and read back from the platform.</string>
+    <string name="health_finding_policy_hides_deferred_setup">Setup is still running, so apps that should be hidden are not hidden yet. They are hidden when setup completes, or 30 minutes after enrolment at the latest.</string>
     <string name="health_finding_system_control_faulted">A critical system control the administrator asked for is not in force.</string>
     <string name="health_finding_system_control_advisory_failed">A system control was refused. It is advisory, so it does not fault protection.</string>
     <string name="health_finding_system_control_unsupported">This Android release does not implement every requested control. An older device is not a broken device.</string>
