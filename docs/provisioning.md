@@ -297,13 +297,20 @@ default.
 
 | Option | Admin extra | Default | Meaning |
 | --- | --- | --- | --- |
-| `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 characters, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). Control and text-direction characters are refused. |
+| `--device-name NAME` | `dg.class.name` | none | The tablet's name, at most 40 Unicode code points, such as `כיתה ג' – טאבלט 5`. Shown in the console header, the health report, the remote status screen and the shell `status` output (`device-name`, `device-name-b64`). |
 | `--session-reset off\|button\|nightly\|both` | `dg.class.reset` | `both` | When the kiosk forgets the last student: the cookies (every site sign-in), web storage, HTTP cache and saved HTTP authentication of the kiosk WebView, and the remembered tile. |
 | `--session-reset-time HH:MM` | `dg.class.reset.time` | `02:30` | Local time of the nightly clear. |
 | `--school-hours "DAYS HH:MM-HH:MM"` or `off` | `dg.class.hours` | off (`sun-fri 07:30-16:00` when turned on) | Outside these hours a site kiosk rests. Days are `sun` … `sat`, as a list or a forward range (`sun-fri`, `sun,tue-thu`); the tool sends the device a plain list. Closing must be after opening on the same day. |
 | `--school-hours-zone ZONE` | `dg.class.hours.zone` | `Asia/Jerusalem` | Time zone of the school hours. |
 | `--update-ring pilot\|general` | `dg.class.update.ring` | `general` | Staged updates on the signed update channel: `pilot` installs a verified update at once, `general` waits. See [secure-updates.md](secure-updates.md#staged-updates-pilot-and-general-rings). |
 | `--update-delay-hours N` | `dg.class.update.delay` | `24` | How long a `general` tablet waits after the update's signed `issuedAt` (0–336). |
+
+The device and the QR tool use Unicode 15.0 to validate names. They trim outer
+space separators and refuse controls, line and paragraph separators, format
+characters (including bidirectional controls), surrogate code points,
+unassigned code points and private-use code points. Zero-width joiner (U+200D)
+and zero-width non-joiner (U+200C) are allowed for emoji and text shaping.
+Hangul fillers U+115F, U+1160, U+3164 and U+FFA0 are refused.
 
 **School hours.** While they are on and the time is outside them, a site
 kiosk (single or multi-site) shows a calm "הטאבלט במנוחה" (the tablet is
@@ -375,8 +382,8 @@ For a whole class, `--name-prefix PREFIX` numbers the tablets: `--count N`
 writes `payload-1.json` … `payload-N.json` into a new `--output` directory,
 each named `PREFIX1` … `PREFIXN`; with an enrolment ticket file each ticket
 line gets the next number. Keep a trailing space in the prefix if you want one
-(`--name-prefix "כיתה ג' – טאבלט "`). A tablet's name is a label, so unlike the
-other classroom switches it is accepted with the remote options too.
+(`--name-prefix "כיתה ג' – טאבלט "`). The remote options also accept the tablet's
+name. The device saves it after storing the remote enrolment configuration.
 
 The name is free text, so the health **export** never carries it; the local
 report shows it as its first line.

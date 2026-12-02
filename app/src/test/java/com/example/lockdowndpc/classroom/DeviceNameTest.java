@@ -8,12 +8,12 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public class DeviceNameTest {
-    /** "Class gimel - tablet 5" in Hebrew, written with escapes: the source tree holds no Hebrew. */
+    /** "Class gimel - tablet 5" in Hebrew. */
     static final String HEBREW_NAME = "כיתה ג' – טאבלט 5";
 
     @Test
     public void namesAreStrippedAndEmptyMeansNone() {
-        assertEquals(HEBREW_NAME, DeviceName.normalize("  " + HEBREW_NAME + "\t"));
+        assertEquals(HEBREW_NAME, DeviceName.normalize("\u00A0 " + HEBREW_NAME + "\u3000"));
         assertEquals("", DeviceName.normalize(null));
         assertEquals("", DeviceName.normalize("   "));
     }
@@ -28,11 +28,36 @@ public class DeviceNameTest {
 
     @Test
     public void controlAndDirectionCharactersAreRefused() {
-        for (String bad : new String[] {"a\nb", "a‮b", "a⁦b", "a‏b", "a\u0000b"}) {
-            assertFalse(bad, DeviceName.valid(bad));
-            assertEquals("device-name-invalid",
-                    assertThrows(IllegalArgumentException.class, () -> DeviceName.normalize(bad)).getMessage());
+        for (String bad : new String[] {"a\nb", "a\u202Eb", "a\u2066b", "a\u200Fb", "a\u0000b",
+                "\t", "a\t", "\u0085a", "\u2028a", "a\u2029"}) {
+            assertInvalid(bad);
         }
-        assertTrue(DeviceName.valid(HEBREW_NAME));
+    }
+
+    @Test
+    public void forbiddenCodePointsAreRefusedAloneAndInsideNames() {
+        for (int codePoint : new int[] {
+                0x200B, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x206A, 0x206B, 0x206C, 0x206D, 0x206E, 0x206F,
+                0x00AD, 0x180E, 0xE0001, 0xE007F, 0x115F, 0x1160, 0x3164, 0xFFA0,
+                0xD800, 0xDC00, 0x0378, 0xE000, 0xF0000
+        }) {
+            String forbidden = new String(Character.toChars(codePoint));
+            assertInvalid(forbidden);
+            assertInvalid("Tablet " + forbidden + " 5");
+        }
+    }
+
+    @Test
+    public void visibleNamesAndJoinersAreAccepted() {
+        for (String name : new String[] {HEBREW_NAME, "Class 3 tablet 5", "👩\u200D💻", "می\u200Cروم", "🫨"}) {
+            assertTrue(DeviceName.valid(name));
+            assertEquals(name, DeviceName.normalize(name));
+        }
+    }
+
+    private static void assertInvalid(String name) {
+        assertFalse(DeviceName.valid(name));
+        assertEquals("device-name-invalid",
+                assertThrows(IllegalArgumentException.class, () -> DeviceName.normalize(name)).getMessage());
     }
 }

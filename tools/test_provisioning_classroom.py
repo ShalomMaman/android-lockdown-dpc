@@ -25,11 +25,37 @@ class DeviceNameTest(unittest.TestCase):
             # The QR bytes stay ASCII: Hebrew travels as JSON escapes.
             output.read_bytes().decode("ascii")
 
-    def test_names_longer_than_forty_or_with_direction_controls_are_refused(self) -> None:
-        self.assertEqual("x" * 40, provisioning_payload.device_name("x" * 40))
-        for bad in ("x" * 41, "   ", "a‮b", "a\nb", "a⁦b"):
+    def test_names_must_have_one_to_forty_code_points(self) -> None:
+        self.assertEqual("📚" * 40, provisioning_payload.device_name("📚" * 40))
+        for bad in ("x" * 41, "   "):
             with self.subTest(bad=bad), self.assertRaises(provisioning_payload.ProvisioningError):
                 provisioning_payload.device_name(bad)
+
+    def test_controls_and_direction_characters_are_refused(self) -> None:
+        for bad in ("a\nb", "a\u202eb", "a\u2066b", "a\u200fb", "a\x00b",
+                    "\t", "a\t", "\u0085a", "\u2028a", "a\u2029"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(
+                    provisioning_payload.ProvisioningError, "forbidden character"):
+                provisioning_payload.device_name(bad)
+
+    def test_forbidden_code_points_are_refused_alone_and_inside_names(self) -> None:
+        for point in (
+            0x200B, *range(0x2060, 0x2065), *range(0x206A, 0x2070),
+            0x00AD, 0x180E, 0xE0001, 0xE007F, 0x115F, 0x1160, 0x3164, 0xFFA0,
+            0xD800, 0xDC00, 0x0378, 0xE000, 0xF0000,
+        ):
+            for bad in (chr(point), f"Tablet {chr(point)} 5"):
+                with self.subTest(bad=bad), self.assertRaisesRegex(
+                        provisioning_payload.ProvisioningError, "forbidden character"):
+                    provisioning_payload.device_name(bad)
+        # A Python string may contain two surrogate code points instead of one emoji scalar.
+        with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "forbidden character"):
+            provisioning_payload.device_name("\ud83d\udc69")
+
+    def test_visible_names_and_joiners_are_accepted(self) -> None:
+        for name in (NAME, "Class 3 tablet 5", "👩\u200d💻", "می\u200cروم", "🫨"):
+            with self.subTest(name=name):
+                self.assertEqual(name, provisioning_payload.device_name(f"\u00a0 {name}\u3000"))
 
     def test_admin_extras_cannot_smuggle_classroom_keys(self) -> None:
         with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "dg.class"):
