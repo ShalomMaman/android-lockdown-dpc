@@ -131,6 +131,27 @@ public final class LocalPolicyApplier {
         }
 
         /**
+         * Warnings the last package pass left in force that the owner should see in
+         * the apply result, never a failure: today {@code apps:kept-network-owner}
+         * (a setup or provisioning package kept visible so a saved Wi-Fi network it
+         * may own is not deleted, {@code SetupNetworkGuard}). Empty by default.
+         */
+        default List<String> passWarnings() {
+            return List.of();
+        }
+
+        /**
+         * {@link #saveWifi} with every code of the pass, errors and warnings
+         * ({@code WifiNetworks.isWarning}); empty on success. By default the one code
+         * {@link #saveWifi} returns.
+         */
+        default List<String> saveWifiCodes(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi,
+                                           AdminAuthority authority) {
+            String code = saveWifi(wifi, authority);
+            return code == null ? List.of() : List.of(code);
+        }
+
+        /**
          * Saves the classroom switches that differ from the stored ones. Returns
          * the names of the switches it changed, or throws
          * {@link IllegalStateException} with an error code when a write was refused.
@@ -312,8 +333,7 @@ public final class LocalPolicyApplier {
                     || simple("locale:saved", () -> device.saveLocale(settings.locale, authority)))
                     && (settings.setupDeferHides == null
                     || simple("setup:saved", () -> device.saveSetupDeferHides(settings.setupDeferHides, authority)))
-                    && (settings.wifi == null
-                    || simple("wifi:networks", () -> device.saveWifi(settings.wifi, authority)));
+                    && (settings.wifi == null || wifi(settings.wifi, authority));
             if (!ok) {
                 return false;
             }
@@ -322,6 +342,34 @@ public final class LocalPolicyApplier {
                 record(device.await(waiter), List.of());
             }
             return true;
+        }
+
+        /**
+         * The Wi-Fi networks. Every code of the pass is reported in
+         * {@link Outcome#errors}: a warning ({@code wifi:owned-elsewhere}, the network
+         * saved and enabled but kept as another app's) never stops the step, and is
+         * never dropped because a save failed too. The first error is the refusal.
+         */
+        boolean wifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority authority) {
+            List<String> codes;
+            try {
+                codes = device.saveWifiCodes(wifi, authority);
+            } catch (RuntimeException failed) {
+                codes = List.of("wifi:failed:" + failed.getClass().getSimpleName());
+            }
+            String error = null;
+            for (String code : codes) {
+                if (code == null) {
+                    continue;
+                }
+                if (!com.example.lockdowndpc.wifi.WifiNetworks.isWarning(code) && error == null) {
+                    error = code;
+                }
+                if (com.example.lockdowndpc.wifi.WifiNetworks.isWarning(code) && !errors.contains(code)) {
+                    errors.add(code);
+                }
+            }
+            return simple("wifi:networks", error);
         }
 
         boolean profile(boolean light, AdminAuthority authority) {
@@ -489,6 +537,19 @@ public final class LocalPolicyApplier {
         }
 
         Outcome finish() {
+            // A warning of the last package pass is reported with every outcome; it
+            // never refuses or unverifies the apply.
+            List<String> warnings;
+            try {
+                warnings = device.passWarnings();
+            } catch (RuntimeException unreadable) {
+                warnings = List.of();
+            }
+            for (String warning : warnings) {
+                if (warning != null && !errors.contains(warning)) {
+                    errors.add(warning);
+                }
+            }
             if (refusal != null) {
                 return new Outcome(false, refusal, steps, errors, null);
             }

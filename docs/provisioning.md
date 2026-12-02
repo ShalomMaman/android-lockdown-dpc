@@ -166,13 +166,14 @@ passphrase), and the DPC saves it as **its own** network in
 `PolicyComplianceActivity`, before the first policy pass:
 
 - `WifiManager.addNetwork` as Device Owner, then `enableNetwork` for auto-join.
+  It persists across reboots like any saved network.
   If the add lands on a configuration another app created (the setup wizard's),
-  the DPC removes it and adds it again, so the Device Owner owns it and hiding an
-  app can never delete it. It persists across reboots like any saved network.
+  or one whose creator the DPC cannot prove, the DPC **never removes it**: it keeps
+  it as it is, enables it, and reports the warning `wifi:owned-elsewhere`. The
+  setup wizard then stays visible so Android does not delete it. See
+  [Another app's network is never removed](#another-apps-network-is-never-removed).
 - It works while the kiosk holds `DISALLOW_CONFIG_WIFI`: the platform refuses that
   restriction only to non-admin apps.
-- If it had to take the network over, it asks Android to rejoin it at once, because
-  the deleted configuration may have been the one the tablet was connected through.
 - The DPC reads the network back by SSID (Android 12 and later:
   `getCallerConfiguredNetworks`, which needs no location access; Android 8–11 can
   report it as unverified). Every policy pass reads it back again, and the health
@@ -202,7 +203,9 @@ escape surface, but a policy pass leaves it exactly as it is until Android repor
 setup complete (`user_setup_complete`); a content-triggered job runs one pass when
 that value changes, so the wizard is hidden as soon as setup ends. Hiding it while
 setup still waits on the compliance step killed the wizard ("Android Setup keeps stopping" when it was later
-shown again) and deleted the network it had saved.
+shown again) and deleted the network it had saved. After setup, it is hidden only
+when that cannot delete a saved network
+([Setup packages that own a network stay visible](#setup-packages-that-own-a-network-stay-visible)).
 
 ### Factory reset protection accounts
 
@@ -1486,12 +1489,108 @@ counts as the same, still wanted network only when its id was also issued in the
 current boot; a number match with any other tracked network keeps the removal
 pending and reported.
 
-Taking over a network another app created is outside this list check: right
-after a save, when the configuration does not belong to the DPC (or the release
-cannot say who created it), the DPC removes the id the platform just returned for
-that save and saves the network again at once.
+Each pending removal is its own record, with its own identity (a sequence
+number handed out once) and the boot its id was issued in. A new removal is
+only ever appended: it never replaces or merges with an earlier record, even
+one with the same SSID, id and security (the only exception is an exact copy
+from the same known boot, which is that record). Each record is removed only by
+its own evidence (its own listing match, or its own current-boot id), and
+forgotten by its identity alone. Records written by an earlier build are given
+an identity each the first time they are read.
+
+A tracked network that went missing and is listed again on Android 8 to 11,
+where its id was not recorded in the current boot, is not proven the DPC's: it
+is recorded `unverified` with the code `wifi:readback-unproven`. This is not
+final. A later read that proves it (the id
+recorded in the current boot, or the Android 12+ list of the DPC's own networks,
+for example after an OS upgrade) records it saved again. It is never removed on
+that basis: when a document drops it, it becomes a pending removal that only the
+Android 12+ list can confirm, and it is reported until then. An unreadable list
+proves nothing either way, so a network that was missing or unproven stays
+`wifi:readback-unproven` through it: a later Android 8 to 11 list showing the SSID
+under another id never turns it into `wifi:owned-elsewhere`.
+
+Nor is `wifi:owned-elsewhere` final against conclusive evidence: on Android 12 and
+later, when the DPC's own list shows the SSID, the network is the DPC's and is
+recorded saved under that id. On Android 8 to 11 it stays `wifi:owned-elsewhere`
+and is never removed.
+
 A replacement the platform refuses to save keeps the old network and its pending
-record as they were.
+record as they were. No removal path ever touches a configuration the DPC did not
+create (see below).
+
+#### Another app's network is never removed
+
+Android keeps one saved configuration per SSID and security type, and remembers
+which app created it. When the DPC saves a network that the setup wizard (or any
+other app) already saved, the platform updates that configuration in place and
+keeps its creator. Earlier builds then removed it and saved it again so that the
+DPC would own it (a "takeover"). That cannot be made safe: the old configuration
+has to go first, and every way the re-save can fail or differ (a refused save,
+IP or proxy settings the DPC cannot always read) leaves the tablet with less
+working Wi-Fi than it had. So there is no takeover:
+
+- **The DPC never removes a configuration it did not create.** Not when saving,
+  not when a document drops the network (it is only no longer tracked), and not
+  when the network changes security type (the other app's old configuration
+  stays).
+- The configuration is kept as it is (with the document's password saved into
+  it), enabled for auto-join, and reported `wifi:owned-elsewhere`. That is a
+  **warning, not a failure**: the network counts as saved, health lists it with
+  that code, and every policy pass's read-back repeats it.
+- **Proof of creation.** Android 12 and later: the DPC's own list
+  (`getCallerConfiguredNetworks`) carries the id. Android 8 to 11 have no such
+  API: a save is the DPC's own when a readable saved list taken just before the
+  add did not carry the returned id and one taken just after does (Android issues
+  a new id only for a new configuration), or when the DPC recorded that SSID and
+  security as its own creation under the same id the add returned (an update
+  keeps the creator; a record is never proof for another id). Android 10
+  and 11 list nothing without location access, so there a first save of a
+  network another app already saved is always `wifi:owned-elsewhere`.
+
+What keeps such a network alive is the package side, next.
+
+#### Setup packages that own a network stay visible
+
+Android deletes every network an app saved when that app is hidden, disabled or
+uninstalled (`WifiServiceImpl` drops them with the package). This is what took a
+classroom tablet offline in a drill: its network had been saved by the setup
+wizard, and the kiosk policy hid the wizard as an escape surface after setup.
+
+So a policy pass never hides, disables or suspends a setup or provisioning
+package (the Google setup wizard, managed provisioning, the AOSP setup stub,
+Samsung's setup wizard) while a saved network the DPC did not create may exist.
+It keeps the package visible instead, logs `apps:kept-network-owner`, writes it
+to the audit log when that starts, and lists it in the `errors` of a document
+apply (a warning: it never fails the apply). The LIGHT profile's selection goes
+through the same check. The decision:
+
+| Android | The setup package may be hidden only when |
+|---|---|
+| 12 and later (API 31+) | The whole saved list (`getConfiguredNetworks`) and the DPC's own list both read, and every saved network is the DPC's own. An unreadable or empty whole list keeps the package visible. |
+| 8 to 11 (API 26–30) | Never. No API names a creator, and what the DPC recorded cannot rule out a network another app saved that the DPC never tracked, so the package always stays visible and every pass reports the warning. |
+| Every release | A tracked network reported `wifi:owned-elsewhere` or `wifi:readback-unproven` keeps the package visible. |
+
+The cost is containment: in kiosk mode the wizard stays visible (Lock Task still
+keeps it from being navigated to). Connectivity wins because a kiosk the
+administrator can no longer reach cannot be repaired remotely. The next pass
+whose check passes hides the package again; nothing has to be re-sent.
+
+#### Every code is reported
+
+A document apply reports every Wi-Fi code in the result's `errors`. A warning
+(`wifi:owned-elsewhere`) keeps the `wifi:networks` step and the document's other
+steps going. An error (`wifi:save-failed`, `wifi:remove-failed`,
+`wifi:store-failed`) stops the apply as before, and the warnings of that pass are
+still listed next to it: a failed save never hides an owned-elsewhere network,
+and neither does an unexpected failure later in the pass (`wifi:failed:*`).
+
+A configuration the DPC cannot prove it created never enters a removal record.
+A pending removal written by an earlier build carries no ownership provenance:
+it is removed only once a listing confirms it, never by its id alone, and stays
+pending (`wifi:remove-pending`) until then.
+The kiosk settings sheet saves through the same installer, so it never removes
+another app's configuration either.
 
 **A network a teacher adds on the tablet stays outside the set too.** The kiosk
 settings sheet (⚙, after the administrator PIN) saves a network through the same

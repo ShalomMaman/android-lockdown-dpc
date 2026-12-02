@@ -206,11 +206,12 @@ public class WifiRemovalRetryTest {
     @Test
     public void aReplacementInTheRecordingBootIsRemovedByIdWhereTheSavedListIsUnreadable() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
-        wifi.legacyUnreadable = true;
-        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        savedWhileTheListReads(wifi);
         int oldId = wifi.idOf("Staff", Security.WPA);
 
-        assertNull(WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi));
+        // The new SAE save cannot be proven this app's own on these releases: a warning.
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworks.apply(context, plan(network("Staff", "SAE", "staff-pass-2")), wifi));
         assertTrue(pendingIds().isEmpty());
         assertFalse(wifi.ssids.containsKey(oldId));
         assertNotNull("the replacement stays", wifi.idOf("Staff", Security.SAE));
@@ -220,8 +221,7 @@ public class WifiRemovalRetryTest {
     @Test
     public void aReplacementOfAnIdFromAnEarlierBootStaysPendingWhereTheSavedListIsUnreadable() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
-        wifi.legacyUnreadable = true;
-        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        savedWhileTheListReads(wifi);
         int oldId = wifi.idOf("Staff", Security.WPA);
 
         boot(4);
@@ -245,8 +245,7 @@ public class WifiRemovalRetryTest {
     @Test
     public void aDocumentRemovalInTheRecordingBootRemovesByIdWhereTheListIsUnreadable() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
-        wifi.legacyUnreadable = true;
-        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        savedWhileTheListReads(wifi);
         int id = stored("Staff").networkId();
         int removeCalls = wifi.removeCalls;
 
@@ -262,8 +261,7 @@ public class WifiRemovalRetryTest {
     @Test
     public void aRefusedIdRemovalInTheRecordingBootStaysPendingThenClears() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
-        wifi.legacyUnreadable = true;
-        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        savedWhileTheListReads(wifi);
         int id = stored("Staff").networkId();
 
         wifi.refuseRemove = true;
@@ -282,8 +280,7 @@ public class WifiRemovalRetryTest {
     @Test
     public void aDocumentRemovalAfterARebootStaysPendingAndReportedWhereTheListIsUnreadable() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
-        wifi.legacyUnreadable = true;
-        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        savedWhileTheListReads(wifi);
         int id = stored("Staff").networkId();
         int removeCalls = wifi.removeCalls;
 
@@ -309,8 +306,7 @@ public class WifiRemovalRetryTest {
     @Test
     public void aDocumentRemovalOfALegacyEntryStaysPendingWhereTheListIsUnreadable() {
         SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
-        wifi.legacyUnreadable = true;
-        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        savedWhileTheListReads(wifi);
         int id = stored("Staff").networkId();
         // As an earlier build stored it: no boot for the id.
         context.getSharedPreferences("wifi_networks", Context.MODE_PRIVATE).edit().remove("id_boots").commit();
@@ -904,7 +900,9 @@ public class WifiRemovalRetryTest {
                 }
                 assertTrue(listing.name(), WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
             } else {
-                assertNull(listing.name(), result);
+                // Android 10 and 11 cannot prove the new SAE save is this app's own.
+                assertEquals(listing.name(), listing == Listing.UNKNOWN_EMPTY_LEGACY
+                        ? WifiNetworkInstaller.OWNED_ELSEWHERE : null, result);
                 assertTrue(listing.name(), pendingIds().isEmpty());
                 assertFalse(listing.name(), wifi.ssids.containsKey(oldId));
             }
@@ -1020,6 +1018,67 @@ public class WifiRemovalRetryTest {
         assertFalse(WifiNetworks.reconcile(context, wifi).contains("wifi:remove-pending"));
         assertTrue(pendingIds().isEmpty());
         assertEquals(removeCalls, wifi.removeCalls);
+    }
+
+    /**
+     * Android 10 and 11: Staff (WPA) saved while the saved list was readable, so the
+     * save is provably this app's own; then the list becomes unreadable (no location
+     * access). A save made while it is unreadable is reported wifi:owned-elsewhere
+     * and never removed ({@link #aNetworkSavedWhileTheListIsUnreadableIsNeverRemoved}).
+     */
+    private void savedWhileTheListReads(SecurityAwareFakeWifi wifi) {
+        wifi.legacyReadable = true;
+        assertNull(WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        wifi.legacyReadable = false;
+        wifi.legacyUnreadable = true;
+    }
+
+    /** Android 10 and 11, no readable list: the save is a warning, and a document dropping it never removes it. */
+    @Test
+    public void aNetworkSavedWhileTheListIsUnreadableIsNeverRemoved() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        wifi.legacyUnreadable = true;
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworks.apply(context, plan(network("Staff", "WPA", "staff-pass-1")), wifi));
+        int id = stored("Staff").networkId();
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, stored("Staff").code());
+        assertTrue(WifiNetworks.reconcile(context, wifi).contains(WifiNetworkInstaller.OWNED_ELSEWHERE));
+
+        assertNull(WifiNetworks.apply(context, plan(), wifi));
+        assertNull("no longer tracked", stored("Staff"));
+        assertTrue(pendingIds().isEmpty());
+        assertEquals(0, wifi.removeCalls);
+        assertTrue(wifi.ssids.containsKey(id));
+    }
+
+    /** Android 12+: another app's network of the same name and security is kept, enabled, and never removed. */
+    @Test
+    public void anotherAppsNetworkIsKeptWarnedAndNeverRemoved() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        wifi.ownReadEmpty = true;
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworks.apply(context, plan(network("School", "WPA", "school-pass-1")), wifi));
+        int id = stored("School").networkId();
+        // A security change of a network that is not this app's leaves its old configuration alone.
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworks.apply(context, plan(network("School", "SAE", "school-pass-2")), wifi));
+        assertTrue(pendingIds().isEmpty());
+        assertTrue(wifi.ssids.containsKey(id));
+        assertEquals(0, wifi.removeCalls);
+    }
+
+    /** A failed save does not hide the warning of another save in the same pass. */
+    @Test
+    public void aSaveFailureNeverMasksAnOwnedElsewhereWarning() {
+        SecurityAwareFakeWifi wifi = new SecurityAwareFakeWifi();
+        wifi.legacyUnreadable = true;
+        wifi.refuseAddFor.add("Lab");
+        WifiNetworks.Applied applied = WifiNetworks.applyAll(context,
+                plan(network("School", "WPA", "school-pass-1"), network("Lab", "WPA", "lab-pass-12")), wifi);
+        assertEquals(List.of("wifi:save-failed"), applied.errors());
+        assertEquals(List.of(WifiNetworkInstaller.OWNED_ELSEWHERE), applied.warnings());
+        assertEquals(List.of("wifi:save-failed", WifiNetworkInstaller.OWNED_ELSEWHERE), applied.codes());
+        assertEquals(0, wifi.removeCalls);
     }
 
     private List<Integer> pendingIds() {

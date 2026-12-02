@@ -134,6 +134,25 @@ public final class AndroidWifiGateway implements WifiNetworkInstaller.Saving {
         return configs == null || configs.isEmpty() ? null : byId(configs);
     }
 
+    /**
+     * Every saved network, from {@code getConfiguredNetworks}. Null when refused or
+     * empty: Android 10 and 11 return an empty list without location access, and an
+     * empty answer is never read as "no other app's network" ({@link SetupNetworkGuard}).
+     */
+    @Override
+    public Map<Integer, String> allNetworks() {
+        if (wifi == null) {
+            return null;
+        }
+        List<WifiConfiguration> configs;
+        try {
+            configs = configuredNetworks();
+        } catch (SecurityException refused) {
+            return null;
+        }
+        return configs == null || configs.isEmpty() ? null : byId(configs);
+    }
+
     @Override
     public Map<Integer, java.util.Set<WifiNetworkSpec.Security>> securitySets() {
         List<WifiConfiguration> configs = configsForSecurities();

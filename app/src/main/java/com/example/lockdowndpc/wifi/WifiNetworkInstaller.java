@@ -14,9 +14,19 @@ import java.util.Map;
  * ({@code WifiServiceImpl}'s package receiver, then
  * {@code WifiConfigManager.removeNetworksForApp}). A network the setup wizard
  * saved therefore disappears as soon as the wizard is hidden. Updating that
- * configuration does not change its creator, so when this app's add lands on a
- * configuration some other app created, the installer removes it and adds it
- * again: the new configuration belongs to the Device Owner, which is never hidden.
+ * configuration does not change its creator.
+ *
+ * <p>The installer never removes a configuration it did not create. Removing it
+ * and saving it again (a "takeover") cannot be made safe: the platform keeps one
+ * configuration per SSID and security, so the old one has to go first, and every
+ * way the re-save can fail, or differ (IP and proxy settings this app cannot
+ * always read), leaves the tablet with less connectivity than it had. When the
+ * add lands on a configuration another app created, or one whose creator cannot
+ * be proven, the configuration is kept as it is, enabled, and reported
+ * {@link #OWNED_ELSEWHERE}. What keeps such a network alive is the other half of
+ * the design: the policy never hides, disables or suspends a setup or
+ * provisioning package while a network it may own is saved
+ * ({@link SetupNetworkGuard}).
  *
  * <h2>The restrictions</h2>
  *
@@ -39,8 +49,7 @@ public final class WifiNetworkInstaller {
 
         /**
          * Enables the network for auto-join. With {@code connect} it also asks Android
-         * to join it now, which a takeover needs: it deleted the configuration the
-         * device may have been connected through.
+         * to join it now (the kiosk sheet, where an administrator chose the network).
          */
         boolean enable(int networkId, boolean connect);
 
@@ -66,6 +75,17 @@ public final class WifiNetworkInstaller {
          */
         default Map<Integer, String> savedNetworks() {
             return ownNetworks();
+        }
+
+        /**
+         * Every saved network on the device, whichever app created it, id to unquoted
+         * SSID; null when this app cannot read the whole list (or it reads empty,
+         * which may be a permission filter rather than a device with no networks).
+         * Used only to decide whether a saved network another app owns may exist
+         * ({@link SetupNetworkGuard}); never for a removal.
+         */
+        default Map<Integer, String> allNetworks() {
+            return null;
         }
 
         /**
@@ -157,11 +177,42 @@ public final class WifiNetworkInstaller {
 
     private WifiNetworkInstaller() {}
 
+    /** {@link #install(Gateway, WifiNetworkSpec, char[], int)} with no earlier proof of ownership. */
     public static Result install(Gateway gateway, WifiNetworkSpec spec, char[] secret) {
+        return install(gateway, spec, secret, -1);
+    }
+
+    /**
+     * Saves {@code spec} and enables it. Never removes anything: when the platform's
+     * add updated a configuration this app cannot prove it created, that
+     * configuration stays as it is (its creator, IP and proxy settings untouched,
+     * the document's passphrase saved into it), is enabled, and the result carries
+     * {@link #OWNED_ELSEWHERE}, a warning, never {@link State#FAILED}.
+     *
+     * <p>Proof of creation:
+     * <ul>
+     *   <li>Android 12 and later (API 31+): the returned id is in this app's own list
+     *       ({@code getCallerConfiguredNetworks}).</li>
+     *   <li>Android 8 to 11 (API 26 to 30), where no API names the creator: a
+     *       readable listing taken just before the add did not carry the returned id
+     *       and one taken just after does. Android issues a new id only for a new
+     *       configuration and returns the existing id for an update. Or
+     *       {@code provenOwnId}: the store recorded this SSID and security as this
+     *       app's own creation under that id, and the add returned that same id (an
+     *       update in place keeps the creator). A record for the same SSID and
+     *       security is never proof for any other id. Android 10 and
+     *       11 list nothing without location access, so there a first save of a
+     *       network some other app already saved is always reported
+     *       {@link #OWNED_ELSEWHERE}.</li>
+     * </ul>
+     */
+    public static Result install(Gateway gateway, WifiNetworkSpec spec, char[] secret, int provenOwnId) {
         String problem = WifiNetworkSpec.passphraseProblem(spec.security(), secret);
         if (problem != null) {
             return Result.failed("wifi:" + problem);
         }
+        boolean knowable = ownershipKnowable(gateway);
+        Map<Integer, String> before = knowable ? null : savedNetworks(gateway);
         int id;
         try {
             id = gateway.add(spec, secret);
@@ -171,39 +222,76 @@ public final class WifiNetworkInstaller {
         if (id < 0) {
             return Result.failed("wifi:add-failed");
         }
-        Map<Integer, String> own = ownNetworks(gateway);
-        boolean takenOver = false;
-        if (own == null || !own.containsKey(id)) {
-            // Another app created this configuration, or this release cannot say who
-            // did: take it over, so hiding that app can never delete it. This is the
-            // one removal not gated by presence(): the id is the one the platform
-            // returned for this very spec in the add just above (not a stored id), and
-            // it is saved again at once. Android 10 and 11 cannot list networks at all,
-            // so a listing gate here would end every takeover on those releases.
-            boolean removed;
-            try {
-                removed = gateway.remove(id);
-            } catch (RuntimeException refused) {
-                removed = false;
-            }
-            if (removed) {
-                try {
-                    id = gateway.add(spec, secret);
-                } catch (RuntimeException refused) {
-                    return Result.failed("wifi:add-failed:" + refused.getClass().getSimpleName());
-                }
-                if (id < 0) {
-                    return Result.failed("wifi:add-failed");
-                }
-                takenOver = true;
-            } else {
-                // Saved with our values, but still (or possibly) owned by another app.
-                enable(gateway, id, false);
-                return new Result(State.UNVERIFIED, id, "wifi:not-owned");
-            }
+        if (createdHere(gateway, knowable, before, id, provenOwnId)) {
+            String code = enable(gateway, id, false) ? "wifi:saved" : "wifi:enable-failed";
+            return new Result(readBack(gateway, spec.ssid(), id), id, code);
         }
-        String code = enable(gateway, id, takenOver) ? "wifi:saved" : "wifi:enable-failed";
-        return new Result(readBack(gateway, spec.ssid(), id), id, code);
+        // Another app's configuration, or one whose creator cannot be proven: kept
+        // exactly as it is. An enable the platform refuses leaves it UNVERIFIED.
+        boolean enabled = enable(gateway, id, false);
+        return new Result(enabled ? State.CONFIGURED : State.UNVERIFIED, id, OWNED_ELSEWHERE);
+    }
+
+    /**
+     * The add's configuration is saved and enabled, but this app cannot prove it
+     * created it (another app did, or Android 8 to 11 cannot say): it was kept as
+     * it is and never removed. It is deleted with its creator if that app is ever
+     * hidden or disabled, which the policy therefore never does to a setup or
+     * provisioning package ({@link SetupNetworkGuard}). A warning, not a failure.
+     */
+    public static final String OWNED_ELSEWHERE = "wifi:owned-elsewhere";
+
+    /**
+     * Whether a recorded state and code show this app created the configuration:
+     * saved (not {@link State#FAILED} or {@link State#MISSING}) and not reported
+     * {@link #OWNED_ELSEWHERE} (or, from an earlier build, {@code wifi:not-owned}
+     * or a {@code wifi:takeover-*} code) or {@link #READBACK_UNPROVEN}.
+     */
+    public static boolean provenOwn(State state, String code) {
+        return state != null && state != State.FAILED && state != State.MISSING && !ownershipUnproven(code)
+                && !READBACK_UNPROVEN.equals(code);
+    }
+
+    /**
+     * A tracked network that went missing and is listed again on Android 8 to 11
+     * where nothing proves the listed configuration is this app's
+     * ({@code WifiNetworks#readBack}), or one whose ownership was unproven when the
+     * list was unreadable. Uncertain, not final: a later conclusive read (the id
+     * recorded in the current boot, or this app's own list on Android 12+) resolves
+     * it, unlike {@link #OWNED_ELSEWHERE}, which only the Android 12+ own list
+     * resolves. Never proven this app's ({@link #provenOwn} is false), so it is never
+     * removed on that basis.
+     */
+    public static final String READBACK_UNPROVEN = "wifi:readback-unproven";
+
+    /** Whether {@code code} says the configuration may belong to another app. */
+    public static boolean ownershipUnproven(String code) {
+        return code != null && (code.equals(OWNED_ELSEWHERE) || code.equals("wifi:not-owned")
+                || code.startsWith("wifi:takeover-"));
+    }
+
+    private static boolean createdHere(Gateway gateway, boolean knowable, Map<Integer, String> before,
+                                       int id, int provenOwnId) {
+        if (knowable) {
+            Map<Integer, String> own = ownNetworks(gateway);
+            return own != null && own.containsKey(id);
+        }
+        if (provenOwnId >= 0 && id == provenOwnId) {
+            return true;
+        }
+        if (before == null || before.containsKey(id)) {
+            return false;
+        }
+        Map<Integer, String> after = savedNetworks(gateway);
+        return after != null && after.containsKey(id);
+    }
+
+    private static Map<Integer, String> savedNetworks(Gateway gateway) {
+        try {
+            return gateway.savedNetworks();
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
     }
 
     /**
@@ -353,7 +441,18 @@ public final class WifiNetworkInstaller {
      */
     public static boolean uninstall(Gateway gateway, String ssid, int networkId,
                                     WifiNetworkSpec.Security security, boolean idFromThisBoot) {
-        return networkId < 0 || removeIfPresent(gateway, ssid, networkId, security, idFromThisBoot);
+        return networkId < 0 || removeIfPresent(gateway, ssid, networkId, security, idFromThisBoot, true);
+    }
+
+    /**
+     * {@link #uninstallReplaced} for a pending record with no ownership provenance
+     * ({@code WifiNetworkStore.Pending#ownProven} false): removed only on a listing
+     * that confirms it ({@link #presence}), never by the stored id alone, even
+     * within the boot that recorded it.
+     */
+    public static boolean uninstallListedOnly(Gateway gateway, String ssid, int networkId,
+                                              WifiNetworkSpec.Security security, boolean idsFromThisBoot) {
+        return removeIfPresent(gateway, ssid, networkId, security, idsFromThisBoot, false);
     }
 
     /**
@@ -373,18 +472,20 @@ public final class WifiNetworkInstaller {
      */
     public static boolean uninstallReplacedAfterReboot(Gateway gateway, String ssid, int networkId,
                                                        WifiNetworkSpec.Security security) {
-        return removeIfPresent(gateway, ssid, networkId, security, false);
+        return removeIfPresent(gateway, ssid, networkId, security, false, false);
     }
 
     /** The single removal step: remove on PRESENT, confirm a refused removal by the same query. */
     private static boolean removeIfPresent(Gateway gateway, String ssid, int networkId,
-                                           WifiNetworkSpec.Security security, boolean idsFromThisBoot) {
+                                           WifiNetworkSpec.Security security, boolean idsFromThisBoot,
+                                           boolean idOnlyFallback) {
         Assessment before = assess(gateway, ssid, networkId, security, idsFromThisBoot);
         if (before.presence() == Presence.ABSENT) {
             return true;
         }
         if (before.presence() != Presence.PRESENT) {
-            if (before.unreadable() && idsFromThisBoot && networkId >= 0 && !ownershipKnowable(gateway)) {
+            if (idOnlyFallback && before.unreadable() && idsFromThisBoot && networkId >= 0
+                    && !ownershipKnowable(gateway)) {
                 // Android 8 to 11 with no readable listing: the id recorded in this
                 // boot is the key on its own. Gone only when the platform says so.
                 try {

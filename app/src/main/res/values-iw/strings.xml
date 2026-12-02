@@ -531,6 +531,7 @@
     <string name="audit_wifi_restored">רשת Wi-Fi שמורה חזרה למכשיר: %1$s</string>
     <string name="audit_wifi_removed">רשת Wi-Fi שמורה הוסרה לפי מסמך המדיניות: %1$s</string>
     <string name="audit_wifi_replaced_pending">לא ניתן היה עדיין להסיר את ההגדרה הקודמת של רשת ה-Wi-Fi %1$s (סוג אבטחה אחר); ההסרה תנוסה שוב בסבבים הבאים</string>
+    <string name="audit_setup_kept_for_network">אשף ההגדרה נשאר גלוי: הסתרתו עלולה למחוק רשת Wi-Fi שמורה השייכת לו (%1$s)</string>
     <string name="health_section_wifi">רשתות Wi-Fi</string>
     <string name="health_wifi_configured">%1$s: שמורה, מתחברת אוטומטית</string>
     <string name="health_wifi_unverified">%1$s: שמורה, אבל גרסת Android הזו לא מאפשרת לאמת אותה</string>

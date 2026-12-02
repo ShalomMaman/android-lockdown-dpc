@@ -31,6 +31,8 @@ public final class WifiNetworkStore {
     private static final String KEY_PENDING_REMOVALS = "pending_removals";
     /** SSID and id of a tracked entry to the boot its id came from the platform in. */
     private static final String KEY_ID_BOOTS = "id_boots";
+    /** The next {@link Pending#seq} to hand out; never reused. */
+    private static final String KEY_PENDING_NEXT_SEQ = "pending_next_seq";
 
     /** Where a saved network came from. */
     public enum Source {
@@ -163,11 +165,44 @@ public final class WifiNetworkStore {
      * <p>Stored as {@value #ID_BOOT_FIELD}. Older builds wrote a {@code boot} field
      * meaning the boot the removal was queued in, which says nothing about the id;
      * it is never read, so such a record has an unknown id boot.
+     *
+     * <p>{@code ownProven}: the record was written by a build that recorded only
+     * configurations this app proved it created ({@value #OWN_PROVEN_FIELD}). A record
+     * without it (an older build, or a hand-written one) has no ownership
+     * provenance: it is removed only on a listing that confirms it
+     * ({@link WifiNetworkInstaller#presence}), never by its id alone, and otherwise
+     * stays pending and reported.
+     *
+     * <p>{@code seq}: the record's own identity ({@value #SEQ_FIELD}), handed out once
+     * from a counter that only grows. Two records with the same SSID, id, security,
+     * id boot and provenance are still two records: each is dropped by its own
+     * {@code seq} ({@link #dropPending}), never by matching its fields. -1: not yet
+     * stored; {@link #writePendingRemovals} assigns one.
      */
-    public record Pending(Entry entry, int idBoot) {}
+    public record Pending(Entry entry, int idBoot, boolean ownProven, long seq) {
+        /** A record without ownership provenance, not yet stored. */
+        public Pending(Entry entry, int idBoot) {
+            this(entry, idBoot, false, -1);
+        }
+
+        /** A record not yet stored. */
+        public Pending(Entry entry, int idBoot, boolean ownProven) {
+            this(entry, idBoot, ownProven, -1);
+        }
+
+        Pending withSeq(long newSeq) {
+            return new Pending(entry, idBoot, ownProven, newSeq);
+        }
+    }
+
+    /** The pending record's field for its own identity. */
+    static final String SEQ_FIELD = "seq";
 
     /** The pending record's field for the boot its id was issued in. */
     static final String ID_BOOT_FIELD = "idBoot";
+
+    /** The pending record's field saying this app proved it created the configuration. */
+    static final String OWN_PROVEN_FIELD = "ownProven";
 
     /**
      * Configurations this app saved for an SSID under a security type it has since
@@ -183,34 +218,118 @@ public final class WifiNetworkStore {
         return entries;
     }
 
-    /** The pending removals with the boot each id was issued in. */
+    /**
+     * The pending removals with the boot each id was issued in. Each record is read
+     * on its own, so two records for the same SSID and id keep their own id boot,
+     * provenance and identity. A record stored without an identity (an earlier
+     * build), or with one another record already holds, is given a new one here and
+     * the store rewritten. The assignment is deterministic, so a rewrite that fails
+     * hands out the same identities on the next read.
+     */
     public static synchronized List<Pending> readPending(Context context) {
-        String stored = prefs(context).getString(KEY_PENDING_REMOVALS, "");
-        List<Entry> entries = decode(stored);
-        List<Pending> pending = new ArrayList<>();
-        Map<String, Integer> boots = decodeBoots(stored);
-        for (Entry entry : entries) {
-            Integer boot = boots.get(pendingKey(entry));
-            pending.add(new Pending(entry, boot == null ? -1 : boot));
+        SharedPreferences prefs = prefs(context);
+        List<Pending> stored = decodePending(prefs.getString(KEY_PENDING_REMOVALS, ""));
+        long next = nextSeq(prefs, stored);
+        List<Pending> read = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        boolean migrated = false;
+        for (Pending record : stored) {
+            if (record.seq() < 0 || !seen.add(record.seq())) {
+                record = record.withSeq(next++);
+                seen.add(record.seq());
+                migrated = true;
+            }
+            read.add(record);
         }
-        return pending;
+        if (migrated) {
+            prefs.edit().putString(KEY_PENDING_REMOVALS, encodePending(read))
+                    .putLong(KEY_PENDING_NEXT_SEQ, next).commit();
+        }
+        return read;
     }
 
+    /**
+     * Stores exactly {@code pending}. A record without an identity yet is given a new
+     * one; a record that has one keeps it.
+     */
     static synchronized boolean writePendingRemovals(Context context, List<Pending> pending) {
-        return prefs(context).edit().putString(KEY_PENDING_REMOVALS, encodePending(pending)).commit();
+        SharedPreferences prefs = prefs(context);
+        long next = nextSeq(prefs, pending);
+        List<Pending> written = new ArrayList<>();
+        for (Pending record : pending) {
+            written.add(record.seq() < 0 ? record.withSeq(next++) : record);
+        }
+        return prefs.edit().putString(KEY_PENDING_REMOVALS, encodePending(written))
+                .putLong(KEY_PENDING_NEXT_SEQ, next).commit();
+    }
+
+    /** The next identity: past the stored counter and every identity in {@code records}. */
+    private static long nextSeq(SharedPreferences prefs, List<Pending> records) {
+        long next;
+        try {
+            next = Math.max(0, prefs.getLong(KEY_PENDING_NEXT_SEQ, 0));
+        } catch (ClassCastException unreadable) {
+            next = 0;
+        }
+        for (Pending record : records) {
+            next = Math.max(next, record.seq() + 1);
+        }
+        return next;
     }
 
     /**
      * Records the tracked {@code entry} (by SSID and id) as pending removal, with the
      * boot its id was recorded in ({@link #idBoot}; -1 when unknown). That is the
      * boot the id names this configuration in, not the boot of the removal request.
+     *
+     * <p>Only a configuration this app proved it created is ever recorded with
+     * ownership provenance: one whose code says another app may own it
+     * ({@link WifiNetworkInstaller#ownershipUnproven}), or that was never saved, is
+     * refused (false) and never becomes a removal. An entry whose read-back could not
+     * prove it this app's ({@link WifiNetworkInstaller#READBACK_UNPROVEN}) is recorded without
+     * provenance and without an id boot, so only a listing that confirms it (the
+     * Android 12+ ownership read) ever removes it.
+     *
+     * <p>Only ever appends: an existing record is never replaced or merged. The one
+     * exception is an exact copy (same SSID, id, security, provenance and the same
+     * <em>known</em> id boot) of a record already stored, which is that record and is
+     * returned as it is. Every other record, an unknown id boot included, is a record
+     * of its own with its own identity ({@link Pending#seq}), removed only by its own
+     * evidence.
      */
     static synchronized boolean addPendingRemoval(Context context, Entry entry) {
+        return recordPendingRemoval(context, entry) != null;
+    }
+
+    /** {@link #addPendingRemoval}, returning the record written, or null when refused or not written. */
+    static synchronized Pending recordPendingRemoval(Context context, Entry entry) {
+        boolean unproven = entry != null && entry.networkId() >= 0 && entry.state() != State.FAILED
+                && WifiNetworkInstaller.READBACK_UNPROVEN.equals(entry.code());
+        if (!mayRecordRemoval(entry) && !unproven) {
+            return null;
+        }
+        Pending added = new Pending(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"),
+                unproven ? -1 : idBoot(context, entry), !unproven);
         List<Pending> pending = new ArrayList<>(readPending(context));
-        pending.removeIf(existing -> samePending(existing.entry(), entry));
-        pending.add(new Pending(entry.withState(entry.state(), entry.networkId(), "wifi:pending-removal"),
-                idBoot(context, entry)));
-        return writePendingRemovals(context, pending);
+        for (Pending existing : pending) {
+            if (added.idBoot() >= 0 && existing.idBoot() == added.idBoot()
+                    && existing.ownProven() == added.ownProven()
+                    && existing.entry().equals(added.entry())) {
+                return existing;
+            }
+        }
+        long next = nextSeq(prefs(context), pending);
+        Pending stored = added.withSeq(next);
+        pending.add(stored);
+        return prefs(context).edit().putString(KEY_PENDING_REMOVALS, encodePending(pending))
+                .putLong(KEY_PENDING_NEXT_SEQ, next + 1).commit() ? stored : null;
+    }
+
+    /** Whether {@code entry} may enter a removal record: saved, and proven this app's creation. */
+    static boolean mayRecordRemoval(Entry entry) {
+        return entry != null && entry.networkId() >= 0 && entry.state() != State.FAILED
+                && !WifiNetworkInstaller.ownershipUnproven(entry.code())
+                && !WifiNetworkInstaller.READBACK_UNPROVEN.equals(entry.code());
     }
 
     /** Whether the tracked {@code entry}'s id was recorded in this boot; an unknown boot on either side is not. */
@@ -219,11 +338,31 @@ public final class WifiNetworkStore {
         return now >= 0 && idBoot(context, entry) == now;
     }
 
-    /** Forgets {@code entry} (by SSID and id) once its configuration is gone. */
-    static synchronized boolean dropPendingRemoval(Context context, Entry entry) {
+    /**
+     * Forgets the one pending {@code record}, by its identity ({@link Pending#seq})
+     * alone, once its configuration is gone. Every other record stays, including one
+     * with exactly the same fields. Null, never stored or absent: nothing to forget.
+     */
+    static synchronized boolean dropPending(Context context, Pending record) {
+        if (record == null || record.seq() < 0) {
+            return true;
+        }
         List<Pending> pending = new ArrayList<>(readPending(context));
-        return !pending.removeIf(existing -> samePending(existing.entry(), entry))
+        return !pending.removeIf(existing -> existing.seq() == record.seq())
                 || writePendingRemovals(context, pending);
+    }
+
+    /** The stored record with {@code seq}, or null when there is none (or {@code seq} is unassigned). */
+    static synchronized Pending pendingBySeq(Context context, long seq) {
+        if (seq < 0) {
+            return null;
+        }
+        for (Pending pending : readPending(context)) {
+            if (pending.seq() == seq) {
+                return pending;
+            }
+        }
+        return null;
     }
 
     /** This boot's {@link Settings.Global#BOOT_COUNT}, or -1 when it cannot be read. */
@@ -242,10 +381,6 @@ public final class WifiNetworkStore {
         return now >= 0 && pending.idBoot() == now;
     }
 
-    private static boolean samePending(Entry a, Entry b) {
-        return a.ssid().equals(b.ssid()) && a.networkId() == b.networkId();
-    }
-
     private static String pendingKey(Entry entry) {
         return entry.networkId() + ":" + entry.ssid();
     }
@@ -260,6 +395,12 @@ public final class WifiNetworkStore {
             array = new JSONArray(encode(entries));
             for (int index = 0; index < pending.size(); index++) {
                 array.getJSONObject(index).put(ID_BOOT_FIELD, pending.get(index).idBoot());
+                if (pending.get(index).seq() >= 0) {
+                    array.getJSONObject(index).put(SEQ_FIELD, pending.get(index).seq());
+                }
+                if (pending.get(index).ownProven()) {
+                    array.getJSONObject(index).put(OWN_PROVEN_FIELD, true);
+                }
             }
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
@@ -268,27 +409,36 @@ public final class WifiNetworkStore {
     }
 
     /**
-     * SSID and id to the boot the id was issued in. Only {@value #ID_BOOT_FIELD}
-     * counts: the {@code boot} field of older builds is the queueing boot, not the
-     * id's, so a record carrying only that has none.
+     * The pending records, each with its own id boot and provenance. Only
+     * {@value #ID_BOOT_FIELD} counts as the id boot: the {@code boot} field of older
+     * builds is the queueing boot, not the id's, so a record carrying only that has
+     * none. A record without {@value #SEQ_FIELD} (an earlier build) has none yet
+     * (-1); {@link #readPending} assigns it one. An unreadable record is skipped; the
+     * others are kept.
      */
-    private static Map<String, Integer> decodeBoots(String stored) {
-        Map<String, Integer> boots = new HashMap<>();
+    static List<Pending> decodePending(String stored) {
+        List<Pending> pending = new ArrayList<>();
         if (stored == null || stored.isEmpty()) {
-            return boots;
+            return pending;
         }
+        JSONArray array;
         try {
-            JSONArray array = new JSONArray(stored);
-            for (int index = 0; index < array.length(); index++) {
-                JSONObject item = array.optJSONObject(index);
-                if (item != null && item.has(ID_BOOT_FIELD) && item.has("ssid")) {
-                    boots.put(item.optInt("id", -1) + ":" + item.optString("ssid"), item.optInt(ID_BOOT_FIELD, -1));
-                }
-            }
+            array = new JSONArray(stored);
         } catch (JSONException unreadable) {
-            // No boots: every record is treated as from another boot.
+            return pending;
         }
-        return boots;
+        for (int index = 0; index < array.length(); index++) {
+            JSONObject item = array.optJSONObject(index);
+            Entry entry = item == null ? null : decodeEntry(item);
+            if (entry == null) {
+                continue;
+            }
+            int boot = item.has(ID_BOOT_FIELD) ? item.optInt(ID_BOOT_FIELD, -1) : -1;
+            long seq = item.has(SEQ_FIELD) ? item.optLong(SEQ_FIELD, -1) : -1;
+            pending.add(new Pending(entry, boot < 0 ? -1 : boot, item.optBoolean(OWN_PROVEN_FIELD, false),
+                    seq < 0 ? -1 : seq));
+        }
+        return pending;
     }
 
     static String encode(List<Entry> entries) {
@@ -323,21 +473,30 @@ public final class WifiNetworkStore {
             return entries;
         }
         for (int index = 0; index < array.length(); index++) {
-            try {
-                JSONObject item = array.getJSONObject(index);
-                WifiNetworkSpec.Security security = WifiNetworkSpec.Security.fromWire(item.getString("security"));
-                String ssid = item.getString("ssid");
-                if (security == null || WifiNetworkSpec.ssidProblem(ssid) != null) {
-                    continue;
-                }
-                entries.add(new Entry(ssid, security, item.optBoolean("hidden", false),
-                        Source.valueOf(item.getString("source")), item.optInt("id", -1),
-                        State.valueOf(item.getString("state")), item.optString("code", "")));
-            } catch (JSONException | IllegalArgumentException unreadable) {
-                // Skip the one record; the others still report.
+            JSONObject item = array.optJSONObject(index);
+            Entry entry = item == null ? null : decodeEntry(item);
+            if (entry != null) {
+                entries.add(entry);
             }
         }
         return entries;
+    }
+
+    /** One stored record, or null when it is unreadable. */
+    private static Entry decodeEntry(JSONObject item) {
+        try {
+            WifiNetworkSpec.Security security = WifiNetworkSpec.Security.fromWire(item.getString("security"));
+            String ssid = item.getString("ssid");
+            if (security == null || WifiNetworkSpec.ssidProblem(ssid) != null) {
+                return null;
+            }
+            return new Entry(ssid, security, item.optBoolean("hidden", false),
+                    Source.valueOf(item.getString("source")), item.optInt("id", -1),
+                    State.valueOf(item.getString("state")), item.optString("code", ""));
+        } catch (JSONException | IllegalArgumentException unreadable) {
+            // Skip the one record; the others still report.
+            return null;
+        }
     }
 
     private static SharedPreferences prefs(Context context) {

@@ -156,6 +156,54 @@ public class LocalPolicySettingsTest {
         assertEquals(List.of("systemUpdateWindow:saved"), outcome.steps());
     }
 
+    /** An owned-elsewhere network is a warning: the step counts and the code is reported. */
+    @Test
+    public void anOwnedElsewhereNetworkIsAWarningInTheApplyResult() {
+        String json = doc("\"locale\":\"en\",\"wifi\":{\"networks\":["
+                + "{\"ssid\":\"School\",\"security\":\"WPA\",\"password\":\"correct-horse\"}]}");
+        Recorder device = new Recorder();
+        device.wifiCodes = List.of("wifi:owned-elsewhere");
+        LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(check(json).plan, null, device);
+        assertTrue(outcome.code(), outcome.ok());
+        assertEquals(List.of("locale:saved", "wifi:networks"), outcome.steps());
+        assertEquals(List.of("wifi:owned-elsewhere"), outcome.errors());
+    }
+
+    /** A failed save is the refusal, and the warning of the same pass is still reported next to it. */
+    @Test
+    public void aWifiSaveFailureNeverMasksTheOwnedElsewhereWarning() {
+        String json = doc("\"locale\":\"en\",\"wifi\":{\"networks\":["
+                + "{\"ssid\":\"School\",\"security\":\"WPA\",\"password\":\"correct-horse\"},"
+                + "{\"ssid\":\"Lab\",\"security\":\"WPA\",\"password\":\"lab-pass-12\"}]}");
+        Recorder device = new Recorder();
+        device.wifiCodes = List.of("wifi:save-failed", "wifi:owned-elsewhere");
+        LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(check(json).plan, null, device);
+        assertFalse(outcome.ok());
+        assertEquals("wifi:save-failed", outcome.code());
+        assertTrue(outcome.errors().toString(), outcome.errors().contains("wifi:owned-elsewhere"));
+    }
+
+    /** A setup package the last pass kept visible for a network is reported, never a failure. */
+    @Test
+    public void theKeptSetupPackageWarningIsInTheApplyResult() {
+        Recorder device = new Recorder();
+        device.passWarnings = List.of("apps:kept-network-owner");
+        LocalPolicyApplier.Outcome outcome = LocalPolicyApplier.apply(check(doc("\"locale\":\"en\"")).plan, null, device);
+        assertTrue(outcome.code(), outcome.ok());
+        assertEquals(List.of("apps:kept-network-owner"), outcome.errors());
+
+        // Reported next to a refusal too, and only once.
+        Recorder refusing = new Recorder();
+        refusing.passWarnings = List.of("apps:kept-network-owner");
+        refusing.wifiCodes = List.of("wifi:save-failed", "wifi:owned-elsewhere");
+        LocalPolicyApplier.Outcome refused = LocalPolicyApplier.apply(check(doc("\"wifi\":{\"networks\":["
+                + "{\"ssid\":\"School\",\"security\":\"WPA\",\"password\":\"correct-horse\"}]}")).plan,
+                null, refusing);
+        assertFalse(refused.ok());
+        assertEquals("wifi:save-failed", refused.code());
+        assertEquals(List.of("wifi:owned-elsewhere", "apps:kept-network-owner"), refused.errors());
+    }
+
     @Test
     public void wifiNetworksAreWriteOnlyAndAppliedLastThenWiped() {
         LocalPolicyDocument.Checked checked = check(doc("\"locale\":\"en\",\"wifi\":{\"networks\":["
@@ -277,9 +325,28 @@ public class LocalPolicySettingsTest {
 
         char[] wifiSecretSeen;
 
+        /** Every code the Wi-Fi pass returns when it is not refused (null: only {@link #saveWifi}'s). */
+        List<String> wifiCodes;
+
+        /** What {@link LocalPolicyApplier.Device#passWarnings} reports. */
+        List<String> passWarnings = List.of();
+
+        @Override public List<String> passWarnings() {
+            return passWarnings;
+        }
+
         @Override public String saveWifi(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi, AdminAuthority a) {
             wifiSecretSeen = wifi.save.isEmpty() ? null : wifi.save.get(0).secret().clone();
             return call("wifi", "wifi:refused");
+        }
+
+        @Override public List<String> saveWifiCodes(com.example.lockdowndpc.wifi.WifiPolicyPlan wifi,
+                                                    AdminAuthority a) {
+            String refused = saveWifi(wifi, a);
+            if (refused != null || wifiCodes == null) {
+                return refused == null ? List.of() : List.of(refused);
+            }
+            return wifiCodes;
         }
 
         @Override public boolean reconcileApps(Consumer<Boolean> done) {

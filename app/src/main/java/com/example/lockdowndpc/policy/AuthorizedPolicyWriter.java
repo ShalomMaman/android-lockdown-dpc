@@ -181,15 +181,16 @@ public final class AuthorizedPolicyWriter {
     /**
      * The Device Owner's Wi-Fi networks ({@code wifi.networks} of a local policy
      * document): saves the networks that carry a passphrase or are new and open, and
-     * removes the saved ones the list leaves out. Null on success, else the first
-     * error code. Never a passphrase in a code, a log or the audit line.
+     * removes the saved ones the list leaves out. Every code of the pass, errors
+     * first, then warnings ({@code WifiNetworks.isWarning}); empty on success. Never
+     * a passphrase in a code, a log or the audit line.
      */
-    public static String setWifiNetworks(Context context, AdminAuthority authority,
-                                         com.example.lockdowndpc.wifi.WifiPolicyPlan plan) {
+    public static java.util.List<String> setWifiNetworks(Context context, AdminAuthority authority,
+                                                         com.example.lockdowndpc.wifi.WifiPolicyPlan plan) {
         if (!AdminAuthority.permitsLocalOrShell(context, authority)) {
-            return "wifi:refused";
+            return java.util.List.of("wifi:refused");
         }
-        return com.example.lockdowndpc.wifi.WifiNetworks.apply(context, plan);
+        return com.example.lockdowndpc.wifi.WifiNetworks.applyAll(context, plan).codes();
     }
 
     /**

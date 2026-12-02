@@ -11,7 +11,7 @@ import java.util.Map;
  * configuration per SSID and security type (as WifiConfigManager keys them), with
  * an ownership read that can come back empty, as it does when it times out.
  */
-public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving {
+public class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving {
     public final Map<Integer, String> ssids = new LinkedHashMap<>();
     public final Map<Integer, Security> securities = new HashMap<>();
     public boolean ownReadEmpty;
@@ -27,6 +27,8 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
     public int refuseRemovesLeft;
     /** Refuses every save (the platform returns -1). */
     public boolean refuseAdd;
+    /** Refuses the saves of these SSIDs only. */
+    public final java.util.Set<String> refuseAddFor = new java.util.HashSet<>();
     /** Android 8 to 11 with no readable saved list: no ownership API, nothing listed. */
     public boolean legacyUnreadable;
     /** Android 8 to 11 with a readable saved list: no ownership API, every saved network listed. */
@@ -48,7 +50,7 @@ public final class SecurityAwareFakeWifi implements WifiNetworkInstaller.Saving 
 
     @Override
     public int add(WifiNetworkSpec spec, char[] secret) {
-        if (refuseAdd) {
+        if (refuseAdd || refuseAddFor.contains(spec.ssid())) {
             return -1;
         }
         Integer existing = idOf(spec.ssid(), spec.security());

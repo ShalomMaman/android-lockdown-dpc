@@ -16,6 +16,23 @@ public final class LockdownPackages {
      */
     public static final String SETUP_WIZARD = "com.google.android.setupwizard";
 
+    /**
+     * Setup and provisioning packages that may have saved the Wi-Fi network the
+     * tablet joined during setup: the Google setup wizard, AOSP's managed
+     * provisioning (it saves the network of a QR code's {@code WIFI_*} extras), the
+     * AOSP setup stub and Samsung's setup wizard. Android deletes every network an
+     * app saved when that app is hidden or disabled, so a policy pass never hides,
+     * disables or suspends one of these while a saved network this app did not
+     * create may exist ({@code WifiNetworks.setupMayOwnNetwork},
+     * {@code SetupNetworkGuard}).
+     */
+    public static final Set<String> SETUP_AND_PROVISIONING = immutableSet(
+            SETUP_WIZARD,
+            "com.android.managedprovisioning",
+            "com.android.provision",
+            "com.sec.android.app.SecSetupWizard"
+    );
+
     /** System browsers, search surfaces and app stores that stay blocked. */
     public static final Set<String> ALWAYS_BLOCKED = immutableSet(
             "com.android.chrome",

@@ -37,6 +37,9 @@ public final class WifiNetworkInstallerTest {
         boolean ownReadFails;
         boolean refuseAdd;
         boolean refuseRemove;
+        boolean refuseConnect;
+        /** Refuses to enable at all (auto-join), as a platform that rejects the id. */
+        boolean refuseEnable;
         int nextId = 10;
 
         @Override
@@ -72,7 +75,7 @@ public final class WifiNetworkInstallerTest {
         @Override
         public boolean enable(int networkId, boolean connect) {
             calls.add(connect ? "connect" : "enable");
-            return ssids.containsKey(networkId);
+            return !refuseEnable && !(connect && refuseConnect) && ssids.containsKey(networkId);
         }
 
         @Override
@@ -103,6 +106,14 @@ public final class WifiNetworkInstallerTest {
                 return null;
             }
             return new HashMap<>(ssids);
+        }
+
+        /** False: the whole saved list cannot be read (getConfiguredNetworks refused or empty). */
+        boolean allReadable = true;
+
+        @Override
+        public Map<Integer, String> allNetworks() {
+            return allReadable && !ssids.isEmpty() ? new HashMap<>(ssids) : null;
         }
 
         /** One read: this app's networks where ownership is knowable, else the saved list. */
@@ -149,54 +160,242 @@ public final class WifiNetworkInstallerTest {
         assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
     }
 
-    /** The setup wizard saved the network; hiding the wizard would delete it. */
-    @Test
-    public void takesOverANetworkAnotherAppCreated() {
+    private static FakeWifi wizardSavedSchool(boolean android12) {
         FakeWifi wifi = new FakeWifi();
-        wifi.ssids.put(3, "School");
-        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
-        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
-        assertEquals(State.CONFIGURED, result.state());
-        // The device may have been connected through the deleted configuration: rejoin now.
-        assertEquals(List.of("add", "remove", "add", "connect"), wifi.calls);
-        assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
-        assertFalse(wifi.ssids.containsKey(3));
+        wifi.creatorKnown = android12;
+        wifi.put(3, "School", LockdownPackages.SETUP_WIZARD);
+        return wifi;
     }
 
-    /** Before Android 12 the creator is unknowable, so the network is always re-created as ours. */
+    private static final String PASS = "correct horse";
+
+    /**
+     * The setup wizard saved the network; hiding the wizard would delete it. The
+     * installer keeps it as it is, still the wizard's, enables it and warns: on every
+     * Android level (8 to 11 with the saved list readable or not, and 12+).
+     */
     @Test
-    public void recreatesWhenTheCreatorIsUnknowable() {
+    public void anotherAppsNetworkIsNeverRemovedOnAnyAndroidLevel() {
+        for (int level = 0; level < 3; level++) {
+            FakeWifi wifi = wizardSavedSchool(level == 2);
+            wifi.savedReadable = level != 0;
+            WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+            String label = "level " + level;
+            assertEquals(label, List.of("add", "enable"), wifi.calls);
+            assertEquals(label, WifiNetworkInstaller.OWNED_ELSEWHERE, result.code());
+            assertEquals(label, State.CONFIGURED, result.state());
+            assertEquals(label, 3, result.networkId());
+            assertEquals(label, LockdownPackages.SETUP_WIZARD, wifi.creators.get(3));
+            assertEquals(label, "School", wifi.ssids.get(3));
+        }
+    }
+
+    /** Even a refused remove or a refused re-save cannot matter: neither is ever attempted. */
+    @Test
+    public void anOwnedElsewhereSaveNeverRemovesEvenWhenTheRemoveWouldSucceed() {
+        for (boolean android12 : new boolean[] {false, true}) {
+            FakeWifi wifi = wizardSavedSchool(android12);
+            WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+            WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+            assertFalse(wifi.calls.contains("remove"));
+            assertTrue(wifi.ssids.containsKey(3));
+        }
+    }
+
+    /** Kept and warned even when Android refuses to enable it: never FAILED. */
+    @Test
+    public void anOwnedElsewhereNetworkThatCannotBeEnabledIsUnverifiedNotFailed() {
+        FakeWifi wifi = wizardSavedSchool(true);
+        wifi.refuseEnable = true;
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+        assertEquals(State.UNVERIFIED, result.state());
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, result.code());
+        assertTrue(wifi.ssids.containsKey(3));
+    }
+
+    /** Android 12+: an ownership read that fails proves nothing, so nothing is removed. */
+    @Test
+    public void anUnreadableOwnershipIsOwnedElsewhere() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.ownReadFails = true;
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, result.code());
+        assertFalse(wifi.calls.contains("remove"));
+    }
+
+    /** Android 8 to 11 with a readable list: a new id that appears with the add is this app's own. */
+    @Test
+    public void beforeAndroid12ANewConfigurationIsProvenByTheListing() {
         FakeWifi wifi = new FakeWifi();
         wifi.creatorKnown = false;
-        wifi.ssids.put(3, "School");
-        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
-        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
-        assertEquals(List.of("add", "remove", "add", "connect"), wifi.calls);
+        wifi.put(3, "Other", LockdownPackages.SETUP_WIZARD);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+        assertEquals("wifi:saved", result.code());
         assertEquals(State.CONFIGURED, result.state());
-        assertEquals(FakeWifi.US, wifi.creators.get(result.networkId()));
     }
 
+    /** Android 10 and 11 without location access: nothing can be proven, so even a new save warns. */
     @Test
-    public void aNetworkThatCannotBeTakenOverIsReportedNotOwned() {
-        FakeWifi wifi = new FakeWifi();
-        wifi.refuseRemove = true;
-        wifi.ssids.put(3, "School");
-        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
-        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
-        assertEquals(State.UNVERIFIED, result.state());
-        assertEquals("wifi:not-owned", result.code());
-    }
-
-    @Test
-    public void anUnknowableCreatorThatCannotBeTakenOverIsNotClaimedAsSaved() {
+    public void beforeAndroid12AnUnreadableListProvesNothing() {
         FakeWifi wifi = new FakeWifi();
         wifi.creatorKnown = false;
-        wifi.refuseRemove = true;
-        wifi.ssids.put(3, "School");
-        wifi.creators.put(3, LockdownPackages.SETUP_WIZARD);
-        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, "correct horse".toCharArray());
-        assertEquals(State.UNVERIFIED, result.state());
-        assertEquals("wifi:not-owned", result.code());
+        wifi.savedReadable = false;
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, result.code());
+        assertFalse(wifi.calls.contains("remove"));
+    }
+
+    /** Android 8 to 11: an update in place of a configuration recorded as this app's own keeps that creator. */
+    @Test
+    public void beforeAndroid12AnUpdateOfARecordedOwnNetworkIsSaved() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.put(3, "School", FakeWifi.US);
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray()).code());
+        assertEquals("wifi:saved", WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3).code());
+        assertFalse(wifi.calls.contains("remove"));
+    }
+
+    /**
+     * Android 8 to 11: a record for the same SSID and security proves only its own
+     * id. A save that lands on another id (the recorded configuration was deleted
+     * and another app saved the network again) is not proven this app's.
+     */
+    @Test
+    public void beforeAndroid12AnEarlierRecordIsNoProofForANewId() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.put(7, "School", LockdownPackages.SETUP_WIZARD);
+        WifiNetworkInstaller.Result result = WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3);
+        assertEquals(7, result.networkId());
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE, result.code());
+        assertFalse(WifiNetworkInstaller.provenOwn(result.state(), result.code()));
+        assertFalse(wifi.calls.contains("remove"));
+        // With the listing unreadable (Android 10 and 11) the same holds.
+        wifi.savedReadable = false;
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3).code());
+    }
+
+    /** A pending record without ownership provenance never takes the current-boot id-only path. */
+    @Test
+    public void aListingOnlyRemovalNeverRemovesByIdAlone() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.savedReadable = false;
+        wifi.put(12, "School", null);
+        assertFalse(WifiNetworkInstaller.uninstallListedOnly(wifi, "School", 12, Security.WPA, true));
+        assertTrue(wifi.calls.isEmpty());
+        assertEquals("School", wifi.ssids.get(12));
+        // A readable listing that confirms it within the boot still removes it.
+        wifi.savedReadable = true;
+        assertTrue(WifiNetworkInstaller.uninstallListedOnly(wifi, "School", 12, Security.WPA, true));
+        assertFalse(wifi.ssids.containsKey(12));
+    }
+
+    /** The proof flag never overrides the Android 12+ ownership read. */
+    @Test
+    public void onAndroid12ARecordedOwnershipNeverOverridesTheOwnershipRead() {
+        FakeWifi wifi = wizardSavedSchool(true);
+        assertEquals(WifiNetworkInstaller.OWNED_ELSEWHERE,
+                WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray(), 3).code());
+    }
+
+    @Test
+    public void ownershipCodes() {
+        assertTrue(WifiNetworkInstaller.ownershipUnproven(WifiNetworkInstaller.OWNED_ELSEWHERE));
+        assertTrue(WifiNetworkInstaller.ownershipUnproven("wifi:not-owned"));
+        assertTrue(WifiNetworkInstaller.ownershipUnproven("wifi:takeover-skipped"));
+        assertFalse(WifiNetworkInstaller.ownershipUnproven("wifi:saved"));
+        assertFalse(WifiNetworkInstaller.ownershipUnproven(null));
+        assertTrue(WifiNetworkInstaller.provenOwn(State.CONFIGURED, "wifi:saved"));
+        assertTrue(WifiNetworkInstaller.provenOwn(State.UNVERIFIED, "wifi:readback-unavailable"));
+        assertFalse(WifiNetworkInstaller.provenOwn(State.CONFIGURED, WifiNetworkInstaller.OWNED_ELSEWHERE));
+        assertFalse(WifiNetworkInstaller.provenOwn(State.FAILED, "wifi:add-failed"));
+        assertFalse(WifiNetworkInstaller.provenOwn(State.MISSING, "wifi:readback-missing"));
+    }
+
+    // ---- The setup guard: never hide the creator of a network that may not be ours ----
+
+    private static List<SetupNetworkGuard.Tracked> tracked(SetupNetworkGuard.Tracked... entries) {
+        return List.of(entries);
+    }
+
+    private static SetupNetworkGuard.Tracked policy(State state, String code) {
+        return new SetupNetworkGuard.Tracked(true, state, code);
+    }
+
+    /** Android 12+: a saved network another app owns keeps the setup wizard visible. */
+    @Test
+    public void theSetupWizardIsKeptWithAnUnownedNetworkPresent() {
+        FakeWifi wifi = wizardSavedSchool(true);
+        wifi.add(new WifiNetworkSpec("Staff", Security.WPA, false), "staff-pass-1".toCharArray());
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi,
+                tracked(policy(State.CONFIGURED, "wifi:saved"))));
+    }
+
+    /** Android 12+: every saved network is this app's own, so the wizard is hidden as before. */
+    @Test
+    public void theSetupWizardIsHiddenWhenEveryNetworkIsOurs() {
+        FakeWifi wifi = new FakeWifi();
+        WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+        assertFalse(SetupNetworkGuard.mayDeleteNetwork(wifi,
+                tracked(policy(State.CONFIGURED, "wifi:saved"))));
+    }
+
+    /** Android 12+: a whole list that cannot be read (or reads empty) cannot rule another app's network out. */
+    @Test
+    public void anUnreadableWholeListKeepsTheSetupWizard() {
+        FakeWifi wifi = new FakeWifi();
+        WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+        wifi.allReadable = false;
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(policy(State.CONFIGURED, "wifi:saved"))));
+        FakeWifi failing = new FakeWifi();
+        failing.ownReadFails = true;
+        failing.put(3, "School", FakeWifi.US);
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(failing, tracked()));
+    }
+
+    /** Any release: a tracked network recorded as owned elsewhere keeps the wizard. */
+    @Test
+    public void aTrackedOwnedElsewhereNetworkKeepsTheSetupWizard() {
+        FakeWifi wifi = new FakeWifi();
+        WifiNetworkInstaller.install(wifi, SCHOOL, PASS.toCharArray());
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(
+                policy(State.CONFIGURED, "wifi:saved"), policy(State.CONFIGURED, WifiNetworkInstaller.OWNED_ELSEWHERE))));
+    }
+
+    /**
+     * Android 8 to 11: never hidden. Even a store where every tracked network is
+     * provably ours cannot rule out an untracked network another app saved.
+     */
+    @Test
+    public void beforeAndroid12TheSetupPackagesAreNeverHidden() {
+        FakeWifi wifi = new FakeWifi();
+        wifi.creatorKnown = false;
+        wifi.put(3, "School", LockdownPackages.SETUP_WIZARD);
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked()));
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi,
+                tracked(new SetupNetworkGuard.Tracked(false, State.CONFIGURED, "wifi:saved"))));
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(policy(State.FAILED, "wifi:add-failed"))));
+        // Every tracked network provably ours, one from the policy: still kept, the
+        // wizard's untracked "School" network would otherwise be deleted with it.
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(wifi, tracked(policy(State.CONFIGURED, "wifi:saved"),
+                new SetupNetworkGuard.Tracked(false, State.UNVERIFIED, "wifi:readback-unavailable"))));
+        // And with no other network listed at all (the list may be filtered).
+        FakeWifi empty = new FakeWifi();
+        empty.creatorKnown = false;
+        assertTrue(SetupNetworkGuard.mayDeleteNetwork(empty, tracked(policy(State.CONFIGURED, "wifi:saved"))));
+    }
+
+    @Test
+    public void theSetupPackagesIncludeTheWizardAndManagedProvisioning() {
+        assertTrue(LockdownPackages.SETUP_AND_PROVISIONING.contains(LockdownPackages.SETUP_WIZARD));
+        assertTrue(LockdownPackages.SETUP_AND_PROVISIONING.contains("com.android.managedprovisioning"));
+        for (String essential : LockdownPackages.ESSENTIAL_SYSTEM) {
+            assertFalse(essential, LockdownPackages.SETUP_AND_PROVISIONING.contains(essential));
+        }
     }
 
     @Test
