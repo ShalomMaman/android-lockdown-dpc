@@ -33,6 +33,9 @@ jobs:
     timeout-minutes: 5
     needs: [changes, unit-tests, lint, release-checks, pilot-channel]
     if: always()
+    # Only this job can write commit statuses, for the step at its end.
+    permissions:
+      statuses: write
     steps:
       - name: Require every Android job to pass
         env:
@@ -58,6 +61,18 @@ jobs:
               exit 1
             fi
           done
+
+      # The required check on main is the `local-verified` status, so a green
+      # verify satisfies it too: whichever finishes first, the local check or
+      # CI. The description says where it came from. Fork PRs never get it
+      # (their token cannot write statuses anyway, and this step is skipped).
+      - name: Satisfy the required local-verified status
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA"             -f state=success             -f context=local-verified             -f "description=satisfied by CI verify (run $GITHUB_RUN_ID)"             -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"             --silent
 
   changes:
     runs-on: ubuntu-latest

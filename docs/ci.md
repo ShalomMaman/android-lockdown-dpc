@@ -90,12 +90,21 @@ tools/check.sh --publish-status
   `verify` covers them; look at it before merging a change to `tools/`.
 - **It is trust-based.** Anyone with write access, and any token that can write
   commit statuses (including a workflow given `statuses: write`), can post
-  `local-verified`, and nothing proves which code ran. Only
-  `publish-pilot-release.yml` has `statuses: write`, and it posts only on its
-  own generated metadata commit, after the metadata-only check
-  ([pilot-release-automation.md](pilot-release-automation.md)). Give no other
-  workflow `statuses: write`. If `verify` is red on a PR, do not merge it until you
+  `local-verified`, and nothing proves which code ran. Two workflow jobs have
+  `statuses: write`, each posting only on one exact SHA:
+  - the `verify` job of Android CI, when it succeeds, on the PR head (or the
+    pushed commit), described "satisfied by CI verify". It is skipped for fork
+    PRs, whose token cannot write statuses anyway.
+  - `publish-pilot-release.yml`, on its own generated metadata commit after the
+    metadata-only check ([pilot-release-automation.md](pilot-release-automation.md)).
+
+  Give no other workflow `statuses: write`. Note that a same-repo PR runs its
+  own version of the workflow, so an author with write access could post the
+  status; that author could already post it with `gh`. If `verify` is red on a PR, do not merge it until you
   understand why, even when `local-verified` is green.
+- **Whichever finishes first.** Since 2026-12-02, by the owner's decision, a
+  green `verify` also posts `local-verified`. The local check and CI both
+  satisfy the required check, and the status description shows which one did.
 - To go back to CI-enforced merging, set the required check to `verify` with
   app "GitHub Actions" in the branch protection for `main`.
 
@@ -116,9 +125,16 @@ tools/check.sh --publish-status
 - ב-Windows התיאור מציין שבדיקות ה-Python של `tools/` לא רצו. `verify` מכסה
   אותן, אז לפני מיזוג שינוי ב-`tools/` כדאי להסתכל עליו.
 - **זה מבוסס אמון.** כל מי שיש לו הרשאת כתיבה, וכל טוקן שיכול לכתוב סטטוסים, יכול
-  לפרסם `local-verified`, ושום דבר לא מוכיח איזה קוד רץ. רק ל-`publish-pilot-release.yml`
-  יש הרשאת `statuses: write`, והוא מפרסם רק על קומיט ה-metadata שהוא עצמו יצר,
-  אחרי בדיקת ה-metadata. לא נותנים את ההרשאה הזאת לשום workflow אחר. אם `verify` אדום, לא ממזגים לפני שמבינים למה, גם כש-`local-verified` ירוק.
+  לפרסם `local-verified`, ושום דבר לא מוכיח איזה קוד רץ. לשני jobs בלבד יש
+  הרשאת `statuses: write`, וכל אחד מפרסם רק על SHA אחד מדויק:
+  - ה-job `verify` של Android CI, כשהוא מצליח, על ה-head של ה-PR (או על הקומיט שנדחף), עם
+    התיאור "satisfied by CI verify". ב-PR מ-fork הוא מדולג, וממילא הטוקן שם לא יכול לכתוב סטטוסים.
+  - `publish-pilot-release.yml`, על קומיט ה-metadata שהוא עצמו יצר, אחרי בדיקת ה-metadata.
+
+  לא נותנים את ההרשאה הזאת לשום workflow אחר. אם `verify` אדום, לא ממזגים לפני שמבינים למה, גם כש-`local-verified` ירוק.
+- **מי שמסיים ראשון.** מאז 2 בדצמבר 2026, בהחלטת הבעלים, `verify` ירוק מפרסם גם
+  `local-verified`. גם הבדיקה המקומית וגם ה-CI מספקות את הבדיקה החובה, והתיאור
+  של הסטטוס מראה מי מהן.
 - כדי לחזור למיזוג שנאכף על ידי CI: בהגנת הענף `main` קובעים את הבדיקה החובה
   ל-`verify` של האפליקציה "GitHub Actions".
 

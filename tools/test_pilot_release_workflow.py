@@ -93,6 +93,18 @@ class PilotReleaseWorkflowTest(unittest.TestCase):
         for leg in ("testDebugUnitTest", "testReleaseUnitTest", "testRemoteTestUnitTest", "lintRelease"):
             self.assertIn(f"tasks: {leg}", android_ci)
 
+    def test_green_verify_satisfies_local_verified_for_same_repo_only(self):
+        android_ci = ANDROID_CI.read_text(encoding="utf-8")
+        verify = android_ci[android_ci.index("\n  verify:"):android_ci.index("\n  changes:")]
+        self.assertIn("permissions:\n      statuses: write", verify)
+        step = verify[verify.index("Satisfy the required local-verified status"):]
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", step)
+        self.assertIn("success() &&", step)
+        self.assertIn("context=local-verified", step)
+        self.assertIn("satisfied by CI verify", step)
+        # The workflow default stays read-only.
+        self.assertIn("permissions:\n  contents: read\n", android_ci)
+
     def test_release_build_never_writes_shared_gradle_caches(self):
         setup = self.workflow.index("Set up Gradle")
         self.assertIn("cache-read-only: true", self.workflow[setup : setup + 400])
