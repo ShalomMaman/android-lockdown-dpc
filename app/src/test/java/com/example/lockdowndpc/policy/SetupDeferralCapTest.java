@@ -366,6 +366,68 @@ public class SetupDeferralCapTest {
         assertFalse(deferring(T0, 2L * MINUTE, BOOT));
     }
 
+    /**
+     * Issue #177: an incomplete record (a field missing, or one that cannot be read
+     * as a number, such as the counted time) is damaged and counts as the cap
+     * reached; a missing count never defaults to zero, with or without the sentinel.
+     * One case per test: the in-process end is kept per application.
+     */
+    @Test
+    public void aMissingCountedTimeCountsAsTheCapReachedNeverAsZero() {
+        assertDamagedRecordEndsTheDeferral("deferral_counted_millis", false, true);
+    }
+
+    @Test
+    public void anUnparsableCountedTimeCountsAsTheCapReached() {
+        assertDamagedRecordEndsTheDeferral("deferral_counted_millis", true, true);
+    }
+
+    @Test
+    public void aMissingCountedTimeWithoutTheSentinelStillCountsAsTheCapReached() {
+        assertDamagedRecordEndsTheDeferral("deferral_counted_millis", false, false);
+    }
+
+    @Test
+    public void aMissingStartCountsAsTheCapReached() {
+        assertDamagedRecordEndsTheDeferral("deferral_started_at", false, true);
+    }
+
+    @Test
+    public void anUnparsableMarkCountsAsTheCapReached() {
+        assertDamagedRecordEndsTheDeferral("deferral_mark_realtime", true, false);
+    }
+
+    @Test
+    public void aMissingBootMarkCountsAsTheCapReached() {
+        assertDamagedRecordEndsTheDeferral("deferral_mark_boot", false, true);
+    }
+
+    private void assertDamagedRecordEndsTheDeferral(String field, boolean unparsable, boolean sentinel) {
+        setupValue("0");
+        assertTrue(deferring(T0, 0L, BOOT));
+        assertTrue(deferring(T0, 5L * MINUTE, BOOT));
+        android.content.SharedPreferences prefs = context.getSharedPreferences("setup_policy", Context.MODE_PRIVATE);
+        assertTrue(prefs.contains(field));
+        android.content.SharedPreferences.Editor damage = prefs.edit();
+        if (unparsable) {
+            damage.putString(field, "x");
+        } else {
+            damage.remove(field);
+        }
+        assertTrue(damage.commit());
+        if (!sentinel) {
+            assertTrue(new java.io.File(context.getNoBackupFilesDir(),
+                    SetupPolicyStore.DEFERRAL_STARTED_SENTINEL).delete());
+        }
+
+        assertTrue(SetupPolicyStore.readDeferral(context).capReached());
+        assertFalse(deferring(T0, 6L * MINUTE, BOOT));
+        assertTrue(SetupPolicyStore.deferralCapReached(context));
+        assertEquals(SetupPolicyStore.END_STATE_LOST, SetupPolicyStore.readDeferralEndReason(context));
+        assertTrue(prefs.getBoolean("deferral_cap_reached", false));
+        assertFalse(deferring(T0, 7L * MINUTE, BOOT));
+    }
+
     /** Issue #177: a true first run has neither record nor sentinel and defers as before. */
     @Test
     public void aFirstRunWithoutTheSentinelStillStartsTheDeferral() {

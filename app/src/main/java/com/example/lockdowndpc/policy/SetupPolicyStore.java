@@ -32,7 +32,9 @@ import android.content.Context;
  * neither a checkpoint nor the cap alarm can be scheduled. A deferral record that
  * is missing although a deferral started before ({@link #DEFERRAL_STARTED_SENTINEL},
  * a no-backup file written before the first record) also ends it, so damaged
- * preferences never restart the window; a first run has neither. Once ended, a permanent
+ * preferences never restart the window; a first run has neither. A record with any
+ * field missing or unparsable (for example the counted time) is damaged and ends it
+ * the same way: a lost field never counts as zero. Once ended, a permanent
  * marker is saved with the reason (a checked {@code commit()}) and never cleared;
  * if that write fails, the end still holds for the rest of this process. After that
  * every pass hides as if setup were complete (the setup wizard itself is still left
@@ -225,19 +227,63 @@ public final class SetupPolicyStore {
         return readSavedDeferral(context);
     }
 
+    /** The keys every saved deferral record has; all are written in one commit. */
+    private static final String[] RECORD_KEYS = {
+            KEY_DEFERRAL_STARTED_AT, KEY_DEFERRAL_COUNTED,
+            KEY_DEFERRAL_MARK_REALTIME, KEY_DEFERRAL_MARK_BOOT};
+
+    /**
+     * The saved record. Null only when none of its fields exist (a first run, unless
+     * the sentinel says otherwise; see {@link #countDeferral}). A record with any field
+     * missing, of the wrong type or out of range is damaged and reads as ended
+     * ({@link #END_STATE_LOST}): a lost field never defaults to zero and so never
+     * restarts or lengthens the window.
+     */
     private static Deferral readSavedDeferral(Context context) {
         android.content.SharedPreferences prefs = prefs(context);
         boolean capReached = prefs.getBoolean(KEY_DEFERRAL_CAP_REACHED, false);
-        long started = prefs.getLong(KEY_DEFERRAL_STARTED_AT, 0L);
-        if (started <= 0L && !capReached) {
+        if (capReached) {
+            return new Deferral(readLongOr(prefs, KEY_DEFERRAL_STARTED_AT, 0L),
+                    Math.max(0L, readLongOr(prefs, KEY_DEFERRAL_COUNTED, 0L)),
+                    readLongOr(prefs, KEY_DEFERRAL_MARK_REALTIME, 0L),
+                    readLongOr(prefs, KEY_DEFERRAL_MARK_BOOT, -1L),
+                    true, prefs.getString(KEY_DEFERRAL_END_REASON, ""));
+        }
+        int present = 0;
+        for (String key : RECORD_KEYS) {
+            if (prefs.contains(key)) present++;
+        }
+        if (present == 0) {
             return null;
         }
-        return new Deferral(started,
-                Math.max(0L, prefs.getLong(KEY_DEFERRAL_COUNTED, 0L)),
-                prefs.getLong(KEY_DEFERRAL_MARK_REALTIME, 0L),
-                prefs.getLong(KEY_DEFERRAL_MARK_BOOT, -1L),
-                capReached,
-                capReached ? prefs.getString(KEY_DEFERRAL_END_REASON, "") : "");
+        if (present != RECORD_KEYS.length) {
+            return endedState(END_STATE_LOST);
+        }
+        long started;
+        long counted;
+        long markRealtime;
+        long markBoot;
+        try {
+            started = prefs.getLong(KEY_DEFERRAL_STARTED_AT, 0L);
+            counted = prefs.getLong(KEY_DEFERRAL_COUNTED, -1L);
+            markRealtime = prefs.getLong(KEY_DEFERRAL_MARK_REALTIME, -1L);
+            markBoot = prefs.getLong(KEY_DEFERRAL_MARK_BOOT, -1L);
+        } catch (ClassCastException unparsable) {
+            return endedState(END_STATE_LOST);
+        }
+        if (started <= 0L || counted < 0L || markRealtime < 0L || markBoot < 0L) {
+            return endedState(END_STATE_LOST);
+        }
+        return new Deferral(started, counted, markRealtime, markBoot, false, "");
+    }
+
+    /** A field of an ended record, read for display only; anything unreadable is the fallback. */
+    private static long readLongOr(android.content.SharedPreferences prefs, String key, long fallback) {
+        try {
+            return prefs.getLong(key, fallback);
+        } catch (ClassCastException unparsable) {
+            return fallback;
+        }
     }
 
     /**
@@ -285,6 +331,11 @@ public final class SetupPolicyStore {
                 // cleared preferences): never start a new window.
                 markCapReached(context, END_STATE_LOST);
                 return endedState(END_STATE_LOST);
+            }
+            if (previous != null && previous.capReached() && !prefs(context).getBoolean(KEY_DEFERRAL_CAP_REACHED, false)) {
+                // A damaged record (a field missing or unparsable): ended, never zero.
+                markCapReached(context, previous.endReason());
+                return readDeferral(context);
             }
             Deferral next = advance(previous, nowWall, nowRealtime, boot);
             if (next.equals(previous)) {
