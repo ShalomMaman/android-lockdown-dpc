@@ -461,8 +461,9 @@ class RemoteReanchorTest {
 
         val first = device.receive(RemoteDocument(DocumentType.KEY_SET, sign(device.root, keyset)),
             RemoteDocument(DocumentType.POLICY, sign(policyKey, policy)), recoveryDoc, commandDoc)
+        // By document: keyset, policy, recovery, command (recovery is processed before the policy).
         assertEquals(listOf(null, null, "remote-policy-unavailable", "remote-policy-unavailable"),
-            first.decisions.map { it.failure?.code })
+            first.decisions.sortedBy { it.index }.map { it.failure?.code })
         assertNull(device.engine.state.recovery)
         assertTrue(device.engine.state.commands.isEmpty())
         assertTrue(device.engine.reconcile().verified)
