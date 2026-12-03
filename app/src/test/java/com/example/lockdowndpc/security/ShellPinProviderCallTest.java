@@ -1,9 +1,12 @@
 package com.example.lockdowndpc.security;
 
+import android.content.ContentProvider;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.provider.Settings;
 
@@ -21,8 +24,10 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowBinder;
 import org.robolectric.shadows.ShadowSystemClock;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.security.KeyStoreSpi;
 import java.security.Provider;
@@ -35,6 +40,7 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import javax.crypto.spec.SecretKeySpec;
 
@@ -90,7 +96,7 @@ public class ShellPinProviderCallTest {
         for (int uid : refused) {
             ShadowBinder.setCallingUid(uid);
             for (String method : new String[]{METHODS[0], METHODS[1], METHODS[2], "unknown", null}) {
-                for (Bundle extras : new Bundle[]{null, extras(PIN, NEW_PIN)}) {
+                for (Bundle extras : new Bundle[]{null, generatedNonce()}) {
                     Bundle result = provider.call(method, null, extras);
                     assertEquals("uid=" + uid, ShellPinProvider.STATUS_REFUSED_CALLER, status(result));
                     assertEquals(Set.of(ShellPinProvider.KEY_STATUS), result.keySet());
@@ -164,10 +170,10 @@ public class ShellPinProviderCallTest {
 
     @Test
     public void recoveryCodesAreOnlyReturnedWhenAsked() {
-        Bundle set = provider.call(METHODS[0], null, extras(null, PIN, false));
+        Bundle set = provider.call(METHODS[0], null, stage(provider, METHODS[0], PIN, new Bundle()));
         assertEquals(Set.of(ShellPinProvider.KEY_STATUS), set.keySet());
         assertEquals(ShellPinProvider.STATUS_OK, status(set));
-        Bundle replaced = provider.call(METHODS[2], null, extras(PIN, NEW_PIN, false));
+        Bundle replaced = provider.call(METHODS[2], null, stage(provider, METHODS[2], PIN + "\n" + NEW_PIN, new Bundle()));
         assertEquals(Set.of(ShellPinProvider.KEY_STATUS), replaced.keySet());
         assertEquals(ShellPinProvider.STATUS_MATCH, status(verify(NEW_PIN)));
         assertNull(prefs.getString("recovery_salt", null));
@@ -183,14 +189,14 @@ public class ShellPinProviderCallTest {
         assertEquals(ShellPinProvider.STATUS_OK, status(call(ShellPinProvider.METHOD_DISABLE, null, null)));
         var before = prefs.getAll();
         for (String method : METHODS) {
-            assertEquals(ShellPinProvider.STATUS_DISABLED, status(call(method, PIN, NEW_PIN)));
+            String current = ShellPinProvider.METHOD_REPLACE.equals(method) ? PIN : null;
+            assertEquals(ShellPinProvider.STATUS_DISABLED, status(call(method, current, NEW_PIN)));
         }
         assertEquals(before, prefs.getAll());
         assertEquals(ShellPinProvider.STATUS_CONSOLE_SESSION_REQUIRED,
                 status(call(ShellPinProvider.METHOD_ENABLE, PIN, null)));
         // A component re-enabled from the shell does not bypass the stored switch.
-        assertEquals(ShellPinProvider.STATUS_DISABLED, status(attached(context).call(
-                METHODS[1], null, extras(null, PIN))));
+        assertEquals(ShellPinProvider.STATUS_DISABLED, status(call(attached(context), METHODS[1], null, PIN)));
 
         assertEquals(AdminPinStore.Status.SUCCESS, AdminPinStore.verifyAndUnlock(context, PIN).status());
         assertEquals(ShellPinProvider.STATUS_OK, status(call(ShellPinProvider.METHOD_ENABLE, null, null)));
@@ -347,7 +353,7 @@ public class ShellPinProviderCallTest {
         setPin();
         var before = prefs.getAll();
         for (String method : new String[]{null, "", "reset", "VERIFY", "verify ", "x".repeat(100_000)}) {
-            assertError("unknown-method", call(method, PIN, NEW_PIN));
+            assertError("unknown-method", provider.call(method, null, null));
         }
         assertEquals(before, prefs.getAll());
     }
@@ -355,50 +361,92 @@ public class ShellPinProviderCallTest {
     @Test
     public void missingArgumentsAreRefusedWithoutUsingAnAttempt() {
         Bundle wrongType = new Bundle();
-        wrongType.putInt(ShellPinProvider.EXTRA_PIN, 123456);
-        wrongType.putInt(ShellPinProvider.EXTRA_CURRENT, 123456);
-        for (Bundle missing : new Bundle[]{null, new Bundle(), wrongType}) {
-            assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[0], null, missing)));
-        }
+        wrongType.putInt(ShellPinTransfer.EXTRA_NONCE, 1);
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[0], null, wrongType)));
         assertFalse(AdminPinStore.hasPin(context));
 
         setPin();
         var before = prefs.getAll();
         for (Bundle missing : new Bundle[]{null, new Bundle(), wrongType}) {
-            assertError("verify-failed", provider.call(METHODS[1], null, missing));
+            assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[1], null, missing)));
             assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[2], null, missing)));
         }
-        // The PIN is an extra; the call argument is ignored.
-        assertError("verify-failed", provider.call(METHODS[1], PIN, null));
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[1], PIN, null)));
         assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(call(METHODS[2], PIN, null)));
-        assertError("verify-failed", call(METHODS[2], null, NEW_PIN));
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(call(METHODS[2], null, NEW_PIN)));
         assertEquals(before, prefs.getAll());
     }
 
     @Test
-    public void oversizedArgumentsAreRefusedAndAnOversizedGuessIsCharged() {
-        String[] oversized = {"1234567890123", "1".repeat(100_000)};
-        for (String pin : oversized) {
-            assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(call(METHODS[0], null, pin)));
-        }
+    public void overlongGuessWithinTransferBoundStillUsesAnAttempt() {
+        String pin = "1234567890123";
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(call(METHODS[0], null, pin)));
         assertFalse(AdminPinStore.hasPin(context));
 
         setPin();
         String verifier = prefs.getString("pin_verifier", null);
-        for (String pin : oversized) {
-            assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(call(METHODS[2], PIN, pin)));
-        }
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(call(METHODS[2], PIN, pin)));
         assertEquals(0, prefs.getInt("pin_failures", -1));
-
-        for (String pin : oversized) {
-            assertEquals(ShellPinProvider.STATUS_MISMATCH, status(verify(pin)));
-            assertEquals(1, prefs.getInt("pin_failures", -1));
-            assertEquals(ShellPinProvider.STATUS_MISMATCH, status(call(METHODS[2], pin, NEW_PIN)));
-            assertEquals(2, prefs.getInt("pin_failures", -1));
-            // Restore both budgets on the device before the next pair.
-            assertEquals(AdminPinStore.Status.SUCCESS, AdminPinStore.verify(context, PIN).status());
-        }
+        assertEquals(ShellPinProvider.STATUS_MISMATCH, status(verify(pin)));
+        assertEquals(1, prefs.getInt("pin_failures", -1));
+        assertEquals(ShellPinProvider.STATUS_MISMATCH, status(call(METHODS[2], pin, NEW_PIN)));
+        assertEquals(2, prefs.getInt("pin_failures", -1));
         assertEquals(verifier, prefs.getString("pin_verifier", null));
+    }
+
+    @Test
+    public void aNonceIsConsumedEvenWhenThePinIsWrong() {
+        setPin();
+        Bundle transfer = stage(provider, METHODS[1], WRONG_PIN, new Bundle());
+        assertEquals(ShellPinProvider.STATUS_MISMATCH, status(provider.call(METHODS[1], null, transfer)));
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[1], null, transfer)));
+        assertEquals(1, prefs.getInt("pin_failures", -1));
+    }
+
+    @Test
+    public void aNonceExpiresAndCannotBeUsedForAnotherMethod() {
+        Bundle expired = stage(provider, METHODS[0], PIN, new Bundle());
+        ShadowSystemClock.advanceBy(Duration.ofMillis(ShellPinTransfer.TTL_MILLIS));
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[0], null, expired)));
+
+        Bundle otherMethod = stage(provider, METHODS[0], PIN, new Bundle());
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[1], null, otherMethod)));
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[0], null, otherMethod)));
+        assertFalse(AdminPinStore.hasPin(context));
+    }
+
+    @Test
+    public void oversizedAndMalformedTransfersAreDiscarded() {
+        setPin();
+        var before = prefs.getAll();
+        for (String payload : List.of("1".repeat(ShellPinTransfer.MAX_BYTES) + "\n", PIN + "\n" + NEW_PIN + "\n",
+                "", PIN)) {
+            Bundle transfer = stageBytes(provider, METHODS[1], payload, new Bundle());
+            assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[1], null, transfer)));
+            assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[1], null, transfer)));
+        }
+        assertEquals(before, prefs.getAll());
+    }
+
+    @Test
+    public void nonShellCannotOpenTheWritePipeOrConsumeAStagedPin() {
+        Bundle transfer = stage(provider, METHODS[0], PIN, new Bundle());
+        ShadowBinder.setCallingUid(Process.ROOT_UID);
+        assertThrows(SecurityException.class, () -> provider.openFile(transferUri(METHODS[0], generatedNonce()), "w"));
+        assertEquals(ShellPinProvider.STATUS_REFUSED_CALLER, status(provider.call(METHODS[0], null, transfer)));
+        ShadowBinder.setCallingUid(Process.SHELL_UID);
+        assertEquals(ShellPinProvider.STATUS_OK, status(provider.call(METHODS[0], null, transfer)));
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[0], null, transfer)));
+    }
+
+    @Test
+    public void legacyExtrasAreRefusedAndDiscardTheSuppliedTransfer() {
+        Bundle transfer = stage(provider, METHODS[0], PIN, new Bundle());
+        transfer.putString(ShellPinProvider.EXTRA_PIN, PIN);
+        assertEquals(ShellPinTransfer.STATUS_STDIN_REQUIRED, status(provider.call(METHODS[0], null, transfer)));
+        transfer.remove(ShellPinProvider.EXTRA_PIN);
+        assertEquals(ShellPinProvider.STATUS_INVALID_PIN, status(provider.call(METHODS[0], null, transfer)));
+        assertFalse(AdminPinStore.hasPin(context));
     }
 
     @Test
@@ -408,13 +456,13 @@ public class ShellPinProviderCallTest {
         SharedPreferences store = failing.preferences();
         ShellPinProvider faulted = attached(withStore("admin_security", store));
         String verifier = store.getString("pin_verifier", null);
-        assertError("verify-failed", faulted.call(METHODS[1], null, extras(null, PIN)));
-        assertError("verify-failed", faulted.call(METHODS[2], null, extras(PIN, NEW_PIN)));
+        assertError("verify-failed", call(faulted, METHODS[1], null, PIN));
+        assertError("verify-failed", call(faulted, METHODS[2], PIN, NEW_PIN));
         assertEquals(verifier, store.getString("pin_verifier", null));
 
         failing.failCommit = false;
         assertEquals(ShellPinProvider.STATUS_MATCH,
-                status(faulted.call(METHODS[1], null, extras(null, PIN))));
+                status(call(faulted, METHODS[1], null, PIN)));
     }
 
     @Test
@@ -432,7 +480,7 @@ public class ShellPinProviderCallTest {
 
     @Test
     public void aProviderWithoutAContextIsRefused() {
-        assertError("context-unavailable", new ShellPinProvider().call(METHODS[1], null, extras(null, PIN)));
+        assertError("context-unavailable", new ShellPinProvider().call(METHODS[1], null, null));
     }
 
     private Context withStore(String replaced, SharedPreferences store) {
@@ -450,7 +498,8 @@ public class ShellPinProviderCallTest {
     }
 
     private static ShellPinProvider attached(Context context) {
-        ShellPinProvider provider = new ShellPinProvider();
+        // Robolectric models a pipe with two descriptors over a temporary file.
+        ShellPinProvider provider = new ShellPinProvider(new ShellPinTransfer(reader -> true));
         provider.attachInfo(context, null);
         return provider;
     }
@@ -466,25 +515,42 @@ public class ShellPinProviderCallTest {
     }
 
     private Bundle call(String method, String current, String pin) {
-        return provider.call(method, null, extras(current, pin));
+        return call(provider, method, current, pin);
     }
 
-    private static Bundle extras(String current, String pin) {
-        return extras(current, pin, true);
-    }
-
-    private static Bundle extras(String current, String pin, boolean revealRecovery) {
+    private static Bundle call(ShellPinProvider provider, String method, String current, String pin) {
         Bundle extras = new Bundle();
-        if (revealRecovery) {
-            extras.putBoolean(ShellPinProvider.EXTRA_REVEAL_RECOVERY, true);
-        }
-        if (current != null) {
-            extras.putString(ShellPinProvider.EXTRA_CURRENT, current);
-        }
+        extras.putBoolean(ShellPinProvider.EXTRA_REVEAL_RECOVERY, true);
         if (pin != null) {
-            extras.putString(ShellPinProvider.EXTRA_PIN, pin);
+            String payload = current == null ? pin : current + "\n" + pin;
+            stage(provider, method, payload, extras);
+        }
+        return provider.call(method, null, extras);
+    }
+
+    static Bundle stage(ContentProvider target, String method, String payload, Bundle extras) {
+        return stageBytes(target, method, payload + "\n", extras);
+    }
+
+    private static Bundle stageBytes(ContentProvider target, String method, String payload, Bundle extras) {
+        extras.putAll(generatedNonce());
+        try (OutputStream stream = new ParcelFileDescriptor.AutoCloseOutputStream(
+                target.openFile(transferUri(method, extras), "w"))) {
+            stream.write(payload.getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException exception) {
+            throw new AssertionError(exception);
         }
         return extras;
+    }
+
+    private static Bundle generatedNonce() {
+        Bundle bundle = new Bundle();
+        bundle.putString(ShellPinTransfer.EXTRA_NONCE, UUID.randomUUID().toString().replace("-", ""));
+        return bundle;
+    }
+
+    private static Uri transferUri(String method, Bundle extras) {
+        return Uri.parse("content://provider/pin/" + method + "/" + extras.getString(ShellPinTransfer.EXTRA_NONCE));
     }
 
     private static String status(Bundle result) {

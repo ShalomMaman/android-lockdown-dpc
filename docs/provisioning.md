@@ -235,7 +235,8 @@ any reset. The next policy pass writes the new list and reads it back.
 
 The same can be done over ADB through the PIN-guarded shell bridge
 (`content://<applicationId>.shellkiosk`, with `$uri` and `$pin` set up as in
-[the PowerShell example](#example-the-two-school-sites-from-powershell)). It
+[the PowerShell example](#example-the-two-school-sites-from-powershell)). Define
+[`Invoke-BridgePin`](shell-pin-bridge.md#powershell) before issuing a PIN call. It
 calls the same two writer entry points, and each change runs a verified
 policy pass before the call returns (`verified=true|false|timeout|paused`).
 
@@ -249,7 +250,7 @@ adb shell content call --uri $uri --method frp-status
 Confirm the IDs that arrived in the QR code by repeating them exactly:
 
 ```powershell
-adb shell content call --uri $uri --method frp-confirm --extra "pin:s:$pin" --extra "accounts:s:<id1>,<id2>"
+Invoke-BridgePin $uri frp-confirm $pin --extra "accounts:s:<id1>,<id2>"
 ```
 
 Replace the list. Type it twice: both copies must name the same IDs, which is
@@ -257,13 +258,13 @@ the shell's equivalent of the console's confirmation screen. A mismatch or an
 invalid ID is refused before the PIN is checked, so it costs no attempt.
 
 ```powershell
-adb shell content call --uri $uri --method frp-set --extra "pin:s:$pin" --extra "accounts:s:<id1>,<id2>" --extra "confirm-accounts:s:<id1>,<id2>"
+Invoke-BridgePin $uri frp-set $pin --extra "accounts:s:<id1>,<id2>" --extra "confirm-accounts:s:<id1>,<id2>"
 ```
 
 Remove the owner accounts:
 
 ```powershell
-adb shell content call --uri $uri --method frp-set --extra "pin:s:$pin" --extra clear:b:true
+Invoke-BridgePin $uri frp-set $pin --extra clear:b:true
 ```
 
 A device later moved to remote management keeps whatever FRP it has. Remote
@@ -1270,16 +1271,18 @@ administrator PIN over ADB through Maakeh's shell-only provider
 (`<applicationId>.shellpin`, i.e. `il.co.shalommaman.deviceguard.shellpin`;
 `com.example.lockdowndpc.shellpin` only on devices still on the retired ID).
 
-```bash
-# Set the initial administrator PIN (6 to 12 digits; refuses if a PIN already exists)
-adb shell content call --uri content://<authority> --method set-initial --extra pin:s:<PIN>
+Define [`Invoke-BridgePin`](shell-pin-bridge.md#powershell) and set `$uri` to the
+`shellpin` provider URI. Read the PIN values into variables using a hidden
+prompt or the credential store.
 
-# Verify the administrator PIN (goes through the normal progressive lockout policy)
-adb shell content call --uri content://<authority> --method verify --extra pin:s:<PIN>
-
-# Replace the administrator PIN (requires the current PIN and rotates the recovery code)
-adb shell content call --uri content://<authority> --method replace \
-  --extra current:s:<CURRENT_PIN> --extra pin:s:<NEW_PIN>
+```powershell
+# Sets the first PIN (6 to 12 digits).
+Invoke-BridgePin $uri set-initial $pin
+# Verifies the current PIN.
+Invoke-BridgePin $uri verify $cur
+# Replaces the current PIN and requests a fresh recovery code.
+Invoke-BridgePin $uri replace "$cur`n$pin" --extra reveal-recovery:b:true
+Remove-Variable cur, pin
 ```
 
 The provider accepts only the ADB shell caller (UID `2000`) and refuses every
@@ -1290,8 +1293,9 @@ so treat the provider as reachable whenever USB debugging is allowed on the
 device. Within that boundary, `set-initial` only works when no PIN is
 configured, and `verify` and `replace` enforce the same progressive lockout
 policy as the on-screen PIN prompt (and do not accept a recovery code). On
-success, `set-initial` and `replace` return `status=ok` together with the
-generated `recovery` code — store that recovery code safely off the device. If
+success, `set-initial` and `replace` return `status=ok`. Add
+`--extra reveal-recovery:b:true` to request a recovery code and store the
+returned `recovery` safely off the device. If
 the PIN was saved but rotating the recovery code failed, the call returns
 `status=pin-saved-recovery-failed` with an error `code` so the caller knows the
 new PIN took effect and must generate a recovery code separately. A successful
@@ -1302,8 +1306,8 @@ The PIN is saved before the recovery code is rotated. If the call ends without
 a result in between (for example, the app process is killed), the new PIN is
 already active but the previous recovery code stays valid, or no recovery code
 exists after `set-initial`. Check which PIN is active with `verify`, then run
-`replace` with that PIN as both `current` and `pin`: it keeps the PIN, rotates
-the recovery code and returns the new one. The same command recovers from
+`replace` with that PIN on both input lines and request a recovery code. The call keeps
+the PIN and returns a fresh recovery code. The same command recovers from
 `pin-saved-recovery-failed`, with two exceptions:
 
 - `recovery-pin-reset-pending`: a recovery code was just used on the device.
@@ -1312,10 +1316,8 @@ the recovery code and returns the new one. The same command recovers from
 - `recovery-code-mode-refused`: the device is no longer managed by a local
   PIN, so the provider cannot issue a recovery code.
 
-> **Security note.** The PIN passed via `--extra` appears briefly in the
-> device's shell process list (and in the computer's shell history if typed
-> interactively). Run these commands only over USB on a trusted computer, and
-> never log or commit the PIN or the returned recovery code.
+[`dg.py set-pin`](../tools/README.md#managing-a-tablet-from-the-computer-dgpy)
+can set the first PIN and save the recovery code in the credential store.
 
 ## Remote kiosk configuration over ADB
 
@@ -1330,32 +1332,33 @@ tile labels, and because driving the console over ADB is fragile.
 | `status` | none | Mode, state, `locked`, tiles (`siteN-label`, `siteN-label-b64`, `siteN-url`), `extra-origins`, `protection`, and `readback` (`ok` or the mismatches between the device and the stored profile). Never a PIN. |
 | `get-policy` | none | The whole local policy as one JSON document (`policy`, and `policy-b64`). See [the local policy document](#the-local-policy-document). |
 | `validate-policy` | `policy` or `policy-b64` | Dry run: the schema and the console's rules, nothing is written, no PIN. |
-| `apply-policy` | `pin`, `policy` or `policy-b64` | Validates the whole document first, then applies it section by section through the console's own writers and audit log. |
-| `set-multi-site` | `pin`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `app1-package` … `app4-package` with optional `appN-label`, optional `extra-origins`, optional `lock:b:true` or `lock:b:false` | Shortcut for a kiosk-only `apply-policy`. Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`. Saving re-arms a locked kiosk, as in the console; without a `lock` extra the previous lock state is restored in the same call. |
-| `lock` | `pin` | Same as the console's "lock the device now": enters kiosk and brings the kiosk host forward. |
-| `unlock` | `pin` | Same as the console's exit. |
+| `apply-policy` | `pin-nonce`, `policy` or `policy-b64` | Validates the whole document first, then applies it section by section through the console's own writers and audit log. |
+| `set-multi-site` | `pin-nonce`, `site1-label`/`site1-url` … `site4-label`/`site4-url`, optional `app1-package` … `app4-package` with optional `appN-label`, optional `extra-origins`, optional `lock:b:true` or `lock:b:false` | Shortcut for a kiosk-only `apply-policy`. Validates exactly like the console (`KioskConfigValidator`/`KioskSites`) and stores the profile through `KioskController`. Saving re-arms a locked kiosk, as in the console; without a `lock` extra the previous lock state is restored in the same call. |
+| `lock` | `pin-nonce` | Same as the console's "lock the device now": enters kiosk and brings the kiosk host forward. |
+| `unlock` | `pin-nonce` | Same as the console's exit. |
 | `frp-status`, `frp-set`, `frp-confirm` | see [FRP](#factory-reset-protection-accounts) | The owner's factory reset protection accounts. |
-| `reapply` | `pin` | The console's "apply protection": a full verified policy pass (`code=applied`). |
-| `lock-screen` | `pin` | Locks the screen now (`DevicePolicyManager.lockNow`). |
-| `health` | `pin` | The health report the console exports (`health`, `health-b64`). |
-| `audit` | `pin` | The audit log as the console shows it (`audit`, `audit-b64`). |
-| `update-check` | `pin` | Checks the signed update channel now (`update-up_to_date`, `update-installing`, `update-busy`, `update-failed`, `update-disabled`). |
-| `maintenance` | `pin`, `open` (capabilities, e.g. `wifi_settings,app_store_access`) and `minutes` (1 to 240), or `cancel:b:true` | Opens a bounded maintenance window, or ends the open one, through the console's maintenance guard (same bounds, restore and audit). |
-| `session-clear` | `pin` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache. Returns `session-cleared` on success, `session-clear-failed` when clearing fails, or `session-clear-timeout` if the shell stops waiting. |
+| `reapply` | `pin-nonce` | The console's "apply protection": a full verified policy pass (`code=applied`). |
+| `lock-screen` | `pin-nonce` | Locks the screen now (`DevicePolicyManager.lockNow`). |
+| `health` | `pin-nonce` | The health report the console exports (`health`, `health-b64`). |
+| `audit` | `pin-nonce` | The audit log as the console shows it (`audit`, `audit-b64`). |
+| `update-check` | `pin-nonce` | Checks the signed update channel now (`update-up_to_date`, `update-installing`, `update-busy`, `update-failed`, `update-disabled`). |
+| `maintenance` | `pin-nonce`, `open` (capabilities, e.g. `wifi_settings,app_store_access`) and `minutes` (1 to 240), or `cancel:b:true` | Opens a bounded maintenance window, or ends the open one, through the console's maintenance guard (same bounds, restore and audit). |
+| `session-clear` | `pin-nonce` | The console's "End the lesson now": clears the kiosk sites' sign-ins, cookies, storage and cache. Returns `session-cleared` on success, `session-clear-failed` when clearing fails, or `session-clear-timeout` if the shell stops waiting. |
 
 Rules:
 
 - Only the ADB shell (UID `2000`) is served, like `shellpin`.
-- Every change needs the administrator `pin`. It goes through the same
-  progressive lockout as the on-screen prompt and is charged to the **same**
+- Every change needs the administrator PIN through the [stdin transfer](shell-pin-bridge.md).
+  The PIN goes through the same progressive lockout as the on-screen prompt
+  and is charged to the **same**
   small shell-only attempt budget as `shellpin` (3 attempts in all, below the
   first on-device penalty; an on-device unlock restores it). A recovery code is
   not accepted. A correct PIN opens no console session; it authorizes that one
   kiosk change only.
-- Any extra may be given in base64 (UTF-8) instead by adding `-b64` to its name,
-  e.g. `site1-label-b64`, `site2-url-b64`, `extra-origins-b64`. Use this from
-  PowerShell or any shell that may re-encode Hebrew. Giving both forms of one
-  extra is refused.
+- Text fields such as the site label, URL and extra origins can use the
+  base64 (UTF-8) forms `site1-label-b64`, `site2-url-b64` and `extra-origins-b64`.
+  Use these from PowerShell or any shell that may re-encode Hebrew. Supply one
+  form of each field.
 - `extra-origins` takes bare HTTPS origins separated by commas, spaces or
   newlines.
 - An unknown extra (a typo such as `site1-lable`) is refused before the PIN is
@@ -1732,7 +1735,7 @@ adb shell content call --uri $uri --method validate-policy --extra "policy-b64:s
 ```
 
 ```powershell
-adb shell content call --uri $uri --method apply-policy --extra "pin:s:$pin" --extra "policy-b64:s:$(B64 $json)"
+Invoke-BridgePin $uri apply-policy $pin --extra "policy-b64:s:$(B64 $json)"
 ```
 
 To start from the device's current state, save `get-policy`'s `policy-b64`,
@@ -1794,10 +1797,13 @@ function B64([string]$s) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBy
 $uri = 'content://com.example.lockdowndpc.shellkiosk'
 ```
 
-Store the two sites with Hebrew labels and lock, in one call:
+Define [`Invoke-BridgePin`](shell-pin-bridge.md#powershell) in this session.
+Set `$site1Url` and `$site2Url` to the desired site URLs, and
+`$allowedOrigins` to the additional allowed origins. Then store the two
+sites with Hebrew labels and lock:
 
 ```powershell
-adb shell content call --uri $uri --method set-multi-site --extra "pin:s:$pin" --extra "site1-label-b64:s:$(B64 'מעקב למידה')" --extra "site1-url:s:https://maakav-lemida.com" --extra "site2-label-b64:s:$(B64 'קידום קריאה')" --extra "site2-url:s:https://kidumlemida.com" --extra "extra-origins:s:https://kvofzfquirmrvuvmyceu.supabase.co" --extra lock:b:true
+Invoke-BridgePin $uri set-multi-site $pin --extra "site1-label-b64:s:$(B64 'מעקב למידה')" --extra "site1-url:s:$site1Url" --extra "site2-label-b64:s:$(B64 'קידום קריאה')" --extra "site2-url:s:$site2Url" --extra "extra-origins:s:$allowedOrigins" --extra lock:b:true
 ```
 
 Add an installed reading app as a third tile (`appN-package`, optional
@@ -1807,7 +1813,7 @@ extras removes the app tiles. The `status` method lists them as
 `appN-package` / `appN-label`:
 
 ```powershell
-adb shell content call --uri $uri --method set-multi-site --extra "pin:s:$pin" --extra "site1-label-b64:s:$(B64 'מעקב למידה')" --extra "site1-url:s:https://maakav-lemida.com" --extra "site2-label-b64:s:$(B64 'קידום קריאה')" --extra "site2-url:s:https://kidumlemida.com" --extra "extra-origins:s:https://kvofzfquirmrvuvmyceu.supabase.co" --extra "app1-package:s:org.example.reader" --extra "app1-label-b64:s:$(B64 'ספרייה')" --extra lock:b:true
+Invoke-BridgePin $uri set-multi-site $pin --extra "site1-label-b64:s:$(B64 'מעקב למידה')" --extra "site1-url:s:$site1Url" --extra "site2-label-b64:s:$(B64 'קידום קריאה')" --extra "site2-url:s:$site2Url" --extra "extra-origins:s:$allowedOrigins" --extra "app1-package:s:org.example.reader" --extra "app1-label-b64:s:$(B64 'ספרייה')" --extra lock:b:true
 ```
 
 A browser, a store, Settings, a social app, or an app that is not installed is
@@ -1821,37 +1827,25 @@ adb shell content call --uri $uri --method status
 ```
 
 ```powershell
-adb shell content call --uri $uri --method unlock --extra "pin:s:$pin"
+Invoke-BridgePin $uri unlock $pin
 ```
 
 ```powershell
-adb shell content call --uri $uri --method lock --extra "pin:s:$pin"
+Invoke-BridgePin $uri lock $pin
 ```
 
 ```powershell
 Remove-Variable pin
 ```
 
-The base64 strings contain no spaces, so the PowerShell form needs no inner
-quoting. From a UTF-8 bash shell (macOS, Linux, Git Bash) the plain Hebrew
-labels work too; quote each extra once for the device shell, because `adb
-shell` joins its arguments into one command line:
-
-```bash
-adb shell "content call --uri content://com.example.lockdowndpc.shellkiosk --method set-multi-site \
-  --extra pin:s:$PIN \
-  --extra 'site1-label:s:מעקב למידה' --extra site1-url:s:https://maakav-lemida.com \
-  --extra 'site2-label:s:קידום קריאה' --extra site2-url:s:https://kidumlemida.com \
-  --extra extra-origins:s:https://kvofzfquirmrvuvmyceu.supabase.co --extra lock:b:true"
-```
+The base64 strings contain no spaces. From Bash, use the same
+[stdin transfer](shell-pin-bridge.md#bash) with `set-multi-site` as the method and
+include the kiosk extras on the follow-up call.
 
 `status` prints every label twice, as text and as `siteN-label-b64`; decode the
 second in PowerShell with
 `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('<value>'))` when
 the console shows the Hebrew garbled.
-
-The same security note applies as for `shellpin`: the PIN is briefly visible in
-the device's process list while the call runs.
 
 ## Prove Device Owner took effect
 

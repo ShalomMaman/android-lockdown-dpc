@@ -8,12 +8,14 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.policy.AuditEvent;
 import com.example.lockdowndpc.policy.AuditLog;
 
+import java.io.FileNotFoundException;
 import java.util.Set;
 
 /**
@@ -77,6 +79,16 @@ public final class ShellPinProvider extends ContentProvider {
             "recovery-code-save-failed",
             "recovery-code-create-failed"
     );
+
+    private final ShellPinTransfer pinTransfer;
+
+    public ShellPinProvider() {
+        this(new ShellPinTransfer());
+    }
+
+    ShellPinProvider(ShellPinTransfer pinTransfer) {
+        this.pinTransfer = pinTransfer;
+    }
 
     /** Neither {@code verify} nor {@code replaceWithCurrent} may leave a recovery grant live. */
     interface PinStore {
@@ -145,12 +157,24 @@ public final class ShellPinProvider extends ContentProvider {
     }
 
     @Override
+    public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        return pinTransfer.open(Binder.getCallingUid(), uri, mode);
+    }
+
+    @Override
     @SuppressLint("InlinedApi")
     public Bundle call(String method, String arg, Bundle extras) {
         if (Binder.getCallingUid() != Process.SHELL_UID) {
             return statusBundle(STATUS_REFUSED_CALLER);
         }
         try {
+            boolean legacyPin = extras != null && (extras.containsKey(EXTRA_PIN) || extras.containsKey(EXTRA_CURRENT));
+            String nonce = extras == null ? null : extras.getString(ShellPinTransfer.EXTRA_NONCE);
+            boolean replace = METHOD_REPLACE.equals(method);
+            ShellPinTransfer.Credentials credentials = pinTransfer.consume(legacyPin ? null : method, nonce, replace);
+            if (legacyPin) {
+                return statusBundle(ShellPinTransfer.STATUS_STDIN_REQUIRED);
+            }
             Context context = getContext();
             if (context == null) {
                 return errorBundle("context-unavailable");
@@ -159,14 +183,16 @@ public final class ShellPinProvider extends ContentProvider {
             if (appContext == null) {
                 appContext = context;
             }
-            String pin = extras == null ? null : extras.getString(EXTRA_PIN);
-            String current = extras == null ? null : extras.getString(EXTRA_CURRENT);
             boolean revealRecovery = extras != null && extras.getBoolean(EXTRA_REVEAL_RECOVERY, false);
+            if (credentials == null && (replace || METHOD_SET_INITIAL.equals(method) || METHOD_VERIFY.equals(method)
+                    || (extras != null && extras.containsKey(ShellPinTransfer.EXTRA_NONCE)))) {
+                return statusBundle(STATUS_INVALID_PIN);
+            }
             Result result = handleCall(
                     Binder.getCallingUid(),
                     method,
-                    current,
-                    pin,
+                    credentials == null ? null : credentials.current(),
+                    credentials == null ? null : credentials.pin(),
                     revealRecovery,
                     new AndroidPinStore(appContext)
             );
@@ -394,7 +420,7 @@ public final class ShellPinProvider extends ContentProvider {
             String[] selectionArgs,
             String sortOrder
     ) {
-        throw new UnsupportedOperationException("ShellPinProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     @Override
@@ -404,17 +430,17 @@ public final class ShellPinProvider extends ContentProvider {
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
-        throw new UnsupportedOperationException("ShellPinProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public int delete(Uri uri, String selection, String[] selectionArgs) {
-        throw new UnsupportedOperationException("ShellPinProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
-        throw new UnsupportedOperationException("ShellPinProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     static class AndroidPinStore implements PinStore {

@@ -1,60 +1,62 @@
-# ADB shell PIN bridge: limits and switch-off
+# ADB shell PIN bridge
 
-The commands in [provisioning](provisioning.md#setting-the-admin-pin-from-a-computer)
-keep working. The shell path is narrower than the on-device PIN prompt:
+The shell path applies to both local PIN management and kiosk commands.
 
-- **Recovery codes are opt-in.** `set-initial` and `replace` no longer generate
-  or print a recovery code unless asked, so nothing secret lands in terminal
-  scrollback or automation logs. Ask explicitly when you need one, and store it
-  off the device:
+- **Recovery codes are opt-in.** Add `--extra reveal-recovery:b:true` to
+  `set-initial` or `replace` when you need a recovery code. Store the returned
+  code off the device. Without that extra, an existing recovery code stays
+  valid. The administrator console can also generate a code.
+- **Separate attempt budget.** After three wrong PINs from the shell, the
+  bridge returns `shell-locked` until the administrator unlocks on the device.
+  The on-device progressive lockout also applies to shell attempts.
+- **Switch the bridge off after provisioning.** Call `disable` on the
+  `shellpin` provider. This setting also disables the kiosk bridge. To restore
+  it, unlock the administrator console and call `enable` on `shellpin` while
+  the console is unlocked. Neither method requires a PIN transfer.
 
-  ```bash
-  adb shell content call --uri content://<authority> --method set-initial \
-    --extra pin:s:<PIN> --extra reveal-recovery:b:true
-  ```
+## Sending a PIN over standard input
 
-  Without the extra the call returns `status=ok` only, and any existing
-  recovery code stays valid. A recovery code can also be created on the device
-  from the administrator console.
+Use `dg.py` for supported commands. For other methods, send the PIN to
+`content write` over standard input with `adb shell -T`. Append `/pin/<method>/<nonce>` to the
+same provider URI used for `content call`. Use a fresh random nonce of 32
+lowercase hexadecimal characters. After the write finishes, call the original
+method with `--extra pin-nonce:s:<nonce>` within 30 seconds. Each transfer serves
+one call to that provider and method. Send a line ending after each PIN. For
+`replace`, send the current PIN on the first line and the new PIN on the
+second line. The transfer is limited to 64 bytes.
 
-- **Separate attempt budget.** `verify` and `replace` may compare at most
-  3 wrong PINs from the shell. After that they answer `status=shell-locked`
-  without comparing anything, until the administrator unlocks once on the
-  device (a correct PIN over the shell also restores the budget). Shell attempts
-  alone therefore cannot start a lockout penalty for the on-device prompt. The
-  on-device progressive lockout still applies to the shell as before.
+The `shellpin` provider returns `invalid-pin` for a missing, expired or invalid
+transfer. The `shellkiosk` provider returns `pin-required` when a PIN transfer
+is needed or the supplied nonce is invalid. Legacy PIN extras return
+`pin-stdin-required`. Use a version of `dg.py` and an app build that both
+support the write pipe.
 
-- **Switch the bridge off after provisioning:**
+### PowerShell
 
-  ```bash
-  adb shell content call --uri content://<authority> --method disable
-  ```
+Read the PIN with a hidden prompt or from the credential store. Use this helper
+in the same PowerShell session. Set `$uri` to the app's `shellpin` or
+`shellkiosk` provider URI before calling it.
 
-  Every shell method then answers `status=disabled`. The setting is stored in
-  the app's private data, so re-enabling the component with `pm` does not turn
-  it back on. To re-enable, unlock the administrator console on the device and,
-  while it is unlocked, run `--method enable`; otherwise `enable` answers
-  `status=console-session-required`.
+```powershell
+function Invoke-BridgePin([string]$Uri, [string]$Method, [string]$Payload) {
+    $nonce = [Guid]::NewGuid().ToString('N')
+    $Payload | adb shell -T content write --uri "$Uri/pin/$Method/$nonce"
+    if ($LASTEXITCODE -ne 0) { throw 'PIN transfer failed' }
+    adb shell -T content call --uri $Uri --method $Method --extra "pin-nonce:s:$nonce" @args
+}
 
-## Keeping the PIN out of history and logs
+$pin = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR((Read-Host -AsSecureString 'Admin PIN')))
+Invoke-BridgePin $uri verify $pin
+Remove-Variable pin
+```
 
-Every `--extra pin:s:<PIN>` (on `shellpin` and on `shellkiosk`) passes the PIN as
-a command-line argument. Typed literally, it lands in the computer's shell
-history, and while the call runs it is visible in the device's process list
-(`ps -A` over the same ADB connection). To avoid both:
+### Bash
 
-- Never type the PIN into the command. Read it into a variable first, from a
-  prompt or from the operating system's credential store, and pass the
-  variable. The history then records `$pin`, not the value.
-- PowerShell, from a prompt:
-
-  ```powershell
-  $pin = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR((Read-Host -AsSecureString 'Admin PIN')))
-  ```
-
-  or from Windows Credential Manager, as shown in
-  [provisioning.md](provisioning.md#example-the-two-school-sites-from-powershell).
-  Run `Remove-Variable pin` when done.
-- bash: `read -rs -p 'Admin PIN: ' PIN; echo`, then `unset PIN` when done.
-- Run these calls over USB on a trusted computer only, and never paste a
-  command containing the PIN into a ticket, chat or log. Results never echo it.
+```bash
+read -rs -p 'Admin PIN: ' pin
+echo
+nonce=$(openssl rand -hex 16)
+printf '%s\n' "$pin" | adb shell -T content write --uri "$uri/pin/verify/$nonce" &&
+  adb shell -T content call --uri "$uri" --method verify --extra "pin-nonce:s:$nonce"
+unset pin
+```

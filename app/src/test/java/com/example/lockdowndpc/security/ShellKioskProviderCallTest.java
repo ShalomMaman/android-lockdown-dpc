@@ -1,11 +1,14 @@
 package com.example.lockdowndpc.security;
 
+import static com.example.lockdowndpc.security.ShellPinProviderCallTest.stage;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Process;
 import android.provider.Settings;
@@ -54,7 +57,7 @@ public class ShellKioskProviderCallTest {
         context = RuntimeEnvironment.getApplication();
         assertTrue(Settings.Global.putInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, 1));
         pinPrefs = context.getSharedPreferences("admin_security", Context.MODE_PRIVATE);
-        provider = new ShellKioskProvider();
+        provider = new ShellKioskProvider(new ShellPinTransfer(reader -> true));
         provider.attachInfo(context, null);
         ShadowBinder.setCallingUid(Process.SHELL_UID);
     }
@@ -76,7 +79,7 @@ public class ShellKioskProviderCallTest {
                 Process.SHELL_UID + 1, 100_000 + Process.SHELL_UID}) {
             ShadowBinder.setCallingUid(uid);
             for (String method : new String[]{"status", "set-multi-site", "lock", "unlock", null}) {
-                Bundle result = provider.call(method, null, schoolExtras(PIN));
+                Bundle result = provider.call(method, null, schoolExtras());
                 assertEquals("error", result.getString("status"));
                 assertEquals("refused-caller", result.getString("code"));
                 assertEquals(2, result.keySet().size());
@@ -90,7 +93,7 @@ public class ShellKioskProviderCallTest {
     public void hebrewLabelsFromAdbExtrasAreStoredThroughTheKioskController() {
         assertTrue(AdminPinStore.setInitialPin(context, PIN));
 
-        Bundle result = provider.call("set-multi-site", null, schoolExtras(PIN));
+        Bundle result = call("set-multi-site", PIN, schoolExtras());
 
         // Robolectric is not the device owner, so the device step is refused after
         // the authorized write, exactly as the console reports it.
@@ -122,14 +125,13 @@ public class ShellKioskProviderCallTest {
     public void base64ExtrasStoreTheSameLabels() {
         assertTrue(AdminPinStore.setInitialPin(context, PIN));
         Bundle extras = new Bundle();
-        extras.putString("pin", PIN);
         extras.putString("site1-label-b64", b64(MAAKAV));
         extras.putString("site1-url", "https://maakav-lemida.com");
         extras.putString("site2-label-b64", b64(KIDUM));
         extras.putString("site2-url", "https://kidumlemida.com");
         extras.putString("extra-origins", SUPABASE);
 
-        provider.call("set-multi-site", null, extras);
+        call("set-multi-site", PIN, extras);
 
         List<KioskSite> sites = KioskConfigStore.readConfig(context).sites();
         assertEquals(MAAKAV, sites.get(0).label());
@@ -141,24 +143,23 @@ public class ShellKioskProviderCallTest {
         assertTrue(AdminPinStore.setInitialPin(context, PIN));
         var kioskBefore = KioskConfigStore.read(context);
 
-        assertCode("pin-mismatch", provider.call("set-multi-site", null, schoolExtras(WRONG_PIN)));
-        assertCode("pin-mismatch", provider.call("lock", null, pinOnly(WRONG_PIN)));
-        Bundle bridge = new Bundle();
-        bridge.putString(ShellPinProvider.EXTRA_PIN, WRONG_PIN);
-        ShellPinProvider pinBridge = new ShellPinProvider();
+        assertCode("pin-mismatch", call("set-multi-site", WRONG_PIN, schoolExtras()));
+        assertCode("pin-mismatch", call("lock", WRONG_PIN, new Bundle()));
+        ShellPinProvider pinBridge = new ShellPinProvider(new ShellPinTransfer(reader -> true));
         pinBridge.attachInfo(context, null);
+        Bundle transfer = stage(pinBridge, ShellPinProvider.METHOD_VERIFY, WRONG_PIN, new Bundle());
         assertEquals(ShellPinProvider.STATUS_MISMATCH,
-                pinBridge.call(ShellPinProvider.METHOD_VERIFY, null, bridge).getString("status"));
+                pinBridge.call(ShellPinProvider.METHOD_VERIFY, null, transfer).getString("status"));
 
         // Three shell comparisons in all: the correct PIN is no longer compared.
-        assertCode("shell-locked", provider.call("set-multi-site", null, schoolExtras(PIN)));
+        assertCode("shell-locked", call("set-multi-site", PIN, schoolExtras()));
         assertEquals(ShellPinGuard.SHELL_ATTEMPT_LIMIT, pinPrefs.getInt("pin_failures", -1));
         assertTrue(ShellPinGuard.SHELL_ATTEMPT_LIMIT < PinLockoutPolicy.FIRST_PENALTY_FAILURE);
         assertEquals(kioskBefore, KioskConfigStore.read(context));
 
         // An on-device unlock restores the shell budget.
         assertEquals(AdminPinStore.Status.SUCCESS, AdminPinStore.verify(context, PIN).status());
-        assertCode("not-device-owner", provider.call("set-multi-site", null, schoolExtras(PIN)));
+        assertCode("not-device-owner", call("set-multi-site", PIN, schoolExtras()));
     }
 
     @Test
@@ -176,8 +177,7 @@ public class ShellKioskProviderCallTest {
                 + "\"filter\":{\"familyDns\":{\"enabled\":true}},"
                 + "\"classroom\":{\"deviceName\":\"Changed\"}}");
         assertFilterSwitchRefused(provider.call("validate-policy", null, extras));
-        extras.putString("pin", PIN);
-        assertFilterSwitchRefused(provider.call("apply-policy", null, extras));
+        assertFilterSwitchRefused(call("apply-policy", PIN, extras));
 
         assertEquals(homeBefore, homeFilter.getAll());
         assertEquals(pinBefore, pinPrefs.getAll());
@@ -196,8 +196,8 @@ public class ShellKioskProviderCallTest {
     public void lockAndUnlockNeedThePinAndAProfile() {
         assertTrue(AdminPinStore.setInitialPin(context, PIN));
         assertCode("pin-required", provider.call("lock", null, null));
-        assertCode("not-configured", provider.call("lock", null, pinOnly(PIN)));
-        assertCode("already-unlocked", provider.call("unlock", null, pinOnly(PIN)));
+        assertCode("not-configured", call("lock", PIN, new Bundle()));
+        assertCode("already-unlocked", call("unlock", PIN, new Bundle()));
         assertEquals(KioskState.OFF, KioskConfigStore.readState(context));
     }
 
@@ -206,7 +206,7 @@ public class ShellKioskProviderCallTest {
         assertTrue(AdminPinStore.setInitialPin(context, PIN));
         assertTrue(ShellPinGuard.setDisabled(context, true));
         assertCode("disabled", provider.call("status", null, null));
-        assertCode("disabled", provider.call("set-multi-site", null, schoolExtras(PIN)));
+        assertCode("disabled", call("set-multi-site", PIN, schoolExtras()));
         assertEquals(KioskState.OFF, KioskConfigStore.readState(context));
     }
 
@@ -214,14 +214,28 @@ public class ShellKioskProviderCallTest {
         assertEquals(code, result.getString("code"));
     }
 
-    private static Bundle pinOnly(String pin) {
-        Bundle extras = new Bundle();
-        extras.putString("pin", pin);
-        return extras;
+    @Test
+    public void onlyShellCanWriteAndOnlyTheNonceCanSupplyThePin() {
+        assertTrue(AdminPinStore.setInitialPin(context, PIN));
+        Bundle transfer = stage(provider, "unlock", PIN, new Bundle());
+        ShadowBinder.setCallingUid(Process.SYSTEM_UID);
+        Uri uri = Uri.parse("content://provider/pin/unlock/" + "a".repeat(32));
+        assertThrows(SecurityException.class, () -> provider.openFile(uri, "w"));
+        assertCode("refused-caller", provider.call("unlock", null, transfer));
+        ShadowBinder.setCallingUid(Process.SHELL_UID);
+        assertCode("already-unlocked", provider.call("unlock", null, transfer));
+        assertCode("pin-required", provider.call("unlock", null, transfer));
+        Bundle legacy = new Bundle();
+        legacy.putString("pin", PIN);
+        assertCode(ShellPinTransfer.STATUS_STDIN_REQUIRED, provider.call("unlock", null, legacy));
     }
 
-    private static Bundle schoolExtras(String pin) {
-        Bundle extras = pinOnly(pin);
+    private Bundle call(String method, String pin, Bundle extras) {
+        return provider.call(method, null, stage(provider, method, pin, extras));
+    }
+
+    private static Bundle schoolExtras() {
+        Bundle extras = new Bundle();
         extras.putString("site1-label", MAAKAV);
         extras.putString("site1-url", "https://maakav-lemida.com");
         extras.putString("site2-label", KIDUM);

@@ -98,12 +98,12 @@ snippet wherever a procedure says *"read the PIN"*:
 ```powershell
 $sec = Read-Host 'Admin PIN' -AsSecureString
 $pin = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
-# ... use "pin:s:$pin" in the command ...
-Remove-Variable pin, sec
 ```
 
-> The PIN still crosses the adb connection and is briefly visible in the
-> tablet's process list. Use the shell PIN commands only on a trusted network.
+Define [`Invoke-BridgePin`](shell-pin-bridge.md#powershell) in that session.
+Set `$uri` to the installed app's `shellpin` provider URI for the examples
+below. The helper sends the PIN over standard input. Remove the PIN variables
+after the call.
 
 ---
 
@@ -283,14 +283,14 @@ Re-enrolment therefore always **erases the tablet**.
 </div>
 
 ```powershell
-# adb path. Use the signed pilot APK from the GitHub release, never a debug build.
-adb install .\device-guard-pilot-v0.6.0.apk
+# Set $signedPilotApk to the signed pilot APK that supports the PIN write pipe.
+adb install $signedPilotApk
 adb shell dpm set-device-owner com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver
 adb shell dpm list-owners
 
 # Initial admin PIN, 6-12 digits (read the PIN first, see section 0). The result
 # bundle contains the recovery code: copy it straight into the password manager.
-adb shell content call --uri content://com.example.lockdowndpc.shellpin --method set-initial --extra "pin:s:$pin"
+Invoke-BridgePin $uri set-initial $pin --extra reveal-recovery:b:true
 Remove-Variable pin, sec
 ```
 
@@ -410,8 +410,8 @@ Background: [secure-updates.md, Bootstrap and rollback](secure-updates.md#bootst
 
 ```powershell
 # Read the current PIN into $cur and the new PIN into $pin, with the section-0 snippet.
-adb shell content call --uri content://com.example.lockdowndpc.shellpin --method verify --extra "pin:s:$cur"
-adb shell content call --uri content://com.example.lockdowndpc.shellpin --method replace --extra "current:s:$cur" --extra "pin:s:$pin"
+Invoke-BridgePin $uri verify $cur
+Invoke-BridgePin $uri replace "$cur`n$pin" --extra reveal-recovery:b:true
 Remove-Variable cur, pin
 # status=match/ok means success; status=locked returns remainingMillis: wait, do not retry.
 ```

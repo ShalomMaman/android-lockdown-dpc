@@ -16,6 +16,7 @@ from unittest import mock
 import dg
 
 PIN = "246810"
+NONCE = "ab" * 16
 POLICY = {
     "schemaVersion": 1,
     "kiosk": {"mode": "MULTI_SITE", "locked": True, "sites": [
@@ -46,13 +47,15 @@ class FakeAdb:
 
     def __call__(self, args, input=None, **kwargs):
         self.calls.append((list(args), input))
-        command = input if input is not None else args[-1]
+        command = input if args[-1] == "-T" else args[-1]
         if command == "get-serialno":
             out = self.serials[args[2]] + "\n"
         elif command.startswith("pm list packages"):
             out = "package:il.co.shalommaman.deviceguard\n"
         elif command.startswith("getprop"):
             out = "SM-X230\n"
+        elif command.startswith("content write --uri "):
+            out = ""
         elif "get-policy" in command:
             raw = json.dumps(self.policy, ensure_ascii=False, separators=(",", ":"))
             out = bundle(status="ok", code="policy", policy=raw, **{"policy-b64": b64(raw)})
@@ -152,7 +155,7 @@ class CommandLineTest(unittest.TestCase):
         code, _, err = self.run_cli(run, "--all", "lock")
         self.assertEqual(0, code)
         self.assertEqual([["mock-adb", "devices", "-l"],
-                          *self.checked_shell_calls("8", 3), *self.checked_shell_calls("2", 3)], calls)
+                          *self.checked_shell_calls("8", 4), *self.checked_shell_calls("2", 4)], calls)
         self.assertEqual(["dg: device #1: ok", "dg: device #2: ok"], err.splitlines())
 
     def test_all_continues_after_command_and_adb_failures_without_exposing_the_pin(self):
@@ -165,7 +168,7 @@ class CommandLineTest(unittest.TestCase):
                                          "disconnected\tdevice transport_id:4",
                                          "unreadable\tdevice transport_id:5",
                                          "working\tdevice transport_id:6")
-            if input is not None and args[2] == "3":
+            if args[2] == "3" and args[-1].startswith("content call "):
                 return subprocess.CompletedProcess(args, 0, bundle(status="error", code=other_pin_like,
                                                                    errors="raw refusal " + PIN), "")
             if input is not None and args[2] == "4":
@@ -205,7 +208,7 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual([
             ["mock-adb", "devices", "-l"],
             *self.checked_shell_calls("7", 3),
-            *self.checked_shell_calls("9", 3),
+            *self.checked_shell_calls("9", 4),
         ], calls)
         self.assertEqual(["dg: device #1: adb-command-failed", "dg: device #2: ok"], err.splitlines())
         self.assertEqual(1, out.count("code: locked"))
@@ -239,7 +242,7 @@ class CommandLineTest(unittest.TestCase):
 
         code, out, err = self.run_cli(run, "--all", "lock")
         self.assertEqual(1, code)
-        self.assertEqual([["mock-adb", "-t", "7", "get-serialno"], *self.checked_shell_calls("9", 3)],
+        self.assertEqual([["mock-adb", "-t", "7", "get-serialno"], *self.checked_shell_calls("9", 4)],
                          [args[:4] for args, _ in fake.calls])
         self.assertEqual(["9"], [args[2] for args, stdin in fake.calls if stdin is not None])
         self.assertEqual(["dg: device #1: transport-changed", "dg: device #2: ok"], err.splitlines())
@@ -275,7 +278,7 @@ class CommandLineTest(unittest.TestCase):
         code, out, err = self.run_cli(run, "--all", "lock")
         self.assertEqual(1, code)
         self.assert_hidden(PIN, out, err)
-        self.assertEqual(self.checked_shell_calls("9", 3), [args[:4] for args, _ in fake.calls])
+        self.assertEqual(self.checked_shell_calls("9", 4), [args[:4] for args, _ in fake.calls])
         self.assertEqual([f"dg: device #{i}: transport-id-unavailable" for i in range(1, 6)] +
                          ["dg: device #6: ok"], err.splitlines())
 
@@ -393,7 +396,7 @@ class CommandLineTest(unittest.TestCase):
             code, _, err = self.run_cli(run, "--all", "apply", str(path))
         self.assertEqual(0, code)
         self.assertEqual([POLICY, POLICY], fake.applied)
-        self.assertEqual([*self.checked_shell_calls("8", 4), *self.checked_shell_calls("2", 4)],
+        self.assertEqual([*self.checked_shell_calls("8", 5), *self.checked_shell_calls("2", 5)],
                          [args[:4] for args, _ in fake.calls])
         self.assertEqual(["dg: device #1: ok", "dg: device #2: ok"], err.splitlines())
 
@@ -410,20 +413,39 @@ class BundleTest(unittest.TestCase):
 
 
 class PinTest(unittest.TestCase):
+    def setUp(self):
+        nonce = mock.patch.object(dg.secrets, "token_hex", return_value=NONCE)
+        self.token_hex = nonce.start()
+        self.addCleanup(nonce.stop)
+
     def test_the_pin_travels_on_stdin_only_and_is_never_printed(self):
         fake = FakeAdb()
-        out = capture(lambda: dg.cmd_lock(device(fake), None))
-        pin_calls = [stdin for _, stdin in fake.calls if stdin and PIN in stdin]
-        self.assertEqual(1, len(pin_calls))
-        for args, _ in fake.calls:
-            self.assertNotIn(PIN, " ".join(args))
+        adb = dg.Adb("serial1", "adb", run=fake)
+        tablet = dg.Device(adb, package=dg.DEFAULT_PACKAGE, model="SM-X230", pin_reader=pin_reader)
+        out = capture(lambda: dg.cmd_lock(tablet, None))
+        uri = f"content://{dg.DEFAULT_PACKAGE}.shellkiosk"
+        self.assertEqual([
+            (["adb", "-s", "serial1", "shell", "-T", f"content write --uri {uri}/pin/lock/{NONCE}"], PIN + "\n"),
+            (["adb", "-s", "serial1", "shell", "-T",
+              f"content call --uri {uri} --method lock --extra pin-nonce:s:{NONCE}"], None),
+        ], fake.calls)
+        self.token_hex.assert_called_once_with(16)
         self.assertNotIn(PIN, out)
         self.assertIn("code: locked", out)
 
     def test_set_pin_stores_the_recovery_code_and_never_prints_it(self):
+        fake = FakeAdb()
+        adb = dg.Adb("serial1", "adb", run=fake)
+        tablet = dg.Device(adb, package=dg.DEFAULT_PACKAGE, model="SM-X230", pin_reader=pin_reader)
         saved = {}
-        out = capture(lambda: dg.cmd_set_pin(device(FakeAdb()), None,
+        out = capture(lambda: dg.cmd_set_pin(tablet, None,
                                              save=lambda name, value: saved.setdefault(name, value) == value))
+        uri = f"content://{dg.DEFAULT_PACKAGE}.shellpin"
+        self.assertEqual([
+            (["adb", "-s", "serial1", "shell", "-T", f"content write --uri {uri}/pin/set-initial/{NONCE}"], PIN + "\n"),
+            (["adb", "-s", "serial1", "shell", "-T", f"content call --uri {uri} --method set-initial "
+              f"--extra reveal-recovery:b:true --extra pin-nonce:s:{NONCE}"], None),
+        ], fake.calls)
         self.assertEqual({"DeviceGuard/SM-X230/serial1/recovery-code": "ABCD-EFGH"}, saved)
         self.assertNotIn("ABCD", out)
         self.assertNotIn(PIN, out)
@@ -440,11 +462,30 @@ class PinTest(unittest.TestCase):
             dg.read_pin("DeviceGuard/SM-X230/admin-pin", platform="linux")
 
     def test_a_pin_echoed_back_by_the_device_is_redacted(self):
-        echoed = "Error: unknown " + PIN
-        self.assertNotIn(PIN, dg.redact(echoed, f"content call --extra pin:s:{PIN}"))
+        run = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "write failed " + PIN))
+        adb = dg.Adb("serial1", "adb", run=run)
+        tablet = dg.Device(adb, package=dg.DEFAULT_PACKAGE, model="SM-X230", pin_reader=pin_reader)
+        with self.assertRaisesRegex(dg.AdbError, r"write failed \*{6}$"):
+            dg.cmd_lock(tablet, None)
+        run.assert_called_once()
+        self.assertEqual(PIN + "\n", run.call_args.kwargs["input"])
+
+    def test_private_policy_uses_separate_stdin_for_the_pin(self):
         fake = FakeAdb()
-        capture(lambda: dg.cmd_lock(device(fake), None))
-        self.assertIn("-T", fake.calls[-1][0])
+        adb = dg.Adb("serial1", "adb", run=fake)
+        tablet = dg.Device(adb, package=dg.DEFAULT_PACKAGE, model="SM-X230", pin_reader=pin_reader)
+        document = {"schemaVersion": 1}
+        encoded = b64('{"schemaVersion":1}')
+        uri = f"content://{dg.DEFAULT_PACKAGE}.shellkiosk"
+        base = ["adb", "-s", "serial1", "shell", "-T"]
+
+        self.assertEqual("applied", tablet.apply(document, private=True)["code"])
+        self.assertEqual([
+            (base, f"content call --uri {uri} --method validate-policy --extra policy-b64:s:{encoded}\nexit\n"),
+            ([*base, f"content write --uri {uri}/pin/apply-policy/{NONCE}"], PIN + "\n"),
+            (base, f"content call --uri {uri} --method apply-policy --extra policy-b64:s:{encoded} "
+                   f"--extra pin-nonce:s:{NONCE}\nexit\n"),
+        ], fake.calls)
 
     def test_a_file_with_a_repeated_key_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:

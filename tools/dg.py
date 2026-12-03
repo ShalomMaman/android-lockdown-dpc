@@ -29,10 +29,8 @@ need --allow-kiosk or --allow-network respectively, even with --yes.
 
 The administrator PIN comes from Windows Credential Manager or the macOS Keychain,
 under the name DeviceGuard/<model>/admin-pin (for example DeviceGuard/SM-X230/admin-pin).
-It reaches the device over the adb shell's standard input (no PTY, so nothing echoes
-it), so it is on no command line of this computer; it is never printed or written to
-a file. On the device, `content call` still carries it as an argument for the length
-of the call, as every shell-bridge call does (docs/provisioning.md, security note).
+It reaches the bridge through a one-use write pipe over adb standard input.
+The PIN stays off command lines on both the computer and the device.
 """
 from __future__ import annotations
 
@@ -46,6 +44,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import ssl
@@ -55,7 +54,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 import wifi_networks
 
@@ -206,7 +205,7 @@ class Adb:
         return [self.adb] + (["-s", self.serial] if self.serial else [])
 
     def shell(self, command: str, stdin: str | None = None) -> str:
-        """Runs ``command`` in the device shell. With ``stdin`` the command is read from it."""
+        """Runs a command with optional input, or reads a script if command is empty."""
         base = self._base()
         if self.transport_id is not None:
             # A new adb server can reuse this ID. Check immediately before each shell call.
@@ -216,8 +215,8 @@ class Adb:
                 raise TransportChanged() from None
             if serial.rstrip("\r\n") != self.serial:
                 raise TransportChanged()
-        # -T: no PTY, so a command read from stdin (with the PIN) is never echoed back.
-        args = base + ["shell", "-T"] + ([] if stdin is not None else [command])
+        # Keep stdin byte-oriented and disable terminal echo.
+        args = base + ["shell", "-T"] + ([command] if command else [])
         return self._run(args, "the device did not answer within 120 s", stdin)
 
     def connected_transports(self) -> list[tuple[str, str | None]]:
@@ -260,7 +259,10 @@ def redact(text: str, stdin: str | None) -> str:
     """Removes any secret that went in on stdin (the PIN, a document with Wi-Fi passwords)."""
     if not stdin:
         return text
-    for secret in re.findall(r"pin:s:([0-9]+)", stdin) + re.findall(r"policy-b64:s:([A-Za-z0-9+/=]+)", stdin):
+    pin = stdin.removesuffix("\n")
+    if re.fullmatch(PIN_PATTERN, pin):
+        return text.replace(pin, "******")
+    for secret in re.findall(r"policy-b64:s:([A-Za-z0-9+/=]+)", stdin):
         text = text.replace(secret, "******")
     return text
 
@@ -317,24 +319,24 @@ class Device:
     def credential(self) -> str:
         return CREDENTIAL_TEMPLATE.format(model=self.model)
 
-    def call(self, authority: str, method: str, extras: dict[str, str] | None = None,
+    def call(self, authority: str, method: str, extras: Mapping[str, str | bool] | None = None,
              pin: bool = False, private: bool = False) -> dict[str, str]:
-        """One shell-bridge call. ``pin`` adds the PIN; ``private`` (a document with Wi-Fi
-        passwords) sends the extras over stdin too, so they are on no command line here."""
-        parts = ["content", "call", "--uri", f"content://{self.package}.{authority}", "--method", method]
+        """Stages a PIN through a write pipe when requested, then calls the bridge."""
+        uri = f"content://{self.package}.{authority}"
+        parts = ["content", "call", "--uri", uri, "--method", method]
         for key, value in (extras or {}).items():
-            parts += ["--extra", f"{key}:s:{value}"]
-        command = " ".join(shlex.quote(part) for part in parts)
+            binding = f"{key}:b:{str(value).lower()}" if isinstance(value, bool) else f"{key}:s:{value}"
+            parts += ["--extra", binding]
         if pin:
-            # The PIN goes through stdin, so it is on no host or adb command line.
             secret = self.pin_reader(self.credential)
-            command += " --extra " + shlex.quote(f"pin:s:{secret}")
-            answer = parse_bundle(self.adb.shell("", stdin=command + "\nexit\n"))
-        elif private:
-            answer = parse_bundle(self.adb.shell("", stdin=command + "\nexit\n"))
-        else:
-            answer = parse_bundle(self.adb.shell(command))
-        return answer
+            nonce = secrets.token_hex(16)
+            transfer_uri = shlex.quote(f"{uri}/pin/{method}/{nonce}")
+            self.adb.shell(f"content write --uri {transfer_uri}", stdin=secret + "\n")
+            parts += ["--extra", f"pin-nonce:s:{nonce}"]
+        command = " ".join(shlex.quote(part) for part in parts)
+        # Keep private policy documents off the computer's adb command line.
+        output = self.adb.shell("", stdin=command + "\nexit\n") if private else self.adb.shell(command)
+        return parse_bundle(output)
 
     def kiosk(self, method: str, extras: dict[str, str] | None = None, pin: bool = False,
               private: bool = False) -> dict[str, str]:
@@ -546,15 +548,11 @@ def cmd_set_pin(device: Device, args: argparse.Namespace,
     (DeviceGuard/<model>/<serial>/recovery-code), never to the screen. Without a
     credential store none is requested; rotate one later on the device.
     """
-    secret = device.pin_reader(device.credential)
     serial = device.adb.serial or device.adb.prop("ro.serialno") or "device"
     recovery_name = f"DeviceGuard/{device.model}/{serial}/recovery-code"
     can_store = save is not store_secret or sys.platform in ("win32", "darwin")
-    parts = ["content", "call", "--uri", f"content://{device.package}.shellpin", "--method", "set-initial",
-             "--extra", f"pin:s:{secret}"]
-    if can_store:
-        parts += ["--extra", "reveal-recovery:b:true"]
-    answer = parse_bundle(device.adb.shell("", stdin=" ".join(shlex.quote(p) for p in parts) + "\nexit\n"))
+    extras = {"reveal-recovery": True} if can_store else None
+    answer = device.call("shellpin", "set-initial", extras, pin=True)
     recovery = answer.pop("recovery", None)
     print(summarize(answer, ("status", "code")))
     if answer.get("status") != "ok":

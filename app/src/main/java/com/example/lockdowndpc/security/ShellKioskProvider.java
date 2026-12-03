@@ -10,6 +10,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 
 import com.example.lockdowndpc.kiosk.KioskApp;
@@ -40,6 +41,7 @@ import com.example.lockdowndpc.policy.ScheduleController;
 import com.example.lockdowndpc.policy.SystemPolicyControl;
 import com.example.lockdowndpc.policy.SystemUpdateWindow;
 
+import java.io.FileNotFoundException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -340,9 +342,24 @@ public final class ShellKioskProvider extends ContentProvider {
         }
     }
 
+    private final ShellPinTransfer pinTransfer;
+
+    public ShellKioskProvider() {
+        this(new ShellPinTransfer());
+    }
+
+    ShellKioskProvider(ShellPinTransfer pinTransfer) {
+        this.pinTransfer = pinTransfer;
+    }
+
     @Override
     public boolean onCreate() {
         return true;
+    }
+
+    @Override
+    public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        return pinTransfer.open(Binder.getCallingUid(), uri, mode);
     }
 
     @Override
@@ -352,12 +369,26 @@ public final class ShellKioskProvider extends ContentProvider {
             return toBundle(Result.error("refused-caller"));
         }
         try {
+            boolean legacyPin = extras != null && extras.containsKey(EXTRA_PIN);
+            String nonce = extras == null ? null : extras.getString(ShellPinTransfer.EXTRA_NONCE);
+            ShellPinTransfer.Credentials credentials = pinTransfer.consume(legacyPin ? null : method, nonce, false);
+            if (legacyPin) {
+                return toBundle(Result.error(ShellPinTransfer.STATUS_STDIN_REQUIRED));
+            }
+            if (credentials == null && extras != null && extras.containsKey(ShellPinTransfer.EXTRA_NONCE)) {
+                return toBundle(Result.error("pin-required"));
+            }
             Context context = getContext();
             if (context == null) {
                 return toBundle(Result.error("context-unavailable"));
             }
             Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
-            return toBundle(handleCall(Binder.getCallingUid(), method, strings(extras), new AndroidBackend(app)));
+            Map<String, String> args = strings(extras);
+            args.remove(ShellPinTransfer.EXTRA_NONCE);
+            if (credentials != null) {
+                args.put(EXTRA_PIN, credentials.pin());
+            }
+            return toBundle(handleCall(Binder.getCallingUid(), method, args, new AndroidBackend(app)));
         } catch (RuntimeException exception) {
             return toBundle(Result.error(ShellPinProvider.safeErrorCode(exception)));
         }
@@ -1174,7 +1205,7 @@ public final class ShellKioskProvider extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs,
                         String sortOrder) {
-        throw new UnsupportedOperationException("ShellKioskProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     @Override
@@ -1184,17 +1215,17 @@ public final class ShellKioskProvider extends ContentProvider {
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
-        throw new UnsupportedOperationException("ShellKioskProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public int delete(Uri uri, String selection, String[] selectionArgs) {
-        throw new UnsupportedOperationException("ShellKioskProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
-        throw new UnsupportedOperationException("ShellKioskProvider supports call() only");
+        throw new UnsupportedOperationException();
     }
 
     static class AndroidBackend implements Backend {

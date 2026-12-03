@@ -304,9 +304,8 @@
         <!--
             Shell-only administrator PIN bridge for scripted setup and
             maintenance over ADB. Exported without a manifest permission
-            because Android has no shell-only permission; ShellPinProvider.call
-            checks Binder.getCallingUid() == Process.SHELL_UID (2000) as its
-            first line and refuses every other caller, including root (UID 0).
+            because Android has no shell-only permission. Calls and PIN pipe
+            opens require the shell UID (2000) and refuse all other UIDs.
             Anyone with an authorized ADB connection (or a tool running as the
             shell UID) can reach this provider whenever USB debugging is
             allowed: DISALLOW_DEBUGGING_FEATURES is on by default only on
@@ -332,10 +331,9 @@
             unlock) for remote setup over ADB, including Hebrew tile labels that
             `adb shell input text` cannot type. Exported without a manifest
             permission for the same reason as ShellPinProvider: Android has no
-            shell-only permission, so ShellKioskProvider.call checks
-            Binder.getCallingUid() == Process.SHELL_UID (2000) as its first line
-            and refuses every other caller, including root (UID 0). Every change
-            requires the administrator PIN, checked by the same progressive
+            shell-only permission. Calls and PIN pipe opens require the shell
+            UID (2000) and refuse all other UIDs. Every change requires the
+            administrator PIN, checked by the same progressive
             lockout as the on-screen prompt and charged to the shared shell-only
             attempt budget; a match opens no console session and authorizes that
             one kiosk change only. Changes go through KioskController, so

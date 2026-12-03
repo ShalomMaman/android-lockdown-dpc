@@ -133,8 +133,10 @@ py tools\dg.py -s SERIAL set-pin
   for the value) or `security add-generic-password -s DeviceGuard/SM-X230/admin-pin
   -a deviceguard -w` (macOS asks). On Linux and in CI, a secret manager fills
   `DG_ADMIN_PIN`.
-- `dg.py` sends the PIN over the adb shell's standard input. It is on no command
-  line, never printed and never written to a file.
+- `dg.py` sends the PIN as standard input to `content write`. The follow-up
+  call carries a one-use nonce valid for 30 seconds. The PIN stays off command
+  lines on both the computer and the tablet. Use an app build that supports
+  the [PIN transfer protocol](../docs/shell-pin-bridge.md).
 - `set-pin` requires `-s SERIAL` and sets the first PIN of the selected tablet
   from that credential. The recovery code goes into the credential store as
   `DeviceGuard/<model>/<serial>/recovery-code`.
