@@ -314,6 +314,9 @@ public final class HomeFilterPolicy {
         default boolean setPrivateDnsHost(String host) {
             return false;
         }
+        /** A pass found {@code host} pinned without writing it: an earlier write was accepted. */
+        default void pinAccepted(String host) {
+        }
         /** DNS-only: whether the filter VPN's tunnel is up right now (signed in, key valid). */
         default boolean vpnConnected() {
             return true;
@@ -463,6 +466,10 @@ public final class HomeFilterPolicy {
         } else if (publicPin != null) {
             // Pinning the public family filter is always safe, so it does not wait for
             // the VPN: the tunnel is down, or the Mac is not confirmed filtering.
+            if (write && confirmed(() -> gateway.privateDnsHostIs(publicPin))) {
+                // In force without a write in this pass, as in FamilyFilter.apply.
+                gateway.pinAccepted(publicPin);
+            }
             privateDns = verify(() -> gateway.privateDnsHostIs(publicPin),
                     () -> gateway.setPrivateDnsHost(publicPin), write);
         } else {

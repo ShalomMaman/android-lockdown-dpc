@@ -821,9 +821,14 @@ public final class HomeFilterController {
                         != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
                 return false;
             }
-            // Legacy ownership is given up only by a family filter pass that finds its
-            // pin without writing it, or when a network-off ends.
+            // Legacy ownership is given up only by a pass that finds the pin without
+            // writing it (pinAccepted), or when a network-off ends.
             return true;
+        }
+
+        @Override
+        public void pinAccepted(String host) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) FamilyFilterStore.pinAccepted(context, host);
         }
 
         @Override

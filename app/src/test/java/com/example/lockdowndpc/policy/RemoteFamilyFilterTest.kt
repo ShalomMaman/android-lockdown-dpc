@@ -203,6 +203,26 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         assertFalse(FamilyFilterStore.networkOffPending(context))
     }
 
+    /**
+     * A DNS-only route's first public pin starts the record on a device with no record, so the
+     * built-in providers still count as this app's. A later route pass that finds its pin in force
+     * without writing it ends that, as the family filter does: a built-in provider set afterwards
+     * by someone else is kept by network-off.
+     */
+    @Test fun aRoutePinFoundInForceEndsLegacyOwnership() {
+        activeRoute("fallback", "1.76.1")
+        assertEquals(HOST, device.privateDnsHost)
+        assertVerified()
+        assertEquals(HOST, device.privateDnsHost)
+
+        device.privateDnsHost = FamilyFilter.ADULT_FILTER_HOST
+        networkOff()
+        assertVerified()
+        assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME, device.privateDnsMode)
+        assertEquals(FamilyFilter.ADULT_FILTER_HOST, device.privateDnsHost)
+        assertFalse(FamilyFilterStore.networkOffPending(context))
+    }
+
     /** Ordinary passes leave a pin alone as before; network-off clears only a pin this app recorded. */
     @Test fun networkOffClearsOnlyAPinThisAppInstalled() {
         commit(policy(filter = null))
