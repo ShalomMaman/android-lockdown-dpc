@@ -159,7 +159,7 @@ class OfflineAdminTest {
         RemoteEngine(harness.journal, f.schema, projection, f::mac, adminWindows = store, clock = { time })
     private val engine = newEngine()
 
-    private fun redeem(code: String, armExpiry: (OfflineAdminWindow) -> Boolean = { true }) =
+    private fun redeem(code: String, armExpiry: (OfflineAdminWindow) -> RemoteFailure? = { null }) =
         engine.redeemAdmin(code, time, armExpiry)
 
     private fun answer(challenge: String, grant: OfflineAdmin.Grant, binding: RemoteBinding = f.binding,
@@ -285,12 +285,12 @@ class OfflineAdminTest {
         val keyless = engineWith(JournalState(trust = trust.copy(offlineAdminKey = null), binding = f.binding,
             policy = policy))
         assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, keyless.adminStatus(time).failure)
-        assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, keyless.redeemAdmin("0".repeat(20), time) { true }.failure)
+        assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, keyless.redeemAdmin("0".repeat(20), time) { null }.failure)
         val unbound = engineWith(JournalState(trust = trust, policy = policy))
         assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, unbound.adminStatus(time).failure)
         val noPolicy = engineWith(JournalState(trust = trust, binding = f.binding))
         assertEquals("remote-policy-unavailable", noPolicy.adminStatus(time).failure?.code)
-        assertEquals("remote-policy-unavailable", noPolicy.redeemAdmin("0".repeat(20), time) { true }.failure?.code)
+        assertEquals("remote-policy-unavailable", noPolicy.redeemAdmin("0".repeat(20), time) { null }.failure?.code)
     }
 
     @Test fun aPolicySigningKeyCannotAuthorizeAnAdministratorWindow() {
@@ -414,13 +414,41 @@ class OfflineAdminTest {
         val refused = redeem(answer(challenge, all)) {
             assertNull(windows.read())
             assertTrue(projected.isEmpty())
-            false
+            RemoteEngine.ADMIN_SCHEDULE_FAILED
         }
         assertEquals(RemoteEngine.AdminOutcome.REFUSED, refused.outcome)
         assertEquals(RemoteEngine.ADMIN_SCHEDULE_FAILED, refused.failure)
         assertNull(windows.read())
         assertTrue(projected.isEmpty())
         assertNotEquals(challenge, challenge())
+    }
+
+    /** A deadline armed only inexactly (or not at all) refuses the code: no window opens. */
+    @Test fun aDeadlineWithoutAnExactAlarmDoesNotOpenAWindow() {
+        val refused = redeem(answer(challenge(), all)) { RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE }
+        assertEquals(RemoteEngine.AdminOutcome.REFUSED, refused.outcome)
+        assertEquals(RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE, refused.failure)
+        assertNull(windows.read())
+        assertTrue(projected.isEmpty())
+    }
+
+    /** Exact alarms lost while a window is open end it early: the committed policy is restored. */
+    @Test fun losingExactAlarmsEndsAnOpenWindow() {
+        var exact = true
+        val engine = RemoteEngine(harness.journal, f.schema, projection, f::mac, adminWindows = windows,
+            clock = { time }, exactAlarms = { exact })
+        val challenge = requireNotNull(engine.adminStatus(time).challenge)
+        val window = requireNotNull(engine.redeemAdmin(answer(challenge, all), time) { null }.window)
+        assertNotNull(engine.liveAdminWindow(time))
+
+        exact = false
+        assertTrue(time.elapsed < window.expires)
+        assertNull(engine.liveAdminWindow(time))
+        assertTrue(engine.needsAdminRelock(time))
+        assertEquals(RemoteEngine.ADMIN_RELOCK_PENDING, engine.adminStatus(time).failure)
+        assertTrue(engine.ensureProjected().verified)
+        assertEquals(baseline(), projected.last())
+        assertNull(windows.read())
     }
 
     @Test fun interruptionDuringWindowApplyKeepsItsArmedDeadlineAndRecord() {
@@ -521,7 +549,7 @@ class OfflineAdminTest {
         val record = PreferencesOfflineAdminWindows(windowPrefs.preferences(), relockMarker = marker.preferences())
         val original = newEngine(record)
         val challenge = requireNotNull(original.adminStatus(time).challenge)
-        assertEquals(RemoteEngine.AdminOutcome.OPENED, original.redeemAdmin(answer(challenge, all), time) { true }.outcome)
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, original.redeemAdmin(answer(challenge, all), time) { null }.outcome)
         assertTrue(windowPrefs.preferences().edit().clear().commit())
         harness.restart()
         marker.restart()
@@ -564,7 +592,7 @@ class OfflineAdminTest {
         assertEquals(RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE, inexact.adminStatus(time).failure)
         assertNull(inexact.adminStatus(time).challenge)
         val lockout = inexact.state.lockout
-        val result = inexact.redeemAdmin("0".repeat(OfflineAdmin.CODE_CHARS), time) { fail("no deadline is armed"); true }
+        val result = inexact.redeemAdmin("0".repeat(OfflineAdmin.CODE_CHARS), time) { fail("no deadline is armed"); null }
         assertEquals(RemoteEngine.AdminOutcome.REFUSED, result.outcome)
         assertEquals(RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE, result.failure)
         assertEquals(false, result.codeChecked)

@@ -521,8 +521,9 @@ public final class KioskHostActivity extends AppCompatActivity {
             recreate();
             return;
         }
-        boolean relockHold = com.example.lockdowndpc.policy.AdminRelockFloor.holdsKiosk(this)
-                && ManagementModeStore.hasCommittedRemoteIntent(this);
+        // The hold is recorded only by the strict local floor of a remote device, so it
+        // is honoured on its own, even when the remote-mode marker cannot be read.
+        boolean relockHold = com.example.lockdowndpc.policy.AdminRelockFloor.holdsKiosk(this);
         if (relockHold && (!KioskConfigStore.isContainmentState(settings.state())
                 || Boolean.FALSE.equals(com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery()))) {
             // The strict local floor after an offline administrator window: the
@@ -536,9 +537,10 @@ public final class KioskHostActivity extends AppCompatActivity {
             enterLockTask();
             return;
         }
-        if (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED) {
+        if (!relockHold && (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED)) {
             // Kiosk was turned off by an authenticated administrator while this
-            // screen was in the background. Release and step aside.
+            // screen was in the background. Release and step aside. Never while the
+            // relock floor holds the host.
             RestingScreen.restoreTimeout(this);
             renderedResting = false;
             releaseLockTask();

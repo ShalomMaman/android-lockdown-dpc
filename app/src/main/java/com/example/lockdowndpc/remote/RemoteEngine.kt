@@ -448,9 +448,11 @@ internal class RemoteEngine(
     fun liveAdminWindow(now: RemoteTime): OfflineAdminWindow? =
         adminWindowRecord().getOrNull()?.takeIf { adminWindowLive(it, now) }
 
+    // A window holds only while its exact deadline alarm can fire: without exact
+    // alarms the deadline could slip while the device idles, so it ends early.
     private fun adminWindowLive(window: OfflineAdminWindow, now: RemoteTime): Boolean =
         !lost && !adminRelockRequired && keySetAtFloor() &&
-            window.live(now, state.generation()?.sha256, state.trust?.version ?: 0)
+            window.live(now, state.generation()?.sha256, state.trust?.version ?: 0) && exactAlarms()
 
     private fun keySetAtFloor(): Boolean = state.appliedFloor(DocumentType.KEY_SET) >= journal.floor(DocumentType.KEY_SET)
 
@@ -493,8 +495,11 @@ internal class RemoteEngine(
      * [recover], the attempt is counted durably in the shared lockout before the
      * code is looked at. A matching code consumes the challenge, records the window
      * and re-projects; the window closes itself at its deadline.
+     *
+     * @param armExpiry arms the deadline with an exact alarm; returns null when it
+     *                  did, otherwise why not, and then no window opens
      */
-    fun redeemAdmin(code: String, now: RemoteTime, armExpiry: (OfflineAdminWindow) -> Boolean): AdminResult {
+    fun redeemAdmin(code: String, now: RemoteTime, armExpiry: (OfflineAdminWindow) -> RemoteFailure?): AdminResult {
         adminUnavailable(now)?.let { return AdminResult(AdminOutcome.REFUSED, failure = it, codeChecked = false) }
         val challenge = adminChallenge?.takeIf { it.fresh(now) }
             ?: return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_CHALLENGE_EXPIRED, codeChecked = false)
@@ -531,9 +536,7 @@ internal class RemoteEngine(
         val committed = requireNotNull(state.generation()).sha256
         val window = OfflineAdminWindow(grant.scopes, grant.minutes, committed, now.boot, now.elapsed,
             now.elapsed + grant.minutes * 60_000L, keySetVersion = requireNotNull(state.trust).version)
-        if (!armExpiry(window)) {
-            return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_SCHEDULE_FAILED, codeChecked = true)
-        }
+        armExpiry(window)?.let { return AdminResult(AdminOutcome.REFUSED, failure = it, codeChecked = true) }
         if (!adminWindows.write(window)) {
             return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_WRITE_FAILED_RESULT, codeChecked = true)
         }

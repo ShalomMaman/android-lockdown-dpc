@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -998,9 +999,13 @@ public final class KioskController {
      * calls are made before the first unlock; the stored HOME flag and the host
      * start wait for {@code storageUnlocked}. The host shows its unavailable screen
      * until a verified pass replaces the floor.
+     *
+     * @param recordHold records that the floor holds the host; runs before the host
+     *                   can start, and a host whose hold was not recorded is not started
      */
     public static void holdForAdminRelock(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                          boolean storageUnlocked, List<String> errors) {
+                                          boolean storageUnlocked, BooleanSupplier recordHold,
+                                          List<String> errors) {
         setHostComponentEnabled(context, true, errors);
         String self = context.getPackageName();
         try {
@@ -1029,6 +1034,16 @@ public final class KioskController {
         } catch (RuntimeException exception) {
             errors.add("kiosk-relock-home:" + exception.getClass().getSimpleName());
         }
+        // Recorded first: a host that starts reads the hold and stays contained.
+        boolean held;
+        try {
+            held = recordHold.getAsBoolean();
+        } catch (RuntimeException exception) {
+            held = false;
+        }
+        if (!held) {
+            errors.add("relock-kiosk-marker-save-failed");
+        }
         if (!storageUnlocked) {
             return;
         }
@@ -1037,7 +1052,7 @@ public final class KioskController {
             errors.add("kiosk-home-state-save-failed");
         }
         ActivityManager activities = context.getSystemService(ActivityManager.class);
-        if (activities != null && activities.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_NONE) {
+        if (held && activities != null && activities.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_NONE) {
             startHost(context);
         }
     }

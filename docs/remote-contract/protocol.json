@@ -178,7 +178,8 @@
         "new-keyset",
         "recovery",
         "re-anchor",
-        "owner-ends"
+        "owner-ends",
+        "exact-alarm-lost"
       ],
       "auditCodes": [
         "remote.offline.admin.opened",

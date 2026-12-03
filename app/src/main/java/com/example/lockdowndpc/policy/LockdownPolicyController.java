@@ -228,11 +228,8 @@ public final class LockdownPolicyController {
             errors.add("restriction-floor:" + report.faults());
         }
         if (AdminRelockFloor.kioskOwed(context)) {
-            KioskController.holdForAdminRelock(context, dpm, admin,
-                    AdminRelockFloor.storageUnlocked(context), errors);
-            if (!AdminRelockFloor.recordKioskHeld(context)) {
-                errors.add("relock-kiosk-marker-save-failed");
-            }
+            KioskController.holdForAdminRelock(context, dpm, admin, AdminRelockFloor.storageUnlocked(context),
+                    () -> AdminRelockFloor.recordKioskHeld(context), errors);
         }
         if (!errors.isEmpty()) {
             Log.w(TAG, "Strict local floor: " + errors);

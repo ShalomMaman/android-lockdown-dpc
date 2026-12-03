@@ -16,6 +16,8 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.util.Log
+import com.example.lockdowndpc.remote.RemoteEngine
+import com.example.lockdowndpc.remote.RemoteFailure
 
 /**
  * Re-locks a remotely managed device when its offline administrator window runs
@@ -47,18 +49,24 @@ class OfflineAdminJobService : JobService() {
         // Accessed on the policy thread.
         private var retryPosted = false
 
+        /**
+         * Arms the deadline of a window about to open: the persisted job and an exact
+         * alarm. Returns null when both are armed, otherwise why not; then neither
+         * stays armed and no window may open. An inexact alarm is not enough, since it
+         * can fire long after the deadline while the device idles.
+         */
         @JvmStatic
-        fun schedule(context: Context, delayMillis: Long): Boolean {
+        internal fun schedule(context: Context, delayMillis: Long): RemoteFailure? {
             val delay = delayMillis.coerceAtLeast(0)
             val due = SystemClock.elapsedRealtime() + delay
-            if (!scheduleJob(context, delay)) return false
-            if (armAlarm(context, due)) return true
+            if (!scheduleJob(context, delay)) return RemoteEngine.ADMIN_SCHEDULE_FAILED
+            if (armAlarm(context, due, inexactFallback = false)) return null
             try {
                 context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
             } catch (refused: RuntimeException) {
                 Log.w(TAG, "offline-admin-job-not-cancelled:" + refused.javaClass.simpleName)
             }
-            return false
+            return RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE
         }
 
         private fun scheduleJob(context: Context, delay: Long): Boolean =
@@ -89,7 +97,7 @@ class OfflineAdminJobService : JobService() {
             }
             if (jobArmed) return
             // The alarm retries both restoration and the refused job schedule.
-            if (!armAlarm(context, due) && !retryPosted) {
+            if (!armAlarm(context, due, inexactFallback = true) && !retryPosted) {
                 retryPosted = true
                 val app = context.applicationContext
                 retryPosted = Handler(Looper.getMainLooper()).postDelayed({
@@ -105,7 +113,8 @@ class OfflineAdminJobService : JobService() {
             if (RemotePolicyRuntime.settleAdminWindow(context, fromJob = false)) scheduleRetry(context)
         }
 
-        private fun armAlarm(context: Context, due: Long): Boolean {
+        /** Whether an alarm is armed: exact when allowed, else inexact only when [inexactFallback]. */
+        private fun armAlarm(context: Context, due: Long, inexactFallback: Boolean): Boolean {
             return try {
                 val alarms = requireNotNull(context.getSystemService(AlarmManager::class.java))
                 val operation = PendingIntent.getBroadcast(context, JOB_ID,
@@ -119,6 +128,7 @@ class OfflineAdminJobService : JobService() {
                         // Access can change between the check and the call.
                     }
                 }
+                if (!inexactFallback) return false
                 alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, operation)
                 true
             } catch (refused: RuntimeException) {

@@ -924,15 +924,22 @@ few minutes) the console offers a separate, timed path. It never weakens
    reminders" access that `SCHEDULE_EXACT_ALARM` asks for). Without it the
    device refuses every code with `offline-admin-exact-alarm-unavailable`
    before the code is checked or an attempt is counted, because an inexact
-   alarm can fire long after the deadline while the device idles. The device
-   retries closure until committed policy read-back verifies.
+   alarm can fire long after the deadline while the device idles. A valid code
+   also opens no window unless the exact alarm was actually armed: an inexact
+   fallback or a failed alarm refuses it with the same failure. If exact-alarm
+   access is lost while a window is open, the window ends early at the next
+   deadline job, app start or pass. The device retries closure until committed
+   policy read-back verifies.
 
 While the restore is owed and the committed policy cannot be applied (journal
 unavailable, no committed policy, a failed or interrupted restore, or before
 the first unlock), the device holds the **strict local floor**: the student
 kiosk controls and the app settings control are raised and, after a window
-that included the `kiosk` scope, kiosk containment comes back (lock task and
-the kiosk HOME, with the kiosk host showing its unavailable screen). The floor
+that included the `kiosk` scope, kiosk containment comes back (the lock-task
+allowlist and the kiosk HOME preference, and after the unlock the kiosk host,
+showing its unavailable screen). The floor records that it holds the host
+before it starts the host. While that hold is recorded, the host never releases
+lock task, even if the management-mode marker cannot be read. The floor
 reads no projected store and no journal. Every fail-closed path uses this one
 floor; a pass that verifies the committed policy replaces it.
 
@@ -941,7 +948,11 @@ holds no secret: only that a restore is owed, whether the window included the
 `kiosk` scope, and whether the floor holds the kiosk host. A direct-boot aware
 receiver for `LOCKED_BOOT_COMPLETED` applies the strict local floor from this
 marker alone with Device Owner calls, before the first unlock, when the
-credential-protected journal cannot be read. After unlock the application start
+credential-protected journal cannot be read: the restrictions and, after a
+`kiosk`-scope window, the lock-task allowlist and the HOME preference. The host
+itself starts only after the unlock. A marker that cannot be read counts as an
+owed restore for the restrictions; the kiosk parts need a readable marker.
+After unlock the application start
 and the boot receiver apply the floor again and run the full restore. The marker
 is cleared only together with the window record, after a pass has verified the
 committed policy.
@@ -1057,12 +1068,13 @@ notes describe the device and protocol boundary from revision 4.
   proof of possession; no exported bench entry; fresh devices only. *Not
   covered:* whoever holds a wiped device can provision it with a local QR.
   That is the intended local mode.
-- **Reboot before first unlock.** Nothing of Maakeh runs before the
-  first unlock: the journal is in credential-protected storage, and the boot
-  receiver is not direct-boot aware. v1 never relaxes a device temporarily,
-  and Android keeps Device Owner restrictions and hidden packages across a
-  reboot, so the device stays as the last pass left it (verify per firmware,
-  as a hardware check).
+- **Reboot before first unlock.** The journal is in credential-protected
+  storage, so no pass runs before the first unlock, and Android keeps Device
+  Owner restrictions and hidden packages across a reboot: the device stays as
+  the last pass left it (verify per firmware, as a hardware check). The one
+  exception is an offline administrator window that still owes its restore:
+  the direct-boot aware relock receiver applies the strict local floor from the
+  device-protected marker (section 8.5).
 - **Leaked recovery code.** One use on one device, limited to `network-off`,
   `commands-off` and `kiosk-off`.
 - **Malicious MCP agent.** Limited to reads, `lock_now` and `reapply`.

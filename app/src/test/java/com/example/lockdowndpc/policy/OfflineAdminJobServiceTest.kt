@@ -3,6 +3,7 @@ package com.example.lockdowndpc.policy
 import android.app.AlarmManager
 import android.app.job.JobScheduler
 import android.os.SystemClock
+import com.example.lockdowndpc.remote.RemoteEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -26,7 +27,7 @@ class OfflineAdminJobServiceTest {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val delay = 60_000L
         val due = SystemClock.elapsedRealtime() + delay
-        assertTrue(OfflineAdminJobService.schedule(context, delay))
+        assertNull(OfflineAdminJobService.schedule(context, delay))
 
         val job = requireNotNull(jobs.getPendingJob(OfflineAdminJobService.JOB_ID))
         assertTrue(job.isPersisted)
@@ -36,6 +37,21 @@ class OfflineAdminJobServiceTest {
         assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP, alarm.type)
         assertEquals(ShadowAlarmManager.WINDOW_EXACT, alarm.windowLengthMs)
         assertTrue(alarm.isAllowWhileIdle)
+    }
+
+    /** A window deadline never falls back to an inexact alarm: nothing stays armed and the code is refused. */
+    @Test fun aWindowDeadlineWithoutExactAccessArmsNothing() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        assertEquals(RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE, OfflineAdminJobService.schedule(context, 60_000L))
+        assertNull(jobs.getPendingJob(OfflineAdminJobService.JOB_ID))
+        assertNull(alarms.peekNextScheduledAlarm())
+    }
+
+    @Test fun aRefusedWindowJobIsReportedAsASchedulingFailure() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        shadowOf(jobs).failOnJob(OfflineAdminJobService.JOB_ID)
+        assertEquals(RemoteEngine.ADMIN_SCHEDULE_FAILED, OfflineAdminJobService.schedule(context, 60_000L))
+        assertNull(alarms.peekNextScheduledAlarm())
     }
 
     @Test fun aRefusedRetryJobStillArmsAnAlarmWithoutExactAccess() {

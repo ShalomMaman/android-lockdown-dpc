@@ -19,22 +19,25 @@ object AdminRelockFloor {
     fun markerPrefs(context: Context): SharedPreferences =
         deviceStorage(context).getSharedPreferences(PreferencesOfflineAdminWindows.MARKER_PREFS, Context.MODE_PRIVATE)
 
-    /** Whether a restore is owed. */
+    /**
+     * Whether a restore is owed. A marker that cannot be read counts as owed, so the
+     * restriction floor still holds; the kiosk parts below need a readable marker.
+     */
     @JvmStatic
-    fun pending(context: Context): Boolean = read(context) {
+    fun pending(context: Context): Boolean = read(context, unreadable = true) {
         it.getBoolean(PreferencesOfflineAdminWindows.MARKER_PENDING, false)
     }
 
     /** Whether the strict local floor must also restore kiosk containment. */
     @JvmStatic
-    fun kioskOwed(context: Context): Boolean = read(context) {
+    fun kioskOwed(context: Context): Boolean = read(context, unreadable = false) {
         it.getBoolean(PreferencesOfflineAdminWindows.MARKER_PENDING, false) &&
             it.getBoolean(PreferencesOfflineAdminWindows.MARKER_KIOSK, false)
     }
 
     /** Whether the strict local floor holds the kiosk host until a verified pass. */
     @JvmStatic
-    fun holdsKiosk(context: Context): Boolean = read(context) {
+    fun holdsKiosk(context: Context): Boolean = read(context, unreadable = false) {
         it.getBoolean(PreferencesOfflineAdminWindows.MARKER_PENDING, false) &&
             it.getBoolean(PreferencesOfflineAdminWindows.MARKER_KIOSK_HELD, false)
     }
@@ -61,9 +64,9 @@ object AdminRelockFloor {
     private fun deviceStorage(context: Context): Context =
         if (context.isDeviceProtectedStorage) context else context.createDeviceProtectedStorageContext()
 
-    private inline fun read(context: Context, check: (SharedPreferences) -> Boolean): Boolean = try {
+    private inline fun read(context: Context, unreadable: Boolean, check: (SharedPreferences) -> Boolean): Boolean = try {
         check(markerPrefs(context))
     } catch (_: RuntimeException) {
-        false
+        unreadable
     }
 }

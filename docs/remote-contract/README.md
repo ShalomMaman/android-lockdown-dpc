@@ -482,14 +482,26 @@ keeping the policy-signing keys in place.
 - **Exact alarm.** A window opens only while Android allows the app exact
   alarms (`exactAlarmRequiredBeforeOpen`). Otherwise the device refuses with
   `offline-admin-exact-alarm-unavailable` before the code is compared or an
-  attempt is counted. `offlineAdmin.refusals` lists every refusal code.
+  attempt is counted. After a valid code, the window opens only if the
+  deadline's exact alarm was actually armed. An inexact fallback or a failed
+  alarm refuses the code with the same failure, and the deadline job is
+  cancelled. A refused deadline job gives `offline-admin-schedule-failed`. A
+  window is live only while exact alarms are still allowed. If that access is
+  lost, the window closes early (`exact-alarm-lost`), at the next deadline job,
+  app start or pass. `offlineAdmin.refusals` lists every refusal code.
 - **Strict local floor.** While closure is pending and the committed policy
   cannot be applied, the device raises the student kiosk controls and
-  `app_control_settings` and, after a `kiosk`-scope window, restores lock task
-  and the kiosk HOME. A device-protected marker with no secret records the
-  pending closure, so a direct-boot aware receiver applies the same floor
-  before the first unlock. The marker is cleared with the window record after
-  committed-policy read-back succeeds.
+  `app_control_settings`. After a `kiosk`-scope window it also restores the
+  lock-task allowlist and the kiosk HOME preference. A device-protected marker
+  with no secret records the pending closure. A direct-boot aware
+  `LOCKED_BOOT_COMPLETED` receiver applies the floor from that marker before
+  the first unlock, with Device Owner calls only: the restrictions, the
+  lock-task allowlist and the HOME preference. A marker that cannot be read
+  counts as owed for the restrictions; the kiosk parts need a readable marker.
+  The kiosk host starts only after the unlock, once the floor has recorded
+  that it holds the host. While that hold is recorded, the host keeps its
+  unavailable screen and never releases lock task. The marker is cleared with
+  the window record after committed-policy read-back succeeds.
 - **Attempts.** Every attempt is counted durably in the recovery-code
   lockout (`PinLockoutPolicy`) before the code is compared. The lockout is
   shared with the recovery code. A valid administrator code clears the shared

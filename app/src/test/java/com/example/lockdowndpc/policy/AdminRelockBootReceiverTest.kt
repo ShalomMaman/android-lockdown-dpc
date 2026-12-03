@@ -9,10 +9,12 @@ import android.content.IntentFilter
 import android.os.UserManager
 import com.example.lockdowndpc.admin.LockdownAdminReceiver
 import com.example.lockdowndpc.kiosk.KioskConfigStore
+import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskHostActivity
 import com.example.lockdowndpc.remote.OfflineAdmin
 import com.example.lockdowndpc.remote.OfflineAdminWindow
 import com.example.lockdowndpc.remote.PreferencesOfflineAdminWindows
+import java.util.function.BooleanSupplier
 import java.util.function.Supplier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +24,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
@@ -145,6 +148,70 @@ class AdminRelockBootReceiverTest {
             ManagementModeStore::class.java.getDeclaredField("markerWriteFailed").apply { isAccessible = true }
                 .setBoolean(null, false)
         }
+    }
+
+    private fun unlock() = Shadows.shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
+
+    private fun modeMarkerFault(failed: Boolean) =
+        ManagementModeStore::class.java.getDeclaredField("markerWriteFailed").apply { isAccessible = true }
+            .setBoolean(null, failed)
+
+    /** A host that starts reads the hold, so the hold is recorded before the host can start. */
+    @Test fun theHoldIsRecordedBeforeTheHostStarts() {
+        openWindow(OfflineAdmin.Scope.KIOSK)
+        unlock()
+        val app = Shadows.shadowOf(context as Application)
+        var startedBeforeRecord: Boolean? = null
+        val errors = mutableListOf<String>()
+        KioskController.holdForAdminRelock(context, dpm, admin, true, BooleanSupplier {
+            startedBeforeRecord = app.peekNextStartedActivity() != null
+            AdminRelockFloor.recordKioskHeld(context)
+        }, errors)
+        assertEquals(emptyList<String>(), errors)
+        assertEquals(false, startedBeforeRecord)
+        assertTrue(AdminRelockFloor.holdsKiosk(context))
+        assertEquals(KioskHostActivity::class.java.name, app.nextStartedActivity?.component?.className)
+    }
+
+    @Test fun aHostWhoseHoldWasNotRecordedIsNotStarted() {
+        openWindow(OfflineAdmin.Scope.KIOSK)
+        unlock()
+        val errors = mutableListOf<String>()
+        KioskController.holdForAdminRelock(context, dpm, admin, true, BooleanSupplier { false }, errors)
+        assertTrue(errors.toString(), "relock-kiosk-marker-save-failed" in errors)
+        assertNull(Shadows.shadowOf(context as Application).nextStartedActivity)
+        // The rest of the containment still holds.
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+        assertTrue(kioskIsHome())
+    }
+
+    /** The held host never releases and finishes, even when the remote-mode marker cannot be read. */
+    @Test fun theHeldHostStaysWhenTheModeMarkerIsUnreadable() {
+        openWindow(OfflineAdmin.Scope.KIOSK)
+        owedLockedBoot()
+        assertTrue(AdminRelockFloor.holdsKiosk(context))
+        unlock()
+        assertFalse(KioskConfigStore.isContainmentState(KioskConfigStore.readState(context)))
+        modeMarkerFault(true)
+        try {
+            assertFalse(ManagementModeStore.hasCommittedRemoteIntent(context))
+            Robolectric.buildActivity(KioskHostActivity::class.java).setup().use { host ->
+                assertFalse(host.get().isFinishing)
+            }
+        } finally {
+            modeMarkerFault(false)
+        }
+    }
+
+    /** A relock marker that cannot be read is an owed restore, never an absent one. */
+    @Test fun anUnreadableRelockMarkerStillGetsTheFloor() {
+        assertTrue(AdminRelockFloor.markerPrefs(context).edit()
+            .putString(PreferencesOfflineAdminWindows.MARKER_PENDING, "unreadable").commit())
+        assertTrue(AdminRelockFloor.pending(context))
+        // The kiosk parts need a readable marker.
+        assertFalse(AdminRelockFloor.kioskOwed(context))
+        owedLockedBoot()
+        assertRestrictionFloor()
     }
 
     @Test fun anotherBroadcastIsIgnored() {
