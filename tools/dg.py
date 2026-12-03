@@ -185,6 +185,10 @@ class AdbError(DgError):
     """An adb invocation failed."""
 
 
+class TransportChanged(AdbError):
+    """A batch transport no longer identifies the enumerated device."""
+
+
 class Adb:
     """One device over adb. Every call goes through ``run`` so tests can replace it."""
 
@@ -203,11 +207,20 @@ class Adb:
 
     def shell(self, command: str, stdin: str | None = None) -> str:
         """Runs ``command`` in the device shell. With ``stdin`` the command is read from it."""
+        base = self._base()
+        if self.transport_id is not None:
+            # A new adb server can reuse this ID. Check immediately before each shell call.
+            try:
+                serial = self._run(base + ["get-serialno"], "adb did not confirm the serial within 120 s")
+            except (AdbError, OSError, UnicodeError):
+                raise TransportChanged() from None
+            if serial.rstrip("\r\n") != self.serial:
+                raise TransportChanged()
         # -T: no PTY, so a command read from stdin (with the PIN) is never echoed back.
-        args = self._base() + ["shell", "-T"] + ([] if stdin is not None else [command])
+        args = base + ["shell", "-T"] + ([] if stdin is not None else [command])
         return self._run(args, "the device did not answer within 120 s", stdin)
 
-    def connected_transports(self) -> list[str | None]:
+    def connected_transports(self) -> list[tuple[str, str | None]]:
         """Return one entry per online row, in discovery order."""
         output = self._run([self.adb, "devices", "-l"], "adb did not list devices within 120 s")
         transports = []
@@ -219,9 +232,9 @@ class Adb:
                    if field.startswith("transport_id:")]
             transport = ids[0] if len(ids) == 1 else ""
             valid = re.fullmatch(r"[1-9][0-9]{0,19}", transport) and int(transport) < 2**64
-            transports.append(transport if valid else None)
-        counts = Counter(transports)
-        return [transport if counts[transport] == 1 else None for transport in transports]
+            transports.append((fields[0], transport if valid else None))
+        counts = Counter(transport for _, transport in transports)
+        return [(serial, transport if counts[transport] == 1 else None) for serial, transport in transports]
 
     def _run(self, args: list[str], timeout_error: str, stdin: str | None = None) -> str:
         try:
@@ -1371,20 +1384,23 @@ def run_all_devices(args: argparse.Namespace) -> int:
         raise DgError("no authorized, online adb devices found")
 
     failed = False
-    for index, transport in enumerate(transports, start=1):
-        result = "transport-id-unavailable" if transport is None else run_batch_device(adb, transport, args)
+    for index, (serial, transport) in enumerate(transports, start=1):
+        result = ("transport-id-unavailable" if transport is None
+                  else run_batch_device(adb, serial, transport, args))
         # Even a serial is adb output. Use the row's ordinal as the diagnostic label.
         print(f"dg: device #{index}: {result}", file=sys.stderr)
         failed = failed or result != "ok"
     return int(failed)
 
 
-def run_batch_device(adb: Adb, transport: str, args: argparse.Namespace) -> str:
+def run_batch_device(adb: Adb, serial: str, transport: str, args: argparse.Namespace) -> str:
     phase = "preflight"
     try:
-        device = Device(Adb(adb=adb.adb, transport_id=transport), args.package, args.model)
+        device = Device(Adb(serial=serial, adb=adb.adb, transport_id=transport), args.package, args.model)
         phase = "command"
         return "ok" if args.run(device, args) == 0 else "command-failed"
+    except TransportChanged:
+        return "transport-changed"
     except AdbError:
         return f"adb-{phase}-failed"
     except Exception:
