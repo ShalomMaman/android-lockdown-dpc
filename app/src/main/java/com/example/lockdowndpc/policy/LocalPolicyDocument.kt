@@ -147,7 +147,7 @@ object LocalPolicyDocument {
             Checked(Plan(kiosk, apps, filter, light, settings, classroom), errors)
         } else {
             val detail = if (FAMILY_DNS_NEEDS_HOME_FILTER_OFF_FIRST in errors) {
-                context.getString(R.string.local_policy_family_dns_needs_home_filter_off_first)
+                androidx.core.content.ContextCompat.getString(context, R.string.local_policy_family_dns_needs_home_filter_off_first)
             } else null
             Checked(null, errors, detail)
         }
