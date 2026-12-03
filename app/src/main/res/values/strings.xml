@@ -78,6 +78,7 @@
     <string name="remote_admin_expired">This challenge expired. A new one is shown; ask the owner for a new code.</string>
     <string name="remote_admin_write_failed">The admin window could not be saved. Nothing was changed. Try again.</string>
     <string name="remote_admin_schedule_failed">The admin window could not be scheduled. Try again with a new code.</string>
+    <string name="remote_admin_exact_alarm_unavailable">The offline admin code needs exact alarms, so the window closes on time. Allow alarms and reminders for this app, then try again.</string>
     <string name="remote_admin_relock_pending">Restoring fleet restrictions. The tablet will retry automatically.</string>
     <string name="remote_admin_unavailable">The offline admin code is not available on this device right now.</string>
     <string name="remote_admin_policy_unavailable">The offline admin code works after this device receives its fleet policy.</string>

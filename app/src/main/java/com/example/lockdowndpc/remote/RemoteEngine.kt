@@ -38,7 +38,9 @@ internal class RemoteEngine(
     private val commandProcess: CommandProcess = CommandProcess(),
     private val recoveredModeReady: (() -> Boolean)? = null,
     private val adminWindows: OfflineAdminWindows = MemoryOfflineAdminWindows(),
-    private val clock: () -> RemoteTime = { RemoteTime(-1, -1) }
+    private val clock: () -> RemoteTime = { RemoteTime(-1, -1) },
+    /** Whether a window's deadline alarm can be exact; no window opens without it. */
+    private val exactAlarms: () -> Boolean = { true },
 ) {
     internal class CommandProcess {
         val liveDispatches = mutableSetOf<Long>()
@@ -462,6 +464,8 @@ internal class RemoteEngine(
         }
         if (!keySetAtFloor()) return RemoteFailure("doc-version-rollback")
         if (!now.known) return ADMIN_CLOCK_UNAVAILABLE
+        // An inexact alarm can fire long after the deadline while the device idles.
+        if (!exactAlarms()) return ADMIN_EXACT_ALARM_UNAVAILABLE
         return null
     }
 
@@ -668,6 +672,7 @@ internal class RemoteEngine(
         val ADMIN_CHALLENGE_EXPIRED = RemoteFailure("offline-admin-challenge-expired")
         val ADMIN_WRITE_FAILED_RESULT = RemoteFailure("offline-admin-write-failed")
         val ADMIN_SCHEDULE_FAILED = RemoteFailure("offline-admin-schedule-failed")
+        val ADMIN_EXACT_ALARM_UNAVAILABLE = RemoteFailure("offline-admin-exact-alarm-unavailable")
         val ADMIN_RELOCK_PENDING = RemoteFailure("offline-admin-relock-pending")
         const val KIOSK_NEEDS_RECOVERY_CODE = "remote-kiosk-needs-recovery"
         val KIOSK_NEEDS_RECOVERY = RemoteFailure(KIOSK_NEEDS_RECOVERY_CODE, "/policy/kiosk")

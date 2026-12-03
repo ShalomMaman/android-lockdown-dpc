@@ -62,6 +62,7 @@ internal object RemoteAdminCodeInput {
         RemoteEngine.ADMIN_CHALLENGE_EXPIRED.code -> R.string.remote_admin_expired
         RemoteEngine.ADMIN_WRITE_FAILED_RESULT.code, "journal-write-failed" -> R.string.remote_admin_write_failed
         RemoteEngine.ADMIN_SCHEDULE_FAILED.code -> R.string.remote_admin_schedule_failed
+        RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE.code -> R.string.remote_admin_exact_alarm_unavailable
         RemoteEngine.ADMIN_RELOCK_PENDING.code -> R.string.remote_admin_relock_pending
         else -> R.string.remote_admin_unavailable
     }

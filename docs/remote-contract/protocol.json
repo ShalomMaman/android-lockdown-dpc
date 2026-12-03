@@ -167,6 +167,7 @@
     "window": {
       "generation": "unchanged",
       "expiryJobRequiredBeforeApply": true,
+      "exactAlarmRequiredBeforeOpen": true,
       "temporaryPassVerifiesGeneration": false,
       "relockPendingUntilVerified": true,
       "closesOn": [
@@ -182,8 +183,23 @@
       "auditCodes": [
         "remote.offline.admin.opened",
         "remote.offline.admin.closed"
+      ],
+      "relockMarker": "device-protected; no secret; cleared with the window record after verification",
+      "strictLocalFloor": [
+        "student-kiosk-controls",
+        "app_control_settings",
+        "kiosk-containment-after-kiosk-scope"
       ]
-    }
+    },
+    "refusals": [
+      "offline-admin-unavailable",
+      "offline-admin-clock-unavailable",
+      "offline-admin-exact-alarm-unavailable",
+      "offline-admin-challenge-expired",
+      "offline-admin-write-failed",
+      "offline-admin-schedule-failed",
+      "offline-admin-relock-pending"
+    ]
   },
   "hashes": {
     "algorithm": "SHA-256",

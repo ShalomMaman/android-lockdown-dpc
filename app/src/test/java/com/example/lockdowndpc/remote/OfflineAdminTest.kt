@@ -557,6 +557,23 @@ class OfflineAdminTest {
         assertThrows(IllegalStateException::class.java) { store.read() }
     }
 
+    /** Without exact alarms a deadline could slip while the device idles, so no code is taken. */
+    @Test fun noWindowOpensWithoutExactAlarms() {
+        val inexact = RemoteEngine(harness.journal, f.schema, projection, f::mac, adminWindows = windows,
+            clock = { time }, exactAlarms = { false })
+        assertEquals(RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE, inexact.adminStatus(time).failure)
+        assertNull(inexact.adminStatus(time).challenge)
+        val lockout = inexact.state.lockout
+        val result = inexact.redeemAdmin("0".repeat(OfflineAdmin.CODE_CHARS), time) { fail("no deadline is armed"); true }
+        assertEquals(RemoteEngine.AdminOutcome.REFUSED, result.outcome)
+        assertEquals(RemoteEngine.ADMIN_EXACT_ALARM_UNAVAILABLE, result.failure)
+        assertEquals(false, result.codeChecked)
+        // Refused before the attempt is counted.
+        assertEquals(lockout, inexact.state.lockout)
+        assertNull(windows.read())
+        assertTrue(projected.isEmpty())
+    }
+
     private fun baseline(): JsonObject = policy.body(f.schema)
 
     companion object {

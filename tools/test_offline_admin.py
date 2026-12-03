@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -76,6 +77,14 @@ class VectorTest(unittest.TestCase):
         self.assertEqual(20, spec["code"]["characters"])
         self.assertEqual({"kiosk": 1, "wifi": 2, "settings": 4}, spec["scopes"])
         self.assertEqual(32, len(set(spec["alphabet"])))
+        self.assertTrue(spec["window"]["exactAlarmRequiredBeforeOpen"])
+
+    def test_protocol_lists_exactly_the_device_refusals(self):
+        engine = (CONTRACT.parent.parent / "app" / "src" / "main" / "java" / "com" / "example" / "lockdowndpc" /
+                  "remote" / "RemoteEngine.kt").read_text(encoding="utf-8")
+        codes = set(re.findall(r'RemoteFailure\("(offline-admin-[a-z-]+)"\)', engine))
+        self.assertIn("offline-admin-exact-alarm-unavailable", codes)
+        self.assertEqual(codes, set(PROTOCOL["offlineAdmin"]["refusals"]))
 
     def test_challenge_and_codes(self):
         binding = VECTOR["binding"]

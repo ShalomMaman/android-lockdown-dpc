@@ -504,7 +504,8 @@ internal object RemotePolicyRuntime {
                 { preferencesFilesAbsent(context, PreferencesOfflineAdminWindows.PREFS) },
                 // Device-protected, so the locked-boot receiver can read it (AdminRelockFloor).
                 AdminRelockFloor.markerPrefs(context)),
-            clock = { now(context) })
+            clock = { now(context) },
+            exactAlarms = { ScheduleAlarm.exactPermitted(context) })
         // Store writes are authorized only for the generation this journal holds.
         AdminAuthority.CommittedPolicy.bindJournal { if (engine.lost) null else engine.state.generation()?.sha256 }
         val refusals = RemoteRefusalStore(context.getSharedPreferences(RemoteRefusalStore.PREFS, Context.MODE_PRIVATE))
