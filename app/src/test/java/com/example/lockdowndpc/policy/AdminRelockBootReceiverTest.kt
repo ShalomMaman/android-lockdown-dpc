@@ -32,7 +32,9 @@ import org.robolectric.annotation.Config
  * locked-boot receiver applies the strict local floor from it alone.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [32])
+// The plain DPM shadow stores added restrictions but does not read them back through
+// getUserRestrictions(admin); the shared policy shadow does, as in ModeBoundaryTest.
+@Config(sdk = [32], shadows = [LockdownPolicyApplyTest.FilterDevicePolicy::class])
 class AdminRelockBootReceiverTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val dpm = context.getSystemService(DevicePolicyManager::class.java)
