@@ -12,6 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -221,6 +223,18 @@ public final class FamilyFilter {
         /** A {@code PRIVATE_DNS_SET_*} result code. */
         int setPrivateDnsHost(String host);
 
+        /**
+         * Durably records, before {@link #setPrivateDnsHost}, that this app pins
+         * {@code host}. A network-off later clears only a recorded provider.
+         */
+        default boolean recordPin(String host) {
+            return true;
+        }
+
+        /** A pass found {@code host} pinned without writing it: an earlier write was accepted. */
+        default void pinAccepted(String host) {
+        }
+
         /** A {@code PRIVATE_DNS_SET_*} result code. */
         int setPrivateDnsAutomatic();
 
@@ -247,6 +261,16 @@ public final class FamilyFilter {
 
     public static Result reconcile(int sdk, Settings settings, boolean previouslyApplied, HomeFilterMode homeFilter,
                                    Gateway gateway, BooleanSupplier recordAttempt) {
+        return reconcile(sdk, settings, previouslyApplied, homeFilter, gateway, recordAttempt, false);
+    }
+
+    /**
+     * @param networkOffPending while a network-off is owed, turning the filter off
+     *                          leaves Private DNS to the ownership-aware release
+     *                          ({@link #releaseOwnedPin}) and cleans up only Chrome
+     */
+    static Result reconcile(int sdk, Settings settings, boolean previouslyApplied, HomeFilterMode homeFilter,
+                            Gateway gateway, BooleanSupplier recordAttempt, boolean networkOffPending) {
         Settings wanted = settings == null ? Settings.OFF : settings;
         if (homeFilter == HomeFilterMode.FULL) {
             return new Result(Outcome.SUPERSEDED_BY_HOME_FILTER, "home-filter", false, previouslyApplied);
@@ -268,7 +292,7 @@ public final class FamilyFilter {
         try {
             return wanted.enabled()
                     ? apply(wanted.host(), previouslyApplied, gateway, recordAttempt)
-                    : clear(gateway);
+                    : clear(gateway, networkOffPending);
         } catch (RuntimeException failure) {
             return new Result(Outcome.FAILED, failure.getClass().getSimpleName().toLowerCase(Locale.ROOT),
                     true, true);
@@ -277,6 +301,8 @@ public final class FamilyFilter {
 
     private static Result apply(String host, boolean previouslyApplied, Gateway gateway, BooleanSupplier recordAttempt) {
         boolean dnsMatches = dnsMatches(gateway, host);
+        // Accepted only on a pass that finds the pin without writing it.
+        if (dnsMatches) gateway.pinAccepted(host);
         boolean chromeMatches = !gateway.chromeInstalled() || chromeDohOff(gateway.chromeRestrictions());
         if (dnsMatches && chromeMatches) {
             return new Result(Outcome.APPLIED, host, false, true);
@@ -285,6 +311,9 @@ public final class FamilyFilter {
             return new Result(Outcome.FAILED, "record-write-failed", true, previouslyApplied);
         }
         if (!dnsMatches) {
+            if (!gateway.recordPin(host)) {
+                return new Result(Outcome.FAILED, "record-write-failed", true, true);
+            }
             int code = gateway.setPrivateDnsHost(host);
             if (code != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
                 // For example PRIVATE_DNS_SET_ERROR_HOST_NOT_SERVING: the host does not answer DoT.
@@ -321,8 +350,8 @@ public final class FamilyFilter {
                 : new Result(Outcome.FAILED, "chrome-doh-readback-mismatch", true, true);
     }
 
-    private static Result clear(Gateway gateway) {
-        if (gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
+    private static Result clear(Gateway gateway, boolean networkOffPending) {
+        if (!networkOffPending && gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
             int code = gateway.setPrivateDnsAutomatic();
             if (code != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR
                     || gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
@@ -337,6 +366,81 @@ public final class FamilyFilter {
         return new Result(Outcome.CLEARED, "", false, false);
     }
 
+    /**
+     * Marks a record started on a device whose pins may predate the record: until a
+     * family filter pass finds a recorded pin in force without writing it, the
+     * built-in providers still count as this app's. Not a hostname, and never owned
+     * itself.
+     */
+    static final String LEGACY_PINS = "*built-in";
+
+    /**
+     * Whether {@code host} is a Private DNS provider this app pinned.
+     *
+     * @param recorded the providers recorded before each pin this app wrote, or
+     *                 null on a device whose pins predate that record. Then, and
+     *                 while the record holds {@link #LEGACY_PINS}, the two built-in
+     *                 providers count as this app's as well.
+     */
+    static boolean ownsPin(Set<String> recorded, String host) {
+        if (host == null || host.isBlank()) return false;
+        String normalized = host.trim().toLowerCase(Locale.ROOT);
+        if (LEGACY_PINS.equals(normalized)) return false;
+        if (recorded != null && recorded.contains(normalized)) return true;
+        return (recorded == null || recorded.contains(LEGACY_PINS))
+                && (ADULT_FILTER_HOST.equals(normalized) || FAMILY_FILTER_HOST.equals(normalized));
+    }
+
+    /** What a network-off found when it read Private DNS back. */
+    enum Release {
+        /** Nothing of this app's is stored, and nothing was written: the intended state, read back. */
+        SETTLED,
+        /** A pin of this app's was put back to automatic and read back in this pass. */
+        WRITTEN,
+        /** The mode is unknown, a write was refused, or the read-back did not match. */
+        FAILED
+    }
+
+    /**
+     * Network-off with the family filter off: Private DNS goes back to automatic when
+     * the provider Android stores is one this app pinned, read back as automatic with
+     * no stored provider. Another provider, and the off mode, are kept on purpose.
+     */
+    static Release releaseOwnedPin(Gateway gateway, Predicate<String> owned) {
+        try {
+            int mode = gateway.privateDnsMode();
+            if (mode != DevicePolicyManager.PRIVATE_DNS_MODE_OFF
+                    && mode != DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC
+                    && mode != DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
+                return Release.FAILED;
+            }
+            if (mode == DevicePolicyManager.PRIVATE_DNS_MODE_OFF) return Release.SETTLED;
+            String host = gateway.privateDnsHost();
+            if (mode == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME && (host == null || host.isBlank())) {
+                // Strict mode that names no provider is an incomplete read-back, not a kept provider.
+                return Release.FAILED;
+            }
+            if (!owned.test(host)) return Release.SETTLED;
+            if (gateway.setPrivateDnsAutomatic() != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
+                return Release.FAILED;
+            }
+            String stored = gateway.privateDnsHost();
+            return gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC
+                    && (stored == null || stored.isEmpty()) ? Release.WRITTEN : Release.FAILED;
+        } catch (RuntimeException unreadable) {
+            return Release.FAILED;
+        }
+    }
+
+    /** Network-off with the family filter on again: settled only once its own pin reads back. */
+    static Release takenOver(Gateway gateway, String host) {
+        try {
+            return dnsMatches(gateway, host) ? Release.SETTLED : Release.FAILED;
+        } catch (RuntimeException unreadable) {
+            return Release.FAILED;
+        }
+    }
+
     private static boolean dnsMatches(Gateway gateway, String host) {
         return gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME
                 && host.equalsIgnoreCase(String.valueOf(gateway.privateDnsHost()));
@@ -348,7 +452,26 @@ public final class FamilyFilter {
 
     /** The real platform gateway. Its calls throw below Android 10, which {@link #reconcile} never reaches. */
     public static Gateway android(DevicePolicyManager dpm, ComponentName admin, PackageManager packages) {
+        return android(dpm, admin, packages, host -> true, host -> { });
+    }
+
+    /**
+     * The platform gateway, with {@code pinRecorder} run before every Private DNS
+     * pin and {@code acceptance} after Android reads one back.
+     */
+    static Gateway android(DevicePolicyManager dpm, ComponentName admin, PackageManager packages,
+                           Predicate<String> pinRecorder, Consumer<String> acceptance) {
         return new Gateway() {
+            @Override
+            public boolean recordPin(String host) {
+                return pinRecorder.test(host);
+            }
+
+            @Override
+            public void pinAccepted(String host) {
+                acceptance.accept(host);
+            }
+
             @Override
             public int privateDnsMode() {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw new UnsupportedOperationException();

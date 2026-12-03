@@ -124,7 +124,7 @@ abstract class RemotePassFixture {
             "exitNodeId" to "test-exit", "organizationName" to "TEST ONLY")
     ) + (if (ca == null) emptyMap() else mapOf("caCertificate" to ca))
 
-    internal fun install(name: String, system: Boolean = false, versionCode: Long = 1) {
+    internal fun install(name: String, system: Boolean = false, versionCode: Long = 1, versionName: String? = null) {
         val application = ApplicationInfo()
         application.packageName = name
         application.enabled = true
@@ -136,6 +136,7 @@ abstract class RemotePassFixture {
         info.applicationInfo = application
         info.signingInfo = signing
         info.longVersionCode = versionCode
+        info.versionName = versionName
         Shadow.extract<ShadowPackageManager>(context.packageManager).installPackage(info)
     }
 

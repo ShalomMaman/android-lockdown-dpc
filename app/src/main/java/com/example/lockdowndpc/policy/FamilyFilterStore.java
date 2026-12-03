@@ -13,6 +13,10 @@ import androidx.core.content.IntentCompat;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.security.DurablePreferences;
 
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
 /**
  * The light family filter's settings and the last reconciliation.
  *
@@ -38,6 +42,12 @@ public final class FamilyFilterStore {
     private static final String KEY_APPLIED = "applied";
     private static final String KEY_OUTCOME = "outcome";
     private static final String KEY_DETAIL = "detail";
+    /** Every Private DNS provider this app pinned; absent on a device whose pins predate the record. */
+    private static final String KEY_OWNED_PINS = "owned_private_dns";
+    /** A network-off whose Private DNS release has not been read back yet. */
+    private static final String KEY_NETWORK_OFF = "network_off_pending";
+    /** A pin written while a network-off is pending; that pass cannot end the obligation. */
+    private static final String KEY_PIN_WRITTEN = "network_off_pin_written";
 
     private FamilyFilterStore() {}
 
@@ -120,6 +130,126 @@ public final class FamilyFilterStore {
         return write(context, settings);
     }
 
+    /**
+     * Records, before Private DNS is pinned to {@code host}, that this app installs
+     * that provider. Both filters pin through here.
+     */
+    static synchronized boolean recordOwnedPin(Context context, String host) {
+        SharedPreferences preferences = prefs(context);
+        Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
+        String normalized = host.trim().toLowerCase(Locale.ROOT);
+        boolean pending = preferences.getBoolean(KEY_NETWORK_OFF, false);
+        if (recorded != null && recorded.contains(normalized)) {
+            // A write while a network-off is pending is marked, so only a later pass that
+            // finds the pin without writing it can end the obligation.
+            return !pending || preferences.getBoolean(KEY_PIN_WRITTEN, false) || DurablePreferences.commit(
+                    preferences, preferences.edit().putBoolean(KEY_PIN_WRITTEN, true), KEY_PIN_WRITTEN);
+        }
+        Set<String> owned = new HashSet<>();
+        if (recorded == null) {
+            // Pins from before the record may still be on the device. The built-in
+            // providers stay this app's until Android accepts a recorded pin.
+            owned.add(FamilyFilter.LEGACY_PINS);
+        } else {
+            owned.addAll(recorded);
+        }
+        owned.add(normalized);
+        SharedPreferences.Editor editor = preferences.edit().putStringSet(KEY_OWNED_PINS, owned);
+        if (pending) editor.putBoolean(KEY_PIN_WRITTEN, true);
+        return DurablePreferences.commit(preferences, editor, KEY_OWNED_PINS, KEY_PIN_WRITTEN);
+    }
+
+    /**
+     * After a pass finds {@code host} pinned without writing it: any older pin has
+     * been replaced, so the built-in providers no longer count as this app's by
+     * default. The pass that wrote the pin keeps them, as does a failed write.
+     */
+    static synchronized void pinAccepted(Context context, String host) {
+        SharedPreferences preferences = prefs(context);
+        Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
+        if (recorded == null || !recorded.contains(FamilyFilter.LEGACY_PINS)
+                || !recorded.contains(host.trim().toLowerCase(Locale.ROOT))) {
+            return;
+        }
+        Set<String> owned = new HashSet<>(recorded);
+        owned.remove(FamilyFilter.LEGACY_PINS);
+        DurablePreferences.commit(preferences, preferences.edit().putStringSet(KEY_OWNED_PINS, owned),
+                KEY_OWNED_PINS);
+    }
+
+    /**
+     * Records that a network-off owes a Private DNS release. The remote projection
+     * calls it before the pass changes anything, so the obligation survives an
+     * interrupted pass and a replacement policy.
+     *
+     * <p>On a device whose pins predate the ownership record, the family filter's saved
+     * host, when the filter was applied, is recorded as this app's here: before the
+     * projection replaces the saved settings, and alongside the built-in providers.
+     */
+    static synchronized boolean beginNetworkOff(Context context) {
+        SharedPreferences preferences = prefs(context);
+        if (preferences.getBoolean(KEY_NETWORK_OFF, false)) return true;
+        SharedPreferences.Editor editor = preferences.edit().putBoolean(KEY_NETWORK_OFF, true);
+        if (preferences.getStringSet(KEY_OWNED_PINS, null) == null && wasAppliedOnDevice(context)
+                && isReadable(context)) {
+            Set<String> owned = new HashSet<>();
+            owned.add(FamilyFilter.LEGACY_PINS);
+            owned.add(read(context).host().trim().toLowerCase(Locale.ROOT));
+            editor.putStringSet(KEY_OWNED_PINS, owned);
+        }
+        return DurablePreferences.commit(preferences, editor, KEY_NETWORK_OFF, KEY_OWNED_PINS);
+    }
+
+    static synchronized boolean networkOffPending(Context context) {
+        return prefs(context).getBoolean(KEY_NETWORK_OFF, false);
+    }
+
+    /**
+     * The Private DNS step of a pending network-off. The caller runs it only after a
+     * verified home filter teardown with no home filter in force.
+     *
+     * <ul>
+     *   <li>Family filter off: a provider this app pinned goes back to automatic and is
+     *   read back as automatic with no stored provider. Another provider, and the off
+     *   mode, are kept on purpose. An unknown mode is a failure.</li>
+     *   <li>Family filter on again: settled only once its own pin reads back. Strict
+     *   mode that names no provider is a failure.</li>
+     * </ul>
+     *
+     * <p>The obligation and the ownership record end only on a later pass that finds
+     * that state without writing anything: neither this release nor a pin written
+     * since the last check (a replacement family filter's, say) ends it on the pass
+     * that wrote it.
+     *
+     * @param mayEnd false while other evidence the obligation needs is missing
+     * @return whether Private DNS is in its intended state now
+     */
+    static synchronized boolean finishNetworkOff(Context context, int sdk, FamilyFilter.Gateway gateway,
+                                                 boolean mayEnd) {
+        SharedPreferences preferences = prefs(context);
+        if (!preferences.getBoolean(KEY_NETWORK_OFF, false)) return true;
+        FamilyFilter.Settings family = read(context);
+        Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
+        FamilyFilter.Release release = sdk < FamilyFilter.MIN_SDK ? FamilyFilter.Release.SETTLED
+                : family.enabled() ? FamilyFilter.takenOver(gateway, family.host())
+                : FamilyFilter.releaseOwnedPin(gateway, host -> FamilyFilter.ownsPin(recorded, host));
+        if (release == FamilyFilter.Release.FAILED) return false;
+        if (preferences.getBoolean(KEY_PIN_WRITTEN, false)) {
+            // A pin was written since the last check, for example by a replacement family
+            // filter: read back, but not yet by a pass that did not write it. A marker
+            // that cannot be cleared only delays the end by a pass.
+            DurablePreferences.commit(preferences, preferences.edit().remove(KEY_PIN_WRITTEN), KEY_PIN_WRITTEN);
+            return true;
+        }
+        if (release == FamilyFilter.Release.WRITTEN || !mayEnd) return true;
+        SharedPreferences.Editor editor = preferences.edit().remove(KEY_NETWORK_OFF).remove(KEY_PIN_WRITTEN);
+        if (!family.enabled() && (recorded == null || !recorded.isEmpty())) {
+            // Read back twice with nothing of this app's in force. An empty record is not the legacy state.
+            editor.putStringSet(KEY_OWNED_PINS, new HashSet<>());
+        }
+        return DurablePreferences.commit(preferences, editor, KEY_NETWORK_OFF, KEY_OWNED_PINS, KEY_PIN_WRITTEN);
+    }
+
     /** Records the filter named in a local provisioning payload. A malformed value is ignored and audited. */
     public static void recordFromProvisioning(Context context, Intent intent) {
         PersistableBundle extras = intent == null ? null : IntentCompat.getParcelableExtra(intent,
@@ -185,8 +315,9 @@ public final class FamilyFilterStore {
 
     static FamilyFilter.Result reconcile(Context context, DevicePolicyManager dpm, ComponentName admin,
                                          FamilyFilter.HomeFilterMode homeFilter) {
-        return reconcile(context, Build.VERSION.SDK_INT, homeFilter,
-                FamilyFilter.android(dpm, admin, context.getPackageManager()));
+        return reconcile(context, Build.VERSION.SDK_INT, homeFilter, FamilyFilter.android(dpm, admin,
+                context.getPackageManager(), host -> recordOwnedPin(context, host),
+                host -> pinAccepted(context, host)));
     }
 
     static FamilyFilter.Result reconcile(Context context, int sdk, boolean homeFilterOn, FamilyFilter.Gateway gateway) {
@@ -197,7 +328,7 @@ public final class FamilyFilterStore {
     static FamilyFilter.Result reconcile(Context context, int sdk, FamilyFilter.HomeFilterMode homeFilter,
                                          FamilyFilter.Gateway gateway) {
         FamilyFilter.Result result = FamilyFilter.reconcile(sdk, read(context), wasAppliedOnDevice(context),
-                homeFilter, gateway, () -> markAttempt(context));
+                homeFilter, gateway, () -> markAttempt(context), networkOffPending(context));
         if (!isReadable(context)) {
             // Applied with the safe fallback settings, but never silently.
             result = new FamilyFilter.Result(FamilyFilter.Outcome.FAILED, "stored-settings-unreadable", true,

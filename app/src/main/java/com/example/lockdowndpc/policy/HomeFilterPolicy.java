@@ -20,6 +20,12 @@ public final class HomeFilterPolicy {
     public static final String DEFAULT_LOGIN_URL = "https://controlplane.tailscale.com";
     private static final int MIN_SDK = 29;
     private static final int PRIVATE_PROFILE_SDK = 35;
+    /** Tailscale's managed setting for using the tailnet's DNS. */
+    static final String VPN_DNS = "UseTailscaleDNSSettings";
+    static final String VPN_DNS_OFF = "never";
+    /** The first Tailscale Android release that reads {@link #VPN_DNS} from its managed configuration. */
+    static final int VPN_DNS_MIN_MAJOR = 1;
+    static final int VPN_DNS_MIN_MINOR = 78;
     // Additional profile restrictions belong to the home filter only.
     private static final List<SystemPolicyControl.Restriction> PROFILE_RESTRICTIONS = List.of(
             new SystemPolicyControl.Restriction(UserManager.DISALLOW_ADD_MANAGED_PROFILE, MIN_SDK),
@@ -95,7 +101,7 @@ public final class HomeFilterPolicy {
                         "ForceEnabled", true,
                         "Tailnet", "required:" + tailnetId,
                         "LoginURL", loginUrl,
-                        "UseTailscaleDNSSettings", "always",
+                        VPN_DNS, "always",
                         "ExitNodesPicker", "hide",
                         "ManagedByOrganizationName", organizationName);
             }
@@ -227,6 +233,23 @@ public final class HomeFilterPolicy {
 
     public enum ProbeState { NOT_RUN, PASSED, FAILED }
 
+    /**
+     * Whether a retiring VPN app honours {@code UseTailscaleDNSSettings}. An app that
+     * is not installed runs no tunnel, so it cannot keep a failed resolver in place.
+     */
+    public enum VpnDnsSupport { SUPPORTED, TOO_OLD, NOT_INSTALLED, UNREADABLE }
+
+    /** From an installed Tailscale version name such as {@code 1.80.1-t0123abcd}. */
+    static VpnDnsSupport vpnDnsSupportOf(String versionName) {
+        java.util.regex.Matcher version = versionName == null ? null
+                : java.util.regex.Pattern.compile("^(\\d{1,4})\\.(\\d{1,4})(\\D|$)").matcher(versionName.trim());
+        if (version == null || !version.find()) return VpnDnsSupport.UNREADABLE;
+        int major = Integer.parseInt(version.group(1));
+        int minor = Integer.parseInt(version.group(2));
+        return major > VPN_DNS_MIN_MAJOR || (major == VPN_DNS_MIN_MAJOR && minor >= VPN_DNS_MIN_MINOR)
+                ? VpnDnsSupport.SUPPORTED : VpnDnsSupport.TOO_OLD;
+    }
+
     public enum Status {
         OFF, REMOVAL_PENDING, SETTINGS_UNCONFIRMED, ANDROID_SETTINGS_CONFIRMED,
         PROBE_PENDING, PROBE_FAILED, FILTER_ACTIVE
@@ -291,6 +314,9 @@ public final class HomeFilterPolicy {
         default boolean setPrivateDnsHost(String host) {
             return false;
         }
+        /** A pass found {@code host} pinned without writing it: an earlier write was accepted. */
+        default void pinAccepted(String host) {
+        }
         /** DNS-only: whether the filter VPN's tunnel is up right now (signed in, key valid). */
         default boolean vpnConnected() {
             return true;
@@ -298,6 +324,10 @@ public final class HomeFilterPolicy {
         /** DNS-only: the public family host pinned whenever the tunnel is not up. */
         default String publicFamilyHost() {
             return null;
+        }
+        /** Whether the VPN app reads {@link #VPN_DNS}, from its installed version. */
+        default VpnDnsSupport vpnDnsSupport(String packageName) {
+            return VpnDnsSupport.UNREADABLE;
         }
         /** DNS-only: the always-on VPN with lockdown on or off. */
         default boolean setVpnLockdown(String packageName, boolean lockdown) {
@@ -436,6 +466,10 @@ public final class HomeFilterPolicy {
         } else if (publicPin != null) {
             // Pinning the public family filter is always safe, so it does not wait for
             // the VPN: the tunnel is down, or the Mac is not confirmed filtering.
+            if (write && confirmed(() -> gateway.privateDnsHostIs(publicPin))) {
+                // In force without a write in this pass, as in FamilyFilter.apply.
+                gateway.pinAccepted(publicPin);
+            }
             privateDns = verify(() -> gateway.privateDnsHostIs(publicPin),
                     () -> gateway.setPrivateDnsHost(publicPin), write);
         } else {
@@ -480,6 +514,21 @@ public final class HomeFilterPolicy {
                 () -> gateway.setManagedConfig(packageName, retired, false), true) == State.CONFIRMED;
     }
 
+    /**
+     * Network-off, before a retiring DNS-only route's settings go: the tunnel's DNS
+     * is switched off and read back, and the setting stays. Once Tailscale is no
+     * longer managed it may keep its tunnel up, and the tailnet's resolver may be
+     * the one that is down. Removing the route's settings removes only values that
+     * match the route ({@code always}), so this one survives the teardown, as the
+     * value a public-pin fallback leaves does today. A DNS-only filter enabled later
+     * on this package writes its own value over it.
+     */
+    static boolean keepVpnDnsOff(String packageName, Gateway gateway) {
+        return verify(() -> VPN_DNS_OFF.equals(gateway.managedConfig(packageName).get(VPN_DNS)),
+                () -> gateway.setManagedConfig(packageName, Map.of(VPN_DNS, VPN_DNS_OFF), true),
+                true) == State.CONFIRMED;
+    }
+
     /** The filter's profile restrictions, released and read back before the VPN lockdown goes. */
     static boolean releaseProfileRestrictions(Gateway gateway) {
         return verify(() -> gateway.restrictionsMatch(false),
@@ -506,7 +555,7 @@ public final class HomeFilterPolicy {
             // While a public pin holds, Tailscale's DNS (the Mac) is off, so the pin's
             // hostname resolves through the underlying network.
             Map<String, Object> adjusted = new LinkedHashMap<>(expected);
-            adjusted.put("UseTailscaleDNSSettings", "never");
+            adjusted.put(VPN_DNS, VPN_DNS_OFF);
             wanted = Map.copyOf(adjusted);
         }
         Map<String, Object> target = wanted;

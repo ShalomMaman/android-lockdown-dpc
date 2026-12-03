@@ -9,6 +9,7 @@ import com.example.lockdowndpc.kiosk.KioskPresentation
 import com.example.lockdowndpc.remote.Generation
 import com.example.lockdowndpc.remote.JsonObject
 import com.example.lockdowndpc.remote.ReleaseLedger
+import com.example.lockdowndpc.remote.RemoteOverride
 import com.example.lockdowndpc.remote.RemoteProjection
 import com.example.lockdowndpc.remote.asObject
 import com.example.lockdowndpc.remote.items
@@ -120,6 +121,13 @@ internal class RemotePolicyProjection(
         AdminAuthority.CommittedPolicy.forProjection(context).use { authority ->
             // The authority names the journal's own generation. Anything else is not projected.
             if (authority.generation() != target.sha256) return false
+            // Recorded before the filters are projected off and before the pass changes anything,
+            // so whichever pass runs next finishes an interrupted network-off.
+            if (RemoteOverride.NETWORK_OFF in target.overrides &&
+                !AuthorizedPolicyWriter.projectNetworkOff(context, authority)
+            ) {
+                return false
+            }
             return AuthorizedPolicyWriter.projectSelection(context, authority, plan.mode, plan.selection) &&
                 AuthorizedPolicyWriter.projectSystemSelection(context, authority, plan.systemPackages) &&
                 plan.acceptances.all { AuthorizedPolicyWriter.projectSystemAcceptance(context, authority, it) } &&
