@@ -1,6 +1,8 @@
 package com.example.lockdowndpc.ui
 
 import android.content.Context
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Spacer
@@ -8,9 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,8 +27,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -42,7 +51,7 @@ import kotlinx.coroutines.withContext
 internal object RemoteAdminCodeInput {
     fun normalize(raw: String): String = OfflineAdmin.normalize(raw).take(OfflineAdmin.CODE_CHARS)
 
-    fun complete(code: String): Boolean = code.length == OfflineAdmin.CODE_CHARS
+    fun complete(code: CharSequence): Boolean = code.length == OfflineAdmin.CODE_CHARS
 
     /** The challenge as printed: groups of four, left to right in every locale. */
     fun displayChallenge(challenge: String): String = OfflineAdmin.group(challenge)
@@ -52,12 +61,15 @@ internal object RemoteAdminCodeInput {
         "remote-policy-unavailable" -> R.string.remote_admin_policy_unavailable
         RemoteEngine.ADMIN_CHALLENGE_EXPIRED.code -> R.string.remote_admin_expired
         RemoteEngine.ADMIN_WRITE_FAILED_RESULT.code, "journal-write-failed" -> R.string.remote_admin_write_failed
+        RemoteEngine.ADMIN_SCHEDULE_FAILED.code -> R.string.remote_admin_schedule_failed
+        RemoteEngine.ADMIN_RELOCK_PENDING.code -> R.string.remote_admin_relock_pending
         else -> R.string.remote_admin_unavailable
     }
 
     fun feedback(result: RemoteEngine.AdminResult): RecoveryFeedback = when {
         result.outcome == RemoteEngine.AdminOutcome.OPENED ->
             RecoveryFeedback(R.string.remote_admin_opened, isError = false, committed = true)
+        result.failure != null -> RecoveryFeedback(failureMessage(result.failure.code), true)
         result.codeChecked == true -> RecoveryFeedback(R.string.remote_admin_wrong_code, true, result.remainingMillis)
         result.remainingMillis > 0 -> RecoveryFeedback(R.string.remote_admin_locked, true, result.remainingMillis)
         else -> RecoveryFeedback(failureMessage(result.failure?.code), true)
@@ -84,6 +96,7 @@ internal object RemoteAdminCodeInput {
  * `fleet_admin.py admin-code`; a matching code opens a timed window that closes
  * by itself. The engine counts each attempt durably before it looks at the code.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RemoteAdminCodeEntry(onClose: () -> Unit) {
     val context = LocalContext.current
@@ -91,7 +104,7 @@ internal fun RemoteAdminCodeEntry(onClose: () -> Unit) {
     val haptics = rememberHaptics()
     val focus = LocalFocusManager.current
     var status by remember { mutableStateOf<RemoteEngine.AdminStatus?>(null) }
-    var code by remember { mutableStateOf("") }
+    val code = remember { TextFieldState() }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<RecoveryFeedback?>(null) }
 
@@ -121,9 +134,14 @@ internal fun RemoteAdminCodeEntry(onClose: () -> Unit) {
                     haptics.tick()
                     busy = true
                     scope.launch {
-                        withContext(Dispatchers.IO) { RemotePolicyRuntime.endAdminWindow(context) }
-                        feedback = RecoveryFeedback(R.string.remote_admin_ended, isError = false)
+                        val pass = withContext(Dispatchers.IO) { RemotePolicyRuntime.endAdminWindow(context) }
                         status = withContext(Dispatchers.IO) { RemotePolicyRuntime.adminStatus(context) }
+                        feedback = when {
+                            pass?.verified == true -> RecoveryFeedback(R.string.remote_admin_ended, isError = false)
+                            status?.failure?.code == RemoteEngine.ADMIN_RELOCK_PENDING.code -> null
+                            pass != null -> RecoveryFeedback(RemoteAdminCodeInput.failureMessage(pass.failure?.code), true)
+                            else -> null
+                        }
                         busy = false
                     }
                 })
@@ -147,38 +165,49 @@ internal fun RemoteAdminCodeEntry(onClose: () -> Unit) {
                         textDirection = TextDirection.Ltr, textAlign = TextAlign.Start),
                     color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = {
-                        code = RemoteAdminCodeInput.normalize(it)
-                        feedback = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.remote_admin_code)) },
-                    textStyle = ltr,
-                    singleLine = true,
-                    enabled = !busy,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Characters,
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Ascii,
-                    ),
-                )
+                InterceptPlatformTextInput(interceptor = { request, next ->
+                    next.startInputMethod(object : PlatformTextInputMethodRequest {
+                        override fun createInputConnection(outAttributes: EditorInfo): InputConnection {
+                            val connection = request.createInputConnection(outAttributes)
+                            outAttributes.imeOptions = outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                            return connection
+                        }
+                    })
+                }) {
+                    OutlinedSecureTextField(
+                        state = code,
+                        inputTransformation = InputTransformation {
+                            val input = asCharSequence().toString()
+                            val normalized = RemoteAdminCodeInput.normalize(input)
+                            if (normalized != input) replace(0, length, normalized)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(stringResource(R.string.remote_admin_code)) },
+                        textStyle = ltr,
+                        enabled = !busy,
+                        textObfuscationMode = TextObfuscationMode.Hidden,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password,
+                        ),
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
                 PrimaryAction(
                     stringResource(R.string.remote_admin_submit),
-                    enabled = RemoteAdminCodeInput.complete(code),
+                    enabled = RemoteAdminCodeInput.complete(code.text),
                     loading = busy,
                     onClick = {
                         haptics.tick()
                         focus.clearFocus()
                         busy = true
-                        val attempt = code
+                        val attempt = code.text.toString()
+                        code.clearText()
+                        feedback = null
                         scope.launch {
                             val result = withContext(Dispatchers.IO) { RemotePolicyRuntime.redeemAdminCode(context, attempt) }
                             val next = RemoteAdminCodeInput.feedback(result)
-                            // A code is never kept on screen after it was checked.
-                            if (result.codeChecked == true || next.committed) code = ""
                             feedback = next.takeUnless { it.committed }
                             status = withContext(Dispatchers.IO) { RemotePolicyRuntime.adminStatus(context) }
                             busy = false

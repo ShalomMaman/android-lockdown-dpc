@@ -79,11 +79,13 @@
     <string name="remote_admin_scope_wifi">הגדרות Wi-Fi</string>
     <string name="remote_admin_scope_settings">הגדרות אפליקציות</string>
     <string name="remote_admin_end">סיום חלון הניהול עכשיו</string>
-    <string name="remote_admin_ended">חלון הניהול הסתיים. הקיוסק ננעל שוב.</string>
+    <string name="remote_admin_ended">חלון הניהול הסתיים והגבלות המכשיר שוחזרו.</string>
     <string name="remote_admin_wrong_code">הקוד שגוי לאתגר הזה.</string>
     <string name="remote_admin_locked">יותר מדי ניסיונות.</string>
     <string name="remote_admin_expired">תוקף האתגר פג. מוצג אתגר חדש; צריך לבקש מהבעלים קוד חדש.</string>
     <string name="remote_admin_write_failed">לא ניתן היה לשמור את חלון הניהול. שום דבר לא השתנה. כדאי לנסות שוב.</string>
+    <string name="remote_admin_schedule_failed">לא ניתן היה לתזמן את חלון הניהול. כדאי לנסות שוב עם קוד חדש.</string>
+    <string name="remote_admin_relock_pending">הגבלות המכשיר בתהליך שחזור. הטאבלט ינסה שוב אוטומטית.</string>
     <string name="remote_admin_unavailable">קוד מנהל ללא רשת לא זמין במכשיר הזה כרגע.</string>
     <string name="remote_admin_policy_unavailable">קוד מנהל ללא רשת יעבוד אחרי שהמכשיר יקבל את מדיניות הצי.</string>
     <string name="admin_profile_name">מכשיר מוגן</string>
