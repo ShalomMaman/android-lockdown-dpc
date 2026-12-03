@@ -137,9 +137,34 @@ public final class FamilyFilterStore {
         Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
         String normalized = host.trim().toLowerCase(Locale.ROOT);
         if (recorded != null && recorded.contains(normalized)) return true;
-        Set<String> owned = recorded == null ? new HashSet<>() : new HashSet<>(recorded);
+        Set<String> owned = new HashSet<>();
+        if (recorded == null) {
+            // Pins from before the record may still be on the device. The built-in
+            // providers stay this app's until Android accepts a recorded pin.
+            owned.add(FamilyFilter.LEGACY_PINS);
+        } else {
+            owned.addAll(recorded);
+        }
         owned.add(normalized);
         return DurablePreferences.commit(preferences, preferences.edit().putStringSet(KEY_OWNED_PINS, owned),
+                KEY_OWNED_PINS);
+    }
+
+    /**
+     * After Android reads {@code host} back as the pin: any older pin has been
+     * replaced, so the built-in providers no longer count as this app's by default.
+     * A failed write keeps them; the next pass tries again.
+     */
+    static synchronized void pinAccepted(Context context, String host) {
+        SharedPreferences preferences = prefs(context);
+        Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
+        if (recorded == null || !recorded.contains(FamilyFilter.LEGACY_PINS)
+                || !recorded.contains(host.trim().toLowerCase(Locale.ROOT))) {
+            return;
+        }
+        Set<String> owned = new HashSet<>(recorded);
+        owned.remove(FamilyFilter.LEGACY_PINS);
+        DurablePreferences.commit(preferences, preferences.edit().putStringSet(KEY_OWNED_PINS, owned),
                 KEY_OWNED_PINS);
     }
 
@@ -159,22 +184,38 @@ public final class FamilyFilterStore {
     }
 
     /**
-     * Ends a pending network-off. The caller runs it only once the home filter
-     * teardown has verified and no home filter is in force. With the family filter
-     * off, a Private DNS provider this app pinned goes back to automatic and is read
-     * back first; another provider is kept. With the family filter on again, that
-     * filter owns Private DNS and the obligation simply ends.
+     * The Private DNS step of a pending network-off. The caller runs it only after a
+     * verified home filter teardown with no home filter in force.
+     *
+     * <ul>
+     *   <li>Family filter off: a provider this app pinned goes back to automatic and is
+     *   read back as automatic with no stored provider. Another provider, and the off
+     *   mode, are kept on purpose. An unknown mode is a failure.</li>
+     *   <li>Family filter on again: settled only once its own pin reads back.</li>
+     * </ul>
+     *
+     * <p>The obligation and the ownership record end only on a later pass that finds
+     * that state without writing anything. Android may read back a setting it has not
+     * yet stored on disk, so the pass that wrote it keeps both, and a reboot in between
+     * repeats the release.
+     *
+     * @param mayEnd false while other evidence the obligation needs is missing
+     * @return whether Private DNS is in its intended state now
      */
-    static synchronized boolean finishNetworkOff(Context context, int sdk, FamilyFilter.Gateway gateway) {
+    static synchronized boolean finishNetworkOff(Context context, int sdk, FamilyFilter.Gateway gateway,
+                                                 boolean mayEnd) {
         SharedPreferences preferences = prefs(context);
         if (!preferences.getBoolean(KEY_NETWORK_OFF, false)) return true;
+        FamilyFilter.Settings family = read(context);
+        Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
+        FamilyFilter.Release release = sdk < FamilyFilter.MIN_SDK ? FamilyFilter.Release.SETTLED
+                : family.enabled() ? FamilyFilter.takenOver(gateway, family.host())
+                : FamilyFilter.releaseOwnedPin(gateway, host -> FamilyFilter.ownsPin(recorded, host));
+        if (release == FamilyFilter.Release.FAILED) return false;
+        if (release == FamilyFilter.Release.WRITTEN || !mayEnd) return true;
         SharedPreferences.Editor editor = preferences.edit().remove(KEY_NETWORK_OFF);
-        if (!read(context).enabled() && sdk >= FamilyFilter.MIN_SDK) {
-            Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
-            if (!FamilyFilter.releaseOwnedPin(gateway, host -> FamilyFilter.ownsPin(recorded, host))) {
-                return false;
-            }
-            // Nothing this app pinned is in force now. An empty record is not the legacy state.
+        if (!family.enabled() && (recorded == null || !recorded.isEmpty())) {
+            // Read back twice with nothing of this app's in force. An empty record is not the legacy state.
             editor.putStringSet(KEY_OWNED_PINS, new HashSet<>());
         }
         return DurablePreferences.commit(preferences, editor, KEY_NETWORK_OFF, KEY_OWNED_PINS);
@@ -246,7 +287,8 @@ public final class FamilyFilterStore {
     static FamilyFilter.Result reconcile(Context context, DevicePolicyManager dpm, ComponentName admin,
                                          FamilyFilter.HomeFilterMode homeFilter) {
         return reconcile(context, Build.VERSION.SDK_INT, homeFilter, FamilyFilter.android(dpm, admin,
-                context.getPackageManager(), host -> recordOwnedPin(context, host)));
+                context.getPackageManager(), host -> recordOwnedPin(context, host),
+                host -> pinAccepted(context, host)));
     }
 
     static FamilyFilter.Result reconcile(Context context, int sdk, boolean homeFilterOn, FamilyFilter.Gateway gateway) {
@@ -257,7 +299,7 @@ public final class FamilyFilterStore {
     static FamilyFilter.Result reconcile(Context context, int sdk, FamilyFilter.HomeFilterMode homeFilter,
                                          FamilyFilter.Gateway gateway) {
         FamilyFilter.Result result = FamilyFilter.reconcile(sdk, read(context), wasAppliedOnDevice(context),
-                homeFilter, gateway, () -> markAttempt(context));
+                homeFilter, gateway, () -> markAttempt(context), networkOffPending(context));
         if (!isReadable(context)) {
             // Applied with the safe fallback settings, but never silently.
             result = new FamilyFilter.Result(FamilyFilter.Outcome.FAILED, "stored-settings-unreadable", true,

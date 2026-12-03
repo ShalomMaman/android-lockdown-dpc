@@ -23,6 +23,9 @@ public final class HomeFilterPolicy {
     /** Tailscale's managed setting for using the tailnet's DNS. */
     static final String VPN_DNS = "UseTailscaleDNSSettings";
     static final String VPN_DNS_OFF = "never";
+    /** The first Tailscale Android release that reads {@link #VPN_DNS} from its managed configuration. */
+    static final int VPN_DNS_MIN_MAJOR = 1;
+    static final int VPN_DNS_MIN_MINOR = 66;
     // Additional profile restrictions belong to the home filter only.
     private static final List<SystemPolicyControl.Restriction> PROFILE_RESTRICTIONS = List.of(
             new SystemPolicyControl.Restriction(UserManager.DISALLOW_ADD_MANAGED_PROFILE, MIN_SDK),
@@ -230,6 +233,23 @@ public final class HomeFilterPolicy {
 
     public enum ProbeState { NOT_RUN, PASSED, FAILED }
 
+    /**
+     * Whether a retiring VPN app honours {@code UseTailscaleDNSSettings}. An app that
+     * is not installed runs no tunnel, so it cannot keep a failed resolver in place.
+     */
+    public enum VpnDnsSupport { SUPPORTED, TOO_OLD, NOT_INSTALLED, UNREADABLE }
+
+    /** From an installed Tailscale version name such as {@code 1.76.1-t0123abcd}. */
+    static VpnDnsSupport vpnDnsSupportOf(String versionName) {
+        java.util.regex.Matcher version = versionName == null ? null
+                : java.util.regex.Pattern.compile("^(\\d{1,4})\\.(\\d{1,4})(\\D|$)").matcher(versionName.trim());
+        if (version == null || !version.find()) return VpnDnsSupport.UNREADABLE;
+        int major = Integer.parseInt(version.group(1));
+        int minor = Integer.parseInt(version.group(2));
+        return major > VPN_DNS_MIN_MAJOR || (major == VPN_DNS_MIN_MAJOR && minor >= VPN_DNS_MIN_MINOR)
+                ? VpnDnsSupport.SUPPORTED : VpnDnsSupport.TOO_OLD;
+    }
+
     public enum Status {
         OFF, REMOVAL_PENDING, SETTINGS_UNCONFIRMED, ANDROID_SETTINGS_CONFIRMED,
         PROBE_PENDING, PROBE_FAILED, FILTER_ACTIVE
@@ -301,6 +321,10 @@ public final class HomeFilterPolicy {
         /** DNS-only: the public family host pinned whenever the tunnel is not up. */
         default String publicFamilyHost() {
             return null;
+        }
+        /** Whether the VPN app reads {@link #VPN_DNS}, from its installed version. */
+        default VpnDnsSupport vpnDnsSupport(String packageName) {
+            return VpnDnsSupport.UNREADABLE;
         }
         /** DNS-only: the always-on VPN with lockdown on or off. */
         default boolean setVpnLockdown(String packageName, boolean lockdown) {

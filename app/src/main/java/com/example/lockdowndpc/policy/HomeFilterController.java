@@ -221,8 +221,8 @@ public final class HomeFilterController {
             return false;
         }
         NetworkOff networkOff = FamilyFilterStore.networkOffPending(context)
-                ? () -> FamilyFilterStore.finishNetworkOff(context, Build.VERSION.SDK_INT,
-                        FamilyFilter.android(dpm, admin, context.getPackageManager()))
+                ? mayEnd -> FamilyFilterStore.finishNetworkOff(context, Build.VERSION.SDK_INT,
+                        FamilyFilter.android(dpm, admin, context.getPackageManager()), mayEnd)
                 : null;
         return reconcileRemote(settings, Build.VERSION.SDK_INT, gateway, HomeFilterStore.retiredCas(context),
                 HomeFilterStore.retiredFilters(context), networkOff,
@@ -239,9 +239,14 @@ public final class HomeFilterController {
     interface NetworkOff {
         /**
          * Runs after a verified teardown with no home filter in force: puts back a
-         * Private DNS pin this app installed, reads it back, and ends the obligation.
+         * Private DNS pin this app installed and reads it back. The obligation ends
+         * only on a pass that finds the intended state without writing.
+         *
+         * @param mayEnd false while the tunnel DNS evidence is missing, so the
+         *               obligation is kept whatever Private DNS reads back
+         * @return whether Private DNS is in its intended state now
          */
-        boolean releasePrivateDns();
+        boolean releasePrivateDns(boolean mayEnd);
     }
 
     static boolean reconcileRemote(HomeFilterPolicy.Settings settings, int sdk, HomeFilterPolicy.Gateway gateway,
@@ -308,14 +313,34 @@ public final class HomeFilterController {
                 verified = false;
             }
         }
+        // The tunnel DNS evidence a pending network-off needs: the setting is read back
+        // and the installed VPN app reads it. Without it the teardown still runs, so the
+        // device gets as much of its network back as it can, but nothing is finished.
+        boolean vpnDnsOff = true;
         if (verified && networkOff != null) {
             for (HomeFilterPolicy.Config retired : previous) {
                 // Before the route's settings and the lockdown go. Never on a package a
                 // replacement filter uses: that filter sets its own value.
-                if (retired.dnsOnly() && (active == null || !retired.vpnPackage().equals(active.vpnPackage()))
-                        && !HomeFilterPolicy.keepVpnDnsOff(retired.vpnPackage(), gateway)) {
+                if (!retired.dnsOnly() || (active != null && retired.vpnPackage().equals(active.vpnPackage()))) {
+                    continue;
+                }
+                if (!HomeFilterPolicy.keepVpnDnsOff(retired.vpnPackage(), gateway)) {
                     errors.add("home-filter:vpn-dns-off-unverified");
                     verified = false;
+                    continue;
+                }
+                HomeFilterPolicy.VpnDnsSupport support;
+                try {
+                    support = gateway.vpnDnsSupport(retired.vpnPackage());
+                } catch (RuntimeException unreadable) {
+                    support = HomeFilterPolicy.VpnDnsSupport.UNREADABLE;
+                }
+                if (support == HomeFilterPolicy.VpnDnsSupport.TOO_OLD) {
+                    errors.add("home-filter:vpn-dns-setting-unsupported");
+                    vpnDnsOff = false;
+                } else if (support == HomeFilterPolicy.VpnDnsSupport.UNREADABLE) {
+                    errors.add("home-filter:vpn-version-unreadable");
+                    vpnDnsOff = false;
                 }
             }
         }
@@ -345,9 +370,13 @@ public final class HomeFilterController {
             // Read the whole teardown back.
             verified = verifyReadback(settings, HomeFilterPolicy.reconcile(settings, sdk, gateway), errors);
         }
-        if (verified && networkOff != null && active == null && !networkOff.releasePrivateDns()) {
+        if (verified && networkOff != null && active == null && !networkOff.releasePrivateDns(vpnDnsOff)) {
             // The obligation stays recorded; the next pass, whatever its policy, tries again.
             errors.add("home-filter:private-dns-release-unverified");
+            return false;
+        }
+        if (verified && !vpnDnsOff) {
+            // The retired route stays recorded, so the next pass checks the VPN app again.
             return false;
         }
         if (verified && !finish.getAsBoolean()) {
@@ -784,10 +813,30 @@ public final class HomeFilterController {
         @Override
         public boolean setPrivateDnsHost(String host) {
             // The pin is recorded as this app's before Android is asked for it.
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    && FamilyFilterStore.recordOwnedPin(context, host)
-                    && dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host)
-                        == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !FamilyFilterStore.recordOwnedPin(context, host)
+                    || dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host)
+                        != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
+                return false;
+            }
+            if (privateDnsHostIs(host)) FamilyFilterStore.pinAccepted(context, host);
+            return true;
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public HomeFilterPolicy.VpnDnsSupport vpnDnsSupport(String packageName) {
+            try {
+                // Hidden or suspended apps are still installed, and still read their version.
+                android.content.pm.PackageInfo info =
+                        context.getPackageManager().getPackageInfo(packageName, VPN_PACKAGE_FLAGS);
+                if (info.applicationInfo == null
+                        || (info.applicationInfo.flags & ApplicationInfo.FLAG_INSTALLED) == 0) {
+                    return HomeFilterPolicy.VpnDnsSupport.NOT_INSTALLED;
+                }
+                return HomeFilterPolicy.vpnDnsSupportOf(info.versionName);
+            } catch (PackageManager.NameNotFoundException absent) {
+                return HomeFilterPolicy.VpnDnsSupport.NOT_INSTALLED;
+            }
         }
 
         @Override

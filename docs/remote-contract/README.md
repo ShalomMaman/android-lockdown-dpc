@@ -221,32 +221,50 @@ together with the home filter. The `macDns` pattern accepts only addresses
 inside 100.64.0.0/10 with octets 0–255 and no leading zeros.
 
 `network-off` also owes two things the ordinary teardown does not do. The
-projection records that obligation before the pass changes anything, and only
-a pass that reads both back ends it. A failed or interrupted pass, and any
-newer fleet policy, keep it until then.
+projection records that obligation before the pass changes anything. A failed
+or interrupted pass, and any newer fleet policy, keep it.
 
 - **Tunnel DNS.** Before a retiring DNS-only route's managed settings and VPN
   lockdown are removed, the pass sets `UseTailscaleDNSSettings=never` on that
   VPN app and reads it back. The value stays after the teardown. Once Tailscale
   is no longer managed, it may keep its tunnel up, and the tailnet's resolver
-  may be the one that is down. A DNS-only filter enabled later on that package
-  writes its own value, and this step never changes a VPN app that a
-  replacement filter uses.
+  may be the one that is down. The pass also requires the installed app to read
+  that setting: Tailscale 1.66 or later, from the app's version name. An older
+  app fails with `home-filter:vpn-dns-setting-unsupported`, and an unreadable
+  version with `home-filter:vpn-version-unreadable`. The teardown still runs,
+  but the pass is unverified and the retired route and the obligation stay
+  until a later pass finds a supported app. An app that is not installed runs
+  no tunnel and passes. A DNS-only filter enabled later on that package writes
+  its own value, and this step never changes a VPN app that a replacement
+  filter uses. Tailscale applies the setting when Android tells it of the
+  change, a short time after the read-back.
 - **Private DNS.** Both filters record a provider durably before they pin
-  Private DNS to it. Once the teardown has verified and no home filter is in
+  Private DNS to it. While the obligation is pending, turning the family filter
+  off cleans up only Chrome's DoH setting; every Private DNS change goes through
+  the release below. Once the teardown has verified and no home filter is in
   force, a recorded provider goes back to automatic mode and is read back as
-  automatic with no stored provider. Any other provider is kept. A device whose
-  pins predate the record has no record at all; for it only the two built-in
-  CleanBrowsing providers count as the filter's. If the family filter is on
-  again by then, it owns Private DNS and the obligation ends.
+  automatic with no stored provider. Any other provider, and the off mode, are
+  kept on purpose. An unknown mode fails with
+  `home-filter:private-dns-release-unverified`. If the family filter is on again,
+  the release succeeds only once that filter's own pin reads back.
+- **Legacy pins.** A device whose pins predate the record has no record at all.
+  For it, and for a record started on such a device until Android reads back a
+  recorded pin, the two built-in CleanBrowsing providers also count as the
+  filter's.
 
-Both checks read back what Android stores. The pass makes no live DNS lookup,
-so it cannot pass early on a resolver that is about to change. Tailscale applies
-a managed setting when Android tells it of the change, a short step after the
-read-back. Without a pending `network-off`, the teardown, a filter replacement
-and the family filter behave as before, apart from recording the provider
-before a pin. A refused record write leaves the pin unwritten and the pass
-unverified.
+The obligation ends only on a pass that finds the intended Private DNS state
+without writing anything, with the tunnel DNS evidence in place. A pass that
+had to write keeps the obligation and the ownership record, because Android can
+read back a setting before it is stored on disk; a reboot in between repeats
+the release. Ending it also resets the record to empty, which is not the legacy
+state.
+
+All of these checks read back what Android stores and what the installed app
+version supports. The pass makes no live DNS lookup, so it cannot pass early on
+a resolver that is about to change. Without a pending `network-off`, the
+teardown, a filter replacement and the family filter behave as before, apart
+from recording the provider before a pin. A refused record write leaves the pin
+unwritten and the pass unverified.
 
 A kiosk in a fleet policy ([blocker 10](../remote-v1-activation.md#3-remote-kiosk-blocker-10))
 has the same shape as `localPolicy.kiosk`. A kiosk profile is entered unless

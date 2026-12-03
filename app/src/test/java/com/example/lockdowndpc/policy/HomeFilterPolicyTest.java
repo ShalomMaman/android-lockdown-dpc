@@ -417,6 +417,19 @@ public class HomeFilterPolicyTest {
         assertFalse(report.androidSettingsConfirmed(REQUEST));
     }
 
+    @Test
+    public void tunnelDnsSettingNeedsTailscale166OrLater() {
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("1.66.0"));
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("1.76.1-t0123abcd-g4567"));
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("2.0"));
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.TOO_OLD, HomeFilterPolicy.vpnDnsSupportOf("1.64.2"));
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.TOO_OLD, HomeFilterPolicy.vpnDnsSupportOf("0.99"));
+        for (String unreadable : new String[] {null, "", "unknown", "1", "1.x", "v1.70"}) {
+            assertEquals(String.valueOf(unreadable), HomeFilterPolicy.VpnDnsSupport.UNREADABLE,
+                    HomeFilterPolicy.vpnDnsSupportOf(unreadable));
+        }
+    }
+
     static class FakeGateway implements HomeFilterPolicy.Gateway {
         HomeFilterPolicy.PackageState packageState = HomeFilterPolicy.PackageState.INSTALLED;
         String vpnPackage;
@@ -439,7 +452,13 @@ public class HomeFilterPolicyTest {
         boolean privateDns;
         boolean ignorePrivateDns;
         Map<String, Object> managed = new HashMap<>();
+        HomeFilterPolicy.VpnDnsSupport dnsSettingSupport = HomeFilterPolicy.VpnDnsSupport.SUPPORTED;
         int writes;
+
+        @Override
+        public HomeFilterPolicy.VpnDnsSupport vpnDnsSupport(String packageName) {
+            return dnsSettingSupport;
+        }
 
         @Override
         public HomeFilterPolicy.PackageState vpnPackageState(HomeFilterPolicy.Config config) {

@@ -141,7 +141,7 @@ class RemotePolicyReadbackTest {
         val errors = mutableListOf<String>()
         assertTrue(errors.toString(), HomeFilterController.reconcileRemote(
             HomeFilterPolicy.Settings(route, false, null, false), 35, device, emptySet(), emptySet(),
-            HomeFilterController.NetworkOff { released++; true }, BooleanSupplier { finished = true; true }, errors))
+            HomeFilterController.NetworkOff { mayEnd -> assertTrue(mayEnd); released++; true }, BooleanSupplier { finished = true; true }, errors))
         assertEquals(null, device.vpnPackage)
         // Only the tunnel DNS setting is left, so a tunnel the user keeps up resolves through the network.
         assertEquals(mapOf<String, Any>(HomeFilterPolicy.VPN_DNS to "never"), device.managed)
@@ -168,7 +168,7 @@ class RemotePolicyReadbackTest {
         val errors = mutableListOf<String>()
         assertFalse(HomeFilterController.reconcileRemote(
             HomeFilterPolicy.Settings(route, false, null, false), 35, device, emptySet(), emptySet(),
-            HomeFilterController.NetworkOff { released = true; true }, BooleanSupplier { true }, errors))
+            HomeFilterController.NetworkOff { _ -> released = true; true }, BooleanSupplier { true }, errors))
         assertTrue(errors.toString(), "home-filter:vpn-dns-off-unverified" in errors)
         assertEquals(route.vpnPackage(), device.vpnPackage)
         assertTrue(device.lockdown)
@@ -188,7 +188,7 @@ class RemotePolicyReadbackTest {
         val errors = mutableListOf<String>()
         assertTrue(errors.toString(), HomeFilterController.reconcileRemote(
             HomeFilterPolicy.Settings(replacement, true, null, false), 35, device, emptySet(), setOf(route),
-            HomeFilterController.NetworkOff { released = true; true }, BooleanSupplier { true }, errors))
+            HomeFilterController.NetworkOff { _ -> released = true; true }, BooleanSupplier { true }, errors))
         assertEquals("always", device.managed[HomeFilterPolicy.VPN_DNS])
         assertEquals("required:Treplacement", device.managed["Tailnet"])
         assertEquals(route.vpnPackage(), device.vpnPackage)
@@ -196,12 +196,45 @@ class RemotePolicyReadbackTest {
         assertFalse(released)
     }
 
+    /**
+     * A Tailscale app too old to read the tunnel DNS setting, or one whose version cannot be read:
+     * the teardown still runs, but the pass is unverified, the obligation cannot end and the
+     * retired route stays recorded for the next pass.
+     */
+    @Test fun aVpnAppThatCannotHonourTunnelDnsKeepsTheObligation() {
+        for ((support, code) in listOf(
+            HomeFilterPolicy.VpnDnsSupport.TOO_OLD to "home-filter:vpn-dns-setting-unsupported",
+            HomeFilterPolicy.VpnDnsSupport.UNREADABLE to "home-filter:vpn-version-unreadable")) {
+            val device = dnsOnlyDevice()
+            device.dnsSettingSupport = support
+            val ends = mutableListOf<Boolean>()
+            var finished = false
+            val errors = mutableListOf<String>()
+            assertFalse(HomeFilterController.reconcileRemote(
+                HomeFilterPolicy.Settings(route, false, null, false), 35, device, emptySet(), emptySet(),
+                HomeFilterController.NetworkOff { mayEnd -> ends.add(mayEnd); true },
+                BooleanSupplier { finished = true; true }, errors))
+            assertEquals(listOf(code), errors)
+            assertEquals(null, device.vpnPackage)
+            assertEquals("never", device.managed[HomeFilterPolicy.VPN_DNS])
+            assertEquals(listOf(false), ends)
+            assertFalse(finished)
+        }
+        // An app that is not installed runs no tunnel.
+        val absent = dnsOnlyDevice()
+        absent.dnsSettingSupport = HomeFilterPolicy.VpnDnsSupport.NOT_INSTALLED
+        val errors = mutableListOf<String>()
+        assertTrue(errors.toString(), HomeFilterController.reconcileRemote(
+            HomeFilterPolicy.Settings(route, false, null, false), 35, absent, emptySet(), emptySet(),
+            HomeFilterController.NetworkOff { mayEnd -> assertTrue(mayEnd); true }, BooleanSupplier { true }, errors))
+    }
+
     /** A Private DNS release that does not read back keeps the pass unverified and the journal unfinished. */
     @Test fun privateDnsThatIsNotReleasedLeavesThePassUnverified() {
         var finished = false
         val errors = mutableListOf<String>()
         assertFalse(HomeFilterController.reconcileRemote(HomeFilterPolicy.Settings.OFF, 35,
-            HomeFilterPolicyTest.FakeGateway(), emptySet(), emptySet(), HomeFilterController.NetworkOff { false },
+            HomeFilterPolicyTest.FakeGateway(), emptySet(), emptySet(), HomeFilterController.NetworkOff { _ -> false },
             BooleanSupplier { finished = true; true }, errors))
         assertEquals(listOf("home-filter:private-dns-release-unverified"), errors)
         assertFalse(finished)
