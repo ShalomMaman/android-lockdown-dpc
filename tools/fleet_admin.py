@@ -561,7 +561,8 @@ def policy(args: argparse.Namespace, *, show_diff: bool = True) -> None:
               "one uploaded with it is processed first, in the same sync.",
               file=sys.stderr)
         if kiosk.get("locked") is not False:
-            overridden = [field for field in ("factory_reset", "safe_boot") if controls.get(field) is False]
+            # Mirrors StudentKioskHardening.requiredControls() (without the drill-gated ADB lock).
+            overridden = [field for field in ("factory_reset", "safe_boot", "wifi_configuration") if controls.get(field) is False]
             if overridden:
                 print(f"WARNING: the student kiosk floor overrides false for {', '.join(overridden)}. "
                       "These restrictions stay on while the kiosk is active.", file=sys.stderr)

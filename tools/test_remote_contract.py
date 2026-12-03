@@ -840,5 +840,30 @@ class RemoteContractTest(unittest.TestCase):
         self.compare_cases(data["cases"], lambda case: check_recovery(case, data))
 
 
+
+class InlineRefusalDriftTest(unittest.TestCase):
+    def test_protocol_lists_exactly_the_app_inline_policy_refusals(self):
+        java = Path(__file__).resolve().parent.parent / "app" / "src" / "main" / "java" / "com" / "example" / "lockdowndpc"
+        runtime = (java / "policy" / "RemotePolicyRuntime.kt").read_text(encoding="utf-8")
+        body = re.search(r"fun isInlinePolicyRefusal\(code: String\) =(.*?)\n\s*\n", runtime, re.S).group(1)
+        names = re.findall(r"code == \w+\.(\w+)", body)
+        self.assertTrue(names)
+        sources = (java / "policy" / "RemotePolicyProjection.kt").read_text(encoding="utf-8") + \
+            (java / "remote" / "RemoteEngine.kt").read_text(encoding="utf-8")
+        codes = {re.search(rf'const val {name} = "([^"]+)"', sources).group(1) for name in names}
+        self.assertEqual(set(find_inline(PROTOCOL) or ()), codes)
+
+
+def find_inline(node):
+    if isinstance(node, dict):
+        if "inlinePolicyRefusals" in node:
+            return node["inlinePolicyRefusals"]
+        for value in node.values():
+            found = find_inline(value)
+            if found is not None:
+                return found
+    return None
+
+
 if __name__ == "__main__":
     unittest.main()

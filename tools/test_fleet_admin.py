@@ -72,7 +72,7 @@ def extension(challenge, *, locked=True, security=1, boot_state=0, signer=SIGNER
                     octets(challenge), octets(b""), software, hardware)
 
 
-@unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for the fleet fixtures")
+@unittest.skipIf(os.name == "nt" and not shutil.which("openssl"), "OpenSSL is required for the fleet fixtures")
 class FleetAdminTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -470,6 +470,9 @@ class FleetAdminTest(unittest.TestCase):
             (active, {"factory_reset": False}, "factory_reset"),
             (active, {"safe_boot": False}, "safe_boot"),
             (active, {"factory_reset": False, "safe_boot": False}, "factory_reset, safe_boot"),
+            (active, {"wifi_configuration": False}, "wifi_configuration"),
+            (active, {"factory_reset": False, "safe_boot": False, "wifi_configuration": False},
+             "factory_reset, safe_boot, wifi_configuration"),
             (active, {"factory_reset": True}, None),
             ({**active, "locked": False}, {"safe_boot": False}, None),
             ({"mode": "OFF"}, {"factory_reset": False}, None),
