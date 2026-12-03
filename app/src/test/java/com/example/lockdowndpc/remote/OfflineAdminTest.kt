@@ -462,7 +462,7 @@ class OfflineAdminTest {
         try {
             redeem(answer(challenge(), all)) {
                 armed = true
-                true
+                null
             }
             fail("Expected interruption during apply")
         } catch (_: ProcessDeath) {
