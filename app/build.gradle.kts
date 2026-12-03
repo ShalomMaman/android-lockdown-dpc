@@ -190,6 +190,11 @@ android {
                 "java.desktop/java.awt.font",
                 "jdk.compiler/com.sun.tools.javac.api",
             ).map { modulePackage -> "--add-opens=$modulePackage=ALL-UNNAMED" })
+            // Show assertion messages in CI logs; CI is the only place these tests run.
+            it.testLogging {
+                events("failed")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            }
         }
     }
 }
