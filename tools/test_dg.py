@@ -515,6 +515,23 @@ class DocumentTest(unittest.TestCase):
         self.assertNotIn(PIN, commands[validate])
         self.assertEqual({"schemaVersion": 1, "locale": "he"}, fake.applied[-1])
 
+    def test_apply_reports_validation_code_and_guidance_without_writing(self):
+        code = "filter:familyDns:needs-home-filter-off-first"
+        guidance = "כַּבּוּ תחילה את הסינון הביתי והמתינו לאישור מהמכשיר."
+        fake = FakeAdb()
+
+        def run(args, input=None, **kwargs):
+            if "validate-policy" in (input if input is not None else args[-1]):
+                out = bundle(status="error", code="invalid-policy", errors=code, detail=guidance)
+                return subprocess.CompletedProcess(args, 0, out, "")
+            return fake(args, input, **kwargs)
+
+        with self.assertRaises(dg.DgError) as refused:
+            device(run).apply({"schemaVersion": 1, "homeFilter": {"enabled": False},
+                               "filter": {"familyDns": {"enabled": True}}})
+        self.assertEqual(f"invalid-policy: {code}: {guidance}", str(refused.exception))
+        self.assertEqual([], fake.applied)
+
     def test_status_prints_hebrew_labels_from_base64(self):
         out = capture(lambda: dg.cmd_status(device(FakeAdb()), None))
         self.assertIn("site1: מעקב https://maakav-lemida.com/", out)

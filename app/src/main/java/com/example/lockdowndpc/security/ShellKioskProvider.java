@@ -561,7 +561,12 @@ public final class ShellKioskProvider extends ContentProvider {
         wipe(checked);
         return checked.getValid()
                 ? Result.ok("valid")
-                : Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
+                : invalidPolicy(checked);
+    }
+
+    private static Result invalidPolicy(LocalPolicyDocument.Checked checked) {
+        return Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors))
+                .put(KEY_DETAIL, checked.detail);
     }
 
     // -------------------------------------------------------------------- FRP
@@ -692,7 +697,7 @@ public final class ShellKioskProvider extends ContentProvider {
         // Validated in full before the PIN is compared: a broken document never costs an attempt.
         LocalPolicyDocument.Checked checked = backend.checkPolicy((byte[]) bytes);
         if (!checked.getValid()) {
-            return Result.error("invalid-policy").put(KEY_ERRORS, String.join(",", checked.errors));
+            return invalidPolicy(checked);
         }
         try {
             return withPin(METHOD_APPLY_POLICY, args, Set.of(EXTRA_PIN, EXTRA_POLICY, EXTRA_POLICY_B64), backend,

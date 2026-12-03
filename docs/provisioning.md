@@ -1696,8 +1696,18 @@ Notifications, Overview and the keyguard always stay off in lock task. A
 section that is absent is left exactly as it is; a value equal to the stored
 one is not written again, so applying the document `get-policy` returned
 changes nothing. Rejections come back as `code=invalid-policy` with
-`errors=<code>:<JSON pointer>` (schema) or `kiosk:<rule>` (console rules); the
-document's values are never echoed.
+`errors=<code>:<JSON pointer>` (schema) or a section-specific code from the
+console rules. The document's values are never echoed.
+
+- `filter:familyDns:home-filter-enabled` means the full home filter blocks
+  enabling the light filter.
+- `filter:familyDns:needs-home-filter-off-first` means the full home filter is on
+  and the document asks to turn it off and enable the light filter together.
+  Both `validate-policy` and `apply-policy` refuse the document before writing
+  any settings and return localized instructions in `detail`. Apply a first
+  document with `"homeFilter": {"enabled": false}` and wait for the device to
+  verify that the home filter is off. Then send a separate document with
+  `"filter": {"familyDns": {"enabled": true}}`.
 
 Sections apply in a fixed order, and a refused step stops the steps after it:
 a pause, the profile and family filter, the home filter, the system controls,
