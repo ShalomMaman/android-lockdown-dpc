@@ -118,6 +118,8 @@ py tools\dg.py status
 py tools\dg.py get --out class.json
 py tools\dg.py apply class.json
 py tools\dg.py add-site "ספרייה" https://library.example.org
+py tools\dg.py add-site "ספרייה" https://library.example.org --unlocked
+py tools\dg.py --all status
 py tools\dg.py remove-site "ספרייה"
 py tools\dg.py lock
 py tools\dg.py unlock
@@ -138,10 +140,19 @@ py tools\dg.py set-pin
   `DeviceGuard/<model>/<serial>/recovery-code`; it is not shown.
 - `apply` runs `validate-policy` first, so a broken file costs no PIN attempt.
   `add-site` and `remove-site` read the device's own document and send back only
-  the changed kiosk section, with its look and lock state kept.
-- `-s SERIAL` picks one of several connected tablets. `--package` overrides the
-  application ID (the default is `il.co.shalommaman.deviceguard`, and the pilot ID
-  when that is not installed).
+  the changed kiosk section. They preserve an existing multi-site kiosk's look
+  and lock state. When the kiosk is `OFF`, `add-site` creates a multi-site kiosk
+  and locks the tablet immediately by default. Add `--unlocked` to create it
+  without locking the tablet.
+- `-s SERIAL` picks one of several connected tablets. Put `--all` before a local
+  adb command to run it sequentially on devices listed as `device` by `adb devices`.
+  Offline and unauthorized devices are skipped. Each device gets a result line
+  on stderr. The command continues after a failure and exits nonzero if any
+  device fails or there are no eligible devices.
+- `--all` and `-s` / `--serial` are mutually exclusive. `--all get` writes each
+  policy to stdout. Use `-s SERIAL get --out FILE` to save an individual policy.
+- `--package` overrides the application ID (the default is
+  `il.co.shalommaman.deviceguard`, and the pilot ID when that is not installed).
 
 The remote path is a signed fleet policy, built offline: `dg.py fleet-body
 class.json` prints the part of a local document a v1 fleet policy carries, for

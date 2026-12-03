@@ -5,7 +5,8 @@
   dg.py get [--out FILE]            the whole local policy document
   dg.py apply FILE                  validate, then apply a local policy document
                                     (Wi-Fi passwords from passwordEnv / passwordPrompt)
-  dg.py add-site LABEL URL          add a kiosk tile (multi-site kiosk)
+  dg.py add-site LABEL URL [--unlocked]
+                                    add a tile; a new kiosk starts locked by default
   dg.py remove-site LABEL_OR_URL    remove a kiosk tile
   dg.py lock | unlock               enter or leave the kiosk
   dg.py set-pin                     first PIN, from the credential store (once, after the QR)
@@ -195,13 +196,25 @@ class Adb:
         """Runs ``command`` in the device shell. With ``stdin`` the command is read from it."""
         # -T: no PTY, so a command read from stdin (with the PIN) is never echoed back.
         args = self._base() + ["shell", "-T"] + ([] if stdin is not None else [command])
+        return self._run(args, "the device did not answer within 120 s", stdin)
+
+    def connected_serials(self) -> list[str]:
+        output = self._run([self.adb, "devices"], "adb did not list devices within 120 s")
+        serials = []
+        for line in output.splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[1] == "device":
+                serials.append(fields[0])
+        return serials
+
+    def _run(self, args: list[str], timeout_error: str, stdin: str | None = None) -> str:
         try:
-            result = self.run(args, input=stdin if stdin is not None else None,
+            result = self.run(args, input=stdin,
                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         except FileNotFoundError:
             raise DgError("adb was not found; install Android platform-tools and put adb on PATH") from None
         except subprocess.TimeoutExpired:
-            raise DgError("the device did not answer within 120 s") from None
+            raise DgError(timeout_error) from None
         if result.returncode != 0:
             # Redact first: a cut could split a secret so it no longer matches.
             raise DgError(f"adb failed: {redact((result.stderr or result.stdout).strip(), stdin)[:300]}")
@@ -339,7 +352,7 @@ def read_document(path: Path) -> dict:
     return {"schemaVersion": 1, **document}
 
 
-def add_site(policy: dict, label: str, url: str) -> dict:
+def add_site(policy: dict, label: str, url: str, *, unlocked: bool = False) -> dict:
     """A kiosk-only document with one more tile; the rest of the kiosk (app tiles too) is kept."""
     kiosk = dict(policy.get("kiosk") or {"mode": "OFF"})
     if kiosk.get("mode") not in ("OFF", "MULTI_SITE"):
@@ -353,7 +366,7 @@ def add_site(policy: dict, label: str, url: str) -> dict:
         raise DgError(f"a kiosk has at most {MAX_TILES} tiles, app tiles included")
     sites.append({"label": label, "url": url})
     if kiosk.get("mode") == "OFF":
-        kiosk = {"mode": "MULTI_SITE", "locked": True}
+        kiosk = {"mode": "MULTI_SITE", "locked": not unlocked}
     kiosk["sites"] = sites
     return {"schemaVersion": 1, "kiosk": kiosk}
 
@@ -459,7 +472,8 @@ def cmd_apply(device: Device, args: argparse.Namespace) -> int:
 
 
 def cmd_add_site(device: Device, args: argparse.Namespace) -> int:
-    return report(device.apply(add_site(device.get_policy(), args.label, args.url)))
+    document = add_site(device.get_policy(), args.label, args.url, unlocked=getattr(args, "unlocked", False))
+    return report(device.apply(document))
 
 
 def cmd_remove_site(device: Device, args: argparse.Namespace) -> int:
@@ -1257,7 +1271,10 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="dg.py", description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    parser.add_argument("-s", "--serial", help="adb device serial (when more than one is connected)")
+    targets = parser.add_mutually_exclusive_group()
+    targets.add_argument("-s", "--serial", help="adb device serial (when more than one is connected)")
+    targets.add_argument("--all", action="store_true",
+                         help="run a local command on each authorized, online adb device")
     parser.add_argument("--package", help=f"application ID (default: {DEFAULT_PACKAGE}, else the pilot ID)")
     parser.add_argument("--model", help="model for the PIN credential name (default: the device's ro.product.model)")
     parser.add_argument("--adb", help="adb executable")
@@ -1272,6 +1289,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     add = commands.add_parser("add-site")
     add.add_argument("label")
     add.add_argument("url")
+    add.add_argument("--unlocked", action="store_true",
+                     help="when the kiosk is off, create it unlocked (default: locked)")
     add.set_defaults(run=cmd_add_site)
     remove = commands.add_parser("remove-site")
     remove.add_argument("site", help="the tile's label or URL")
@@ -1284,7 +1303,33 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     body.add_argument("file")
     body.set_defaults(run=cmd_fleet_body, offline=True)
     add_fleet_parsers(commands)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.all and getattr(args, "offline", False):
+        parser.error("--all only works with local adb commands")
+    if args.all and args.command == "get" and args.out is not None:
+        parser.error("--all get writes policies to stdout; --out would overwrite the same file for each device")
+    return args
+
+
+def run_all_devices(args: argparse.Namespace) -> int:
+    adb = Adb(adb=args.adb)
+    serials = adb.connected_serials()
+    if not serials:
+        raise DgError("no authorized, online adb devices found")
+
+    failed = False
+    for serial in serials:
+        try:
+            device = Device(Adb(serial, adb.adb), args.package, args.model)
+            result = "ok" if args.run(device, args) == 0 else "failed"
+        except DgError as error:
+            result = f"failed ({plain(error)})"
+        except Exception as error:
+            # Unexpected command errors can include input. Report the type and finish the batch.
+            result = f"failed ({type(error).__name__})"
+        print(f"dg: {plain(serial)}: {result}", file=sys.stderr)
+        failed = failed or result != "ok"
+    return int(failed)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1294,6 +1339,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     try:
+        if args.all:
+            return run_all_devices(args)
         device = None
         if not getattr(args, "offline", False):
             device = Device(Adb(args.serial, args.adb), args.package, args.model)

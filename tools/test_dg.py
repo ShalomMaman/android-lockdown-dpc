@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import dg
 
@@ -93,6 +94,108 @@ def capture(call) -> str:
 
 def namespace(**values) -> argparse.Namespace:
     return argparse.Namespace(**values)
+
+
+class CommandLineTest(unittest.TestCase):
+    def run_cli(self, fake, *argv):
+        adb_type = dg.Adb
+        device_type = dg.Device
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(dg, "Adb", side_effect=lambda serial=None, adb=None: adb_type(serial, adb, run=fake)), \
+                mock.patch.object(dg, "Device", side_effect=lambda *args: device_type(*args, pin_reader=pin_reader)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = dg.main(["--adb", "mock-adb", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_add_site_creates_an_unlocked_kiosk_with_the_flag(self):
+        fake = FakeAdb({"kiosk": {"mode": "OFF"}})
+        code, _, _ = self.run_cli(fake, "add-site", "Library", "https://x.org", "--unlocked")
+        self.assertEqual(0, code)
+        self.assertEqual([{
+            "schemaVersion": 1,
+            "kiosk": {"mode": "MULTI_SITE", "locked": False, "sites": [{"label": "Library", "url": "https://x.org"}]},
+        }], fake.applied)
+
+    def test_add_site_preserves_an_existing_kiosks_lock_with_the_flag(self):
+        fake = FakeAdb()
+        code, _, _ = self.run_cli(fake, "add-site", "Library", "https://x.org", "--unlocked")
+        self.assertEqual(0, code)
+        self.assertIs(True, fake.applied[0]["kiosk"]["locked"])
+
+    def test_all_runs_sequentially_on_authorized_online_devices_only(self):
+        fake = FakeAdb()
+        calls = []
+
+        def run(args, input=None, **kwargs):
+            calls.append(args[:4])
+            if args == ["mock-adb", "devices"]:
+                return subprocess.CompletedProcess(args, 0, "List of devices attached\n"
+                                                   "tablet-b\tdevice\r\n"
+                                                   "offline\toffline\n"
+                                                   "unapproved\tunauthorized\n"
+                                                   "connecting\tconnecting\n"
+                                                   "tablet-a device\n\n", "")
+            return fake(args, input, **kwargs)
+
+        code, _, err = self.run_cli(run, "--all", "lock")
+        self.assertEqual(0, code)
+        self.assertEqual([["mock-adb", "devices"]] + [
+            ["mock-adb", "-s", serial, "shell"] for serial in ("tablet-b", "tablet-a") for _ in range(3)
+        ], calls)
+        self.assertEqual(["dg: tablet-b: ok", "dg: tablet-a: ok"], err.splitlines())
+
+    def test_all_continues_after_command_and_adb_failures_without_exposing_the_pin(self):
+        fake = FakeAdb()
+
+        def run(args, input=None, **kwargs):
+            if args == ["mock-adb", "devices"]:
+                return subprocess.CompletedProcess(args, 0, "List of devices attached\n"
+                                                   "refused\tdevice\n"
+                                                   "disconnected\tdevice\n"
+                                                   "unreadable\tdevice\n"
+                                                   "working\tdevice\n", "")
+            if input is not None and args[2] == "refused":
+                return subprocess.CompletedProcess(args, 0, bundle(status="error", code="lock-refused"), "")
+            if input is not None and args[2] == "disconnected":
+                return subprocess.CompletedProcess(args, 1, "", f"device disconnected while reading {PIN}")
+            if input is not None and args[2] == "unreadable":
+                raise ValueError(f"could not decode response containing {PIN}")
+            return fake(args, input, **kwargs)
+
+        code, out, err = self.run_cli(run, "--all", "lock")
+        self.assertNotEqual(0, code)
+        self.assertFalse(PIN in out or PIN in err)
+        self.assertEqual([
+            "dg: refused: failed",
+            "dg: disconnected: failed (adb failed: device disconnected while reading ******)",
+            "dg: unreadable: failed (ValueError)",
+            "dg: working: ok",
+        ], err.splitlines())
+        self.assertIn("code: locked", out)
+
+    def test_all_fails_if_no_device_can_be_used(self):
+        fake = mock.Mock(return_value=subprocess.CompletedProcess(
+            ["mock-adb", "devices"], 0, "List of devices attached\noffline\toffline\n", ""
+        ))
+        code, _, err = self.run_cli(fake, "--all", "status")
+        self.assertNotEqual(0, code)
+        self.assertIn("no authorized, online adb devices", err)
+        self.assertEqual(1, fake.call_count)
+        self.assertEqual(["mock-adb", "devices"], fake.call_args.args[0])
+
+    def test_all_refuses_conflicting_options_before_touching_adb(self):
+        for argv, message in (
+            (("-s", "tablet", "status"), "not allowed with argument --all"),
+            (("--serial", "tablet", "status"), "not allowed with argument --all"),
+            (("fleet", "status"), "only works with local adb commands"),
+            (("get", "--out", "class.json"), "--out would overwrite"),
+        ):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    mock.patch.object(dg, "Adb") as adb, self.assertRaises(SystemExit) as raised:
+                dg.main(["--all", *argv])
+            self.assertEqual(2, raised.exception.code)
+            self.assertIn(message, err.getvalue())
+            adb.assert_not_called()
 
 
 class BundleTest(unittest.TestCase):
