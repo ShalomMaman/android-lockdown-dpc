@@ -292,6 +292,28 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         assertNull(device.privateDnsHost)
     }
 
+    /**
+     * An upgraded device: the family filter's custom host was pinned before pins were recorded, so
+     * the pass finds it in force and records nothing. network-off still clears it, from the saved
+     * settings that say the filter was applied, and reads it back.
+     */
+    @Test fun anUpgradedDeviceWithAnAppliedCustomPinIsClearedByNetworkOff() {
+        device.privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME
+        device.privateDnsHost = HOST
+        commit(policy(filter = null, extra = familyDns()))
+        assertVerified()
+        assertTrue(FamilyFilterStore.wasAppliedOnDevice(context))
+        assertEquals(HOST, device.privateDnsHost)
+
+        networkOff()
+        assertVerified()
+        assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC, device.privateDnsMode)
+        assertNull(device.privateDnsHost)
+        assertTrue(FamilyFilterStore.networkOffPending(context))
+        assertVerified()
+        assertFalse(FamilyFilterStore.networkOffPending(context))
+    }
+
     /** Without a record, any other provider is someone else's and is kept. */
     @Test fun withoutARecordAnotherProviderIsKept() {
         commit(policy(filter = null))

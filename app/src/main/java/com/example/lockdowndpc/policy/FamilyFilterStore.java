@@ -181,11 +181,23 @@ public final class FamilyFilterStore {
      * Records that a network-off owes a Private DNS release. The remote projection
      * calls it before the pass changes anything, so the obligation survives an
      * interrupted pass and a replacement policy.
+     *
+     * <p>On a device whose pins predate the ownership record, the family filter's saved
+     * host, when the filter was applied, is recorded as this app's here: before the
+     * projection replaces the saved settings, and alongside the built-in providers.
      */
     static synchronized boolean beginNetworkOff(Context context) {
         SharedPreferences preferences = prefs(context);
-        return preferences.getBoolean(KEY_NETWORK_OFF, false) || DurablePreferences.commit(preferences,
-                preferences.edit().putBoolean(KEY_NETWORK_OFF, true), KEY_NETWORK_OFF);
+        if (preferences.getBoolean(KEY_NETWORK_OFF, false)) return true;
+        SharedPreferences.Editor editor = preferences.edit().putBoolean(KEY_NETWORK_OFF, true);
+        if (preferences.getStringSet(KEY_OWNED_PINS, null) == null && wasAppliedOnDevice(context)
+                && isReadable(context)) {
+            Set<String> owned = new HashSet<>();
+            owned.add(FamilyFilter.LEGACY_PINS);
+            owned.add(read(context).host().trim().toLowerCase(Locale.ROOT));
+            editor.putStringSet(KEY_OWNED_PINS, owned);
+        }
+        return DurablePreferences.commit(preferences, editor, KEY_NETWORK_OFF, KEY_OWNED_PINS);
     }
 
     static synchronized boolean networkOffPending(Context context) {
