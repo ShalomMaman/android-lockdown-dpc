@@ -30,6 +30,7 @@ public final class PolicyRefreshReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
         if (supportedAction && !ManagementModeStore.read(context).usesLocalPolicy()) {
             RemotePolicyRuntime.retryAdminRelockOnStart(context);
+            PolicyReconciliationCoordinator.restoreKioskAsync(context, action);
             SessionResetScheduler.onSystemEvent(context, action);
             reconcile(context, action);
             return;
