@@ -11,6 +11,7 @@ import android.os.PersistableBundle;
 import androidx.core.content.IntentCompat;
 
 import com.example.lockdowndpc.R;
+import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 import com.example.lockdowndpc.security.DurablePreferences;
 
 /**
@@ -38,6 +39,7 @@ public final class FamilyFilterStore {
     private static final String KEY_APPLIED = "applied";
     private static final String KEY_OUTCOME = "outcome";
     private static final String KEY_DETAIL = "detail";
+    private static final String KEY_RETIRING_PRIVATE_DNS = "retiring_private_dns";
 
     private FamilyFilterStore() {}
 
@@ -113,11 +115,46 @@ public final class FamilyFilterStore {
      * Stores what a committed fleet policy carries. Every remote pass re-projects, so
      * an unchanged value is not written again and is not audited again.
      */
-    static synchronized boolean projectRemote(Context context, FamilyFilter.Settings settings) {
+    static synchronized boolean projectRemote(Context context, FamilyFilter.Settings settings,
+                                               FamilyFilter.Settings retiringFamily) {
+        if (retiringFamily == null) {
+            if (!finishNetworkOff(context)) return false;
+        } else if (!recordRetiringPrivateDns(context, retiringFamily)) {
+            return false;
+        }
         if (isReadable(context) && read(context).equals(settings)) {
             return true;
         }
         return write(context, settings);
+    }
+
+    /** Record the matching specifier before projection overwrites the old filter settings. */
+    private static boolean recordRetiringPrivateDns(Context context, FamilyFilter.Settings committed) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || retiringPrivateDnsHost(context) != null) return true;
+        FamilyFilter.Settings stored = read(context);
+        String appliedHost = readLastOutcome(context) == FamilyFilter.Outcome.APPLIED ? readLastDetail(context) : null;
+        if (!stored.enabled() && !committed.enabled() && appliedHost == null) return true;
+        DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+        if (dpm == null) return false;
+        String current = dpm.getGlobalPrivateDnsHost(LockdownAdminReceiver.componentName(context));
+        if (current == null || current.isEmpty()) return true;
+        boolean matches = (stored.enabled() && current.equalsIgnoreCase(stored.host()))
+                || (committed.enabled() && current.equalsIgnoreCase(committed.host()))
+                || current.equalsIgnoreCase(appliedHost);
+        if (!matches) return true;
+        SharedPreferences preferences = prefs(context);
+        return DurablePreferences.commit(preferences,
+                preferences.edit().putString(KEY_RETIRING_PRIVATE_DNS, current), KEY_RETIRING_PRIVATE_DNS);
+    }
+
+    static synchronized String retiringPrivateDnsHost(Context context) {
+        return prefs(context).getString(KEY_RETIRING_PRIVATE_DNS, null);
+    }
+
+    static synchronized boolean finishNetworkOff(Context context) {
+        SharedPreferences preferences = prefs(context);
+        return !preferences.contains(KEY_RETIRING_PRIVATE_DNS) || DurablePreferences.commit(preferences,
+                preferences.edit().remove(KEY_RETIRING_PRIVATE_DNS), KEY_RETIRING_PRIVATE_DNS);
     }
 
     /** Records the filter named in a local provisioning payload. A malformed value is ignored and audited. */
@@ -184,9 +221,9 @@ public final class FamilyFilterStore {
     }
 
     static FamilyFilter.Result reconcile(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                         FamilyFilter.HomeFilterMode homeFilter) {
+                                         FamilyFilter.HomeFilterMode homeFilter, boolean networkOff) {
         return reconcile(context, Build.VERSION.SDK_INT, homeFilter,
-                FamilyFilter.android(dpm, admin, context.getPackageManager()));
+                FamilyFilter.android(dpm, admin, context.getPackageManager()), networkOff);
     }
 
     static FamilyFilter.Result reconcile(Context context, int sdk, boolean homeFilterOn, FamilyFilter.Gateway gateway) {
@@ -196,8 +233,13 @@ public final class FamilyFilterStore {
 
     static FamilyFilter.Result reconcile(Context context, int sdk, FamilyFilter.HomeFilterMode homeFilter,
                                          FamilyFilter.Gateway gateway) {
+        return reconcile(context, sdk, homeFilter, gateway, false);
+    }
+
+    private static FamilyFilter.Result reconcile(Context context, int sdk, FamilyFilter.HomeFilterMode homeFilter,
+                                                 FamilyFilter.Gateway gateway, boolean networkOff) {
         FamilyFilter.Result result = FamilyFilter.reconcile(sdk, read(context), wasAppliedOnDevice(context),
-                homeFilter, gateway, () -> markAttempt(context));
+                homeFilter, gateway, () -> markAttempt(context), networkOff);
         if (!isReadable(context)) {
             // Applied with the safe fallback settings, but never silently.
             result = new FamilyFilter.Result(FamilyFilter.Outcome.FAILED, "stored-settings-unreadable", true,

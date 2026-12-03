@@ -422,7 +422,7 @@ public final class LockdownPolicyController {
                 context, dpm, admin, enforcedFilter.enabled(), strictRemote, errors);
         if (strictRemote) verifyRemoteControls(systemPolicy.report(),
                 SystemPolicyStore.explicitChoices(context).keySet(), Build.VERSION.SDK_INT, errors);
-        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, enforcedFilter.enabled(), errors);
+        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, enforcedFilter.enabled(), networkOff, errors);
         // Resolved from this pass's read-back evidence, never from the stored
         // switch: a compatibility mode whose install lock the device did not
         // confirm leaves the Store hidden and the pass unverified.
@@ -811,6 +811,12 @@ public final class LockdownPolicyController {
 
     static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
                                              boolean strictRemote, boolean homeFilterOn, List<String> errors) {
+        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, homeFilterOn, false, errors);
+    }
+
+    private static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                                     boolean strictRemote, boolean homeFilterOn, boolean networkOff,
+                                                     List<String> errors) {
         // The device owner's saved Wi-Fi networks, read back by SSID on every pass and
         // reported in health. Advisory: a kiosk without Wi-Fi is still contained, so a
         // missing network never makes the pass unverified.
@@ -825,7 +831,7 @@ public final class LockdownPolicyController {
             // A fleet policy carries the family filter (filter.familyDns), which the
             // remote projection stored: reconcile it and read Private DNS back. FRP and
             // the update window stay local.
-            reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
+            reconcileFamilyFilter(context, dpm, admin, homeFilterOn, networkOff, errors);
             return;
         }
         FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
@@ -833,16 +839,16 @@ public final class LockdownPolicyController {
         // OS updates install only inside the daily window (default 02:00-04:00).
         SystemUpdateWindow.Result window = SystemUpdateWindowStore.reconcile(context, dpm, admin);
         if (window.faultsProtection()) errors.add("system-update-window:" + window.detail());
-        reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
+        reconcileFamilyFilter(context, dpm, admin, homeFilterOn, false, errors);
     }
 
     /** Light family filter: Private DNS pinned to a filtering resolver, Chrome DoH off, each read back. */
     private static void reconcileFamilyFilter(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                              boolean homeFilterOn, List<String> errors) {
+                                              boolean homeFilterOn, boolean networkOff, List<String> errors) {
         FamilyFilter.HomeFilterMode homeFilterMode = !homeFilterOn ? FamilyFilter.HomeFilterMode.OFF
                 : HomeFilterController.isDnsOnly(context) ? FamilyFilter.HomeFilterMode.DNS_ONLY
                 : FamilyFilter.HomeFilterMode.FULL;
-        FamilyFilter.Result family = FamilyFilterStore.reconcile(context, dpm, admin, homeFilterMode);
+        FamilyFilter.Result family = FamilyFilterStore.reconcile(context, dpm, admin, homeFilterMode, networkOff);
         if (family.fault()) errors.add("family-filter:" + family.detail());
         try {
             MacDnsWatch.schedule(context);

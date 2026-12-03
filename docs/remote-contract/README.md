@@ -216,11 +216,18 @@ A fleet policy carries the light family filter (`filter`, the `localFilter`
 shape) and the profile. The family filter is stored with the local document's
 code (`LocalPolicyDocument.parseFilter`), its Tailscale route becomes the
 DNS-only home filter, and the strict remote pass reconciles Private DNS and
-Chrome's DoH and reads them back. `network-off` turns both filters off and
-verifies that Android uses automatic Private DNS even on devices without
-Chrome. When retiring a DNS-only Tailscale route, it sets
-`UseTailscaleDNSSettings=never` before removing the managed routing settings and
-checks that names resolve as it removes the route.
+Chrome's DoH and reads them back. `network-off` turns both filters off. It
+preserves unrelated Private DNS settings. For a stored provider matching the
+retiring family filter, it reads back both automatic mode and an empty provider
+setting, even if Chrome is absent or Android was already in automatic mode.
+
+When retiring a DNS-only Tailscale route, the pass turns off Tailscale DNS
+before removing the managed routing settings and leaves the temporary setting
+in place until the VPN has disconnected and an uncached lookup succeeds on the
+default network. A Private DNS reset also requires that lookup when there is
+no VPN route to retire. If the network is still settling, name resolution
+fails, or the temporary setting cannot be removed, a later pass retries before
+recording the override as verified.
 
 The `macDns` pattern accepts only addresses
 inside 100.64.0.0/10 with octets 0–255 and no leading zeros.

@@ -247,6 +247,11 @@ public final class FamilyFilter {
 
     public static Result reconcile(int sdk, Settings settings, boolean previouslyApplied, HomeFilterMode homeFilter,
                                    Gateway gateway, BooleanSupplier recordAttempt) {
+        return reconcile(sdk, settings, previouslyApplied, homeFilter, gateway, recordAttempt, false);
+    }
+
+    static Result reconcile(int sdk, Settings settings, boolean previouslyApplied, HomeFilterMode homeFilter,
+                            Gateway gateway, BooleanSupplier recordAttempt, boolean networkOff) {
         Settings wanted = settings == null ? Settings.OFF : settings;
         if (homeFilter == HomeFilterMode.FULL) {
             return new Result(Outcome.SUPERSEDED_BY_HOME_FILTER, "home-filter", false, previouslyApplied);
@@ -268,7 +273,7 @@ public final class FamilyFilter {
         try {
             return wanted.enabled()
                     ? apply(wanted.host(), previouslyApplied, gateway, recordAttempt)
-                    : clear(gateway);
+                    : clear(gateway, !networkOff);
         } catch (RuntimeException failure) {
             return new Result(Outcome.FAILED, failure.getClass().getSimpleName().toLowerCase(Locale.ROOT),
                     true, true);
@@ -321,8 +326,8 @@ public final class FamilyFilter {
                 : new Result(Outcome.FAILED, "chrome-doh-readback-mismatch", true, true);
     }
 
-    private static Result clear(Gateway gateway) {
-        if (gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
+    private static Result clear(Gateway gateway, boolean clearPrivateDns) {
+        if (clearPrivateDns && gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
             int code = gateway.setPrivateDnsAutomatic();
             if (code != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR
                     || gateway.privateDnsMode() == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
@@ -334,7 +339,7 @@ public final class FamilyFilter {
             remaining.remove(CHROME_DOH_KEY);
             gateway.setChromeRestrictions(remaining);
         }
-        return new Result(Outcome.CLEARED, "", false, false);
+        return new Result(clearPrivateDns ? Outcome.CLEARED : Outcome.NOT_CONFIGURED, "", false, false);
     }
 
     private static boolean dnsMatches(Gateway gateway, String host) {

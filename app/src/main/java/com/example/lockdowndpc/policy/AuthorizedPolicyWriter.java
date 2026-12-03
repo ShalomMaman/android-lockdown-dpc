@@ -353,9 +353,10 @@ public final class AuthorizedPolicyWriter {
     }
 
     /** The committed fleet policy's family DNS filter ({@code filter.familyDns}). */
-    static boolean projectFamilyFilter(Context context, AdminAuthority authority, FamilyFilter.Settings settings) {
+    static boolean projectFamilyFilter(Context context, AdminAuthority authority, FamilyFilter.Settings settings,
+                                       FamilyFilter.Settings retiringFamily) {
         return AdminAuthority.CommittedPolicy.permits(context, authority)
-                && FamilyFilterStore.projectRemote(context, settings);
+                && FamilyFilterStore.projectRemote(context, settings, retiringFamily);
     }
 
     /** The committed fleet policy's protection profile. Only STANDARD reaches it; LIGHT is refused before commit. */

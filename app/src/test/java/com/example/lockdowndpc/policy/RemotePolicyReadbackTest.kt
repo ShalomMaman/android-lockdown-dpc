@@ -61,7 +61,7 @@ class RemotePolicyReadbackTest {
                     val report = SystemPolicyEnforcer.enforce(sdk, SystemPolicyProfile.PILOT, choices, device)
                     LockdownPolicyController.verifyRemoteControls(report, choices.keys, sdk, errors)
                     val network = HomeFilterController.reconcileRemote(settings, sdk, vpn,
-                        if (caDebt) setOf(ca) else emptySet(), emptySet(), false, BooleanSupplier {
+                        if (caDebt) setOf(ca) else emptySet(), emptySet(), false, null, BooleanSupplier {
                             caDebt = false
                             filterDebt = false
                             true
@@ -102,76 +102,109 @@ class RemotePolicyReadbackTest {
     @Test fun cleanupThatCannotBeRecordedLeavesThePassUnverified() {
         val errors = mutableListOf<String>()
         assertFalse(HomeFilterController.reconcileRemote(HomeFilterPolicy.Settings.OFF, 35,
-            HomeFilterPolicyTest.FakeGateway(), emptySet(), emptySet(), false, BooleanSupplier { false }, errors))
+            HomeFilterPolicyTest.FakeGateway(), emptySet(), emptySet(), false, null,
+            BooleanSupplier { false }, errors))
         assertEquals(listOf("journal-write-failed"), errors)
     }
 
-    @Test fun networkOffKeepsTheDnsHandoffPendingUntilNamesResolve() {
+    private class DnsHandoff : HomeFilterPolicyTest.FakeGateway() {
         val config = FamilyFilter.tailscaleRoute("Ttest", HomeFilterPolicy.DEFAULT_LOGIN_URL, "Fixture", "")
         val dnsSetting = "UseTailscaleDNSSettings"
-        val lookups = mutableListOf<Any?>()
-        var dnsWorks = false
-        var dnsWorksAfterRelease = false
-        val vpn = object : HomeFilterPolicyTest.FakeGateway() {
-            override fun resolvesNames(): Boolean {
-                assertNull(vpnPackage)
-                assertTrue(privateDns)
-                val setting = managed[dnsSetting]
-                lookups.add(setting)
-                return if (setting == "never") dnsWorks else dnsWorksAfterRelease
-            }
-        }
-        vpn.vpnPackage = config.vpnPackage()
-        vpn.lockdown = true
-        vpn.managed.putAll(config.routing().restrictions())
-        val before = vpn.managed.toMap()
-        val settings = HomeFilterPolicy.Settings(config, true, null, false).requestDisable()
         val errors = mutableListOf<String>()
+        var tunnelUp = true
+        var dnsWorks = false
+        var refuseDnsRelease = false
+        var lookups = 0
         var finished = false
+        private val settings = HomeFilterPolicy.Settings(config, true, null, false).requestDisable()
+
+        init {
+            vpnPackage = config.vpnPackage()
+            lockdown = true
+            managed.putAll(config.routing().restrictions())
+        }
+
+        override fun vpnConnected(): Boolean = tunnelUp
+
+        override fun resolvesNames(): Boolean {
+            assertNull(vpnPackage)
+            assertFalse(tunnelUp)
+            assertEquals("never", managed[dnsSetting])
+            lookups++
+            return dnsWorks
+        }
+
+        override fun setManagedConfig(packageName: String, changes: Map<String, Any>, enabled: Boolean): Boolean {
+            if (!enabled && changes[dnsSetting] == "never" && refuseDnsRelease) return false
+            return super.setManagedConfig(packageName, changes, enabled)
+        }
+
         fun reconcile(): Boolean {
             errors.clear()
-            return HomeFilterController.reconcileRemote(settings, 35, vpn,
-                emptySet(), setOf(config), true, BooleanSupplier {
+            return HomeFilterController.reconcileRemote(settings, 35, this,
+                emptySet(), setOf(config), true, null, BooleanSupplier {
                     finished = true
                     true
                 }, errors)
         }
-
-        vpn.ignoreManagedConfig = true
-        assertFalse(reconcile())
-        assertEquals(listOf("home-filter:vpn-dns-disable-unverified"), errors)
-        assertEquals(before, vpn.managed)
-        assertTrue(vpn.lockdown)
-        assertTrue(lookups.isEmpty())
-
-        vpn.ignoreManagedConfig = false
-        assertFalse(reconcile())
-        assertEquals(listOf("home-filter:dns-resolution-unverified"), errors)
-        assertEquals(mapOf(dnsSetting to "never"), vpn.managed)
-        assertEquals(listOf("never"), lookups)
-        assertFalse(finished)
-
-        dnsWorks = true
-        assertFalse(reconcile())
-        assertEquals(listOf("home-filter:dns-resolution-unverified"), errors)
-        assertEquals(listOf("never", "never", null), lookups)
-        assertTrue(vpn.managed.isEmpty())
-        assertFalse(finished)
-
-        dnsWorksAfterRelease = true
-        assertTrue(reconcile())
-        assertTrue(finished)
     }
 
-    @Test fun aNewPolicyCanFinishInterruptedNetworkOffCleanup() {
+    @Test fun networkOffWaitsForTheVpnToDisconnectAndNamesToResolve() {
+        val vpn = DnsHandoff()
+        val before = vpn.managed.toMap()
+        vpn.ignoreManagedConfig = true
+        assertFalse(vpn.reconcile())
+        assertEquals(listOf("home-filter:vpn-dns-disable-unverified"), vpn.errors)
+        assertEquals(before, vpn.managed)
+        assertTrue(vpn.lockdown)
+
+        vpn.ignoreManagedConfig = false
+        assertFalse(vpn.reconcile())
+        assertNull(vpn.vpnPackage)
+        assertEquals(listOf("home-filter:vpn-handoff-pending"), vpn.errors)
+        assertEquals(mapOf(vpn.dnsSetting to "never"), vpn.managed)
+        assertEquals(0, vpn.lookups)
+        assertFalse(vpn.finished)
+
+        vpn.tunnelUp = false
+        assertFalse(vpn.reconcile())
+        assertEquals(listOf("home-filter:dns-resolution-unverified"), vpn.errors)
+        assertEquals(mapOf(vpn.dnsSetting to "never"), vpn.managed)
+        assertFalse(vpn.finished)
+
+        vpn.dnsWorks = true
+        assertTrue(vpn.reconcile())
+        assertTrue(vpn.managed.isEmpty())
+        assertEquals(2, vpn.lookups)
+        assertTrue(vpn.finished)
+    }
+
+    @Test fun networkOffKeepsCleanupPendingWhenTheDnsSettingCannotBeReleased() {
+        val vpn = DnsHandoff()
+        vpn.tunnelUp = false
+        vpn.dnsWorks = true
+        vpn.refuseDnsRelease = true
+
+        assertFalse(vpn.reconcile())
+        assertEquals(listOf("home-filter:previous-config-removal-unverified"), vpn.errors)
+        assertEquals(mapOf(vpn.dnsSetting to "never"), vpn.managed)
+        assertFalse(vpn.finished)
+
+        vpn.refuseDnsRelease = false
+        assertTrue(vpn.reconcile())
+        assertTrue(vpn.managed.isEmpty())
+        assertTrue(vpn.finished)
+    }
+
+    @Test fun ordinaryTeardownLeavesAnExistingDnsOverrideAlone() {
         val retired = FamilyFilter.tailscaleRoute("Ttest", HomeFilterPolicy.DEFAULT_LOGIN_URL, "Fixture", "")
         val device = HomeFilterPolicyTest.FakeGateway()
         device.managed["UseTailscaleDNSSettings"] = "never"
         val errors = mutableListOf<String>()
 
         assertTrue(HomeFilterController.reconcileRemote(HomeFilterPolicy.Settings.OFF, 35, device,
-            emptySet(), setOf(retired), false, BooleanSupplier { true }, errors))
-        assertTrue(device.managed.isEmpty())
+            emptySet(), setOf(retired), false, null, BooleanSupplier { true }, errors))
+        assertEquals(mapOf("UseTailscaleDNSSettings" to "never"), device.managed)
     }
 
     @Test fun onlyAControlThatIsOnMustBeInForce() {

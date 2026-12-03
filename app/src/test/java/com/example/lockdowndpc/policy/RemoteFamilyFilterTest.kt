@@ -1,19 +1,55 @@
 package com.example.lockdowndpc.policy
 
 import android.app.admin.DevicePolicyManager
+import android.net.ConnectivityManager
+import android.net.DnsResolver
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.CancellationSignal
 import com.example.lockdowndpc.health.DeviceHealthSnapshot
 import com.example.lockdowndpc.remote.JsonObject
 import com.example.lockdowndpc.remote.Refused
 import com.example.lockdowndpc.remote.RemoteFailure
 import com.example.lockdowndpc.remote.RemoteOverride
+import java.net.InetAddress
+import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowNetworkCapabilities
 
 /** PR5: the light family filter in a signed fleet policy, and its status in the signed report. */
+@Config(shadows = [RemoteFamilyFilterTest.Resolver::class])
 class RemoteFamilyFilterTest : RemotePassFixture() {
+    @Implements(DnsResolver::class)
+    class Resolver {
+        @Implementation
+        fun query(
+            network: Network, domain: String, flags: Int, executor: Executor,
+            cancellation: CancellationSignal, callback: DnsResolver.Callback<List<InetAddress>>
+        ) {
+            executor.execute { callback.onAnswer(listOf(InetAddress.getLoopbackAddress()), 0) }
+        }
+    }
+
+    private fun connectDefaultResolver() {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val network = requireNotNull(connectivity.activeNetwork)
+        val shadow = shadowOf(connectivity)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        shadowOf(capabilities).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        shadow.setNetworkCapabilities(network, capabilities)
+        shadow.setLinkProperties(network, LinkProperties().apply {
+            setDnsServers(listOf(InetAddress.getLoopbackAddress()))
+        })
+    }
 
     private fun familyDns(vararg extra: Pair<String, Any?>): JsonObject =
         mapOf("filter" to mapOf("familyDns" to mapOf("enabled" to true, "host" to HOST) + extra))
@@ -44,6 +80,7 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         assertEquals(HOST, device.privateDnsHost)
 
         // network-off turns the whole network filter off, the family DNS filter included.
+        connectDefaultResolver()
         assertTrue(harness.journal.save(harness.engine.state.copy(overrides = setOf(RemoteOverride.NETWORK_OFF))))
         assertVerified()
         assertFalse(FamilyFilterStore.isEnabled(context))
@@ -77,10 +114,51 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         assertEquals(previous, verified())
 
         device.ignorePrivateDnsAutomatic = false
+        // The DNS reset stays pending across passes even after the specifier is gone.
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val network = requireNotNull(connectivity.activeNetwork)
+        shadowOf(connectivity).setLinkProperties(network, LinkProperties())
+        assertFalse(pass().verified)
+        assertTrue(errors().toString(), "home-filter:dns-resolution-unverified" in errors())
+        assertNull(device.privateDnsHost)
+        assertEquals(previous, verified())
+
+        connectDefaultResolver()
         assertVerified()
         assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC, device.privateDnsMode)
         assertNull(device.privateDnsHost)
         assertEquals(target(), verified())
+    }
+
+    @Test fun networkOffClearsTheStoredFilterSpecifierEvenInAutomaticMode() {
+        commit(policy(filter = null, extra = familyDns()))
+        device.privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC
+        device.privateDnsHost = HOST
+        device.ignorePrivateDnsAutomatic = true
+        assertTrue(harness.journal.save(harness.engine.state.copy(overrides = setOf(RemoteOverride.NETWORK_OFF))))
+
+        assertFalse(pass().verified)
+        assertTrue(errors().toString(), "home-filter:private-dns-clear-unverified" in errors())
+        assertEquals(HOST, device.privateDnsHost)
+
+        device.ignorePrivateDnsAutomatic = false
+        connectDefaultResolver()
+        assertVerified()
+        assertNull(device.privateDnsHost)
+    }
+
+    @Test fun networkOffPreservesAnUnrelatedPrivateDnsProviderAfterFamilyFilterWasApplied() {
+        commit(policy(filter = null, extra = familyDns()))
+        assertVerified()
+        assertTrue(FamilyFilterStore.wasAppliedOnDevice(context))
+        val unrelated = FamilyFilter.FAMILY_FILTER_HOST.takeUnless { it == HOST } ?: FamilyFilter.ADULT_FILTER_HOST
+        device.privateDnsHost = unrelated
+        assertTrue(harness.journal.save(harness.engine.state.copy(overrides = setOf(RemoteOverride.NETWORK_OFF))))
+
+        assertVerified()
+        assertFalse(FamilyFilterStore.isEnabled(context))
+        assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME, device.privateDnsMode)
+        assertEquals(unrelated, device.privateDnsHost)
     }
 
     @Test fun lightProfileIsRefusedAndStandardIsCarried() {

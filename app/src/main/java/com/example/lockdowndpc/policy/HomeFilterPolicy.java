@@ -280,6 +280,9 @@ public final class HomeFilterPolicy {
         BooleanSupplier captureManagedConfig(String packageName);
         boolean privateDnsOpportunistic();
         boolean setPrivateDnsOpportunistic();
+        default String storedPrivateDnsHost() {
+            throw new UnsupportedOperationException();
+        }
         default boolean resolvesNames() {
             return false;
         }
@@ -452,7 +455,7 @@ public final class HomeFilterPolicy {
 
     /** Removes only settings issued for a superseded filter, preserving an active replacement. */
     static boolean reconcileRetiredConfig(Config previous, Config active, Gateway gateway) {
-        return retireProxy(previous, active, gateway) && releaseVpnSettings(previous, active, gateway, false)
+        return retireProxy(previous, active, gateway) && releaseVpnSettings(previous, active, gateway)
                 && clearVpnLockdown(previous, active, gateway);
     }
 
@@ -475,12 +478,28 @@ public final class HomeFilterPolicy {
     }
 
     static boolean releaseVpnDns(String packageName, Gateway gateway) {
-        return verify(() -> !"never".equals(gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING)),
+        return verify(() -> {
+            Object setting = gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING);
+            return !"never".equals(setting) && !"always".equals(setting);
+        },
                 () -> gateway.setManagedConfig(packageName, TAILSCALE_DNS_OFF, false), true) == State.CONFIRMED;
     }
 
-    static boolean restoreAutomaticDns(Gateway gateway) {
-        return verify(gateway::privateDnsOpportunistic, gateway::setPrivateDnsOpportunistic, true) == State.CONFIRMED;
+    static boolean clearRetiredPrivateDns(String retiredHost, Gateway gateway) {
+        try {
+            String current = gateway.storedPrivateDnsHost();
+            if (!retiredHost.equalsIgnoreCase(current)) {
+                // A different provider belongs to another setting. An empty
+                // specifier can also be the result of an earlier reset.
+                return (current != null && !current.isEmpty()) || gateway.privateDnsOpportunistic();
+            }
+            return applyAndVerify(() -> {
+                String host = gateway.storedPrivateDnsHost();
+                return (host == null || host.isEmpty()) && gateway.privateDnsOpportunistic();
+            }, gateway::setPrivateDnsOpportunistic) == State.CONFIRMED;
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
     }
 
     /**
@@ -488,27 +507,17 @@ public final class HomeFilterPolicy {
      * settings, each read back. The VPN lockdown is still untouched, so a
      * refusal here leaves it in force.
      */
-    static boolean releaseVpnSettings(Config previous, Config active, Gateway gateway, boolean keepVpnDnsOff) {
+    static boolean releaseVpnSettings(Config previous, Config active, Gateway gateway) {
         String packageName = previous.vpnPackage();
-        boolean samePackage = active != null && packageName.equals(active.vpnPackage());
-        if (!samePackage
+        if ((active == null || !packageName.equals(active.vpnPackage()))
                 && verify(() -> gateway.retainVpnUninstallBlock(packageName) || !gateway.uninstallBlocked(packageName),
                         () -> gateway.setVpnUninstallBlocked(packageName, false), true) != State.CONFIRMED) {
             return false;
         }
         if (previous.routing() == null) return true;
         Map<String, Object> retired = new LinkedHashMap<>(previous.routing().restrictions());
-        if (samePackage && active.routing() != null) {
+        if (active != null && packageName.equals(active.vpnPackage()) && active.routing() != null) {
             retired.entrySet().removeAll(active.routing().restrictions().entrySet());
-        }
-        if (previous.dnsOnly() && !keepVpnDnsOff && !(samePackage && active.dnsOnly())) {
-            try {
-                if ("never".equals(gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING))) {
-                    retired.putAll(TAILSCALE_DNS_OFF);
-                }
-            } catch (RuntimeException unreadable) {
-                return false;
-            }
         }
         return retired.isEmpty() || verify(
                 () -> retired.entrySet().stream().noneMatch(gateway.managedConfig(packageName).entrySet()::contains),

@@ -13,6 +13,8 @@ internal interface RemoteProjection {
 
     /** Persist the full effective policy. A refused write aborts the current pass. */
     fun project(policy: JsonObject, target: Generation): Boolean
+    fun projectNetworkOff(policy: JsonObject, target: Generation, committedFilter: JsonObject?): Boolean =
+        project(policy, target)
     fun apply(target: Generation, stillCurrent: () -> Boolean): Boolean = false
 
     /** A pass that makes a hidden package visible records it in [releases] first. */
@@ -269,7 +271,10 @@ internal class RemoteEngine(
             if (RemoteOverride.KIOSK_OFF in target.overrides) {
                 effective = effective + ("kiosk" to mapOf("mode" to "OFF"))
             }
-            if (!projection.project(effective, target)) return Pass(false, WRITE_FAILED)
+            val projected = if (RemoteOverride.NETWORK_OFF in target.overrides) {
+                projection.projectNetworkOff(effective, target, body["filter"]?.asObject())
+            } else projection.project(effective, target)
+            if (!projected) return Pass(false, WRITE_FAILED)
             if (state.generation() != target) return Pass(false)
             if (!journal.stamp(target)) return Pass(false, WRITE_FAILED)
             val stillCurrent = { state.generation() == target && journal.stamped(target) }
