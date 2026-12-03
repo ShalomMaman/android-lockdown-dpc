@@ -71,11 +71,18 @@ record redacted outcomes in the [device matrix](device-matrix.md).
    `fleet_admin.py reanchor` using the latest issued key-set, fleet-policy,
    recovery and command floors. Supply the original signed envelopes if
    exact same-version re-delivery is required. Submit the signed response in
-   the console, then relay the replacement key set and policy. Confirm
-   Android read-back and return to `REMOTE` before re-enabling commands.
-   Existing live restrictions remain during repair. Old recovery codes and
-   command outcomes do not carry over. Issue and verify a new recovery
-   verifier. [`RemoteConsole`](../app/src/main/java/com/example/lockdowndpc/ui/RemoteConsole.kt),
+   the console. Existing live restrictions remain during repair. Old recovery
+   codes and command outcomes do not carry over. Restoring a kiosk takes three
+   syncs:
+   1. Sync the replacement key set and a policy with kiosk `OFF`. Confirm
+      Android read-back and return to `REMOTE`.
+   2. Sync a fresh recovery verifier above the recovery floor and verify delivery.
+   3. Sync a newer policy that enables kiosk and verify Android read-back.
+
+   For devices without kiosk, relay the replacement key set and policy, confirm
+   Android read-back and return to `REMOTE`, then issue and verify a fresh
+   recovery verifier. Re-enable commands only after the device returns to `REMOTE`.
+   [`RemoteConsole`](../app/src/main/java/com/example/lockdowndpc/ui/RemoteConsole.kt),
    [re-anchor contract](remote-contract/README.md#console-re-anchor).
 3. Stop if the console requires reset, identity cannot be authenticated, or
    authenticated trust records disagree. A pending bind after interrupted

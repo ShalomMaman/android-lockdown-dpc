@@ -297,7 +297,8 @@ class ProvisioningPayloadTest(unittest.TestCase):
             self.assertTrue(summary["enrolmentTicketEmbedded"])
             self.assertIn("umask 077", summary["qrEncodeCommand"])
             self.assertIn("cmp -s", summary["qrVerifyCommand"])
-            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
             bundle = json.loads(output.read_bytes())[provisioning_payload.EXTRA_ADMIN_EXTRAS_BUNDLE]
             self.assertEqual(bundle, {
                 "dg.remote.v": "1", "dg.remote.server": "https://127.0.0.1/fleet",
@@ -311,25 +312,33 @@ class ProvisioningPayloadTest(unittest.TestCase):
             source = root / "tickets"
             output = root / "batch"
             tickets = [secrets.token_urlsafe(24), secrets.token_urlsafe(24)]
-            source.write_text("\r\n".join(tickets), encoding="ascii")
-            source.chmod(0o640)
             args = _namespace(output=output, enrolment_tickets_file_env="TEST_ENROLMENT_PATH",
                               **_remote_options())
             with mock.patch.dict(os.environ, {"TEST_ENROLMENT_PATH": str(source)}):
-                with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "mode-0600"):
-                    provisioning_payload.create(args)
-                source.chmod(0o600)
-                summary = provisioning_payload.create(args)
+                if os.name == "nt":
+                    # The ticket-file reader requires POSIX open flags and ownership checks.
+                    with mock.patch.object(provisioning_payload, "read_ticket_file", return_value=tickets):
+                        summary = provisioning_payload.create(args)
+                else:
+                    source.write_text("\r\n".join(tickets), encoding="ascii")
+                    source.chmod(0o640)
+                    with self.assertRaisesRegex(provisioning_payload.ProvisioningError, "mode-0600"):
+                        provisioning_payload.create(args)
+                    source.chmod(0o600)
+                    summary = provisioning_payload.create(args)
                 self.assertTrue(summary["enrolmentTicketEmbedded"])
                 self.assertEqual([item["ticketLine"] for item in summary["payloads"]], [1, 2])
-                self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
+                if os.name != "nt":
+                    self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
                 for item, ticket in zip(summary["payloads"], tickets):
                     self.assertNotIn(ticket, json.dumps(summary))
                     payload = output / item["file"]
-                    self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o600)
+                    if os.name != "nt":
+                        self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o600)
                     self.assertEqual(json.loads(payload.read_bytes())[
                         provisioning_payload.EXTRA_ADMIN_EXTRAS_BUNDLE]["dg.remote.ticket"], ticket)
 
+    @unittest.skipIf(os.name == "nt", "The ticket-file reader requires POSIX open flags and ownership checks")
     def test_remote_batch_errors_report_only_line_numbers_and_publish_no_partial_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -437,7 +446,8 @@ class ProvisioningPayloadTest(unittest.TestCase):
 
             self.assertTrue(summary["wifiPasswordEmbedded"])
             self.assertNotIn("correct-horse", json.dumps(summary))
-            self.assertEqual(0o600, stat.S_IMODE(output.stat().st_mode))
+            if os.name != "nt":
+                self.assertEqual(0o600, stat.S_IMODE(output.stat().st_mode))
             self.assertIn("correct-horse", output.read_text(encoding="ascii"))
 
     def test_admin_extras_refuse_credential_shaped_keys_and_malformed_entries(self) -> None:

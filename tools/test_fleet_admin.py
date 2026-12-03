@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import ssl
 import stat
 import subprocess
@@ -71,6 +72,7 @@ def extension(challenge, *, locked=True, security=1, boot_state=0, signer=SIGNER
                     octets(challenge), octets(b""), software, hardware)
 
 
+@unittest.skipIf(os.name == "nt" and not shutil.which("openssl"), "OpenSSL is required for the fleet fixtures")
 class FleetAdminTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -197,9 +199,10 @@ class FleetAdminTest(unittest.TestCase):
                     self.assertRegex(code, r"^[A-Z2-7]{16}$")
                     raw = code.encode("ascii")
                 self.assertNotIn(code, result.stdout + result.stderr)
-                self.assertEqual(stat.S_IMODE(bundle.stat().st_mode), 0o700)
-                for path in bundle.iterdir():
-                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                if os.name != "nt":
+                    self.assertEqual(stat.S_IMODE(bundle.stat().st_mode), 0o700)
+                    for path in bundle.iterdir():
+                        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
                 [inventory] = json.loads((bundle / "inventory.json").read_bytes())
                 [server] = json.loads((bundle / "server.json").read_bytes())
                 self.assertEqual(inventory["ticketSha256"], hash_hex(raw))
@@ -255,8 +258,8 @@ class FleetAdminTest(unittest.TestCase):
         serial.write_text("7B\n")
         config = self.directory / "ca.conf"
         config.write_text(
-            f"[ca]\ndefault_ca = issuer\n[issuer]\ndatabase = {index}\n"
-            f"new_certs_dir = {self.directory}\nserial = {serial}\n"
+            f'[ca]\ndefault_ca = issuer\n[issuer]\ndatabase = "{index.as_posix()}"\n'
+            f'new_certs_dir = "{self.directory.as_posix()}"\nserial = "{serial.as_posix()}"\n'
             "default_md = sha256\npolicy = subject_policy\n"
             "[subject_policy]\ncommonName = supplied\n"
         )
@@ -458,6 +461,37 @@ class FleetAdminTest(unittest.TestCase):
         self.assertIn("before or with this policy", result.stderr)
         self.assertIn("in the same sync", " ".join(result.stderr.split()))
 
+    def test_policy_warns_when_student_kiosk_overrides_explicitly_open_controls(self):
+        self.run_cli("keyset", *self.keyset_args())
+        device_id = b64url(hashlib.sha256(self.device_key[2]).digest())
+        active = {"mode": "SINGLE_APP", "targetPackage": PACKAGE}
+        warning = "WARNING: the student kiosk floor overrides false for "
+        for version, (kiosk, choices, expected) in enumerate((
+            (active, {"factory_reset": False}, "factory_reset"),
+            (active, {"safe_boot": False}, "safe_boot"),
+            (active, {"factory_reset": False, "safe_boot": False}, "factory_reset, safe_boot"),
+            (active, {"wifi_configuration": False}, "wifi_configuration"),
+            (active, {"factory_reset": False, "safe_boot": False, "wifi_configuration": False},
+             "factory_reset, safe_boot, wifi_configuration"),
+            (active, {"factory_reset": True}, None),
+            ({**active, "locked": False}, {"safe_boot": False}, None),
+            ({"mode": "OFF"}, {"factory_reset": False}, None),
+        ), start=1):
+            with self.subTest(kiosk=kiosk, choices=choices):
+                body = {"managementMode": "REMOTE", "protection": {"state": "ON"},
+                        "apps": {"mode": "BLOCK_SELECTED", "allowed": []}, "kiosk": kiosk,
+                        "systemControls": {"developer_options_and_adb": False, **choices}}
+                source = self.write_json("body.json", body)
+                output = self.output / f"policy-{version}.json"
+                result = self.run_cli("policy", *self.signing_args(self.policy_key, output, version),
+                                      "--body", source, f"--device-id={device_id}", "--allow-untrusted")
+                if expected:
+                    self.assertIn(f"{warning}{expected}.", result.stderr)
+                else:
+                    self.assertNotIn(warning, result.stderr)
+                self.assertNotIn(warning, result.stdout)
+                self.assertEqual(self.assert_envelope(output, self.policy_key)["policy"], body)
+
     def test_recovery_publishes_private_bundle_without_logging_code(self):
         self.run_cli("keyset", *self.keyset_args())
         output = self.output / "recovery"
@@ -473,9 +507,10 @@ class FleetAdminTest(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertNotIn(code, result.stdout + result.stderr)
         self.assertNotIn(code.replace(" ", ""), result.stdout + result.stderr)
-        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
-        for path in (code_path, verifier_path):
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
+            for path in (code_path, verifier_path):
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         document = self.assert_envelope(verifier_path, self.policy_key)
         spec = PROTOCOL["recovery"]
         self.assertEqual(decode(document["verifier"]), hashlib.pbkdf2_hmac(

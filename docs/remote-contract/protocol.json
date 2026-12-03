@@ -262,6 +262,12 @@
       "dispatch-outcome-unknown",
       "commands-suspended-by-recovery"
     ],
+    "inlinePolicyRefusals": [
+      "remote-locale-sdk-unsupported",
+      "remote-filter-cleanup-limit",
+      "remote-light-unsupported",
+      "remote-kiosk-needs-recovery"
+    ],
     "section5.4And8.3": [
       "cancelled-by-recovery",
       "recovery-commit-failed"
