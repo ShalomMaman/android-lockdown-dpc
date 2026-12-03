@@ -216,25 +216,37 @@ A fleet policy carries the light family filter (`filter`, the `localFilter`
 shape) and the profile. The family filter is stored with the local document's
 code (`LocalPolicyDocument.parseFilter`), its Tailscale route becomes the
 DNS-only home filter, and the strict remote pass reconciles Private DNS and
-Chrome's DoH and reads them back. `network-off` turns both filters off.
-The filter records the exact Private DNS pin it installs. Teardown clears a
-matching recorded pin and reads back automatic mode and the empty provider
-setting. The accepted legacy rule for a device with no ownership record is to
-clear only the filter's built-in default provider in provider-hostname mode.
-The configured policy is independent of pin ownership.
-
-When retiring a DNS-only route, the pass temporarily disables tunnel DNS
-before removing the managed routing settings. It waits for the retiring
-filter tunnel to disconnect and checks the default resolver before releasing
-that temporary setting. Verification requires an uncached lookup on the
-resulting default network after the last change, including removal of a
-full-filter tunnel or clearing a family-only pin. A different working VPN can provide that
-network. A pending pin or temporary setting survives policy replacement until
-the device reads back its removal or verifies that the replacement explicitly
-uses it, and the final lookup succeeds.
-
-The `macDns` pattern accepts only addresses
+Chrome's DoH and reads them back. `network-off` turns the family filter off
+together with the home filter. The `macDns` pattern accepts only addresses
 inside 100.64.0.0/10 with octets 0–255 and no leading zeros.
+
+`network-off` also owes two things the ordinary teardown does not do. The
+projection records that obligation before the pass changes anything, and only
+a pass that reads both back ends it. A failed or interrupted pass, and any
+newer fleet policy, keep it until then.
+
+- **Tunnel DNS.** Before a retiring DNS-only route's managed settings and VPN
+  lockdown are removed, the pass sets `UseTailscaleDNSSettings=never` on that
+  VPN app and reads it back. The value stays after the teardown. Once Tailscale
+  is no longer managed, it may keep its tunnel up, and the tailnet's resolver
+  may be the one that is down. A DNS-only filter enabled later on that package
+  writes its own value, and this step never changes a VPN app that a
+  replacement filter uses.
+- **Private DNS.** Both filters record a provider durably before they pin
+  Private DNS to it. Once the teardown has verified and no home filter is in
+  force, a recorded provider goes back to automatic mode and is read back as
+  automatic with no stored provider. Any other provider is kept. A device whose
+  pins predate the record has no record at all; for it only the two built-in
+  CleanBrowsing providers count as the filter's. If the family filter is on
+  again by then, it owns Private DNS and the obligation ends.
+
+Both checks read back what Android stores. The pass makes no live DNS lookup,
+so it cannot pass early on a resolver that is about to change. Tailscale applies
+a managed setting when Android tells it of the change, a short step after the
+read-back. Without a pending `network-off`, the teardown, a filter replacement
+and the family filter behave as before, apart from recording the provider
+before a pin. A refused record write leaves the pin unwritten and the pass
+unverified.
 
 A kiosk in a fleet policy ([blocker 10](../remote-v1-activation.md#3-remote-kiosk-blocker-10))
 has the same shape as `localPolicy.kiosk`. A kiosk profile is entered unless

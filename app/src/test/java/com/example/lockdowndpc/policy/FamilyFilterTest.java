@@ -13,6 +13,7 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.Test;
 
@@ -24,11 +25,15 @@ public class FamilyFilterTest {
         int mode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
         String host = "";
         int setResult = DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
+        int automaticResult = DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
         boolean ignoreHostWrite;
+        boolean keepHostOnAutomatic;
+        boolean refusePinRecord;
         boolean chrome = true;
         boolean ignoreChromeWrite;
         Map<String, Object> chromeConfig = new LinkedHashMap<>();
         final List<String> writes = new ArrayList<>();
+        final List<String> pinRecords = new ArrayList<>();
 
         @Override public int privateDnsMode() {
             return mode;
@@ -47,10 +52,16 @@ public class FamilyFilterTest {
             return setResult;
         }
 
+        @Override public boolean recordPin(String newHost) {
+            pinRecords.add(newHost);
+            return !refusePinRecord;
+        }
+
         @Override public int setPrivateDnsAutomatic() {
             writes.add("dns:automatic");
+            if (automaticResult != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) return automaticResult;
             mode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
-            host = "";
+            if (!keepHostOnAutomatic) host = "";
             return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
         }
 
@@ -224,5 +235,92 @@ public class FamilyFilterTest {
         FamilyFilter.Result result = run(ADULT, false, device);
         assertEquals("securityexception", result.detail());
         assertTrue(result.fault());
+    }
+
+    @Test
+    public void aPinIsRecordedBeforeItIsWrittenAndNotWrittenWithoutTheRecord() {
+        Device device = new Device() {
+            @Override public int setPrivateDnsHost(String newHost) {
+                // The record already holds the provider when Android is asked for it.
+                assertEquals(List.of(newHost), pinRecords);
+                return super.setPrivateDnsHost(newHost);
+            }
+        };
+        run(ADULT, false, device);
+        assertEquals(List.of(FamilyFilter.ADULT_FILTER_HOST), device.pinRecords);
+        assertEquals(FamilyFilter.ADULT_FILTER_HOST, device.host);
+        // A pin already in place is not recorded again: nothing is written.
+        run(ADULT, true, device);
+        assertEquals(List.of(FamilyFilter.ADULT_FILTER_HOST), device.pinRecords);
+
+        Device refused = new Device();
+        refused.refusePinRecord = true;
+        FamilyFilter.Result result = run(ADULT, false, refused);
+        assertEquals("record-write-failed", result.detail());
+        assertTrue(result.fault());
+        assertFalse(refused.writes.contains("dns:" + FamilyFilter.ADULT_FILTER_HOST));
+        assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC, refused.mode);
+    }
+
+    @Test
+    public void ownershipComesFromTheRecordAndTheLegacyRuleCoversOnlyTheBuiltInHosts() {
+        assertTrue(FamilyFilter.ownsPin(Set.of("dns.example.org"), "DNS.Example.org"));
+        assertFalse(FamilyFilter.ownsPin(Set.of("dns.example.org"), FamilyFilter.ADULT_FILTER_HOST));
+        // An empty record means this app pinned nothing, not "unknown".
+        assertFalse(FamilyFilter.ownsPin(Set.of(), FamilyFilter.ADULT_FILTER_HOST));
+        // No record at all: a pin from before the record existed.
+        assertTrue(FamilyFilter.ownsPin(null, FamilyFilter.ADULT_FILTER_HOST));
+        assertTrue(FamilyFilter.ownsPin(null, FamilyFilter.FAMILY_FILTER_HOST));
+        assertFalse(FamilyFilter.ownsPin(null, "dns.example.org"));
+        assertFalse(FamilyFilter.ownsPin(null, null));
+        assertFalse(FamilyFilter.ownsPin(Set.of(""), ""));
+    }
+
+    @Test
+    public void networkOffReleasesOnlyAnOwnedPinAndReadsBackAnEmptyProvider() {
+        Device owned = new Device();
+        owned.mode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
+        owned.host = "dns.example.org";
+        assertTrue(FamilyFilter.releaseOwnedPin(owned, "dns.example.org"::equals));
+        assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC, owned.mode);
+        assertEquals("", owned.host);
+
+        // An inactive provider of ours still stored in automatic mode is cleared too.
+        Device stored = new Device();
+        stored.host = "dns.example.org";
+        assertTrue(FamilyFilter.releaseOwnedPin(stored, "dns.example.org"::equals));
+        assertEquals(List.of("dns:automatic"), stored.writes);
+        assertEquals("", stored.host);
+
+        // Another provider, the off mode and an empty setting are left alone.
+        Device other = new Device();
+        other.mode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
+        other.host = "other.example.org";
+        assertTrue(FamilyFilter.releaseOwnedPin(other, "dns.example.org"::equals));
+        Device off = new Device();
+        off.mode = DevicePolicyManager.PRIVATE_DNS_MODE_OFF;
+        off.host = "dns.example.org";
+        assertTrue(FamilyFilter.releaseOwnedPin(off, "dns.example.org"::equals));
+        Device automatic = new Device();
+        assertTrue(FamilyFilter.releaseOwnedPin(automatic, host -> FamilyFilter.ownsPin(null, host)));
+        assertTrue(other.writes.isEmpty() && off.writes.isEmpty() && automatic.writes.isEmpty());
+
+        // A refused write, or a provider Android keeps, is not a release.
+        Device refused = new Device();
+        refused.mode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
+        refused.host = "dns.example.org";
+        refused.automaticResult = DevicePolicyManager.PRIVATE_DNS_SET_ERROR_FAILURE_SETTING;
+        assertFalse(FamilyFilter.releaseOwnedPin(refused, "dns.example.org"::equals));
+        Device kept = new Device();
+        kept.mode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
+        kept.host = "dns.example.org";
+        kept.keepHostOnAutomatic = true;
+        assertFalse(FamilyFilter.releaseOwnedPin(kept, "dns.example.org"::equals));
+        Device unreadable = new Device() {
+            @Override public int privateDnsMode() {
+                throw new SecurityException();
+            }
+        };
+        assertFalse(FamilyFilter.releaseOwnedPin(unreadable, host -> true));
     }
 }

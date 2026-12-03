@@ -6,32 +6,20 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
-import android.net.DnsResolver;
-import android.net.LinkProperties;
-import android.net.Network;
-import android.net.NetworkCapabilities;
 import android.net.ProxyInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.CancellationSignal;
-import android.provider.Settings;
 
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 
-import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -220,8 +208,7 @@ public final class HomeFilterController {
     }
 
     static boolean reconcileRemote(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                   HomeFilterPolicy.Settings settings, boolean networkOff,
-                                   Predicate<Set<String>> recordReleases,
+                                   HomeFilterPolicy.Settings settings, Predicate<Set<String>> recordReleases,
                                    List<String> errors) {
         AndroidGateway gateway = new AndroidGateway(context, dpm, admin);
         try {
@@ -233,16 +220,34 @@ public final class HomeFilterController {
             errors.add("home-filter:vpn-availability:" + exception.getClass().getSimpleName());
             return false;
         }
-        if (networkOff && !FamilyFilterStore.beginNetworkOff(context, dpm, admin)) {
-            errors.add("journal-write-failed");
-            return false;
-        }
-        String pendingPin = FamilyFilterStore.pendingPrivateDnsHost(context);
+        NetworkOff networkOff = FamilyFilterStore.networkOffPending(context)
+                ? () -> FamilyFilterStore.finishNetworkOff(context, Build.VERSION.SDK_INT,
+                        FamilyFilter.android(dpm, admin, context.getPackageManager()))
+                : null;
         return reconcileRemote(settings, Build.VERSION.SDK_INT, gateway, HomeFilterStore.retiredCas(context),
-                HomeFilterStore.retiredFilters(context), networkOff, pendingPin,
-                () -> AuthorizedPolicyWriter.finishRemoteFilterReadback(context)
-                        && (pendingPin == null || FamilyFilterStore.finishNetworkOff(context,
-                                gateway.storedPrivateDnsHost())), errors);
+                HomeFilterStore.retiredFilters(context), networkOff,
+                () -> AuthorizedPolicyWriter.finishRemoteFilterReadback(context), errors);
+    }
+
+    /**
+     * A network-off this device still owes ({@link FamilyFilterStore#networkOffPending}).
+     * It is recorded before the network-off pass changes anything and ends only
+     * through {@link #releasePrivateDns}, so an interrupted pass or a replacement
+     * policy cannot drop it.
+     */
+    @FunctionalInterface
+    interface NetworkOff {
+        /**
+         * Runs after a verified teardown with no home filter in force: puts back a
+         * Private DNS pin this app installed, reads it back, and ends the obligation.
+         */
+        boolean releasePrivateDns();
+    }
+
+    static boolean reconcileRemote(HomeFilterPolicy.Settings settings, int sdk, HomeFilterPolicy.Gateway gateway,
+                                   Set<String> retiredCas, Set<HomeFilterPolicy.Config> retiredFilters,
+                                   BooleanSupplier finish, List<String> errors) {
+        return reconcileRemote(settings, sdk, gateway, retiredCas, retiredFilters, null, finish, errors);
     }
 
     /**
@@ -253,37 +258,22 @@ public final class HomeFilterController {
      * app configuration are restored and read back. A teardown removes the PAC
      * proxy and certificates, then the uninstall block, routing settings and
      * profile restrictions, each read back, before releasing the VPN lockdown.
-     * In network-off, the DNS override stays in place until the filter VPN has
-     * disconnected and the default resolver has answered.
+     *
+     * <p>With a network-off pending, a retiring DNS-only route first has its tunnel
+     * DNS switched off for good, and once the teardown has verified with no home
+     * filter in force, a Private DNS pin this app installed is put back to automatic.
+     * Both are deterministic read-backs of what Android stores; no lookup is timed.
+     * Without one, the pass is exactly the ordinary teardown.
+     *
+     * @param networkOff the pending network-off, or null when none is owed
      */
     static boolean reconcileRemote(HomeFilterPolicy.Settings settings, int sdk, HomeFilterPolicy.Gateway gateway,
                                    Set<String> retiredCas, Set<HomeFilterPolicy.Config> retiredFilters,
-                                   boolean networkOff, String pendingPin,
-                                   BooleanSupplier finish, List<String> errors) {
+                                   NetworkOff networkOff, BooleanSupplier finish, List<String> errors) {
         HomeFilterPolicy.Config active = settings.enabled() ? settings.config() : null;
-        Set<HomeFilterPolicy.Config> previous = new LinkedHashSet<>(retiredFilters);
+        Set<HomeFilterPolicy.Config> previous = new java.util.LinkedHashSet<>(retiredFilters);
         if (active == null && settings.configured()) {
             previous.add(settings.config());
-        }
-        HomeFilterPolicy.DnsHandoff handoff = gateway.dnsHandoff();
-        if (networkOff && HomeFilterPolicy.supportedOn(sdk) && active == null && !previous.isEmpty()) {
-            Set<String> dnsOverrides = new LinkedHashSet<>(handoff.dnsOverrides());
-            Set<HomeFilterPolicy.RetiringTunnel> tunnels = new LinkedHashSet<>(handoff.tunnels());
-            String livePackage = gateway.alwaysOnPackage();
-            for (HomeFilterPolicy.Config retired : previous) {
-                String packageName = retired.vpnPackage();
-                boolean pinned = packageName.equals(livePackage);
-                if (pinned) tunnels.add(gateway.captureRetiringTunnel(packageName));
-                if (retired.dnsOnly() && (pinned || HomeFilterPolicy.hasManagedVpnDns(packageName, gateway))) {
-                    dnsOverrides.add(packageName);
-                }
-            }
-            HomeFilterPolicy.DnsHandoff observed = new HomeFilterPolicy.DnsHandoff(tunnels, dnsOverrides);
-            if (!observed.equals(handoff) && !gateway.saveDnsHandoff(observed)) {
-                errors.add("journal-write-failed");
-                return false;
-            }
-            handoff = observed;
         }
         boolean verified = true;
         if (active != null) {
@@ -318,16 +308,18 @@ public final class HomeFilterController {
                 verified = false;
             }
         }
-        if (verified) {
-            // Keep Tailscale DNS off through the handoff to the system resolver.
-            for (String packageName : handoff.dnsOverrides()) {
-                if (networkOff && (packageName.equals(gateway.alwaysOnPackage())
-                        || HomeFilterPolicy.hasManagedVpnDns(packageName, gateway))
-                        && !HomeFilterPolicy.switchOffVpnDns(packageName, gateway)) {
-                    errors.add("home-filter:vpn-dns-disable-unverified");
-                    return false;
+        if (verified && networkOff != null) {
+            for (HomeFilterPolicy.Config retired : previous) {
+                // Before the route's settings and the lockdown go. Never on a package a
+                // replacement filter uses: that filter sets its own value.
+                if (retired.dnsOnly() && (active == null || !retired.vpnPackage().equals(active.vpnPackage()))
+                        && !HomeFilterPolicy.keepVpnDnsOff(retired.vpnPackage(), gateway)) {
+                    errors.add("home-filter:vpn-dns-off-unverified");
+                    verified = false;
                 }
             }
+        }
+        if (verified) {
             for (HomeFilterPolicy.Config retired : previous) {
                 if (!HomeFilterPolicy.releaseVpnSettings(retired, active, gateway)) {
                     errors.add("home-filter:previous-config-removal-unverified");
@@ -341,7 +333,7 @@ public final class HomeFilterController {
             verified = false;
         }
         if (verified) {
-            // The old VPN lockdown goes after the other filter settings are removed.
+            // Everything else is proven gone. Only now does the old VPN lockdown go.
             for (HomeFilterPolicy.Config retired : previous) {
                 if (!HomeFilterPolicy.clearVpnLockdown(retired, active, gateway)) {
                     errors.add("home-filter:previous-config-removal-unverified");
@@ -353,45 +345,12 @@ public final class HomeFilterController {
             // Read the whole teardown back.
             verified = verifyReadback(settings, HomeFilterPolicy.reconcile(settings, sdk, gateway), errors);
         }
-        if (verified && (!handoff.equals(HomeFilterPolicy.DnsHandoff.NONE) || pendingPin != null)) {
-            boolean dnsOnly = active != null && active.dnsOnly();
-            String activePackage = active == null ? null : active.vpnPackage();
-            for (HomeFilterPolicy.RetiringTunnel tunnel : handoff.tunnels()) {
-                if (!tunnel.packageName().equals(activePackage) && gateway.retiringTunnelConnected(tunnel)) {
-                    errors.add("home-filter:vpn-handoff-pending");
-                    return false;
-                }
-            }
-            String wantedPin = dnsOnly ? HomeFilterPolicy.dnsOnlyPlan(gateway).publicPin()
-                    : active == null ? gateway.publicFamilyHost() : null;
-            if (pendingPin != null && !(pendingPin.equalsIgnoreCase(wantedPin)
-                    ? gateway.privateDnsHostIs(wantedPin)
-                    : HomeFilterPolicy.clearRetiredPrivateDns(pendingPin, gateway))) {
-                errors.add("home-filter:private-dns-clear-unverified");
-                return false;
-            }
-            if (!handoff.dnsOverrides().isEmpty() && !gateway.resolvesNames()) {
-                errors.add("home-filter:dns-resolution-unverified");
-                return false;
-            }
-            for (String packageName : handoff.dnsOverrides()) {
-                // A verified DNS-only replacement can itself still require this setting.
-                if (dnsOnly && wantedPin != null && packageName.equals(activePackage)) continue;
-                if (!HomeFilterPolicy.releaseVpnDns(packageName, gateway)) {
-                    errors.add("home-filter:previous-config-removal-unverified");
-                    return false;
-                }
-            }
-            if (active != null && !verifyReadback(settings, HomeFilterPolicy.inspect(settings, sdk, gateway), errors)) {
-                return false;
-            }
-            if (!gateway.resolvesNames()) {
-                errors.add("home-filter:dns-resolution-unverified");
-                return false;
-            }
+        if (verified && networkOff != null && active == null && !networkOff.releasePrivateDns()) {
+            // The obligation stays recorded; the next pass, whatever its policy, tries again.
+            errors.add("home-filter:private-dns-release-unverified");
+            return false;
         }
-        if (verified && (!finish.getAsBoolean() || (!handoff.equals(HomeFilterPolicy.DnsHandoff.NONE)
-                && !gateway.saveDnsHandoff(HomeFilterPolicy.DnsHandoff.NONE)))) {
+        if (verified && !finish.getAsBoolean()) {
             errors.add("journal-write-failed");
             return false;
         }
@@ -795,99 +754,6 @@ public final class HomeFilterController {
         }
 
         @Override
-        public String storedPrivateDnsHost() {
-            return dpm.getGlobalPrivateDnsHost(admin);
-        }
-
-        @Override
-        public HomeFilterPolicy.DnsHandoff dnsHandoff() {
-            return HomeFilterStore.dnsHandoff(context);
-        }
-
-        @Override
-        public boolean saveDnsHandoff(HomeFilterPolicy.DnsHandoff handoff) {
-            return HomeFilterStore.saveDnsHandoff(context, handoff);
-        }
-
-        @Override
-        public HomeFilterPolicy.RetiringTunnel captureRetiringTunnel(String packageName) {
-            ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
-            if (connectivity == null) throw new IllegalStateException("Missing connectivity service");
-            Network network = connectivity.getActiveNetwork();
-            NetworkCapabilities capabilities = network == null ? null : connectivity.getNetworkCapabilities(network);
-            // The package was still pinned when this pass took the snapshot. The
-            // public API does not expose another app's VPN owner UID.
-            long handle = capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                    && packageName.equals(alwaysOnPackage()) ? network.getNetworkHandle() : 0;
-            return new HomeFilterPolicy.RetiringTunnel(packageName, bootCount(), handle);
-        }
-
-        @Override
-        public boolean retiringTunnelConnected(HomeFilterPolicy.RetiringTunnel tunnel) {
-            if (tunnel.packageName().equals(alwaysOnPackage())) return true;
-            int boot = bootCount();
-            if (tunnel.networkHandle() == 0 || (boot >= 0 && tunnel.bootCount() >= 0
-                    && boot != tunnel.bootCount())) return false;
-            ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
-            if (connectivity == null) throw new IllegalStateException("Missing connectivity service");
-            NetworkCapabilities capabilities =
-                    connectivity.getNetworkCapabilities(Network.fromNetworkHandle(tunnel.networkHandle()));
-            return capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
-        }
-
-        private int bootCount() {
-            return Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
-        }
-
-        @Override
-        public boolean resolvesNames() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
-            ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
-            if (connectivity == null) return false;
-            Network network = connectivity.getActiveNetwork();
-            if (network == null || !dnsPathReady(connectivity, network)) return false;
-            CancellationSignal cancel = new CancellationSignal();
-            CompletableFuture<Boolean> resolved = new CompletableFuture<>();
-            try {
-                // The resolver delivers callbacks independently of the policy worker.
-                DnsResolver.getInstance().query(network, FamilyFilter.DEFAULT_HOST,
-                        DnsResolver.FLAG_NO_CACHE_LOOKUP | DnsResolver.FLAG_NO_CACHE_STORE,
-                        Runnable::run, cancel, new DnsResolver.Callback<List<InetAddress>>() {
-                            @Override
-                            public void onAnswer(List<InetAddress> addresses, int rcode) {
-                                resolved.complete(rcode == 0 && !addresses.isEmpty());
-                            }
-
-                            @Override
-                            public void onError(DnsResolver.DnsException error) {
-                                resolved.complete(false);
-                            }
-                        });
-                return resolved.get(3, TimeUnit.SECONDS) && dnsPathReady(connectivity, network);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return false;
-            } catch (ExecutionException | TimeoutException | RuntimeException failed) {
-                return false;
-            } finally {
-                cancel.cancel();
-            }
-        }
-
-        private boolean dnsPathReady(ConnectivityManager connectivity, Network network) {
-            if (!network.equals(connectivity.getActiveNetwork())) return false;
-            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
-            LinkProperties link = connectivity.getLinkProperties(network);
-            if (capabilities == null) return false;
-            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true;
-            if (link == null || link.getDnsServers().isEmpty()) return false;
-            String provider = dpm.getGlobalPrivateDnsMode(admin) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME
-                    ? storedPrivateDnsHost() : null;
-            return provider == null ? link.getPrivateDnsServerName() == null
-                    : provider.equalsIgnoreCase(link.getPrivateDnsServerName()) && link.isPrivateDnsActive();
-        }
-
-        @Override
         public String privateDnsFallbackHost() {
             return MacDnsWatch.fallbackHost(context);
         }
@@ -917,15 +783,17 @@ public final class HomeFilterController {
 
         @Override
         public boolean setPrivateDnsHost(String host) {
+            // The pin is recorded as this app's before Android is asked for it.
             return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    && FamilyFilterStore.installPrivateDnsPin(context, dpm, admin, host)
+                    && FamilyFilterStore.recordOwnedPin(context, host)
+                    && dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host)
                         == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
         }
 
         @Override
         public boolean setPrivateDnsOpportunistic() {
             return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    && FamilyFilterStore.setPrivateDnsAutomatic(context, dpm, admin)
+                    && dpm.setGlobalPrivateDnsModeOpportunistic(admin)
                         == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
         }
 

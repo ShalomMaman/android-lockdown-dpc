@@ -13,6 +13,10 @@ import androidx.core.content.IntentCompat;
 import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.security.DurablePreferences;
 
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
 /**
  * The light family filter's settings and the last reconciliation.
  *
@@ -38,9 +42,10 @@ public final class FamilyFilterStore {
     private static final String KEY_APPLIED = "applied";
     private static final String KEY_OUTCOME = "outcome";
     private static final String KEY_DETAIL = "detail";
-    private static final String KEY_INSTALLED_PRIVATE_DNS = "installed_private_dns";
-    private static final String KEY_INSTALLING_PRIVATE_DNS = "installing_private_dns";
-    private static final String KEY_PENDING_PRIVATE_DNS = "pending_private_dns";
+    /** Every Private DNS provider this app pinned; absent on a device whose pins predate the record. */
+    private static final String KEY_OWNED_PINS = "owned_private_dns";
+    /** A network-off whose Private DNS release has not been read back yet. */
+    private static final String KEY_NETWORK_OFF = "network_off_pending";
 
     private FamilyFilterStore() {}
 
@@ -123,85 +128,56 @@ public final class FamilyFilterStore {
         return write(context, settings);
     }
 
-    static synchronized boolean beginNetworkOff(Context context, DevicePolicyManager dpm, ComponentName admin) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || pendingPrivateDnsHost(context) != null) return true;
+    /**
+     * Records, before Private DNS is pinned to {@code host}, that this app installs
+     * that provider. Both filters pin through here.
+     */
+    static synchronized boolean recordOwnedPin(Context context, String host) {
         SharedPreferences preferences = prefs(context);
-        String installed = preferences.getString(KEY_INSTALLED_PRIVATE_DNS, null);
-        String current = dpm.getGlobalPrivateDnsHost(admin);
-        boolean provider = dpm.getGlobalPrivateDnsMode(admin) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
-        String attempt = preferences.getString(KEY_INSTALLING_PRIVATE_DNS, null);
-        if (provider && attempt != null && attempt.equalsIgnoreCase(current)) installed = attempt;
-        if (installed == null) {
-            if (!provider || !FamilyFilter.DEFAULT_HOST.equalsIgnoreCase(current)) return true;
-            installed = current;
-        }
-        if (!installed.equalsIgnoreCase(current)) return true;
-        return DurablePreferences.commit(preferences,
-                preferences.edit().putString(KEY_PENDING_PRIVATE_DNS, installed), KEY_PENDING_PRIVATE_DNS);
+        Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
+        String normalized = host.trim().toLowerCase(Locale.ROOT);
+        if (recorded != null && recorded.contains(normalized)) return true;
+        Set<String> owned = recorded == null ? new HashSet<>() : new HashSet<>(recorded);
+        owned.add(normalized);
+        return DurablePreferences.commit(preferences, preferences.edit().putStringSet(KEY_OWNED_PINS, owned),
+                KEY_OWNED_PINS);
     }
 
-    static synchronized String pendingPrivateDnsHost(Context context) {
-        return prefs(context).getString(KEY_PENDING_PRIVATE_DNS, null);
+    /**
+     * Records that a network-off owes a Private DNS release. The remote projection
+     * calls it before the pass changes anything, so the obligation survives an
+     * interrupted pass and a replacement policy.
+     */
+    static synchronized boolean beginNetworkOff(Context context) {
+        SharedPreferences preferences = prefs(context);
+        return preferences.getBoolean(KEY_NETWORK_OFF, false) || DurablePreferences.commit(preferences,
+                preferences.edit().putBoolean(KEY_NETWORK_OFF, true), KEY_NETWORK_OFF);
     }
 
-    static synchronized boolean finishNetworkOff(Context context, String liveHost) {
-        SharedPreferences preferences = prefs(context);
-        if (!preferences.contains(KEY_PENDING_PRIVATE_DNS)) return true;
-        SharedPreferences.Editor editor = preferences.edit().remove(KEY_PENDING_PRIVATE_DNS);
-        String installed = preferences.getString(KEY_INSTALLED_PRIVATE_DNS, null);
-        if (installed != null && !installed.equalsIgnoreCase(liveHost)) editor.remove(KEY_INSTALLED_PRIVATE_DNS);
-        String attempt = preferences.getString(KEY_INSTALLING_PRIVATE_DNS, null);
-        if (attempt != null && !attempt.equalsIgnoreCase(liveHost)) editor.remove(KEY_INSTALLING_PRIVATE_DNS);
-        return DurablePreferences.commit(preferences, editor, KEY_PENDING_PRIVATE_DNS, KEY_INSTALLED_PRIVATE_DNS,
-                KEY_INSTALLING_PRIVATE_DNS);
+    static synchronized boolean networkOffPending(Context context) {
+        return prefs(context).getBoolean(KEY_NETWORK_OFF, false);
     }
 
-    static synchronized int installPrivateDnsPin(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                                  String host) {
-        boolean provider = dpm.getGlobalPrivateDnsMode(admin) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
-        String current = dpm.getGlobalPrivateDnsHost(admin);
-        if (provider && host.equalsIgnoreCase(current)) {
-            return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
-        }
-        // A crash between the Android write and our readback leaves an intent, which
-        // is attributable only if Android now reports that provider as active.
+    /**
+     * Ends a pending network-off. The caller runs it only once the home filter
+     * teardown has verified and no home filter is in force. With the family filter
+     * off, a Private DNS provider this app pinned goes back to automatic and is read
+     * back first; another provider is kept. With the family filter on again, that
+     * filter owns Private DNS and the obligation simply ends.
+     */
+    static synchronized boolean finishNetworkOff(Context context, int sdk, FamilyFilter.Gateway gateway) {
         SharedPreferences preferences = prefs(context);
-        String attempt = preferences.getString(KEY_INSTALLING_PRIVATE_DNS, null);
-        SharedPreferences.Editor prepare = preferences.edit().putString(KEY_INSTALLING_PRIVATE_DNS, host);
-        if (provider && attempt != null && attempt.equalsIgnoreCase(current)) {
-            prepare.putString(KEY_INSTALLED_PRIVATE_DNS, attempt);
+        if (!preferences.getBoolean(KEY_NETWORK_OFF, false)) return true;
+        SharedPreferences.Editor editor = preferences.edit().remove(KEY_NETWORK_OFF);
+        if (!read(context).enabled() && sdk >= FamilyFilter.MIN_SDK) {
+            Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
+            if (!FamilyFilter.releaseOwnedPin(gateway, host -> FamilyFilter.ownsPin(recorded, host))) {
+                return false;
+            }
+            // Nothing this app pinned is in force now. An empty record is not the legacy state.
+            editor.putStringSet(KEY_OWNED_PINS, new HashSet<>());
         }
-        if (!DurablePreferences.commit(preferences, prepare, KEY_INSTALLING_PRIVATE_DNS, KEY_INSTALLED_PRIVATE_DNS)) {
-            return DevicePolicyManager.PRIVATE_DNS_SET_ERROR_FAILURE_SETTING;
-        }
-        int result = dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host);
-        SharedPreferences.Editor finish = preferences.edit().remove(KEY_INSTALLING_PRIVATE_DNS);
-        String readback = dpm.getGlobalPrivateDnsHost(admin);
-        if (dpm.getGlobalPrivateDnsMode(admin) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME
-                && host.equalsIgnoreCase(readback)) {
-            finish.putString(KEY_INSTALLED_PRIVATE_DNS, readback);
-        }
-        if (!DurablePreferences.commit(preferences, finish, KEY_INSTALLING_PRIVATE_DNS, KEY_INSTALLED_PRIVATE_DNS)) {
-            return DevicePolicyManager.PRIVATE_DNS_SET_ERROR_FAILURE_SETTING;
-        }
-        return result;
-    }
-
-    static synchronized int setPrivateDnsAutomatic(Context context, DevicePolicyManager dpm, ComponentName admin) {
-        int result = dpm.setGlobalPrivateDnsModeOpportunistic(admin);
-        if (result != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) return result;
-        SharedPreferences preferences = prefs(context);
-        String installed = preferences.getString(KEY_INSTALLED_PRIVATE_DNS, null);
-        String attempt = preferences.getString(KEY_INSTALLING_PRIVATE_DNS, null);
-        if (installed == null && attempt == null) return result;
-        String current = dpm.getGlobalPrivateDnsHost(admin);
-        SharedPreferences.Editor editor = preferences.edit();
-        if (installed != null && !installed.equalsIgnoreCase(current)) editor.remove(KEY_INSTALLED_PRIVATE_DNS);
-        if (attempt != null && !attempt.equalsIgnoreCase(current)) editor.remove(KEY_INSTALLING_PRIVATE_DNS);
-        if (!DurablePreferences.commit(preferences, editor, KEY_INSTALLED_PRIVATE_DNS, KEY_INSTALLING_PRIVATE_DNS)) {
-            return DevicePolicyManager.PRIVATE_DNS_SET_ERROR_FAILURE_SETTING;
-        }
-        return result;
+        return DurablePreferences.commit(preferences, editor, KEY_NETWORK_OFF, KEY_OWNED_PINS);
     }
 
     /** Records the filter named in a local provisioning payload. A malformed value is ignored and audited. */
@@ -268,9 +244,9 @@ public final class FamilyFilterStore {
     }
 
     static FamilyFilter.Result reconcile(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                         FamilyFilter.HomeFilterMode homeFilter, boolean deferPrivateDnsClear) {
-        return reconcile(context, Build.VERSION.SDK_INT, homeFilter,
-                FamilyFilter.android(dpm, admin, context.getPackageManager(), context), deferPrivateDnsClear);
+                                         FamilyFilter.HomeFilterMode homeFilter) {
+        return reconcile(context, Build.VERSION.SDK_INT, homeFilter, FamilyFilter.android(dpm, admin,
+                context.getPackageManager(), host -> recordOwnedPin(context, host)));
     }
 
     static FamilyFilter.Result reconcile(Context context, int sdk, boolean homeFilterOn, FamilyFilter.Gateway gateway) {
@@ -280,13 +256,8 @@ public final class FamilyFilterStore {
 
     static FamilyFilter.Result reconcile(Context context, int sdk, FamilyFilter.HomeFilterMode homeFilter,
                                          FamilyFilter.Gateway gateway) {
-        return reconcile(context, sdk, homeFilter, gateway, false);
-    }
-
-    private static FamilyFilter.Result reconcile(Context context, int sdk, FamilyFilter.HomeFilterMode homeFilter,
-                                                 FamilyFilter.Gateway gateway, boolean deferPrivateDnsClear) {
         FamilyFilter.Result result = FamilyFilter.reconcile(sdk, read(context), wasAppliedOnDevice(context),
-                homeFilter, gateway, () -> markAttempt(context), deferPrivateDnsClear);
+                homeFilter, gateway, () -> markAttempt(context));
         if (!isReadable(context)) {
             // Applied with the safe fallback settings, but never silently.
             result = new FamilyFilter.Result(FamilyFilter.Outcome.FAILED, "stored-settings-unreadable", true,

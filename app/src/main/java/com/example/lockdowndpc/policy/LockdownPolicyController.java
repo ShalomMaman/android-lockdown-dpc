@@ -52,7 +52,7 @@ public final class LockdownPolicyController {
         }
         return runRecordedPass(context, () -> LightProfileStore.isEnabled(context)
                 ? applyLight(context)
-                : applyProtectionOn(context, true, new ArrayList<>(), null, null, false));
+                : applyProtectionOn(context, true, new ArrayList<>(), null, null));
     }
 
     /**
@@ -199,7 +199,7 @@ public final class LockdownPolicyController {
         // A follow-up pass (the cap fell mid-pass) starts from the same errors.
         List<String> startErrors = List.copyOf(errors);
         return runRecordedPass(context,
-                () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null, false));
+                () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null));
     }
 
     /**
@@ -210,7 +210,6 @@ public final class LockdownPolicyController {
      */
     static synchronized PolicyResult applyRemoteProjection(Context context, AdminAuthority authority,
                                                            BooleanSupplier stillCurrent, boolean localeVerified,
-                                                           boolean networkOff,
                                                            Predicate<Set<String>> recordReleases) {
         if (!AdminAuthority.CommittedPolicy.permits(context, authority) || !stillCurrent.getAsBoolean()) {
             return RemotePolicyApplier.refusedLegacyPass();
@@ -219,7 +218,7 @@ public final class LockdownPolicyController {
         if (!localeVerified) errors.add("remote-locale-unverified");
         List<String> startErrors = List.copyOf(errors);
         return runRecordedPass(context, () -> applyProtectionOn(
-                context, false, new ArrayList<>(startErrors), stillCurrent, recordReleases, networkOff));
+                context, false, new ArrayList<>(startErrors), stillCurrent, recordReleases));
     }
 
     /**
@@ -294,7 +293,7 @@ public final class LockdownPolicyController {
 
     private static PolicyResult applyProtectionOn(Context context, boolean local, ArrayList<String> errors,
                                                   BooleanSupplier stillCurrent,
-                                                  Predicate<Set<String>> recordReleases, boolean networkOff) {
+                                                  Predicate<Set<String>> recordReleases) {
         boolean strictRemote = stillCurrent != null;
         DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
         ComponentName admin = LockdownAdminReceiver.componentName(context);
@@ -422,7 +421,7 @@ public final class LockdownPolicyController {
                 context, dpm, admin, enforcedFilter.enabled(), strictRemote, errors);
         if (strictRemote) verifyRemoteControls(systemPolicy.report(),
                 SystemPolicyStore.explicitChoices(context).keySet(), Build.VERSION.SDK_INT, errors);
-        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, enforcedFilter.enabled(), networkOff, errors);
+        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, enforcedFilter.enabled(), errors);
         // Resolved from this pass's read-back evidence, never from the stored
         // switch: a compatibility mode whose install lock the device did not
         // confirm leaves the Store hidden and the pass unverified.
@@ -475,8 +474,7 @@ public final class LockdownPolicyController {
         boolean networkVerified = false;
         try {
             networkVerified = strictRemote
-                    ? HomeFilterController.reconcileRemote(context, dpm, admin, enforcedFilter, networkOff,
-                            recordReleases, errors)
+                    ? HomeFilterController.reconcileRemote(context, dpm, admin, enforcedFilter, recordReleases, errors)
                     : HomeFilterController.reconcile(context, dpm, admin, errors, passFilter);
         } catch (RuntimeException exception) {
             errors.add("home-filter:reconcile:" + exception.getClass().getSimpleName());
@@ -811,12 +809,6 @@ public final class LockdownPolicyController {
 
     static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
                                              boolean strictRemote, boolean homeFilterOn, List<String> errors) {
-        reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, homeFilterOn, false, errors);
-    }
-
-    private static void reconcileOwnerDeviceSettings(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                                     boolean strictRemote, boolean homeFilterOn, boolean networkOff,
-                                                     List<String> errors) {
         // The device owner's saved Wi-Fi networks, read back by SSID on every pass and
         // reported in health. Advisory: a kiosk without Wi-Fi is still contained, so a
         // missing network never makes the pass unverified.
@@ -831,8 +823,7 @@ public final class LockdownPolicyController {
             // A fleet policy carries the family filter (filter.familyDns), which the
             // remote projection stored: reconcile it and read Private DNS back. FRP and
             // the update window stay local.
-            reconcileFamilyFilter(context, dpm, admin, homeFilterOn,
-                    networkOff || FamilyFilterStore.pendingPrivateDnsHost(context) != null, errors);
+            reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
             return;
         }
         FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
@@ -840,16 +831,16 @@ public final class LockdownPolicyController {
         // OS updates install only inside the daily window (default 02:00-04:00).
         SystemUpdateWindow.Result window = SystemUpdateWindowStore.reconcile(context, dpm, admin);
         if (window.faultsProtection()) errors.add("system-update-window:" + window.detail());
-        reconcileFamilyFilter(context, dpm, admin, homeFilterOn, false, errors);
+        reconcileFamilyFilter(context, dpm, admin, homeFilterOn, errors);
     }
 
     /** Light family filter: Private DNS pinned to a filtering resolver, Chrome DoH off, each read back. */
     private static void reconcileFamilyFilter(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                              boolean homeFilterOn, boolean deferPrivateDnsClear, List<String> errors) {
+                                              boolean homeFilterOn, List<String> errors) {
         FamilyFilter.HomeFilterMode homeFilterMode = !homeFilterOn ? FamilyFilter.HomeFilterMode.OFF
                 : HomeFilterController.isDnsOnly(context) ? FamilyFilter.HomeFilterMode.DNS_ONLY
                 : FamilyFilter.HomeFilterMode.FULL;
-        FamilyFilter.Result family = FamilyFilterStore.reconcile(context, dpm, admin, homeFilterMode, deferPrivateDnsClear);
+        FamilyFilter.Result family = FamilyFilterStore.reconcile(context, dpm, admin, homeFilterMode);
         if (family.fault()) errors.add("family-filter:" + family.detail());
         try {
             MacDnsWatch.schedule(context);

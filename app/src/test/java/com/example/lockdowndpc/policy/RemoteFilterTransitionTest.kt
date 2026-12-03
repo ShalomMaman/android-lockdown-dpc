@@ -255,6 +255,8 @@ class RemoteFilterTransitionTest : RemotePassFixture() {
         assertTrue(HomeFilterStore.retiredCas(context).isEmpty())
         assertFalse(HomeFilterStore.read(context).configured())
         assertEquals(target(), verified())
+        // The teardown needs no live lookup: the network-off obligation ends with the verified pass.
+        assertFalse(FamilyFilterStore.networkOffPending(context))
     }
 
     private fun replacementRouting(): JsonObject = filter(VPN, OTHER_PAC, CA_B) + ("routing" to mapOf(

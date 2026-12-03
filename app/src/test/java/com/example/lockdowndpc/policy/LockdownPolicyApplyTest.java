@@ -718,6 +718,7 @@ public class LockdownPolicyApplyTest {
         String privateDnsHost;
         /** Accepts a host write and keeps the old setting, as a device that does not read back. */
         boolean ignorePrivateDnsHost;
+        /** Accepts the automatic-mode write and keeps the old setting. */
         boolean ignorePrivateDnsAutomatic;
 
         @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)

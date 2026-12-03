@@ -121,6 +121,11 @@ internal class RemotePolicyProjection(
         AdminAuthority.CommittedPolicy.forProjection(context).use { authority ->
             // The authority names the journal's own generation. Anything else is not projected.
             if (authority.generation() != target.sha256) return false
+            // Recorded before the filters are projected off and before the pass changes anything,
+            // so whichever pass runs next finishes an interrupted network-off.
+            if (RemoteOverride.NETWORK_OFF in target.overrides && !FamilyFilterStore.beginNetworkOff(context)) {
+                return false
+            }
             return AuthorizedPolicyWriter.projectSelection(context, authority, plan.mode, plan.selection) &&
                 AuthorizedPolicyWriter.projectSystemSelection(context, authority, plan.systemPackages) &&
                 plan.acceptances.all { AuthorizedPolicyWriter.projectSystemAcceptance(context, authority, it) } &&
@@ -155,7 +160,6 @@ internal class RemotePolicyProjection(
             if (authority.generation() != target.sha256) return false
             val result = LockdownPolicyController.applyRemoteProjection(
                 context, authority, BooleanSupplier(stillCurrent), localeVerified,
-                RemoteOverride.NETWORK_OFF in target.overrides,
                 Predicate { packages -> releases.record(packages) })
             lastResult = result
             return result.applied()
