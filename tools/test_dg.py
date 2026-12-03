@@ -101,7 +101,7 @@ class CommandLineTest(unittest.TestCase):
         adb_type = dg.Adb
         device_type = dg.Device
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(dg, "Adb", side_effect=lambda serial=None, adb=None: adb_type(serial, adb, run=fake)), \
+        with mock.patch.object(dg, "Adb", side_effect=lambda *args, **kwargs: adb_type(*args, run=fake, **kwargs)), \
                 mock.patch.object(dg, "Device", side_effect=lambda *args: device_type(*args, pin_reader=pin_reader)), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = dg.main(["--adb", "mock-adb", *argv])
@@ -122,72 +122,174 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertIs(True, fake.applied[0]["kiosk"]["locked"])
 
+    def list_devices(self, args, *rows):
+        return subprocess.CompletedProcess(args, 0, "List of devices attached\n" + "\n".join(rows), "")
+
+    def assert_hidden(self, value, out, err):
+        self.assertFalse(value in out or value in err, "untrusted text reached the terminal")
+
     def test_all_runs_sequentially_on_authorized_online_devices_only(self):
         fake = FakeAdb()
         calls = []
 
         def run(args, input=None, **kwargs):
             calls.append(args[:4])
-            if args == ["mock-adb", "devices"]:
-                return subprocess.CompletedProcess(args, 0, "List of devices attached\n"
-                                                   "tablet-b\tdevice\r\n"
-                                                   "offline\toffline\n"
-                                                   "unapproved\tunauthorized\n"
-                                                   "connecting\tconnecting\n"
-                                                   "tablet-a device\n\n", "")
+            if args == ["mock-adb", "devices", "-l"]:
+                return self.list_devices(args, "tablet-b\tdevice product:tab transport_id:8\r",
+                                         "offline\toffline transport_id:4",
+                                         "unapproved\tunauthorized transport_id:5",
+                                         "connecting\tconnecting transport_id:6",
+                                         "tablet-a device transport_id:2", "")
             return fake(args, input, **kwargs)
 
         code, _, err = self.run_cli(run, "--all", "lock")
         self.assertEqual(0, code)
-        self.assertEqual([["mock-adb", "devices"]] + [
-            ["mock-adb", "-s", serial, "shell"] for serial in ("tablet-b", "tablet-a") for _ in range(3)
+        self.assertEqual([["mock-adb", "devices", "-l"]] + [
+            ["mock-adb", "-t", transport, "shell"] for transport in ("8", "2") for _ in range(3)
         ], calls)
-        self.assertEqual(["dg: tablet-b: ok", "dg: tablet-a: ok"], err.splitlines())
+        self.assertEqual(["dg: device #1: ok", "dg: device #2: ok"], err.splitlines())
 
     def test_all_continues_after_command_and_adb_failures_without_exposing_the_pin(self):
         fake = FakeAdb()
+        other_pin_like = PIN[::-1] + "0"
 
         def run(args, input=None, **kwargs):
-            if args == ["mock-adb", "devices"]:
-                return subprocess.CompletedProcess(args, 0, "List of devices attached\n"
-                                                   "refused\tdevice\n"
-                                                   "disconnected\tdevice\n"
-                                                   "unreadable\tdevice\n"
-                                                   "working\tdevice\n", "")
-            if input is not None and args[2] == "refused":
-                return subprocess.CompletedProcess(args, 0, bundle(status="error", code="lock-refused"), "")
-            if input is not None and args[2] == "disconnected":
-                return subprocess.CompletedProcess(args, 1, "", f"device disconnected while reading {PIN}")
-            if input is not None and args[2] == "unreadable":
+            if args == ["mock-adb", "devices", "-l"]:
+                return self.list_devices(args, "refused\tdevice transport_id:3",
+                                         "disconnected\tdevice transport_id:4",
+                                         "unreadable\tdevice transport_id:5",
+                                         "working\tdevice transport_id:6")
+            if input is not None and args[2] == "3":
+                return subprocess.CompletedProcess(args, 0, bundle(status="error", code=other_pin_like,
+                                                                   errors="raw refusal " + PIN), "")
+            if input is not None and args[2] == "4":
+                return subprocess.CompletedProcess(args, 1, "", f"device disconnected: {PIN} {other_pin_like}")
+            if input is not None and args[2] == "5":
                 raise ValueError(f"could not decode response containing {PIN}")
             return fake(args, input, **kwargs)
 
         code, out, err = self.run_cli(run, "--all", "lock")
         self.assertNotEqual(0, code)
-        self.assertFalse(PIN in out or PIN in err)
+        for value in (PIN, other_pin_like, "raw refusal", "device disconnected", "could not decode response"):
+            self.assert_hidden(value, out, err)
         self.assertEqual([
-            "dg: refused: failed",
-            "dg: disconnected: failed (adb failed: device disconnected while reading ******)",
-            "dg: unreadable: failed (ValueError)",
-            "dg: working: ok",
+            "dg: device #1: command-failed",
+            "dg: device #2: adb-command-failed",
+            "dg: device #3: command-failed",
+            "dg: device #4: ok",
         ], err.splitlines())
-        self.assertIn("code: locked", out)
+        self.assertEqual(1, out.count("code: locked"))
+
+    def test_vanished_transport_fails_one_device_without_retargeting_its_serial(self):
+        fake = FakeAdb()
+        calls = []
+
+        def run(args, input=None, **kwargs):
+            calls.append(args[:4])
+            if args == ["mock-adb", "devices", "-l"]:
+                return self.list_devices(args, "same-serial device transport_id:7",
+                                         "other-tablet device transport_id:9")
+            if args[1:3] == ["-t", "7"] and input is not None:
+                # The original transport disappeared. A replacement now answers to the same serial.
+                return subprocess.CompletedProcess(args, 1, "", "adb: transport id not found")
+            return fake(args, input, **kwargs)
+
+        code, out, err = self.run_cli(run, "--all", "lock")
+        self.assertEqual(1, code)
+        self.assertEqual([
+            ["mock-adb", "devices", "-l"],
+            *[["mock-adb", "-t", "7", "shell"]] * 3,
+            *[["mock-adb", "-t", "9", "shell"]] * 3,
+        ], calls)
+        self.assertEqual(["dg: device #1: adb-command-failed", "dg: device #2: ok"], err.splitlines())
+        self.assertEqual(1, out.count("code: locked"))
+
+    def test_missing_invalid_and_duplicate_transports_are_never_targeted(self):
+        fake = FakeAdb()
+
+        def run(args, input=None, **kwargs):
+            if args == ["mock-adb", "devices", "-l"]:
+                return self.list_devices(args, f"{PIN} device", "bad device transport_id:bogus",
+                                         "first device transport_id:7", "duplicate device transport_id:7",
+                                         f"overflow device transport_id:{2**64 + 9}",
+                                         "good device transport_id:9")
+            return fake(args, input, **kwargs)
+
+        code, out, err = self.run_cli(run, "--all", "lock")
+        self.assertEqual(1, code)
+        self.assert_hidden(PIN, out, err)
+        self.assertEqual([["mock-adb", "-t", "9", "shell"]] * 3, [args[:4] for args, _ in fake.calls])
+        self.assertEqual([f"dg: device #{i}: transport-id-unavailable" for i in range(1, 6)] +
+                         ["dg: device #6: ok"], err.splitlines())
+
+    def test_all_discovery_failure_hides_adb_diagnostics(self):
+        for stderr in ("", f"raw adb stderr: {PIN}"):
+            with self.subTest(has_stderr=bool(stderr)):
+                fake = mock.Mock(return_value=subprocess.CompletedProcess(
+                    ["mock-adb", "devices", "-l"], 1, f"raw adb stdout: {PIN}", stderr
+                ))
+                code, out, err = self.run_cli(fake, "--all", "status")
+                self.assertEqual(2, code)
+                self.assertEqual("dg: discovery-failed: could not list online adb transports\n", err)
+                self.assert_hidden(PIN, out, err)
+                self.assertEqual(1, fake.call_count)
+
+    def test_all_preflight_and_bad_device_responses_hide_untrusted_text(self):
+        fake = FakeAdb()
+
+        def run(args, input=None, **kwargs):
+            if args == ["mock-adb", "devices", "-l"]:
+                return self.list_devices(args, f"{PIN} device transport_id:1",
+                                         "malformed device transport_id:2",
+                                         "partial device transport_id:3",
+                                         "working device transport_id:4")
+            if args[2] == "1":
+                return subprocess.CompletedProcess(args, 1, "", "raw preflight error " + PIN)
+            if args[2] == "2" and "--method status" in args[-1]:
+                return subprocess.CompletedProcess(args, 0, "unexpected device output " + PIN, "")
+            if args[2] == "3" and args[-1].startswith("getprop"):
+                return subprocess.CompletedProcess(args, 0, "partial model " + PIN, "")
+            if args[2] == "3" and "--method frp-status" in args[-1]:
+                return subprocess.CompletedProcess(args, 1, "", "raw late adb error " + PIN)
+            if args[2] == "4" and "--method status" in args[-1]:
+                diagnostic = "raw policy error " + PIN
+                return subprocess.CompletedProcess(args, 0, bundle(
+                    status="ok", mode="MULTI_SITE", readback=diagnostic, fault=diagnostic,
+                    **{"policy-error": diagnostic}
+                ), "")
+            return fake(args, input, **kwargs)
+
+        code, out, err = self.run_cli(run, "--all", "status")
+        self.assertEqual(1, code)
+        self.assertEqual([
+            "dg: device #1: adb-preflight-failed",
+            "dg: device #2: command-failed",
+            "dg: device #3: adb-command-failed",
+            "dg: device #4: ok",
+        ], err.splitlines())
+        self.assert_hidden(PIN, out, err)
+        self.assertEqual(1, out.count("device: SM-X230"))
+        self.assertIn("readback: failed", out)
+        self.assertIn("fault: reported", out)
+        self.assertIn("policy-error: reported", out)
 
     def test_all_fails_if_no_device_can_be_used(self):
         fake = mock.Mock(return_value=subprocess.CompletedProcess(
-            ["mock-adb", "devices"], 0, "List of devices attached\noffline\toffline\n", ""
+            ["mock-adb", "devices", "-l"], 0, "List of devices attached\noffline\toffline\n", ""
         ))
         code, _, err = self.run_cli(fake, "--all", "status")
         self.assertNotEqual(0, code)
         self.assertIn("no authorized, online adb devices", err)
         self.assertEqual(1, fake.call_count)
-        self.assertEqual(["mock-adb", "devices"], fake.call_args.args[0])
+        self.assertEqual(["mock-adb", "devices", "-l"], fake.call_args.args[0])
 
     def test_all_refuses_conflicting_options_before_touching_adb(self):
         for argv, message in (
             (("-s", "tablet", "status"), "not allowed with argument --all"),
             (("--serial", "tablet", "status"), "not allowed with argument --all"),
+            (("set-pin",), "set-pin requires explicit -s SERIAL"),
             (("fleet", "status"), "only works with local adb commands"),
+            (("fleet", "set-token"), "only works with local adb commands"),
             (("get", "--out", "class.json"), "--out would overwrite"),
         ):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err, \
@@ -196,6 +298,47 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(2, raised.exception.code)
             self.assertIn(message, err.getvalue())
             adb.assert_not_called()
+
+    def test_set_pin_requires_a_serial_even_without_all(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, \
+                mock.patch.object(dg, "Adb") as adb, self.assertRaises(SystemExit) as raised:
+            dg.main(["set-pin"])
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("set-pin requires explicit -s SERIAL", err.getvalue())
+        adb.assert_not_called()
+        self.assertEqual("tablet", dg.parse_args(["-s", "tablet", "set-pin"]).serial)
+
+    def test_all_apply_refuses_wifi_policy_before_touching_adb_or_reading_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.json"
+            for networks in ([], [{"ssid": "test", "security": "WPA", "passwordPrompt": True}]):
+                with self.subTest(has_networks=bool(networks)):
+                    path.write_text(json.dumps({"wifi": {"networks": networks}}), encoding="utf-8")
+                    fake = mock.Mock()
+                    with mock.patch.object(dg, "with_wifi_passwords") as resolve:
+                        code, _, err = self.run_cli(fake, "--all", "apply", str(path))
+                    self.assertEqual(2, code)
+                    self.assertIn("Wi-Fi policy changes require explicit -s SERIAL", err)
+                    fake.assert_not_called()
+                    resolve.assert_not_called()
+
+    def test_all_applies_policy_without_wifi_on_each_transport(self):
+        fake = FakeAdb()
+
+        def run(args, input=None, **kwargs):
+            if args == ["mock-adb", "devices", "-l"]:
+                return self.list_devices(args, "tablet-a device transport_id:8", "tablet-b device transport_id:2")
+            return fake(args, input, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.json"
+            path.write_text(json.dumps(POLICY), encoding="utf-8")
+            code, _, err = self.run_cli(run, "--all", "apply", str(path))
+        self.assertEqual(0, code)
+        self.assertEqual([POLICY, POLICY], fake.applied)
+        self.assertEqual([["mock-adb", "-t", transport, "shell"]
+                          for transport in ("8", "2") for _ in range(4)], [args[:4] for args, _ in fake.calls])
+        self.assertEqual(["dg: device #1: ok", "dg: device #2: ok"], err.splitlines())
 
 
 class BundleTest(unittest.TestCase):
