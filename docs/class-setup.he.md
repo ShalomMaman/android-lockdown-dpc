@@ -59,11 +59,12 @@ py tools\provisioning_payload.py --pilot-channel --github-release pilot-v0.6.1 -
 אחרי הסריקה מחברים את הטאבלט פעם אחת למחשב ב־USB ומריצים:
 
 ```powershell
-py tools\dg.py set-pin
+py tools\dg.py -s SERIAL set-pin
 py tools\dg.py apply docs\examples\school-class-policy.json
 ```
 
-- `set-pin` קובע את ה־PIN מהכספת של Windows. קוד השחזור נשמר שם גם הוא, ולא מוצג על המסך.
+- החליפו את `SERIAL` במספר הסידורי שמופיע ליד הטאבלט בפלט של `adb devices`.
+  הפקודה `set-pin` קובעת את ה־PIN מהכספת של Windows ושומרת בה גם את קוד השחזור.
 - `apply` מאשר את חשבונות ה־FRP שהגיעו בקוד ה־QR.
 
 ## 4. מכאן והלאה: פקודה אחת
