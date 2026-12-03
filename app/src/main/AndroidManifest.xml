@@ -36,6 +36,7 @@
         tools:targetApi="33" />
 
     <application
+        android:name=".LockdownApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"

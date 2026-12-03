@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import android.os.UserManager
 import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskHostActivity
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
@@ -48,7 +49,7 @@ class RemoteOfflineAdminWindowTest : RemotePassFixture() {
         adminWindows = windows, clock = { now })
 
     private fun open(scopes: Set<OfflineAdmin.Scope>, minutes: Int = 30) = assertTrue(windows.write(
-        OfflineAdminWindow(scopes, minutes, requireNotNull(harness.engine.state.policy).hash, now.boot, now.elapsed,
+        OfflineAdminWindow(scopes, minutes, target().sha256, now.boot, now.elapsed,
             now.elapsed + minutes * 60_000L)))
 
     private fun projectedPass(engine: RemoteEngine): RemoteEngine.Pass = onPolicyThread { engine.ensureProjected() }
@@ -63,7 +64,7 @@ class RemoteOfflineAdminWindowTest : RemotePassFixture() {
         val engine = engine()
 
         open(OfflineAdmin.Scope.entries.toSet())
-        assertTrue(errors().toString(), projectedPass(engine).verified)
+        assertTrue(errors().toString(), projectedPass(engine).applied)
         assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
         assertFalse(SystemPolicyStore.isRequested(context, SystemPolicyControl.WIFI_CONFIGURATION))
@@ -71,7 +72,8 @@ class RemoteOfflineAdminWindowTest : RemotePassFixture() {
         assertTrue(SystemPolicyStore.isRequested(context, SystemPolicyControl.APP_CONTROL_SETTINGS))
         // Never touched by a window: the debugging control stays as the policy set it.
         assertEquals(debuggingBefore, SystemPolicyStore.isRequested(context, SystemPolicyControl.DEVELOPER_OPTIONS_AND_ADB))
-        // The generation did not move; the server's verified generation stays the committed one.
+        // The temporary policy has no committed verification record.
+        assertNull(engine.state.verified)
         assertTrue(engine.state.overrides.isEmpty())
 
         now = RemoteTime(3, 1_000 + 30 * 60_000L)
@@ -88,7 +90,7 @@ class RemoteOfflineAdminWindowTest : RemotePassFixture() {
         assertTrue(SystemPolicyStore.isRequested(context, SystemPolicyControl.WIFI_CONFIGURATION))
         val engine = engine()
         open(setOf(OfflineAdmin.Scope.WIFI, OfflineAdmin.Scope.SETTINGS), minutes = 5)
-        assertTrue(errors().toString(), projectedPass(engine).verified)
+        assertTrue(errors().toString(), projectedPass(engine).applied)
         assertFalse(SystemPolicyStore.isRequested(context, SystemPolicyControl.WIFI_CONFIGURATION))
         assertFalse(SystemPolicyStore.isRequested(context, SystemPolicyControl.APP_CONTROL_SETTINGS))
         // A reboot closes it: the next pass enforces the committed policy again.
@@ -96,6 +98,42 @@ class RemoteOfflineAdminWindowTest : RemotePassFixture() {
         assertTrue(errors().toString(), projectedPass(engine).verified)
         assertTrue(SystemPolicyStore.isRequested(context, SystemPolicyControl.WIFI_CONFIGURATION))
         assertEquals(settingsBefore, SystemPolicyStore.isRequested(context, SystemPolicyControl.APP_CONTROL_SETTINGS))
+    }
+
+    private fun applyScope(scope: OfflineAdmin.Scope) {
+        hostResolvesHome()
+        commit(policy(filter = null, extra = mapOf("kiosk" to school, "systemControls" to mapOf(
+            "factory_reset" to false, "safe_boot" to false, "app_control_settings" to true,
+            "developer_options_and_adb" to true))))
+        assertVerified()
+        open(setOf(scope))
+        assertTrue(errors().toString(), projectedPass(engine()).applied)
+        assertTrue(restricted(UserManager.DISALLOW_FACTORY_RESET))
+        assertTrue(restricted(UserManager.DISALLOW_SAFE_BOOT))
+        assertTrue(restricted(UserManager.DISALLOW_DEBUGGING_FEATURES))
+    }
+
+    private fun restricted(name: String): Boolean = dpm.getUserRestrictions(admin).getBoolean(name)
+
+    @Test fun kioskScopeKeepsTheStudentControls() {
+        applyScope(OfflineAdmin.Scope.KIOSK)
+        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
+        assertTrue(restricted(UserManager.DISALLOW_CONFIG_WIFI))
+        assertTrue(restricted(UserManager.DISALLOW_APPS_CONTROL))
+    }
+
+    @Test fun wifiScopeKeepsTheKioskAndOtherControls() {
+        applyScope(OfflineAdmin.Scope.WIFI)
+        assertEquals(KioskState.ACTIVE, KioskConfigStore.readState(context))
+        assertFalse(restricted(UserManager.DISALLOW_CONFIG_WIFI))
+        assertTrue(restricted(UserManager.DISALLOW_APPS_CONTROL))
+    }
+
+    @Test fun settingsScopeKeepsTheKioskAndOtherControls() {
+        applyScope(OfflineAdmin.Scope.SETTINGS)
+        assertEquals(KioskState.ACTIVE, KioskConfigStore.readState(context))
+        assertTrue(restricted(UserManager.DISALLOW_CONFIG_WIFI))
+        assertFalse(restricted(UserManager.DISALLOW_APPS_CONTROL))
     }
 
     /** The build gate is off: no offline administrator entry point reaches the journal. */

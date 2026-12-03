@@ -1,6 +1,8 @@
 package com.example.lockdowndpc.remote
 
 import android.content.SharedPreferences
+import com.example.lockdowndpc.policy.StudentKioskHardening
+import com.example.lockdowndpc.security.DurablePreferences
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
@@ -238,16 +240,18 @@ internal object OfflineAdmin {
      * ADB, installs, factory reset or Safe Boot.
      */
     fun overlay(policy: JsonObject, scopes: Set<Scope>): JsonObject {
-        var effective = policy
-        if (Scope.KIOSK in scopes) effective = effective + ("kiosk" to mapOf("mode" to "OFF"))
-        val relaxed = buildMap {
+        val kioskEnds = Scope.KIOSK in scopes
+        val changes = buildMap {
+            if (kioskEnds && policy["kiosk"]?.asObject()?.get("mode")?.let { it != "OFF" } == true) {
+                for (control in StudentKioskHardening.requiredControls()) put(control.storageKey(), true)
+            }
             if (Scope.WIFI in scopes) put("wifi_configuration", false)
             if (Scope.SETTINGS in scopes) put("app_control_settings", false)
         }
-        if (relaxed.isNotEmpty()) {
-            val controls = (effective["systemControls"] as? Map<*, *>).orEmpty()
-                .entries.associate { (key, value) -> key as String to value }
-            effective = effective + ("systemControls" to controls + relaxed)
+        val effective = if (kioskEnds) policy + ("kiosk" to mapOf("mode" to "OFF")) else policy
+        if (changes.isNotEmpty()) {
+            val controls = policy["systemControls"]?.asObject().orEmpty()
+            return effective + ("systemControls" to controls + changes)
         }
         return effective
     }
@@ -265,14 +269,17 @@ internal data class OfflineAdminWindow(
     val boot: Long,
     val opened: Long,
     val expires: Long,
+    val relockPending: Boolean = false,
+    val keySetVersion: Long = 0,
 ) {
     init {
         require(scopes.isNotEmpty() && minutes in 1..OfflineAdmin.MAX_MINUTES)
         require(expires - opened == minutes * 60_000L)
     }
 
-    fun live(now: RemoteTime, committedHash: String?): Boolean = now.known && now.boot == boot &&
-        now.elapsed >= opened && now.elapsed < expires && committedHash == committed
+    fun live(now: RemoteTime, committedHash: String?, currentKeySetVersion: Long): Boolean =
+        !relockPending && now.known && now.boot == boot && now.elapsed >= opened && now.elapsed < expires &&
+            committedHash == committed && currentKeySetVersion == keySetVersion
 
     fun remainingMillis(now: RemoteTime): Long = if (now.boot == boot) (expires - now.elapsed).coerceAtLeast(0) else 0
 }
@@ -302,18 +309,19 @@ internal class PreferencesOfflineAdminWindows(private val prefs: SharedPreferenc
         if (!prefs.contains(SCOPES)) null else OfflineAdminWindow(
             OfflineAdmin.Scope.fromBits(prefs.getInt(SCOPES, 0)), prefs.getInt(MINUTES, 0),
             requireNotNull(prefs.getString(COMMITTED, null)), prefs.getLong(BOOT, -1), prefs.getLong(OPENED, -1),
-            prefs.getLong(EXPIRES, -1)
+            prefs.getLong(EXPIRES, -1), prefs.getBoolean(RELOCK_PENDING, false), prefs.getLong(KEY_SET_VERSION, 0)
         )
     } catch (_: RuntimeException) {
         null
     }
 
-    override fun write(window: OfflineAdminWindow): Boolean = prefs.edit()
+    override fun write(window: OfflineAdminWindow): Boolean = DurablePreferences.commit(prefs, prefs.edit()
         .putInt(SCOPES, OfflineAdmin.Scope.bits(window.scopes)).putInt(MINUTES, window.minutes)
         .putString(COMMITTED, window.committed).putLong(BOOT, window.boot).putLong(OPENED, window.opened)
-        .putLong(EXPIRES, window.expires).commit()
+        .putLong(EXPIRES, window.expires).putBoolean(RELOCK_PENDING, window.relockPending)
+        .putLong(KEY_SET_VERSION, window.keySetVersion), *KEYS)
 
-    override fun clear(): Boolean = prefs.edit().clear().commit()
+    override fun clear(): Boolean = DurablePreferences.commit(prefs, prefs.edit().clear(), *KEYS)
 
     companion object {
         const val PREFS = "remote_offline_admin"
@@ -323,5 +331,8 @@ internal class PreferencesOfflineAdminWindows(private val prefs: SharedPreferenc
         private const val BOOT = "boot"
         private const val OPENED = "opened"
         private const val EXPIRES = "expires"
+        private const val RELOCK_PENDING = "relock_pending"
+        private const val KEY_SET_VERSION = "key_set_version"
+        private val KEYS = arrayOf(SCOPES, MINUTES, COMMITTED, BOOT, OPENED, EXPIRES, RELOCK_PENDING, KEY_SET_VERSION)
     }
 }

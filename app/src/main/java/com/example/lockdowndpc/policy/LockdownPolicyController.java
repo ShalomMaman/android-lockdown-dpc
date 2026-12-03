@@ -52,7 +52,7 @@ public final class LockdownPolicyController {
         }
         return runRecordedPass(context, () -> LightProfileStore.isEnabled(context)
                 ? applyLight(context)
-                : applyProtectionOn(context, true, new ArrayList<>(), null, null));
+                : applyProtectionOn(context, true, new ArrayList<>(), null, null, false));
     }
 
     /**
@@ -81,7 +81,7 @@ public final class LockdownPolicyController {
         com.example.lockdowndpc.wifi.WifiNetworks.recordSetupKept(context, keptForNetwork);
         // System controls: the explicit choices plus the floors (SystemPolicyStore.baseChoices
         // knows LIGHT), so a maintenance window still relaxes what it may.
-        applySystemPolicy(context, dpm, admin, homeFilter.enabled(), false, errors);
+        applySystemPolicy(context, dpm, admin, homeFilter.enabled(), false, false, errors);
         HomeFilterController.reconcile(context, dpm, admin, errors);
         reconcileOwnerDeviceSettings(context, dpm, admin, false, homeFilter.enabled(), errors);
         protectManagementApps(context, dpm, admin, resolveTrustedManagementPackages(context, errors), errors);
@@ -199,7 +199,7 @@ public final class LockdownPolicyController {
         // A follow-up pass (the cap fell mid-pass) starts from the same errors.
         List<String> startErrors = List.copyOf(errors);
         return runRecordedPass(context,
-                () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null));
+                () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null, false));
     }
 
     /**
@@ -211,6 +211,13 @@ public final class LockdownPolicyController {
     static synchronized PolicyResult applyRemoteProjection(Context context, AdminAuthority authority,
                                                            BooleanSupplier stillCurrent, boolean localeVerified,
                                                            Predicate<Set<String>> recordReleases) {
+        return applyRemoteProjection(context, authority, stillCurrent, localeVerified, recordReleases, false);
+    }
+
+    static synchronized PolicyResult applyRemoteProjection(Context context, AdminAuthority authority,
+                                                           BooleanSupplier stillCurrent, boolean localeVerified,
+                                                           Predicate<Set<String>> recordReleases,
+                                                           boolean allowKioskWifiConfiguration) {
         if (!AdminAuthority.CommittedPolicy.permits(context, authority) || !stillCurrent.getAsBoolean()) {
             return RemotePolicyApplier.refusedLegacyPass();
         }
@@ -218,7 +225,8 @@ public final class LockdownPolicyController {
         if (!localeVerified) errors.add("remote-locale-unverified");
         List<String> startErrors = List.copyOf(errors);
         return runRecordedPass(context, () -> applyProtectionOn(
-                context, false, new ArrayList<>(startErrors), stillCurrent, recordReleases));
+                context, false, new ArrayList<>(startErrors), stillCurrent, recordReleases,
+                allowKioskWifiConfiguration));
     }
 
     /**
@@ -293,7 +301,8 @@ public final class LockdownPolicyController {
 
     private static PolicyResult applyProtectionOn(Context context, boolean local, ArrayList<String> errors,
                                                   BooleanSupplier stillCurrent,
-                                                  Predicate<Set<String>> recordReleases) {
+                                                  Predicate<Set<String>> recordReleases,
+                                                  boolean allowKioskWifiConfiguration) {
         boolean strictRemote = stillCurrent != null;
         DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
         ComponentName admin = LockdownAdminReceiver.componentName(context);
@@ -418,7 +427,7 @@ public final class LockdownPolicyController {
         BuiltInBlockExemptions.PassFilter passFilter = start.filter();
         HomeFilterPolicy.Settings enforcedFilter = passFilter.effective();
         SystemPolicyPass systemPolicy = applySystemPolicy(
-                context, dpm, admin, enforcedFilter.enabled(), strictRemote, errors);
+                context, dpm, admin, enforcedFilter.enabled(), strictRemote, allowKioskWifiConfiguration, errors);
         if (strictRemote) verifyRemoteControls(systemPolicy.report(),
                 SystemPolicyStore.explicitChoices(context).keySet(), Build.VERSION.SDK_INT, errors);
         reconcileOwnerDeviceSettings(context, dpm, admin, strictRemote, enforcedFilter.enabled(), errors);
@@ -776,12 +785,13 @@ public final class LockdownPolicyController {
             ComponentName admin,
             boolean homeFilterEnabled,
             boolean strictRemote,
+            boolean allowKioskWifiConfiguration,
             List<String> errors
     ) {
         SystemPolicyProfile profile = SystemPolicyStore.effectiveProfile(context);
         MaintenancePlan plan = maintenancePlanFor(context, profile, homeFilterEnabled);
         Map<SystemPolicyControl, Boolean> choices = plan == null
-                ? SystemPolicyStore.baseChoices(context, homeFilterEnabled)
+                ? SystemPolicyStore.baseChoices(context, homeFilterEnabled, allowKioskWifiConfiguration)
                 : plan.effectiveChoices();
         SystemPolicyReport report = SystemPolicyEnforcer.enforce(
                 Build.VERSION.SDK_INT,

@@ -70,7 +70,9 @@ internal object RemotePolicyRuntime {
         return try {
             val current = open(context.applicationContext)
             // With a storage failure Android keeps the restrictions of the last pass.
-            current.engine.checkStores()?.let { return failed(it) }
+            val storeFailure = current.engine.checkStores()
+            val relock = attemptAdminRelock(context, current.engine)
+            storeFailure?.let { return failed(it) }
             if (!commitRemoteMode(context, current.engine)) {
                 current.engine.revokeReleases()
                 return failed(WRITE_FAILED)
@@ -83,9 +85,7 @@ internal object RemotePolicyRuntime {
                 if (!BuildConfig.REMOTE_ENROLMENT_ENABLED) return LockdownPolicyController.applyRemoteContainment(context)
                 current.engine.commitBaseline(RemoteProvisioning.baseline())?.let { return failed(it) }
             }
-            // A lapsed offline administrator window is recorded here; this pass re-locks.
-            current.engine.lapsedAdminWindow(now(context))?.let { auditAdminClosed(context, it, ended = false) }
-            val pass = current.engine.reconcile()
+            val pass = relock ?: current.engine.reconcile().also { finishAdminPass(context, current.engine, it) }
             if (pass.failure != null) {
                 if (isInlinePolicyRefusal(pass.failure.code)) policyRefusal.value = pass.failure.code
                 return failed(pass.failure)
@@ -94,7 +94,7 @@ internal object RemotePolicyRuntime {
             if (pass.verified && current.engine.state.reanchored && !ManagementModeStore.commitRemote(context)) {
                 return failed(WRITE_FAILED)
             }
-            if (pass.verified && result != null) result
+            if (pass.applied && result != null) result
             else if (result != null && !result.applied()) result
             else failed(RemoteFailure("remote-policy-unverified"))
         } catch (_: Exception) {
@@ -111,7 +111,8 @@ internal object RemotePolicyRuntime {
         }
         val generation = engine.state.generation()
         engine.failure == null && generation != null &&
-            (engine.state.verified == generation || engine.reconcile().verified)
+            (engine.state.verified == generation || engine.reconcile()
+                .also { finishAdminPass(context, engine, it) }.verified)
     }
 
     fun boundDevice(context: Context): String? = onRemoteThread(context, null, revoke = false) {
@@ -186,7 +187,9 @@ internal object RemotePolicyRuntime {
 
     fun prepareSync(context: Context): SyncRequest? = onRemoteThread(context, null) {
         val generation = engine.state.generation()
-        if (generation == null || engine.state.verified != generation) engine.reconcile()
+        if (generation == null || engine.state.verified != generation) {
+            finishAdminPass(context, engine, engine.reconcile())
+        }
         if (engine.failure != null ||
             (engine.state.generation() == null && !engine.state.awaitingReplacementPolicy)
         ) return@onRemoteThread null
@@ -221,11 +224,16 @@ internal object RemotePolicyRuntime {
         (accepted.commands.keys - previous.commands.keys).sorted().forEach { dispatch(context, it) }
         val changed = accepted.generation() != previous.generation()
         val target = engine.state.generation()
-        val verified = target != null && (engine.state.verified == target || engine.ensureProjected().verified)
+        val pass = attemptAdminRelock(context, engine) ?: when {
+            target == null -> RemoteEngine.Pass(false)
+            engine.state.verified == target -> RemoteEngine.Pass(true)
+            else -> engine.ensureProjected().also { finishAdminPass(context, engine, it) }
+        }
+        val verified = pass.verified
         if (verified && engine.state.reanchored && !ManagementModeStore.commitRemote(context)) {
             return@onRemoteThread SyncResult(retry = true)
         }
-        SyncResult(retry = !verified || WRITE_FAILED.code in syncErrors,
+        SyncResult(retry = !pass.applied || WRITE_FAILED.code in syncErrors,
             followUp = changed || accepted.trust != previous.trust || accepted.recoveryVersion != previous.recoveryVersion ||
                 accepted.commandFloor != previous.commandFloor)
     }
@@ -313,7 +321,7 @@ internal object RemotePolicyRuntime {
             val result = engine.recover(choices, code, now(context))
             if (result.outcome == RemoteEngine.RecoveryOutcome.COMMITTED) {
                 RemoteTransport.schedule(context)
-                result.copy(projection = engine.ensureProjected())
+                result.copy(projection = engine.ensureProjected().also { finishAdminPass(context, engine, it) })
             } else result
         }
 
@@ -326,22 +334,25 @@ internal object RemotePolicyRuntime {
 
     /**
      * Checks an offline administrator code. An opened window is audited (and so
-     * reported in the next sync's `auditCodes`), the effective policy is projected
-     * with it, and a job is armed to re-lock at its deadline. A refused code is
+     * reported in the next sync's `auditCodes`) and projected once the deadline
+     * job is armed. A refused code is
      * counted in the PIN-less buffer, which never displaces a security log entry.
      */
     fun redeemAdminCode(context: Context, code: String): RemoteEngine.AdminResult =
         onRemoteThread(context,
             RemoteEngine.AdminResult(RemoteEngine.AdminOutcome.REFUSED, failure = DISABLED),
             RemoteEngine.AdminResult(RemoteEngine.AdminOutcome.REFUSED, failure = RemoteEngine.ADMIN_WRITE_FAILED_RESULT)) {
-            val result = engine.redeemAdmin(code, now(context))
+            val result = engine.redeemAdmin(code, now(context)) { window ->
+                OfflineAdminJobService.schedule(context, window.remainingMillis(now(context)))
+            }
             val window = result.window
             if (result.outcome == RemoteEngine.AdminOutcome.OPENED && window != null) {
                 AuditLog.append(context, AuditEvent.OFFLINE_ADMIN_OPENED, context.getString(
                     com.example.lockdowndpc.R.string.audit_offline_admin_opened, window.minutes, scopeCodes(window)))
-                OfflineAdminJobService.schedule(context, window.remainingMillis(now(context)))
+                finishAdminPass(context, engine, result.projection)
             } else {
                 AuditLog.recordPinless(context, AuditEvent.OFFLINE_ADMIN_REFUSED, when {
+                    result.failure != null -> result.failure.code
                     result.codeChecked == true -> "wrong-code"
                     result.remainingMillis > 0 -> "locked"
                     else -> result.failure?.code ?: "refused"
@@ -353,19 +364,36 @@ internal object RemotePolicyRuntime {
     /** Ends an open offline administrator window now; the kiosk and the relaxed controls come back. */
     fun endAdminWindow(context: Context): RemoteEngine.Pass? =
         onRemoteThread(context, null, revoke = false) {
-            val ended = engine.endAdminWindow() ?: return@onRemoteThread null
-            auditAdminClosed(context, ended, ended = true)
-            OfflineAdminJobService.cancel(context)
-            engine.ensureProjected()
+            val pass = engine.endAdminWindow() ?: return@onRemoteThread null
+            finishAdminPass(context, engine, pass, ended = true)
+            pass
         }
 
-    /** The scheduled re-lock: closes a lapsed window, or re-arms for one that still holds. */
-    fun settleAdminWindow(context: Context) {
-        onRemoteThread(context, Unit, revoke = false) {
-            // onRemoteThread itself closed and re-projected a lapsed window.
-            engine.liveAdminWindow(now(context))?.let {
-                OfflineAdminJobService.schedule(context, it.remainingMillis(now(context)))
-            }
+    /** Returns whether the scheduled re-lock still needs another attempt. */
+    fun settleAdminWindow(context: Context): Boolean =
+        onRemoteThread(context, false, true, resumeMode = false, revoke = false, retryAdminRelock = false) {
+            val pass = attemptAdminRelock(context, engine, fromJob = true)
+            pass?.let { !it.verified } ?: (engine.liveAdminWindow(now(context)) != null)
+        }
+
+    fun retryAdminRelockOnStart(context: Context) {
+        PolicyReconciliationCoordinator.runOnPolicyThread {
+            onRemoteThread(context, Unit, resumeMode = false, revoke = false) { }
+        }
+    }
+
+    private fun attemptAdminRelock(context: Context, engine: RemoteEngine, fromJob: Boolean = false): RemoteEngine.Pass? {
+        engine.pendingAdminRelock(now(context)) ?: return null
+        val pass = engine.ensureProjected()
+        finishAdminPass(context, engine, pass, fromJob = fromJob)
+        return pass
+    }
+
+    private fun finishAdminPass(context: Context, engine: RemoteEngine, pass: RemoteEngine.Pass?,
+                                ended: Boolean = false, fromJob: Boolean = false) {
+        pass?.closedAdminWindow?.let { auditAdminClosed(context, it, ended) }
+        if (!fromJob && pass?.verified != true && engine.pendingAdminRelock(now(context)) != null) {
+            OfflineAdminJobService.scheduleRetry(context)
         }
     }
 
@@ -393,7 +421,7 @@ internal object RemotePolicyRuntime {
 
     private fun <T> onRemoteThread(
         context: Context, blocked: T, failed: T = blocked, resumeMode: Boolean = true,
-        revoke: Boolean = true, work: Open.() -> T
+        revoke: Boolean = true, retryAdminRelock: Boolean = true, work: Open.() -> T
     ): T =
         PolicyReconciliationCoordinator.callOnPolicyThread {
             try {
@@ -403,11 +431,7 @@ internal object RemotePolicyRuntime {
                 current.engine.checkStores()
                 // Whatever the caller came for, an exposed package is hidden again first.
                 if (revoke) current.engine.revokeReleases()
-                // An offline administrator window that ran out is closed before anything else.
-                current.engine.lapsedAdminWindow(now(app))?.let {
-                    auditAdminClosed(app, it, ended = false)
-                    current.engine.ensureProjected()
-                }
+                if (retryAdminRelock) attemptAdminRelock(app, current.engine)
                 if (resumeMode && !commitRemoteMode(app, current.engine)) return@callOnPolicyThread failed
                 current.work()
             } catch (_: Exception) {
