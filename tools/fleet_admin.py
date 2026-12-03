@@ -553,12 +553,18 @@ def policy(args: argparse.Namespace, *, show_diff: bool = True) -> None:
     print(f"Verified enrolment records: {len(verified)}. Untrusted targets: {len(untrusted)}.")
     if controls.get("app_stores_and_installers") is False:
         print("GLOBAL INSTALL EXPOSURE: app stores and installers are allowed.")
-    if body.get("kiosk", {}).get("mode", "OFF") != "OFF":
+    kiosk = body.get("kiosk", {})
+    if kiosk.get("mode", "OFF") != "OFF":
         print("KIOSK NEEDS A RECOVERY CODE: a device that holds no recovery verifier refuses this "
               "policy (remote-kiosk-needs-recovery), and a used code leaves none. Deliver a fresh "
               "`fleet_admin.py recovery` verifier to every target before or with this policy; "
               "one uploaded with it is processed first, in the same sync.",
               file=sys.stderr)
+        if kiosk.get("locked") is not False:
+            overridden = [field for field in ("factory_reset", "safe_boot") if controls.get(field) is False]
+            if overridden:
+                print(f"WARNING: the student kiosk floor overrides false for {', '.join(overridden)}. "
+                      "These restrictions stay on while the kiosk is active.", file=sys.stderr)
     if not show_diff:
         return
     if previous is None:
