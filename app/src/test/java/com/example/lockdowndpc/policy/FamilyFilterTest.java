@@ -243,7 +243,7 @@ public class FamilyFilterTest {
     }
 
     @Test
-    public void aPinIsRecordedBeforeItIsWrittenAndAcceptedOnlyAfterItReadsBack() {
+    public void aPinIsRecordedBeforeItIsWrittenAndAcceptedOnlyByALaterPassThatFindsIt() {
         Device device = new Device() {
             @Override public int setPrivateDnsHost(String newHost) {
                 // The record already holds the provider when Android is asked for it.
@@ -254,11 +254,13 @@ public class FamilyFilterTest {
         };
         run(ADULT, false, device);
         assertEquals(List.of(FamilyFilter.ADULT_FILTER_HOST), device.pinRecords);
-        assertEquals(List.of(FamilyFilter.ADULT_FILTER_HOST), device.accepted);
         assertEquals(FamilyFilter.ADULT_FILTER_HOST, device.host);
-        // A pin already in place is not recorded again: nothing is written.
+        // The pass that wrote the pin does not accept it.
+        assertTrue(device.accepted.isEmpty());
+        // A pin already in place is not recorded again: nothing is written, and it is accepted.
         run(ADULT, true, device);
         assertEquals(List.of(FamilyFilter.ADULT_FILTER_HOST), device.pinRecords);
+        assertEquals(List.of(FamilyFilter.ADULT_FILTER_HOST), device.accepted);
 
         // A write Android does not keep is recorded but never accepted.
         Device ignored = new Device();
@@ -326,6 +328,15 @@ public class FamilyFilterTest {
         off.host = "dns.example.org";
         assertEquals(FamilyFilter.Release.SETTLED, FamilyFilter.releaseOwnedPin(off, "dns.example.org"::equals));
         assertTrue(other.writes.isEmpty() && off.writes.isEmpty());
+
+        // Strict mode that names no provider is an incomplete read-back, not a kept provider.
+        Device strictEmpty = new Device();
+        strictEmpty.mode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME;
+        strictEmpty.host = "";
+        assertEquals(FamilyFilter.Release.FAILED, FamilyFilter.releaseOwnedPin(strictEmpty, host -> false));
+        strictEmpty.host = null;
+        assertEquals(FamilyFilter.Release.FAILED, FamilyFilter.releaseOwnedPin(strictEmpty, host -> false));
+        assertTrue(strictEmpty.writes.isEmpty());
 
         // An unknown mode is not success, and nothing is written.
         Device unknown = new Device();

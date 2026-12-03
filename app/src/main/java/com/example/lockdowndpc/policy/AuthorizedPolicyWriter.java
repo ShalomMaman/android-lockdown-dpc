@@ -352,6 +352,15 @@ public final class AuthorizedPolicyWriter {
                 && HomeFilterStore.projectRemote(context, settings);
     }
 
+    /**
+     * A committed network-off: records, before the filters are projected off, that the
+     * pass owes a Private DNS release.
+     */
+    static boolean projectNetworkOff(Context context, AdminAuthority authority) {
+        return AdminAuthority.CommittedPolicy.permits(context, authority)
+                && FamilyFilterStore.beginNetworkOff(context);
+    }
+
     /** The committed fleet policy's family DNS filter ({@code filter.familyDns}). */
     static boolean projectFamilyFilter(Context context, AdminAuthority authority, FamilyFilter.Settings settings) {
         return AdminAuthority.CommittedPolicy.permits(context, authority)

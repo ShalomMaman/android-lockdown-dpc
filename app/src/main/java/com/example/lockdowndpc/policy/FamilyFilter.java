@@ -231,7 +231,7 @@ public final class FamilyFilter {
             return true;
         }
 
-        /** After Android reads back {@code host} as the pin: the write was accepted. */
+        /** A pass found {@code host} pinned without writing it: an earlier write was accepted. */
         default void pinAccepted(String host) {
         }
 
@@ -301,6 +301,8 @@ public final class FamilyFilter {
 
     private static Result apply(String host, boolean previouslyApplied, Gateway gateway, BooleanSupplier recordAttempt) {
         boolean dnsMatches = dnsMatches(gateway, host);
+        // Accepted only on a pass that finds the pin without writing it.
+        if (dnsMatches) gateway.pinAccepted(host);
         boolean chromeMatches = !gateway.chromeInstalled() || chromeDohOff(gateway.chromeRestrictions());
         if (dnsMatches && chromeMatches) {
             return new Result(Outcome.APPLIED, host, false, true);
@@ -320,7 +322,6 @@ public final class FamilyFilter {
             if (!dnsMatches(gateway, host)) {
                 return new Result(Outcome.FAILED, "dns-readback-mismatch", true, true);
             }
-            gateway.pinAccepted(host);
         }
         if (!chromeMatches) {
             Map<String, Object> merged = new LinkedHashMap<>(gateway.chromeRestrictions());
@@ -366,9 +367,10 @@ public final class FamilyFilter {
     }
 
     /**
-     * Marks a record started on a device whose pins may predate the record: until
-     * Android has accepted a recorded pin, the built-in providers still count as
-     * this app's. Not a hostname, so it never matches one.
+     * Marks a record started on a device whose pins may predate the record: until a
+     * family filter pass finds a recorded pin in force without writing it, the
+     * built-in providers still count as this app's. Not a hostname, and never owned
+     * itself.
      */
     static final String LEGACY_PINS = "*built-in";
 
@@ -383,6 +385,7 @@ public final class FamilyFilter {
     static boolean ownsPin(Set<String> recorded, String host) {
         if (host == null || host.isBlank()) return false;
         String normalized = host.trim().toLowerCase(Locale.ROOT);
+        if (LEGACY_PINS.equals(normalized)) return false;
         if (recorded != null && recorded.contains(normalized)) return true;
         return (recorded == null || recorded.contains(LEGACY_PINS))
                 && (ADULT_FILTER_HOST.equals(normalized) || FAMILY_FILTER_HOST.equals(normalized));
@@ -411,9 +414,13 @@ public final class FamilyFilter {
                     && mode != DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME) {
                 return Release.FAILED;
             }
-            if (mode == DevicePolicyManager.PRIVATE_DNS_MODE_OFF || !owned.test(gateway.privateDnsHost())) {
-                return Release.SETTLED;
+            if (mode == DevicePolicyManager.PRIVATE_DNS_MODE_OFF) return Release.SETTLED;
+            String host = gateway.privateDnsHost();
+            if (mode == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME && (host == null || host.isBlank())) {
+                // Strict mode that names no provider is an incomplete read-back, not a kept provider.
+                return Release.FAILED;
             }
+            if (!owned.test(host)) return Release.SETTLED;
             if (gateway.setPrivateDnsAutomatic() != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
                 return Release.FAILED;
             }

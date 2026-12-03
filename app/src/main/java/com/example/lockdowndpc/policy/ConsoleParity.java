@@ -180,6 +180,7 @@ public final class ConsoleParity {
         put(r, "writer:projectFilter", Kind.INTERNAL, "remote projection of homeFilter", NONE);
         put(r, "writer:commitRemoteKioskChange", Kind.INTERNAL, "remote projection of kiosk", NONE);
         put(r, "writer:projectFamilyFilter", Kind.INTERNAL, "remote projection of filter.familyDns", NONE);
+        put(r, "writer:projectNetworkOff", Kind.INTERNAL, "remote network-off override: Private DNS release owed", NONE);
         put(r, "writer:projectLightProfile", Kind.INTERNAL, "remote projection of profile", NONE);
         put(r, "writer:finishRemoteFilterReadback", Kind.INTERNAL, "remote home filter read-back", NONE);
         put(r, "writer:finishHomeFilterReadback", Kind.INTERNAL, "home filter read-back", NONE);

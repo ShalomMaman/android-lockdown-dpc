@@ -234,30 +234,34 @@ or interrupted pass, and any newer fleet policy, keep it.
   version with `home-filter:vpn-version-unreadable`. The teardown still runs,
   but the pass is unverified and the retired route and the obligation stay
   until a later pass finds a supported app. An app that is not installed runs
-  no tunnel and passes. A DNS-only filter enabled later on that package writes
-  its own value, and this step never changes a VPN app that a replacement
-  filter uses. Tailscale applies the setting when Android tells it of the
-  change, a short time after the read-back.
+  no tunnel and passes. The step is skipped only when a replacement DNS-only
+  route on the same package sets that value itself. A full filter replacing
+  the route on the same package sets none, so the step still runs on that
+  package, and the retired route stays recorded until it passes. Tailscale
+  applies the setting when Android tells it of the change, a short time after
+  the read-back.
 - **Private DNS.** Both filters record a provider durably before they pin
   Private DNS to it. While the obligation is pending, turning the family filter
   off cleans up only Chrome's DoH setting; every Private DNS change goes through
   the release below. Once the teardown has verified and no home filter is in
   force, a recorded provider goes back to automatic mode and is read back as
   automatic with no stored provider. Any other provider, and the off mode, are
-  kept on purpose. An unknown mode fails with
-  `home-filter:private-dns-release-unverified`. If the family filter is on again,
-  the release succeeds only once that filter's own pin reads back.
+  kept on purpose. An unknown mode, and strict mode that names no provider,
+  fail with `home-filter:private-dns-release-unverified`. If the family filter
+  is on again, the release succeeds only once that filter's own pin reads back.
 - **Legacy pins.** A device whose pins predate the record has no record at all.
-  For it, and for a record started on such a device until Android reads back a
-  recorded pin, the two built-in CleanBrowsing providers also count as the
-  filter's.
+  For it, and for a record started on such a device until a family filter
+  pass finds a recorded pin in force without writing it, the two built-in
+  CleanBrowsing providers also count as the filter's.
 
 The obligation ends only on a pass that finds the intended Private DNS state
 without writing anything, with the tunnel DNS evidence in place. A pass that
-had to write keeps the obligation and the ownership record, because Android can
-read back a setting before it is stored on disk; a reboot in between repeats
-the release. Ending it also resets the record to empty, which is not the legacy
-state.
+released a pin, or wrote any pin while the obligation was pending (a
+replacement family filter's, say), keeps the obligation and the ownership
+record for the next pass. Ending it also resets the record to empty, which is
+not the legacy state. A device policy or settings write that Android reads back
+is treated as stored; the design does not model Android losing such a write
+across a reboot.
 
 All of these checks read back what Android stores and what the installed app
 version supports. The pass makes no live DNS lookup, so it cannot pass early on

@@ -46,6 +46,8 @@ public final class FamilyFilterStore {
     private static final String KEY_OWNED_PINS = "owned_private_dns";
     /** A network-off whose Private DNS release has not been read back yet. */
     private static final String KEY_NETWORK_OFF = "network_off_pending";
+    /** A pin written while a network-off is pending; that pass cannot end the obligation. */
+    private static final String KEY_PIN_WRITTEN = "network_off_pin_written";
 
     private FamilyFilterStore() {}
 
@@ -136,7 +138,13 @@ public final class FamilyFilterStore {
         SharedPreferences preferences = prefs(context);
         Set<String> recorded = preferences.getStringSet(KEY_OWNED_PINS, null);
         String normalized = host.trim().toLowerCase(Locale.ROOT);
-        if (recorded != null && recorded.contains(normalized)) return true;
+        boolean pending = preferences.getBoolean(KEY_NETWORK_OFF, false);
+        if (recorded != null && recorded.contains(normalized)) {
+            // A write while a network-off is pending is marked, so only a later pass that
+            // finds the pin without writing it can end the obligation.
+            return !pending || preferences.getBoolean(KEY_PIN_WRITTEN, false) || DurablePreferences.commit(
+                    preferences, preferences.edit().putBoolean(KEY_PIN_WRITTEN, true), KEY_PIN_WRITTEN);
+        }
         Set<String> owned = new HashSet<>();
         if (recorded == null) {
             // Pins from before the record may still be on the device. The built-in
@@ -146,14 +154,15 @@ public final class FamilyFilterStore {
             owned.addAll(recorded);
         }
         owned.add(normalized);
-        return DurablePreferences.commit(preferences, preferences.edit().putStringSet(KEY_OWNED_PINS, owned),
-                KEY_OWNED_PINS);
+        SharedPreferences.Editor editor = preferences.edit().putStringSet(KEY_OWNED_PINS, owned);
+        if (pending) editor.putBoolean(KEY_PIN_WRITTEN, true);
+        return DurablePreferences.commit(preferences, editor, KEY_OWNED_PINS, KEY_PIN_WRITTEN);
     }
 
     /**
-     * After Android reads {@code host} back as the pin: any older pin has been
-     * replaced, so the built-in providers no longer count as this app's by default.
-     * A failed write keeps them; the next pass tries again.
+     * After a pass finds {@code host} pinned without writing it: any older pin has
+     * been replaced, so the built-in providers no longer count as this app's by
+     * default. The pass that wrote the pin keeps them, as does a failed write.
      */
     static synchronized void pinAccepted(Context context, String host) {
         SharedPreferences preferences = prefs(context);
@@ -191,13 +200,14 @@ public final class FamilyFilterStore {
      *   <li>Family filter off: a provider this app pinned goes back to automatic and is
      *   read back as automatic with no stored provider. Another provider, and the off
      *   mode, are kept on purpose. An unknown mode is a failure.</li>
-     *   <li>Family filter on again: settled only once its own pin reads back.</li>
+     *   <li>Family filter on again: settled only once its own pin reads back. Strict
+     *   mode that names no provider is a failure.</li>
      * </ul>
      *
      * <p>The obligation and the ownership record end only on a later pass that finds
-     * that state without writing anything. Android may read back a setting it has not
-     * yet stored on disk, so the pass that wrote it keeps both, and a reboot in between
-     * repeats the release.
+     * that state without writing anything: neither this release nor a pin written
+     * since the last check (a replacement family filter's, say) ends it on the pass
+     * that wrote it.
      *
      * @param mayEnd false while other evidence the obligation needs is missing
      * @return whether Private DNS is in its intended state now
@@ -212,13 +222,20 @@ public final class FamilyFilterStore {
                 : family.enabled() ? FamilyFilter.takenOver(gateway, family.host())
                 : FamilyFilter.releaseOwnedPin(gateway, host -> FamilyFilter.ownsPin(recorded, host));
         if (release == FamilyFilter.Release.FAILED) return false;
+        if (preferences.getBoolean(KEY_PIN_WRITTEN, false)) {
+            // A pin was written since the last check, for example by a replacement family
+            // filter: read back, but not yet by a pass that did not write it. A marker
+            // that cannot be cleared only delays the end by a pass.
+            DurablePreferences.commit(preferences, preferences.edit().remove(KEY_PIN_WRITTEN), KEY_PIN_WRITTEN);
+            return true;
+        }
         if (release == FamilyFilter.Release.WRITTEN || !mayEnd) return true;
-        SharedPreferences.Editor editor = preferences.edit().remove(KEY_NETWORK_OFF);
+        SharedPreferences.Editor editor = preferences.edit().remove(KEY_NETWORK_OFF).remove(KEY_PIN_WRITTEN);
         if (!family.enabled() && (recorded == null || !recorded.isEmpty())) {
             // Read back twice with nothing of this app's in force. An empty record is not the legacy state.
             editor.putStringSet(KEY_OWNED_PINS, new HashSet<>());
         }
-        return DurablePreferences.commit(preferences, editor, KEY_NETWORK_OFF, KEY_OWNED_PINS);
+        return DurablePreferences.commit(preferences, editor, KEY_NETWORK_OFF, KEY_OWNED_PINS, KEY_PIN_WRITTEN);
     }
 
     /** Records the filter named in a local provisioning payload. A malformed value is ignored and audited. */

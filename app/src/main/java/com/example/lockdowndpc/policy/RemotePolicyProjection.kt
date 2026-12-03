@@ -123,7 +123,9 @@ internal class RemotePolicyProjection(
             if (authority.generation() != target.sha256) return false
             // Recorded before the filters are projected off and before the pass changes anything,
             // so whichever pass runs next finishes an interrupted network-off.
-            if (RemoteOverride.NETWORK_OFF in target.overrides && !FamilyFilterStore.beginNetworkOff(context)) {
+            if (RemoteOverride.NETWORK_OFF in target.overrides &&
+                !AuthorizedPolicyWriter.projectNetworkOff(context, authority)
+            ) {
                 return false
             }
             return AuthorizedPolicyWriter.projectSelection(context, authority, plan.mode, plan.selection) &&

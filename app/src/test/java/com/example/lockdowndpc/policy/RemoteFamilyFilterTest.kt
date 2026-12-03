@@ -332,7 +332,10 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         assertFalse(FamilyFilterStore.networkOffPending(context))
     }
 
-    /** A replacement family filter ends the obligation only once its own pin reads back. */
+    /**
+     * A replacement family filter ends the obligation only once its own pin reads back, on a later
+     * pass than the one that wrote it.
+     */
     @Test fun aReplacementFamilyFilterEndsTheObligationOnceItsPinReadsBack() {
         commit(policy(filter = null))
         assertVerified()
@@ -348,6 +351,10 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         assertFalse(pass().verified)
         assertTrue(FamilyFilterStore.networkOffPending(context))
         device.ignorePrivateDnsHost = false
+        assertVerified()
+        assertEquals(HOST, device.privateDnsHost)
+        // The pass that wrote the pin does not end the obligation; the next one, which finds it, does.
+        assertTrue(FamilyFilterStore.networkOffPending(context))
         assertVerified()
         assertEquals(HOST, device.privateDnsHost)
         assertFalse(FamilyFilterStore.networkOffPending(context))

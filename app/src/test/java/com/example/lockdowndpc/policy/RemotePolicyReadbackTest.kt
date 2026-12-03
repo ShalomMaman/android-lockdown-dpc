@@ -197,6 +197,43 @@ class RemotePolicyReadbackTest {
     }
 
     /**
+     * A full filter replacing the DNS-only route on the same package while a network-off is owed
+     * sets no tunnel DNS value of its own, so the retiring route's check still runs: tunnel DNS goes
+     * off and is read back, and the retired route is forgotten only once the app's version passes.
+     */
+    @Test fun sameVpnFullReplacementStillSwitchesTunnelDnsOff() {
+        val full = HomeFilterPolicy.Config(route.vpnPackage(), "https://filter.example/proxy.pac", "",
+            HomeFilterPolicy.Routing("Tfull", "https://login.example.org", "exit", "Fixture"), null)
+        for (support in listOf(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.VpnDnsSupport.TOO_OLD)) {
+            val device = dnsOnlyDevice()
+            device.dnsSettingSupport = support
+            var released = false
+            var finished = false
+            val errors = mutableListOf<String>()
+            val verified = HomeFilterController.reconcileRemote(
+                HomeFilterPolicy.Settings(full, true, null, false), 35, device, emptySet(), setOf(route),
+                HomeFilterController.NetworkOff { _ -> released = true; true },
+                BooleanSupplier { finished = true; true }, errors)
+            assertEquals("never", device.managed[HomeFilterPolicy.VPN_DNS])
+            assertEquals("required:Tfull", device.managed["Tailnet"])
+            assertEquals("exit", device.managed["ExitNodeID"])
+            assertEquals(route.vpnPackage(), device.vpnPackage)
+            assertTrue(device.lockdown)
+            // A home filter is in force, so the Private DNS release waits.
+            assertFalse(released)
+            if (support == HomeFilterPolicy.VpnDnsSupport.SUPPORTED) {
+                assertTrue(errors.toString(), verified)
+                assertTrue(finished)
+            } else {
+                // The retired route stays recorded, so the next pass checks the app again.
+                assertFalse(verified)
+                assertEquals(listOf("home-filter:vpn-dns-setting-unsupported"), errors)
+                assertFalse(finished)
+            }
+        }
+    }
+
+    /**
      * A Tailscale app too old to read the tunnel DNS setting, or one whose version cannot be read:
      * the teardown still runs, but the pass is unverified, the obligation cannot end and the
      * retired route stays recorded for the next pass.

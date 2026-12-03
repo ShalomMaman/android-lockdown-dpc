@@ -319,9 +319,12 @@ public final class HomeFilterController {
         boolean vpnDnsOff = true;
         if (verified && networkOff != null) {
             for (HomeFilterPolicy.Config retired : previous) {
-                // Before the route's settings and the lockdown go. Never on a package a
-                // replacement filter uses: that filter sets its own value.
-                if (!retired.dnsOnly() || (active != null && retired.vpnPackage().equals(active.vpnPackage()))) {
+                // Before the route's settings and the lockdown go. Skipped only when a
+                // replacement DNS-only route on the same package sets tunnel DNS itself.
+                // A full replacement on that package sets no value, so the check runs
+                // here, and until it passes the retired route stays recorded.
+                if (!retired.dnsOnly() || (active != null && active.dnsOnly()
+                        && retired.vpnPackage().equals(active.vpnPackage()))) {
                     continue;
                 }
                 if (!HomeFilterPolicy.keepVpnDnsOff(retired.vpnPackage(), gateway)) {
@@ -818,7 +821,8 @@ public final class HomeFilterController {
                         != DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
                 return false;
             }
-            if (privateDnsHostIs(host)) FamilyFilterStore.pinAccepted(context, host);
+            // Legacy ownership is given up only by a family filter pass that finds its
+            // pin without writing it, or when a network-off ends.
             return true;
         }
 
