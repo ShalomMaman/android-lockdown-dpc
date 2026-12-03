@@ -259,6 +259,7 @@ internal data class OfflineAdminWindow(
 ) {
     init {
         require(scopes.isNotEmpty() && minutes in 1..OfflineAdmin.MAX_MINUTES)
+        require(boot >= 0 && opened >= 0 && expires >= opened && keySetVersion >= 0)
         require(expires - opened == minutes * 60_000L)
     }
 
@@ -269,7 +270,7 @@ internal data class OfflineAdminWindow(
     fun remainingMillis(now: RemoteTime): Long = if (now.boot == boot) (expires - now.elapsed).coerceAtLeast(0) else 0
 }
 
-/** Where the open window is kept. A read that fails is no window. */
+/** Where the open window is kept. An unreadable record throws; null means no window. */
 internal interface OfflineAdminWindows {
     fun read(): OfflineAdminWindow?
     fun write(window: OfflineAdminWindow): Boolean
@@ -289,27 +290,52 @@ internal class MemoryOfflineAdminWindows : OfflineAdminWindows {
     }
 }
 
-internal class PreferencesOfflineAdminWindows(private val prefs: SharedPreferences) : OfflineAdminWindows {
-    override fun read(): OfflineAdminWindow? = try {
-        if (!prefs.contains(SCOPES)) null else OfflineAdminWindow(
-            OfflineAdmin.Scope.fromBits(prefs.getInt(SCOPES, 0)), prefs.getInt(MINUTES, 0),
+internal class PreferencesOfflineAdminWindows(
+    private val prefs: SharedPreferences,
+    private val fileAbsent: () -> Boolean = { true },
+    private val relockMarker: SharedPreferences? = null,
+) : OfflineAdminWindows {
+    override fun read(): OfflineAdminWindow? {
+        if (!prefs.contains(SCOPES)) {
+            val values = prefs.all
+            // Android can return an empty map for unreadable XML.
+            check(relockMarker?.contains(RELOCK_PENDING) != true)
+            check(values == mapOf(CLEARED to true) || (values.isEmpty() && fileAbsent()))
+            return null
+        }
+        check(!prefs.contains(CLEARED))
+        val bits = prefs.getInt(SCOPES, 0)
+        require(bits in 1..OfflineAdmin.Scope.ALL_BITS)
+        return OfflineAdminWindow(
+            OfflineAdmin.Scope.fromBits(bits), prefs.getInt(MINUTES, 0),
             requireNotNull(prefs.getString(COMMITTED, null)), prefs.getLong(BOOT, -1), prefs.getLong(OPENED, -1),
             prefs.getLong(EXPIRES, -1), prefs.getBoolean(RELOCK_PENDING, false), prefs.getLong(KEY_SET_VERSION, 0)
         )
-    } catch (_: RuntimeException) {
-        null
     }
 
-    override fun write(window: OfflineAdminWindow): Boolean = DurablePreferences.commit(prefs, prefs.edit()
-        .putInt(SCOPES, OfflineAdmin.Scope.bits(window.scopes)).putInt(MINUTES, window.minutes)
-        .putString(COMMITTED, window.committed).putLong(BOOT, window.boot).putLong(OPENED, window.opened)
-        .putLong(EXPIRES, window.expires).putBoolean(RELOCK_PENDING, window.relockPending)
-        .putLong(KEY_SET_VERSION, window.keySetVersion), *KEYS)
+    override fun write(window: OfflineAdminWindow): Boolean {
+        // Keep an independent obligation if the window file is later unavailable.
+        val marker = relockMarker
+        if (marker != null && !marker.contains(RELOCK_PENDING) &&
+            !DurablePreferences.commit(marker, marker.edit().putBoolean(RELOCK_PENDING, true), RELOCK_PENDING)
+        ) return false
+        return DurablePreferences.commit(prefs, prefs.edit().remove(CLEARED)
+            .putInt(SCOPES, OfflineAdmin.Scope.bits(window.scopes)).putInt(MINUTES, window.minutes)
+            .putString(COMMITTED, window.committed).putLong(BOOT, window.boot).putLong(OPENED, window.opened)
+            .putLong(EXPIRES, window.expires).putBoolean(RELOCK_PENDING, window.relockPending)
+            .putLong(KEY_SET_VERSION, window.keySetVersion), *KEYS)
+    }
 
-    override fun clear(): Boolean = DurablePreferences.commit(prefs, prefs.edit().clear(), *KEYS)
+    override fun clear(): Boolean {
+        if (!DurablePreferences.commit(prefs, prefs.edit().clear().putBoolean(CLEARED, true), *KEYS)) return false
+        val marker = relockMarker ?: return true
+        return !marker.contains(RELOCK_PENDING) ||
+            DurablePreferences.commit(marker, marker.edit().remove(RELOCK_PENDING), RELOCK_PENDING)
+    }
 
     companion object {
         const val PREFS = "remote_offline_admin"
+        const val MARKER_PREFS = "remote_offline_admin_relock"
         private const val SCOPES = "scopes"
         private const val MINUTES = "minutes"
         private const val COMMITTED = "committed"
@@ -318,6 +344,8 @@ internal class PreferencesOfflineAdminWindows(private val prefs: SharedPreferenc
         private const val EXPIRES = "expires"
         private const val RELOCK_PENDING = "relock_pending"
         private const val KEY_SET_VERSION = "key_set_version"
-        private val KEYS = arrayOf(SCOPES, MINUTES, COMMITTED, BOOT, OPENED, EXPIRES, RELOCK_PENDING, KEY_SET_VERSION)
+        private const val CLEARED = "cleared"
+        private val KEYS = arrayOf(SCOPES, MINUTES, COMMITTED, BOOT, OPENED, EXPIRES, RELOCK_PENDING, KEY_SET_VERSION,
+            CLEARED)
     }
 }

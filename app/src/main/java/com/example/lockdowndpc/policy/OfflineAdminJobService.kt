@@ -1,11 +1,18 @@
 package com.example.lockdowndpc.policy
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.util.Log
@@ -18,7 +25,7 @@ class OfflineAdminJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         PolicyReconciliationCoordinator.runOnPolicyThread {
             val retry = try {
-                RemotePolicyRuntime.settleAdminWindow(applicationContext)
+                RemotePolicyRuntime.settleAdminWindow(applicationContext, fromJob = true)
             } catch (failure: RuntimeException) {
                 Log.e(TAG, "offline-admin-settle-failed", failure)
                 true
@@ -35,14 +42,28 @@ class OfflineAdminJobService : JobService() {
         private const val TAG = "OfflineAdminJob"
         internal const val JOB_ID = 0x4F41444D
         private const val SLACK_MILLIS = 60_000L
-        private const val RETRY_MILLIS = 30_000L
+        internal const val RETRY_MILLIS = 30_000L
         private const val DUE = "due_elapsed"
+        // Accessed on the policy thread.
+        private var retryPosted = false
 
         @JvmStatic
-        fun schedule(context: Context, delayMillis: Long): Boolean =
+        fun schedule(context: Context, delayMillis: Long): Boolean {
+            val delay = delayMillis.coerceAtLeast(0)
+            val due = SystemClock.elapsedRealtime() + delay
+            if (!scheduleJob(context, delay)) return false
+            if (armAlarm(context, due)) return true
+            try {
+                context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
+            } catch (refused: RuntimeException) {
+                Log.w(TAG, "offline-admin-job-not-cancelled:" + refused.javaClass.simpleName)
+            }
+            return false
+        }
+
+        private fun scheduleJob(context: Context, delay: Long): Boolean =
             try {
                 val scheduler = requireNotNull(context.getSystemService(JobScheduler::class.java))
-                val delay = delayMillis.coerceAtLeast(0)
                 scheduler.schedule(JobInfo.Builder(JOB_ID,
                     ComponentName(context, OfflineAdminJobService::class.java))
                     .setMinimumLatency(delay)
@@ -56,15 +77,67 @@ class OfflineAdminJobService : JobService() {
                 false
             }
 
-        fun scheduleRetry(context: Context) {
-            try {
-                val due = SystemClock.elapsedRealtime() + RETRY_MILLIS
+        internal fun scheduleRetry(context: Context) {
+            val due = SystemClock.elapsedRealtime() + RETRY_MILLIS
+            val jobArmed = try {
                 val job = context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID)
-                if ((job == null || job.extras.getLong(DUE) > due) && !schedule(context, RETRY_MILLIS)) {
-                    Log.w(TAG, "offline-admin-retry-not-scheduled")
-                }
+                // An already-due job may be in scheduler backoff. Keep it intact.
+                (job != null && job.extras.getLong(DUE) <= due) || scheduleJob(context, RETRY_MILLIS)
             } catch (refused: RuntimeException) {
                 Log.w(TAG, "offline-admin-retry-not-scheduled:" + refused.javaClass.simpleName)
+                false
+            }
+            if (jobArmed) return
+            // The alarm retries both restoration and the refused job schedule.
+            if (!armAlarm(context, due) && !retryPosted) {
+                retryPosted = true
+                val app = context.applicationContext
+                retryPosted = Handler(Looper.getMainLooper()).postDelayed({
+                    PolicyReconciliationCoordinator.runOnPolicyThread {
+                        retryPosted = false
+                        settleFromAlarm(app)
+                    }
+                }, RETRY_MILLIS)
+            }
+        }
+
+        internal fun settleFromAlarm(context: Context) {
+            if (RemotePolicyRuntime.settleAdminWindow(context, fromJob = false)) scheduleRetry(context)
+        }
+
+        private fun armAlarm(context: Context, due: Long): Boolean {
+            return try {
+                val alarms = requireNotNull(context.getSystemService(AlarmManager::class.java))
+                val operation = PendingIntent.getBroadcast(context, JOB_ID,
+                    Intent(context, OfflineAdminAlarmReceiver::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()) {
+                    try {
+                        alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, operation)
+                        return true
+                    } catch (_: SecurityException) {
+                        // Access can change between the check and the call.
+                    }
+                }
+                alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, due, operation)
+                true
+            } catch (refused: RuntimeException) {
+                Log.w(TAG, "offline-admin-alarm-not-scheduled:" + refused.javaClass.simpleName)
+                false
+            }
+        }
+    }
+}
+
+class OfflineAdminAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        PolicyReconciliationCoordinator.runOnPolicyThread {
+            try {
+                OfflineAdminJobService.settleFromAlarm(app)
+            } finally {
+                pending.finish()
             }
         }
     }

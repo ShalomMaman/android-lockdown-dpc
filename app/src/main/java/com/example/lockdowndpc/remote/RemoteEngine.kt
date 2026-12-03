@@ -24,6 +24,9 @@ internal interface RemoteProjection {
 
     /** Hides again what an unverified pass made visible. Returns the packages not proven hidden. */
     fun revoke(packages: Set<String>): Set<String> = emptySet()
+
+    /** Enforces local restrictions while the committed policy cannot be restored. */
+    fun containAdminRelock() {}
 }
 
 /** All entry points, including recovery and dispatch, run on the same policy thread. */
@@ -33,7 +36,7 @@ internal class RemoteEngine(
     private val projection: RemoteProjection,
     private val recoveryMac: (ByteArray, Boolean) -> ByteArray,
     private val commandProcess: CommandProcess = CommandProcess(),
-    private val recoveredModeReady: () -> Boolean = { true },
+    private val recoveredModeReady: (() -> Boolean)? = null,
     private val adminWindows: OfflineAdminWindows = MemoryOfflineAdminWindows(),
     private val clock: () -> RemoteTime = { RemoteTime(-1, -1) }
 ) {
@@ -51,11 +54,22 @@ internal class RemoteEngine(
     private var reconciling = false
     private var reanchorChallenge: RemoteReanchor.Challenge? = null
     private var adminChallenge: OfflineAdmin.Challenge? = null
+    private var adminRelockRequired = false
     val state: JournalState get() = journal.state
     val failure: RemoteFailure? get() = journal.failure
     val lost: Boolean get() = journal.lost
     private val recoveryConverged: Boolean
-        get() = !state.reanchored || (state.verified != null && recoveredModeReady())
+        get() {
+            if (!state.reanchored) return true
+            val modeReady = recoveredModeReady?.invoke()
+            if (modeReady == false) return false
+            if (state.reanchorPolicyVerified || state.verified != null) return true
+            // A legacy window may have cleared verification after the device
+            // durably returned to REMOTE. That mode is committed after read-back.
+            if (modeReady != true || state.policy == null || state.recovery == null) return false
+            val record = adminWindowRecord()
+            return record.isFailure || record.getOrNull() != null
+        }
 
     fun checkStores(): RemoteFailure? = journal.checkStores()
 
@@ -154,7 +168,7 @@ internal class RemoteEngine(
         // Consume before writing. A failed write requires a fresh signed challenge.
         reanchorChallenge = null
         adminChallenge = null
-        if (adminWindows.read()?.let(::markAdminRelockPending) == false) return WRITE_FAILED
+        if (!closeRecordedAdminWindow()) return WRITE_FAILED
         if (!journal.reanchor(verified, enterEnrolling)) return WRITE_FAILED
         liveDispatches.clear()
         callsStarted.clear()
@@ -249,23 +263,39 @@ internal class RemoteEngine(
      * a journal that refuses writes cannot keep a package visible.
      */
     fun reconcile(): Pass {
+        if (needsAdminRelock(clock())) return ensureProjected()
         failure?.let { return Pass(false, it) }
         revokeReleases()
         settleInterruptedCommands()?.let { return Pass(false, it) }
         return ensureProjected()
     }
 
-    fun ensureProjected(): Pass {
-        failure?.let { return Pass(false, it) }
+    fun ensureProjected(deadline: Boolean = false): Pass {
         if (reconciling) return Pass(false)
         reconciling = true
         return try {
+            val record = adminWindowRecord()
+            val stored = record.getOrNull()
+            val window = stored?.takeIf { adminWindowLive(it, clock()) }
+            val closing = window == null && (record.isFailure || stored != null || adminRelockRequired ||
+                (deadline && committedVerificationMissing()))
+            if (closing) adminRelockRequired = true
+            val pass = project(window, stored?.takeIf { closing }, closing)
+            if ((closing && !pass.applied) || (window != null && !adminWindowLive(window, clock()))) {
+                projection.containAdminRelock()
+            }
+            pass
+        } finally {
+            reconciling = false
+        }
+    }
+
+    private fun project(window: OfflineAdminWindow?, closingWindow: OfflineAdminWindow?, closing: Boolean): Pass {
+        return try {
+            if (closingWindow != null && !markAdminRelockPending(closingWindow)) return Pass(false, WRITE_FAILED)
+            failure?.let { return Pass(false, it) }
             // Nothing an earlier, unverified pass exposed survives into this one.
             revokeReleases()
-            val storedWindow = adminWindows.read()
-            val window = storedWindow?.takeIf { adminWindowLive(it, clock()) }
-            val closing = storedWindow?.takeIf { window == null }
-            if (closing != null && !markAdminRelockPending(closing)) return Pass(false, WRITE_FAILED)
             val target = state.generation() ?: return Pass(false, POLICY_UNAVAILABLE)
             val body = try {
                 requireNotNull(state.policy).body(schema)
@@ -286,7 +316,11 @@ internal class RemoteEngine(
             }
             if (window != null) {
                 // Invalidate any previous committed read-back before projecting the temporary policy.
-                if (state.verified != null) save(state.copy(verified = null))?.let { return Pass(false, it) }
+                if (state.verified != null) {
+                    save(state.copy(verified = null,
+                        reanchorPolicyVerified = state.reanchorPolicyVerified || state.reanchored))
+                        ?.let { return Pass(false, it) }
+                }
                 effective = OfflineAdmin.overlay(effective, window.scopes)
             }
             if (!projection.project(effective, target)) return Pass(false, WRITE_FAILED)
@@ -306,13 +340,18 @@ internal class RemoteEngine(
             }
             if (verified && stillCurrent()) {
                 // The verified hash and the end of the release record are one commit.
-                val failure = save(state.copy(verified = target.takeIf { window == null }, releases = emptySet()))
+                val failure = save(state.copy(verified = target.takeIf { window == null }, releases = emptySet(),
+                    reanchorPolicyVerified = state.reanchorPolicyVerified || (state.reanchored && window == null)))
                 if (failure != null) {
                     revokeReleases()
                     return Pass(false, failure)
                 }
-                if (closing != null && !adminWindows.clear()) return Pass(false, WRITE_FAILED)
-                return Pass(verified = window == null, applied = true, closedAdminWindow = closing)
+                if (closing) {
+                    if (!adminWindows.clear()) return Pass(false, WRITE_FAILED, applied = true)
+                    adminRelockRequired = false
+                }
+                return Pass(verified = window == null, applied = true,
+                    closedAdminWindow = closingWindow?.copy(relockPending = true))
             }
             revokeReleases()
             Pass(false)
@@ -320,8 +359,6 @@ internal class RemoteEngine(
             Pass(false, error.failure)
         } catch (_: RuntimeException) {
             Pass(false, WRITE_FAILED)
-        } finally {
-            reconciling = false
         }
     }
 
@@ -384,7 +421,7 @@ internal class RemoteEngine(
         }
         val next = state.copy(recovery = null, recoveryUses = state.recoveryUses + 1,
             lockout = PinLockoutPolicy.LockoutState.CLEARED, overrides = state.overrides + choices, commands = commands)
-        if (adminWindows.read()?.let(::markAdminRelockPending) == false) {
+        if (!closeRecordedAdminWindow()) {
             return RecoveryResult(RecoveryOutcome.REFUSED, RECOVERY_WRITE_FAILED)
         }
         if (!journal.save(next)) return RecoveryResult(RecoveryOutcome.REFUSED, RECOVERY_WRITE_FAILED)
@@ -406,14 +443,14 @@ internal class RemoteEngine(
     )
 
     /** The open window, when it still holds at [now] for the committed policy. */
-    fun liveAdminWindow(now: RemoteTime): OfflineAdminWindow? = try {
-        adminWindows.read()?.takeIf { adminWindowLive(it, now) }
-    } catch (_: RuntimeException) {
-        null
-    }
+    fun liveAdminWindow(now: RemoteTime): OfflineAdminWindow? =
+        adminWindowRecord().getOrNull()?.takeIf { adminWindowLive(it, now) }
 
     private fun adminWindowLive(window: OfflineAdminWindow, now: RemoteTime): Boolean =
-        window.live(now, state.generation()?.sha256, state.trust?.version ?: 0)
+        !lost && !adminRelockRequired && keySetAtFloor() &&
+            window.live(now, state.generation()?.sha256, state.trust?.version ?: 0)
+
+    private fun keySetAtFloor(): Boolean = state.appliedFloor(DocumentType.KEY_SET) >= journal.floor(DocumentType.KEY_SET)
 
     /** Why no offline administrator code can be taken now, or null when one can. */
     private fun adminUnavailable(now: RemoteTime): RemoteFailure? {
@@ -423,6 +460,7 @@ internal class RemoteEngine(
         if (state.binding == null || trust == null || trust.version == 0L || trust.offlineAdminKey == null) {
             return ADMIN_UNAVAILABLE
         }
+        if (!keySetAtFloor()) return RemoteFailure("doc-version-rollback")
         if (!now.known) return ADMIN_CLOCK_UNAVAILABLE
         return null
     }
@@ -437,7 +475,7 @@ internal class RemoteEngine(
         liveAdminWindow(now)?.let {
             return AdminStatus(window = it, remainingMillis = it.remainingMillis(now), device = state.binding?.deviceId)
         }
-        if (adminWindows.read() != null) return AdminStatus(failure = ADMIN_RELOCK_PENDING)
+        if (needsAdminRelock(now)) return AdminStatus(failure = ADMIN_RELOCK_PENDING)
         adminUnavailable(now)?.let { return AdminStatus(failure = it) }
         val binding = requireNotNull(state.binding)
         val evaluated = PinLockoutPolicy.evaluate(state.lockout, PinLockoutPolicy.BootId.ofBootCount(now.boot), now.elapsed, 0)
@@ -456,7 +494,10 @@ internal class RemoteEngine(
         adminUnavailable(now)?.let { return AdminResult(AdminOutcome.REFUSED, failure = it, codeChecked = false) }
         val challenge = adminChallenge?.takeIf { it.fresh(now) }
             ?: return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_CHALLENGE_EXPIRED, codeChecked = false)
-        if (adminWindows.read() != null) return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_RELOCK_PENDING)
+        val record = adminWindowRecord()
+        if (adminRelockRequired || record.isFailure || record.getOrNull() != null) {
+            return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_RELOCK_PENDING)
+        }
         val boot = PinLockoutPolicy.BootId.ofBootCount(now.boot)
         val evaluated = PinLockoutPolicy.evaluate(state.lockout, boot, now.elapsed, 0)
         if (evaluated.locked()) {
@@ -496,13 +537,33 @@ internal class RemoteEngine(
     }
 
     fun endAdminWindow(): Pass? {
-        val window = adminWindows.read() ?: return null
-        if (!markAdminRelockPending(window)) return Pass(false, WRITE_FAILED)
+        val record = adminWindowRecord()
+        if (!adminRelockRequired && record.isSuccess && record.getOrNull() == null) return null
+        adminRelockRequired = true
         return ensureProjected()
     }
 
-    fun pendingAdminRelock(now: RemoteTime): OfflineAdminWindow? =
-        adminWindows.read()?.takeUnless { adminWindowLive(it, now) }
+    fun needsAdminRelock(now: RemoteTime, deadline: Boolean = false): Boolean {
+        val record = adminWindowRecord()
+        val stored = record.getOrNull()
+        return when {
+            record.isFailure || adminRelockRequired -> true
+            stored != null -> !adminWindowLive(stored, now)
+            else -> deadline && committedVerificationMissing()
+        }
+    }
+
+    private fun committedVerificationMissing() =
+        lost || state.generation() == null || state.verified != state.generation()
+
+    private fun adminWindowRecord(): Result<OfflineAdminWindow?> = try {
+        Result.success(adminWindows.read())
+    } catch (unreadable: RuntimeException) {
+        Result.failure(unreadable)
+    }
+
+    private fun closeRecordedAdminWindow(): Boolean =
+        adminWindowRecord().getOrNull()?.let(::markAdminRelockPending) ?: true
 
     private fun markAdminRelockPending(window: OfflineAdminWindow): Boolean =
         window.relockPending || adminWindows.write(window.copy(relockPending = true))

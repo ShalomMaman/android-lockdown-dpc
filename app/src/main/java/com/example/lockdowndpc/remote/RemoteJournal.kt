@@ -69,7 +69,8 @@ internal data class JournalState(
     val recoveryPin: JournalRecoveryPin? = null,
     /** A nonempty map marks a rebuilt journal and retains its independent minimum versions. */
     val reanchorFloors: Map<DocumentType, Long> = emptyMap(),
-    val floorPayloadSha256: Map<DocumentType, String> = emptyMap()
+    val floorPayloadSha256: Map<DocumentType, String> = emptyMap(),
+    val reanchorPolicyVerified: Boolean = false,
 ) {
     /** Replay protection needs only the floor. A short tail of outcomes is kept for the next report. */
     fun bounded(): JournalState {
@@ -496,7 +497,7 @@ internal object JournalCodec {
     fun sealBytes(state: JournalState): ByteArray =
         // Command history is updated and trimmed independently. Commands can
         // dispatch only with a live acceptance in this process.
-        // A rebuilt journal also uses verified to gate commands and code recovery.
+        // A rebuilt journal also seals its recovery eligibility and verification.
         // Use the persisted fields so new durable fields are sealed by default.
         WireJson.canonical((fields(state) - "commands").let { if (state.reanchored) it else it - "verified" })
 
@@ -530,7 +531,8 @@ internal object JournalCodec {
         state.reanchorFloors.takeIf { it.isNotEmpty() }?.let { floors -> "reanchorFloors" to floors.mapKeys { it.key.wire } },
         state.floorPayloadSha256.takeIf { it.isNotEmpty() }?.let { hashes ->
             "floorPayloadSha256" to hashes.mapKeys { it.key.wire }
-        }
+        },
+        "reanchorPolicyVerified".takeIf { state.reanchorPolicyVerified }?.let { it to true },
     )
 
     fun decode(value: String): JournalState {
@@ -574,7 +576,8 @@ internal object JournalCodec {
             floorPayloadSha256 = json["floorPayloadSha256"]?.asObject()?.map { (wire, value) ->
                 val type = RemoteReanchor.resendableTypes.single { it.wire == wire }
                 type to (value as String).also { RemoteCrypto.unhex(it) }
-            }?.toMap().orEmpty()
+            }?.toMap().orEmpty(),
+            reanchorPolicyVerified = json["reanchorPolicyVerified"] == true,
         )
     }
 }

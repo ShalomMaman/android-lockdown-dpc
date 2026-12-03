@@ -202,6 +202,19 @@ public final class LockdownPolicyController {
                 () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null, false));
     }
 
+    /** Restores the local restriction floor independently of projected policy stores. */
+    static synchronized void applyRemoteAdminContainment(Context context) {
+        DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
+        if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) return;
+        var floor = java.util.EnumSet.copyOf(StudentKioskHardening.requiredControls());
+        floor.add(SystemPolicyControl.APP_CONTROL_SETTINGS);
+        var report = SystemPolicyEnforcer.enforceFloor(Build.VERSION.SDK_INT, floor,
+                new SystemPolicyDeviceGateway(dpm, LockdownAdminReceiver.componentName(context)));
+        if (!report.faults().isEmpty()) {
+            Log.w(TAG, "Remote administrator restriction floor: " + report.faults());
+        }
+    }
+
     /**
      * The pass for the journal's committed generation.
      *

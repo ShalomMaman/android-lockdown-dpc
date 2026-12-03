@@ -175,6 +175,14 @@ internal class RemotePolicyProjection(
     override fun revoke(packages: Set<String>): Set<String> =
         LockdownPolicyController.revokeRemoteReleases(context, packages)
 
+    override fun containAdminRelock() {
+        try {
+            LockdownPolicyController.applyRemoteAdminContainment(context)
+        } catch (refused: RuntimeException) {
+            android.util.Log.w("RemotePolicyProjection", "Remote administrator restriction floor unavailable", refused)
+        }
+    }
+
     /**
      * Android 13 and later keep the application language in the platform, where
      * a pass can read it back. Earlier releases keep it only inside AppCompat,

@@ -9,6 +9,7 @@ import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskHostActivity
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
 import com.example.lockdowndpc.remote.JsonObject
+import com.example.lockdowndpc.remote.DocumentType
 import com.example.lockdowndpc.remote.MemoryOfflineAdminWindows
 import com.example.lockdowndpc.remote.OfflineAdmin
 import com.example.lockdowndpc.remote.OfflineAdminWindow
@@ -98,6 +99,94 @@ class RemoteOfflineAdminWindowTest : RemotePassFixture() {
         assertTrue(errors().toString(), projectedPass(engine).verified)
         assertTrue(SystemPolicyStore.isRequested(context, SystemPolicyControl.WIFI_CONFIGURATION))
         assertEquals(settingsBefore, SystemPolicyStore.isRequested(context, SystemPolicyControl.APP_CONTROL_SETTINGS))
+    }
+
+    @Test fun aReanchoredDeviceRestoresItsKioskAfterARestartDuringTheWindow() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
+        // A legacy re-anchored snapshot has a verified generation, but no separate flag yet.
+        harness = f.harness(harness.engine.state.copy(verified = target(),
+            reanchorFloors = DocumentType.entries.associateWith { 0L }), projection)
+        assertTrue(harness.engine.kioskRecoveryAvailable)
+        open(setOf(OfflineAdmin.Scope.KIOSK))
+        assertTrue(projectedPass(engine()).applied)
+        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
+        assertNull(verified())
+        harness.restart()
+        assertTrue(harness.engine.kioskRecoveryAvailable)
+
+        now = RemoteTime(now.boot, requireNotNull(windows.read()).expires)
+        assertTrue(errors().toString(), projectedPass(engine()).verified)
+        assertEquals(KioskState.ACTIVE, KioskConfigStore.readState(context))
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+    }
+
+    @Test fun aLegacyWindowCanRestoreAReanchoredKioskWithTheDurableRemoteMode() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
+        open(setOf(OfflineAdmin.Scope.KIOSK))
+        assertTrue(projectedPass(engine()).applied)
+        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
+        harness = f.harness(harness.engine.state.copy(
+            reanchorFloors = DocumentType.entries.associateWith { 0L }), projection)
+        assertTrue(ManagementModeStore.commitRemote(context))
+        val restarted = RemoteEngine(harness.journal, f.schema, projection, f::mac,
+            recoveredModeReady = { ManagementModeStore.read(context) == ManagementMode.REMOTE },
+            adminWindows = windows, clock = { now })
+        RemotePolicyRuntime.setKioskRecoveryForTests { restarted.kioskRecoveryAvailable }
+        assertNull(restarted.state.verified)
+        assertFalse(restarted.state.reanchorPolicyVerified)
+
+        now = RemoteTime(now.boot, requireNotNull(windows.read()).expires)
+        assertTrue(errors().toString(), projectedPass(restarted).verified)
+        assertEquals(KioskState.ACTIVE, KioskConfigStore.readState(context))
+        assertTrue(restarted.state.reanchorPolicyVerified)
+    }
+
+    @Test fun aJournalFaultDuringRelockRestoresTheLocalFloor() {
+        openWindowWithRelaxedControls()
+        harness.damageJournal(null)
+        val restarted = engine()
+
+        assertTrue(restarted.needsAdminRelock(now, deadline = true))
+        val pass = projectedPass(restarted)
+        assertFalse(pass.verified)
+        assertEquals("journal-lost", pass.failure?.code)
+        assertLocalFloor()
+        assertTrue(restarted.needsAdminRelock(now, deadline = true))
+    }
+
+    @Test fun aRelockWithoutReplacementPolicyRestoresTheLocalFloor() {
+        openWindowWithRelaxedControls()
+        harness = f.harness(harness.engine.state.copy(policy = null, verified = null,
+            reanchorFloors = DocumentType.entries.associateWith { 0L }), projection)
+        val restarted = engine()
+
+        val pass = projectedPass(restarted)
+        assertFalse(pass.verified)
+        assertEquals("remote-policy-unavailable", pass.failure?.code)
+        assertLocalFloor()
+        assertTrue(restarted.needsAdminRelock(now, deadline = true))
+    }
+
+    private fun openWindowWithRelaxedControls() {
+        commit(policy(filter = null, extra = mapOf("systemControls" to mapOf(
+            "wifi_configuration" to true, "app_control_settings" to true))))
+        assertVerified()
+        open(setOf(OfflineAdmin.Scope.WIFI, OfflineAdmin.Scope.SETTINGS))
+        assertTrue(errors().toString(), projectedPass(engine()).applied)
+        assertFalse(restricted(UserManager.DISALLOW_CONFIG_WIFI))
+        assertFalse(restricted(UserManager.DISALLOW_APPS_CONTROL))
+        now = RemoteTime(now.boot, requireNotNull(windows.read()).expires)
+    }
+
+    private fun assertLocalFloor() {
+        assertTrue(restricted(UserManager.DISALLOW_CONFIG_WIFI))
+        assertTrue(restricted(UserManager.DISALLOW_APPS_CONTROL))
+        assertTrue(restricted(UserManager.DISALLOW_FACTORY_RESET))
+        assertTrue(restricted(UserManager.DISALLOW_SAFE_BOOT))
     }
 
     private fun applyScope(scope: OfflineAdmin.Scope) {

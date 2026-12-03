@@ -10,6 +10,7 @@ import com.example.lockdowndpc.maintenance.MaintenanceGuard;
 import com.example.lockdowndpc.policy.AllowedAppsStore;
 import com.example.lockdowndpc.policy.ManagementModeStore;
 import com.example.lockdowndpc.policy.PolicyReconciliationCoordinator;
+import com.example.lockdowndpc.policy.RemotePolicyRuntime;
 import com.example.lockdowndpc.policy.ScheduleAlarm;
 import com.example.lockdowndpc.updates.UpdateScheduler;
 import com.example.lockdowndpc.updates.SecureUpdateManager;
@@ -25,6 +26,14 @@ public final class PolicyRefreshReceiver extends BroadcastReceiver {
         if (action == null) {
             return;
         }
+        boolean supportedAction = Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
+        if (supportedAction && !ManagementModeStore.read(context).usesLocalPolicy()) {
+            RemotePolicyRuntime.retryAdminRelockOnStart(context);
+            SessionResetScheduler.onSystemEvent(context, action);
+            reconcile(context, action);
+            return;
+        }
         if (!ScheduleAlarm.ACTION_BOUNDARY.equals(action)) {
             // A reboot, an update or a clock change moves the nightly session reset.
             SessionResetScheduler.onSystemEvent(context, action);
@@ -33,14 +42,7 @@ public final class PolicyRefreshReceiver extends BroadcastReceiver {
             reconcileForSchedule(context, action);
             return;
         }
-        boolean supportedAction = Intent.ACTION_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
         if (!supportedAction) {
-            return;
-        }
-        if (!ManagementModeStore.read(context).usesLocalPolicy()) {
-            PolicyReconciliationCoordinator.restoreKioskAsync(context, action);
-            reconcile(context, action);
             return;
         }
         UpdateScheduler.schedule(context.getApplicationContext());

@@ -236,6 +236,9 @@
             window runs out. Exported with BIND_JOB_SERVICE for the same reason
             as the maintenance guard: only the platform can bind it.
         -->
+        <receiver
+            android:name=".policy.OfflineAdminAlarmReceiver"
+            android:exported="false" />
         <service
             android:name=".policy.OfflineAdminJobService"
             android:exported="true"

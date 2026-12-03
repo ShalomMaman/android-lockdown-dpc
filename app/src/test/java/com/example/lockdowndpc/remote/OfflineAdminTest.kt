@@ -195,7 +195,7 @@ class OfflineAdminTest {
 
         time = RemoteTime(7, 10_000 + 30 * 60_000L - 1)
         assertNotNull(engine.liveAdminWindow(time))
-        assertNull(engine.pendingAdminRelock(time))
+        assertFalse(engine.needsAdminRelock(time))
         time = RemoteTime(7, 10_000 + 30 * 60_000L)
         assertNull(engine.liveAdminWindow(time))
         // Every projection after the deadline is the committed policy again, even before the record is cleared.
@@ -264,7 +264,7 @@ class OfflineAdminTest {
         val opened = requireNotNull(windows.read())
         assertTrue(windows.write(opened.copy(committed = f.policy("policy-7-other").hash)))
         assertNull(engine.liveAdminWindow(time))
-        assertNotNull(engine.pendingAdminRelock(time))
+        assertTrue(engine.needsAdminRelock(time))
         assertTrue(engine.ensureProjected().verified)
         assertNull(windows.read())
     }
@@ -339,12 +339,46 @@ class OfflineAdminTest {
 
     @Test fun aNewKeySetClosesAnExistingWindow() {
         assertEquals(RemoteEngine.AdminOutcome.OPENED, redeem(answer(challenge(), all)).outcome)
-        assertTrue(harness.journal.save(engine.state.copy(
-            trust = trust.copy(version = trust.version + 1, offlineAdminKey = null))))
+        assertNull(harness.receive("keyset-3-successor").decisions.single().failure)
         assertNull(engine.liveAdminWindow(time))
         assertTrue(engine.ensureProjected().verified)
         assertEquals(baseline(), projected.last())
         assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, engine.adminStatus(time).failure)
+    }
+
+    @Test fun aReservedKeySetRefusesAResponseToAnOutstandingChallenge() {
+        val code = answer(challenge(), all)
+        reserveNextKeySet()
+
+        assertEquals("doc-version-rollback", engine.adminStatus(time).failure?.code)
+        val result = redeem(code)
+        assertEquals("doc-version-rollback", result.failure?.code)
+        assertEquals(false, result.codeChecked)
+        assertNull(windows.read())
+        assertTrue(projected.isEmpty())
+    }
+
+    @Test fun aReservedKeySetClosesAnExistingWindowAcrossRestart() {
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, redeem(answer(challenge(), all)).outcome)
+        reserveNextKeySet()
+        assertNull(engine.liveAdminWindow(time))
+        harness.restart()
+        windowPrefs.restart()
+
+        val restarted = newEngine()
+        assertEquals(trust.version + 1, harness.journal.floor(DocumentType.KEY_SET))
+        assertTrue(restarted.needsAdminRelock(time))
+        assertTrue(restarted.ensureProjected().verified)
+        assertEquals(baseline(), projected.last())
+        assertNull(windows.read())
+    }
+
+    private fun reserveNextKeySet() {
+        harness.memory.failCommit = true
+        assertEquals("journal-write-failed", harness.receive("keyset-3-successor").decisions.single().failure?.code)
+        harness.memory.failCommit = false
+        assertEquals(trust, engine.state.trust)
+        assertEquals(trust.version + 1, harness.journal.floor(DocumentType.KEY_SET))
     }
 
     private fun installRecoveryVerifier() {
@@ -411,7 +445,7 @@ class OfflineAdminTest {
         windowPrefs.restart()
         val restarted = newEngine(PreferencesOfflineAdminWindows(windowPrefs.preferences()))
         time = RemoteTime(time.boot, expires)
-        assertNotNull(restarted.pendingAdminRelock(time))
+        assertTrue(restarted.needsAdminRelock(time))
         applyPass = { true }
         assertTrue(restarted.ensureProjected().verified)
         assertEquals(baseline(), projected.last())
@@ -458,8 +492,46 @@ class OfflineAdminTest {
         assertEquals(window, PreferencesOfflineAdminWindows(prefs.preferences()).read())
         assertTrue(store.clear())
         assertNull(store.read())
-        assertTrue(prefs.preferences().edit().putInt("scopes", 1).putInt("minutes", 99).commit())
-        assertNull("an impossible record is no window", store.read())
+        assertTrue(prefs.preferences().edit().clear().putInt("scopes", 1).putInt("minutes", 99).commit())
+        assertThrows(RuntimeException::class.java) { store.read() }
+    }
+
+    @Test fun unreadableWindowIsRestoredAtTheDeadline() {
+        val window = requireNotNull(redeem(answer(challenge(), all)).window)
+        assertTrue(windowPrefs.preferences().edit().putString("expires", "invalid").commit())
+        time = RemoteTime(time.boot, window.expires)
+        assertEquals(RemoteEngine.ADMIN_RELOCK_PENDING, engine.adminStatus(time).failure)
+        assertTrue(engine.needsAdminRelock(time, deadline = true))
+        assertTrue(engine.ensureProjected(deadline = true).verified)
+        assertEquals(baseline(), projected.last())
+        assertNull(windows.read())
+    }
+
+    @Test fun deadlineRestoresAnUnverifiedGenerationEvenWithoutAWindowRecord() {
+        val window = requireNotNull(redeem(answer(challenge(), all)).window)
+        assertTrue(windows.clear())
+        time = RemoteTime(time.boot, window.expires)
+        assertTrue(engine.needsAdminRelock(time, deadline = true))
+        assertTrue(engine.ensureProjected(deadline = true).verified)
+        assertEquals(baseline(), projected.last())
+    }
+
+    @Test fun aMissingWindowFileStillRequiresRestoreAtStartup() {
+        val marker = com.example.lockdowndpc.testing.MemoryPreferences(emptyMap<String, Any>()).apply { failCommit = false }
+        val record = PreferencesOfflineAdminWindows(windowPrefs.preferences(), relockMarker = marker.preferences())
+        val original = newEngine(record)
+        val challenge = requireNotNull(original.adminStatus(time).challenge)
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, original.redeemAdmin(answer(challenge, all), time) { true }.outcome)
+        assertTrue(windowPrefs.preferences().edit().clear().commit())
+        harness.restart()
+        marker.restart()
+        windowPrefs.restart()
+        val restarted = newEngine(PreferencesOfflineAdminWindows(windowPrefs.preferences(), relockMarker = marker.preferences()))
+        assertTrue(restarted.needsAdminRelock(time))
+        assertTrue(restarted.ensureProjected().verified)
+        assertFalse(restarted.needsAdminRelock(time))
+        assertTrue(marker.preferences().all.isEmpty())
+        assertEquals(baseline(), projected.last())
     }
 
     private fun baseline(): JsonObject = policy.body(f.schema)
