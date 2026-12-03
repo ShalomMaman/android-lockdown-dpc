@@ -22,6 +22,8 @@ final class HomeFilterStore {
     private static final String REMOVE_CA = "remove_ca";
     private static final String RETIRED_FILTER = "remote_retired_filter";
     private static final String RETIRED_CA = "remote_retired_ca";
+    private static final String RETIRING_TUNNELS = "remote_retiring_tunnels";
+    private static final String TEMPORARY_VPN_DNS = "remote_temporary_vpn_dns";
     private static final String READBACK = "last_readback";
     private static final String SIGNER_PIN = "signer_pin";
     private static final String TAILNET_ID = "tailnet_id";
@@ -121,7 +123,10 @@ final class HomeFilterStore {
                     .putString(CA, settings.ca())
                     .putBoolean(REMOVE_CA, settings.removeCa());
         } else {
-            editor.clear();
+            // Network handoff evidence has its own lifetime and finish step.
+            editor.clear()
+                    .putStringSet(RETIRING_TUNNELS, prefs.getStringSet(RETIRING_TUNNELS, null))
+                    .putStringSet(TEMPORARY_VPN_DNS, prefs.getStringSet(TEMPORARY_VPN_DNS, null));
         }
         return editor;
     }
@@ -129,7 +134,32 @@ final class HomeFilterStore {
     static final int MAX_RETIRED = 16;
 
     private static final String[] REMOTE_KEYS = {PACKAGE, PAC, ENABLED, CA, REMOVE_CA, READBACK,
-            SIGNER_PIN, TAILNET_ID, LOGIN_URL, EXIT_NODE_ID, ORGANIZATION, CANARY_URL, CANARY_BODY, RETIRED_CA, RETIRED_FILTER};
+            SIGNER_PIN, TAILNET_ID, LOGIN_URL, EXIT_NODE_ID, ORGANIZATION, CANARY_URL, CANARY_BODY, RETIRED_CA,
+            RETIRED_FILTER, RETIRING_TUNNELS, TEMPORARY_VPN_DNS};
+
+    static synchronized HomeFilterPolicy.DnsHandoff dnsHandoff(Context context) {
+        SharedPreferences preferences = prefs(context);
+        Set<HomeFilterPolicy.RetiringTunnel> tunnels = new HashSet<>();
+        for (String encoded : preferences.getStringSet(RETIRING_TUNNELS, Set.of())) {
+            String[] fields = encoded.split(":");
+            tunnels.add(new HomeFilterPolicy.RetiringTunnel(fields[0], Integer.parseInt(fields[1]),
+                    Long.parseLong(fields[2])));
+        }
+        return new HomeFilterPolicy.DnsHandoff(tunnels,
+                Set.copyOf(preferences.getStringSet(TEMPORARY_VPN_DNS, Set.of())));
+    }
+
+    static synchronized boolean saveDnsHandoff(Context context, HomeFilterPolicy.DnsHandoff handoff) {
+        SharedPreferences preferences = prefs(context);
+        Set<String> tunnels = new HashSet<>();
+        for (HomeFilterPolicy.RetiringTunnel tunnel : handoff.tunnels()) {
+            tunnels.add(tunnel.packageName() + ":" + tunnel.bootCount() + ":" + tunnel.networkHandle());
+        }
+        return DurablePreferences.commit(preferences, preferences.edit()
+                .putStringSet(RETIRING_TUNNELS, tunnels.isEmpty() ? null : tunnels)
+                .putStringSet(TEMPORARY_VPN_DNS, handoff.dnsOverrides().isEmpty() ? null : handoff.dnsOverrides()),
+                RETIRING_TUNNELS, TEMPORARY_VPN_DNS);
+    }
 
     static synchronized boolean projectRemote(Context context, HomeFilterPolicy.Settings target) {
         SharedPreferences prefs = prefs(context);

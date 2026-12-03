@@ -831,7 +831,8 @@ public final class LockdownPolicyController {
             // A fleet policy carries the family filter (filter.familyDns), which the
             // remote projection stored: reconcile it and read Private DNS back. FRP and
             // the update window stay local.
-            reconcileFamilyFilter(context, dpm, admin, homeFilterOn, networkOff, errors);
+            reconcileFamilyFilter(context, dpm, admin, homeFilterOn,
+                    networkOff || FamilyFilterStore.pendingPrivateDnsHost(context) != null, errors);
             return;
         }
         FactoryResetProtection.Result frp = FactoryResetProtectionStore.reconcile(context, dpm, admin);
@@ -844,11 +845,11 @@ public final class LockdownPolicyController {
 
     /** Light family filter: Private DNS pinned to a filtering resolver, Chrome DoH off, each read back. */
     private static void reconcileFamilyFilter(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                              boolean homeFilterOn, boolean networkOff, List<String> errors) {
+                                              boolean homeFilterOn, boolean deferPrivateDnsClear, List<String> errors) {
         FamilyFilter.HomeFilterMode homeFilterMode = !homeFilterOn ? FamilyFilter.HomeFilterMode.OFF
                 : HomeFilterController.isDnsOnly(context) ? FamilyFilter.HomeFilterMode.DNS_ONLY
                 : FamilyFilter.HomeFilterMode.FULL;
-        FamilyFilter.Result family = FamilyFilterStore.reconcile(context, dpm, admin, homeFilterMode, networkOff);
+        FamilyFilter.Result family = FamilyFilterStore.reconcile(context, dpm, admin, homeFilterMode, deferPrivateDnsClear);
         if (family.fault()) errors.add("family-filter:" + family.detail());
         try {
             MacDnsWatch.schedule(context);

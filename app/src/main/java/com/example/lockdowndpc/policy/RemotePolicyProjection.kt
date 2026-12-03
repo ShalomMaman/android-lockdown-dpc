@@ -115,14 +115,7 @@ internal class RemotePolicyProjection(
         )
     }
 
-    override fun project(policy: JsonObject, target: Generation): Boolean = project(policy, target, null)
-
-    override fun projectNetworkOff(policy: JsonObject, target: Generation, committedFilter: JsonObject?): Boolean =
-        project(policy, target, familyPlan(committedFilter).familyDns)
-
-    private fun project(
-        policy: JsonObject, target: Generation, retiringFamily: FamilyFilter.Settings?
-    ): Boolean {
+    override fun project(policy: JsonObject, target: Generation): Boolean {
         lastResult = null
         val plan = plan(policy)
         AdminAuthority.CommittedPolicy.forProjection(context).use { authority ->
@@ -134,7 +127,7 @@ internal class RemotePolicyProjection(
                 AuthorizedPolicyWriter.projectPlayCompatibility(context, authority, plan.playCompatibility) &&
                 AuthorizedPolicyWriter.projectControls(context, authority, plan.controls) &&
                 AuthorizedPolicyWriter.projectFilter(context, authority, plan.filter) &&
-                AuthorizedPolicyWriter.projectFamilyFilter(context, authority, plan.familyDns, retiringFamily) &&
+                AuthorizedPolicyWriter.projectFamilyFilter(context, authority, plan.familyDns) &&
                 AuthorizedPolicyWriter.projectLightProfile(context, authority, false) &&
                 AuthorizedPolicyWriter.projectManagementPins(context, authority, plan.pins) &&
                 KioskController.projectRemote(context, authority, plan.kiosk.config,

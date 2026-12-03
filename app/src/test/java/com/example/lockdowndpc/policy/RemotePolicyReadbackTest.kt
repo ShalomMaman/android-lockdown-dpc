@@ -107,15 +107,20 @@ class RemotePolicyReadbackTest {
         assertEquals(listOf("journal-write-failed"), errors)
     }
 
-    private class DnsHandoff : HomeFilterPolicyTest.FakeGateway() {
-        val config = FamilyFilter.tailscaleRoute("Ttest", HomeFilterPolicy.DEFAULT_LOGIN_URL, "Fixture", "")
+    private class DnsHandoff(
+        private val config: HomeFilterPolicy.Config =
+            FamilyFilter.tailscaleRoute("Ttest", HomeFilterPolicy.DEFAULT_LOGIN_URL, "Fixture", "")
+    ) : HomeFilterPolicyTest.FakeGateway() {
         val dnsSetting = "UseTailscaleDNSSettings"
         val errors = mutableListOf<String>()
         var tunnelUp = true
+        var unrelatedTunnelUp = false
         var dnsWorks = false
+        var finalDnsWorks = true
         var refuseDnsRelease = false
-        var lookups = 0
+        val lookups = mutableListOf<Any?>()
         var finished = false
+        private var handoff = HomeFilterPolicy.DnsHandoff.NONE
         private val settings = HomeFilterPolicy.Settings(config, true, null, false).requestDisable()
 
         init {
@@ -124,14 +129,26 @@ class RemotePolicyReadbackTest {
             managed.putAll(config.routing().restrictions())
         }
 
-        override fun vpnConnected(): Boolean = tunnelUp
+        override fun dnsHandoff() = handoff
+
+        override fun saveDnsHandoff(handoff: HomeFilterPolicy.DnsHandoff): Boolean {
+            this.handoff = handoff
+            return true
+        }
+
+        override fun retiringTunnelConnected(tunnel: HomeFilterPolicy.RetiringTunnel): Boolean {
+            assertEquals(config.vpnPackage(), tunnel.packageName())
+            return tunnelUp
+        }
+
+        override fun vpnConnected(): Boolean = tunnelUp || unrelatedTunnelUp
 
         override fun resolvesNames(): Boolean {
             assertNull(vpnPackage)
             assertFalse(tunnelUp)
-            assertEquals("never", managed[dnsSetting])
-            lookups++
-            return dnsWorks
+            val setting = managed[dnsSetting]
+            lookups.add(setting)
+            return if (setting == "never") dnsWorks else finalDnsWorks
         }
 
         override fun setManagedConfig(packageName: String, changes: Map<String, Any>, enabled: Boolean): Boolean {
@@ -163,10 +180,11 @@ class RemotePolicyReadbackTest {
         assertNull(vpn.vpnPackage)
         assertEquals(listOf("home-filter:vpn-handoff-pending"), vpn.errors)
         assertEquals(mapOf(vpn.dnsSetting to "never"), vpn.managed)
-        assertEquals(0, vpn.lookups)
+        assertTrue(vpn.lookups.isEmpty())
         assertFalse(vpn.finished)
 
         vpn.tunnelUp = false
+        vpn.unrelatedTunnelUp = true
         assertFalse(vpn.reconcile())
         assertEquals(listOf("home-filter:dns-resolution-unverified"), vpn.errors)
         assertEquals(mapOf(vpn.dnsSetting to "never"), vpn.managed)
@@ -175,8 +193,29 @@ class RemotePolicyReadbackTest {
         vpn.dnsWorks = true
         assertTrue(vpn.reconcile())
         assertTrue(vpn.managed.isEmpty())
-        assertEquals(2, vpn.lookups)
+        assertEquals(listOf("never", "never", null), vpn.lookups)
         assertTrue(vpn.finished)
+    }
+
+    @Test fun theLastDnsProbeGatesBothTunnelTeardowns() {
+        for (vpn in listOf(DnsHandoff(), DnsHandoff(filter.config()))) {
+            vpn.tunnelUp = false
+            vpn.dnsWorks = true
+            vpn.finalDnsWorks = false
+
+            assertFalse(vpn.reconcile())
+            assertEquals(listOf("home-filter:dns-resolution-unverified"), vpn.errors)
+            assertNull(vpn.vpnPackage)
+            assertNull(vpn.managed[vpn.dnsSetting])
+            assertNull(vpn.lookups.last())
+            assertFalse(vpn.finished)
+            val failedLookups = vpn.lookups.size
+
+            vpn.finalDnsWorks = true
+            assertTrue(vpn.reconcile())
+            assertTrue(vpn.lookups.size > failedLookups)
+            assertTrue(vpn.finished)
+        }
     }
 
     @Test fun networkOffKeepsCleanupPendingWhenTheDnsSettingCannotBeReleased() {

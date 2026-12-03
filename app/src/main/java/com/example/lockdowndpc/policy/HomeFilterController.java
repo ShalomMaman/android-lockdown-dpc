@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.provider.Settings;
 
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 
@@ -232,11 +233,16 @@ public final class HomeFilterController {
             errors.add("home-filter:vpn-availability:" + exception.getClass().getSimpleName());
             return false;
         }
+        if (networkOff && !FamilyFilterStore.beginNetworkOff(context, dpm, admin)) {
+            errors.add("journal-write-failed");
+            return false;
+        }
+        String pendingPin = FamilyFilterStore.pendingPrivateDnsHost(context);
         return reconcileRemote(settings, Build.VERSION.SDK_INT, gateway, HomeFilterStore.retiredCas(context),
-                HomeFilterStore.retiredFilters(context), networkOff,
-                networkOff ? FamilyFilterStore.retiringPrivateDnsHost(context) : null,
+                HomeFilterStore.retiredFilters(context), networkOff, pendingPin,
                 () -> AuthorizedPolicyWriter.finishRemoteFilterReadback(context)
-                        && (!networkOff || FamilyFilterStore.finishNetworkOff(context)), errors);
+                        && (pendingPin == null || FamilyFilterStore.finishNetworkOff(context,
+                                gateway.storedPrivateDnsHost())), errors);
     }
 
     /**
@@ -252,18 +258,32 @@ public final class HomeFilterController {
      */
     static boolean reconcileRemote(HomeFilterPolicy.Settings settings, int sdk, HomeFilterPolicy.Gateway gateway,
                                    Set<String> retiredCas, Set<HomeFilterPolicy.Config> retiredFilters,
-                                   boolean networkOff, String retiredPrivateDnsHost,
+                                   boolean networkOff, String pendingPin,
                                    BooleanSupplier finish, List<String> errors) {
         HomeFilterPolicy.Config active = settings.enabled() ? settings.config() : null;
         Set<HomeFilterPolicy.Config> previous = new LinkedHashSet<>(retiredFilters);
         if (active == null && settings.configured()) {
             previous.add(settings.config());
         }
-        Set<String> dnsRoutes = new LinkedHashSet<>();
-        if (networkOff && active == null) {
+        HomeFilterPolicy.DnsHandoff handoff = gateway.dnsHandoff();
+        if (networkOff && HomeFilterPolicy.supportedOn(sdk) && active == null && !previous.isEmpty()) {
+            Set<String> dnsOverrides = new LinkedHashSet<>(handoff.dnsOverrides());
+            Set<HomeFilterPolicy.RetiringTunnel> tunnels = new LinkedHashSet<>(handoff.tunnels());
+            String livePackage = gateway.alwaysOnPackage();
             for (HomeFilterPolicy.Config retired : previous) {
-                if (retired.dnsOnly()) dnsRoutes.add(retired.vpnPackage());
+                String packageName = retired.vpnPackage();
+                boolean pinned = packageName.equals(livePackage);
+                if (pinned) tunnels.add(gateway.captureRetiringTunnel(packageName));
+                if (retired.dnsOnly() && (pinned || HomeFilterPolicy.hasManagedVpnDns(packageName, gateway))) {
+                    dnsOverrides.add(packageName);
+                }
             }
+            HomeFilterPolicy.DnsHandoff observed = new HomeFilterPolicy.DnsHandoff(tunnels, dnsOverrides);
+            if (!observed.equals(handoff) && !gateway.saveDnsHandoff(observed)) {
+                errors.add("journal-write-failed");
+                return false;
+            }
+            handoff = observed;
         }
         boolean verified = true;
         if (active != null) {
@@ -300,8 +320,10 @@ public final class HomeFilterController {
         }
         if (verified) {
             // Keep Tailscale DNS off through the handoff to the system resolver.
-            for (String packageName : dnsRoutes) {
-                if (!HomeFilterPolicy.switchOffVpnDns(packageName, gateway)) {
+            for (String packageName : handoff.dnsOverrides()) {
+                if (networkOff && (packageName.equals(gateway.alwaysOnPackage())
+                        || HomeFilterPolicy.hasManagedVpnDns(packageName, gateway))
+                        && !HomeFilterPolicy.switchOffVpnDns(packageName, gateway)) {
                     errors.add("home-filter:vpn-dns-disable-unverified");
                     return false;
                 }
@@ -331,30 +353,45 @@ public final class HomeFilterController {
             // Read the whole teardown back.
             verified = verifyReadback(settings, HomeFilterPolicy.reconcile(settings, sdk, gateway), errors);
         }
-        boolean clearPrivateDns = networkOff && active == null && retiredPrivateDnsHost != null;
-        if (verified && !dnsRoutes.isEmpty() && gateway.vpnConnected()) {
-            errors.add("home-filter:vpn-handoff-pending");
-            return false;
-        }
-        if (verified && clearPrivateDns && !HomeFilterPolicy.clearRetiredPrivateDns(retiredPrivateDnsHost, gateway)) {
-            errors.add("home-filter:private-dns-clear-unverified");
-            return false;
-        }
-        if (verified && (!dnsRoutes.isEmpty() || clearPrivateDns)) {
-            if (!gateway.resolvesNames()) {
+        if (verified && (!handoff.equals(HomeFilterPolicy.DnsHandoff.NONE) || pendingPin != null)) {
+            boolean dnsOnly = active != null && active.dnsOnly();
+            String activePackage = active == null ? null : active.vpnPackage();
+            for (HomeFilterPolicy.RetiringTunnel tunnel : handoff.tunnels()) {
+                if (!tunnel.packageName().equals(activePackage) && gateway.retiringTunnelConnected(tunnel)) {
+                    errors.add("home-filter:vpn-handoff-pending");
+                    return false;
+                }
+            }
+            String wantedPin = dnsOnly ? HomeFilterPolicy.dnsOnlyPlan(gateway).publicPin()
+                    : active == null ? gateway.publicFamilyHost() : null;
+            if (pendingPin != null && !(pendingPin.equalsIgnoreCase(wantedPin)
+                    ? gateway.privateDnsHostIs(wantedPin)
+                    : HomeFilterPolicy.clearRetiredPrivateDns(pendingPin, gateway))) {
+                errors.add("home-filter:private-dns-clear-unverified");
+                return false;
+            }
+            if (!handoff.dnsOverrides().isEmpty() && !gateway.resolvesNames()) {
                 errors.add("home-filter:dns-resolution-unverified");
                 return false;
             }
-            // Release the temporary setting only once the default network works
-            // without the VPN. Its DNS is now independent of app restrictions.
-            for (String packageName : dnsRoutes) {
+            for (String packageName : handoff.dnsOverrides()) {
+                // A verified DNS-only replacement can itself still require this setting.
+                if (dnsOnly && wantedPin != null && packageName.equals(activePackage)) continue;
                 if (!HomeFilterPolicy.releaseVpnDns(packageName, gateway)) {
                     errors.add("home-filter:previous-config-removal-unverified");
                     return false;
                 }
             }
+            if (active != null && !verifyReadback(settings, HomeFilterPolicy.inspect(settings, sdk, gateway), errors)) {
+                return false;
+            }
+            if (!gateway.resolvesNames()) {
+                errors.add("home-filter:dns-resolution-unverified");
+                return false;
+            }
         }
-        if (verified && !finish.getAsBoolean()) {
+        if (verified && (!finish.getAsBoolean() || (!handoff.equals(HomeFilterPolicy.DnsHandoff.NONE)
+                && !gateway.saveDnsHandoff(HomeFilterPolicy.DnsHandoff.NONE)))) {
             errors.add("journal-write-failed");
             return false;
         }
@@ -763,6 +800,46 @@ public final class HomeFilterController {
         }
 
         @Override
+        public HomeFilterPolicy.DnsHandoff dnsHandoff() {
+            return HomeFilterStore.dnsHandoff(context);
+        }
+
+        @Override
+        public boolean saveDnsHandoff(HomeFilterPolicy.DnsHandoff handoff) {
+            return HomeFilterStore.saveDnsHandoff(context, handoff);
+        }
+
+        @Override
+        public HomeFilterPolicy.RetiringTunnel captureRetiringTunnel(String packageName) {
+            ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
+            if (connectivity == null) throw new IllegalStateException("Missing connectivity service");
+            Network network = connectivity.getActiveNetwork();
+            NetworkCapabilities capabilities = network == null ? null : connectivity.getNetworkCapabilities(network);
+            // The package was still pinned when this pass took the snapshot. The
+            // public API does not expose another app's VPN owner UID.
+            long handle = capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    && packageName.equals(alwaysOnPackage()) ? network.getNetworkHandle() : 0;
+            return new HomeFilterPolicy.RetiringTunnel(packageName, bootCount(), handle);
+        }
+
+        @Override
+        public boolean retiringTunnelConnected(HomeFilterPolicy.RetiringTunnel tunnel) {
+            if (tunnel.packageName().equals(alwaysOnPackage())) return true;
+            int boot = bootCount();
+            if (tunnel.networkHandle() == 0 || (boot >= 0 && tunnel.bootCount() >= 0
+                    && boot != tunnel.bootCount())) return false;
+            ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
+            if (connectivity == null) throw new IllegalStateException("Missing connectivity service");
+            NetworkCapabilities capabilities =
+                    connectivity.getNetworkCapabilities(Network.fromNetworkHandle(tunnel.networkHandle()));
+            return capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        }
+
+        private int bootCount() {
+            return Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        }
+
+        @Override
         public boolean resolvesNames() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
             ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
@@ -801,8 +878,9 @@ public final class HomeFilterController {
             if (!network.equals(connectivity.getActiveNetwork())) return false;
             NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
             LinkProperties link = connectivity.getLinkProperties(network);
-            if (capabilities == null || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                    || link == null || link.getDnsServers().isEmpty()) return false;
+            if (capabilities == null) return false;
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true;
+            if (link == null || link.getDnsServers().isEmpty()) return false;
             String provider = dpm.getGlobalPrivateDnsMode(admin) == DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME
                     ? storedPrivateDnsHost() : null;
             return provider == null ? link.getPrivateDnsServerName() == null
@@ -840,14 +918,14 @@ public final class HomeFilterController {
         @Override
         public boolean setPrivateDnsHost(String host) {
             return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    && dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host)
+                    && FamilyFilterStore.installPrivateDnsPin(context, dpm, admin, host)
                         == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
         }
 
         @Override
         public boolean setPrivateDnsOpportunistic() {
             return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    && dpm.setGlobalPrivateDnsModeOpportunistic(admin)
+                    && FamilyFilterStore.setPrivateDnsAutomatic(context, dpm, admin)
                         == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
         }
 

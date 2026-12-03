@@ -286,6 +286,18 @@ public final class HomeFilterPolicy {
         default boolean resolvesNames() {
             return false;
         }
+        default DnsHandoff dnsHandoff() {
+            return DnsHandoff.NONE;
+        }
+        default boolean saveDnsHandoff(DnsHandoff handoff) {
+            return false;
+        }
+        default RetiringTunnel captureRetiringTunnel(String packageName) {
+            return new RetiringTunnel(packageName, -1, 0);
+        }
+        default boolean retiringTunnelConnected(RetiringTunnel tunnel) {
+            return false;
+        }
         /**
          * DNS-only: the public filtering host Private DNS should use right now
          * because the filter's own resolver is down, or null to use the tailnet's.
@@ -317,6 +329,12 @@ public final class HomeFilterPolicy {
         boolean setCa(String certificate, boolean install);
         boolean restrictionsMatch(boolean enabled);
         boolean setProfileRestrictions(boolean enabled);
+    }
+
+    record RetiringTunnel(String packageName, int bootCount, long networkHandle) {}
+
+    record DnsHandoff(Set<RetiringTunnel> tunnels, Set<String> dnsOverrides) {
+        static final DnsHandoff NONE = new DnsHandoff(Set.of(), Set.of());
     }
 
     static PackageState installedVpnState(LockdownPackages.SignerVerdict signer) {
@@ -466,22 +484,18 @@ public final class HomeFilterPolicy {
                         () -> gateway.setProxy(null), true) == State.CONFIRMED;
     }
 
+    static boolean hasManagedVpnDns(String packageName, Gateway gateway) {
+        Object current = gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING);
+        return "always".equals(current) || "never".equals(current);
+    }
+
     static boolean switchOffVpnDns(String packageName, Gateway gateway) {
-        try {
-            Object current = gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING);
-            if (!"always".equals(current) && !packageName.equals(gateway.alwaysOnPackage())) return true;
-        } catch (RuntimeException unreadable) {
-            return false;
-        }
         return verify(() -> "never".equals(gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING)),
                 () -> gateway.setManagedConfig(packageName, TAILSCALE_DNS_OFF, true), true) == State.CONFIRMED;
     }
 
     static boolean releaseVpnDns(String packageName, Gateway gateway) {
-        return verify(() -> {
-            Object setting = gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING);
-            return !"never".equals(setting) && !"always".equals(setting);
-        },
+        return verify(() -> !"never".equals(gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING)),
                 () -> gateway.setManagedConfig(packageName, TAILSCALE_DNS_OFF, false), true) == State.CONFIRMED;
     }
 
@@ -489,8 +503,6 @@ public final class HomeFilterPolicy {
         try {
             String current = gateway.storedPrivateDnsHost();
             if (!retiredHost.equalsIgnoreCase(current)) {
-                // A different provider belongs to another setting. An empty
-                // specifier can also be the result of an earlier reset.
                 return (current != null && !current.isEmpty()) || gateway.privateDnsOpportunistic();
             }
             return applyAndVerify(() -> {

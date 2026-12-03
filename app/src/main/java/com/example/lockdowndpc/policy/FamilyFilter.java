@@ -2,6 +2,7 @@ package com.example.lockdowndpc.policy;
 
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
@@ -251,7 +252,7 @@ public final class FamilyFilter {
     }
 
     static Result reconcile(int sdk, Settings settings, boolean previouslyApplied, HomeFilterMode homeFilter,
-                            Gateway gateway, BooleanSupplier recordAttempt, boolean networkOff) {
+                            Gateway gateway, BooleanSupplier recordAttempt, boolean deferPrivateDnsClear) {
         Settings wanted = settings == null ? Settings.OFF : settings;
         if (homeFilter == HomeFilterMode.FULL) {
             return new Result(Outcome.SUPERSEDED_BY_HOME_FILTER, "home-filter", false, previouslyApplied);
@@ -273,7 +274,7 @@ public final class FamilyFilter {
         try {
             return wanted.enabled()
                     ? apply(wanted.host(), previouslyApplied, gateway, recordAttempt)
-                    : clear(gateway, !networkOff);
+                    : clear(gateway, !deferPrivateDnsClear);
         } catch (RuntimeException failure) {
             return new Result(Outcome.FAILED, failure.getClass().getSimpleName().toLowerCase(Locale.ROOT),
                     true, true);
@@ -353,6 +354,10 @@ public final class FamilyFilter {
 
     /** The real platform gateway. Its calls throw below Android 10, which {@link #reconcile} never reaches. */
     public static Gateway android(DevicePolicyManager dpm, ComponentName admin, PackageManager packages) {
+        return android(dpm, admin, packages, null);
+    }
+
+    static Gateway android(DevicePolicyManager dpm, ComponentName admin, PackageManager packages, Context context) {
         return new Gateway() {
             @Override
             public int privateDnsMode() {
@@ -369,13 +374,15 @@ public final class FamilyFilter {
             @Override
             public int setPrivateDnsHost(String host) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw new UnsupportedOperationException();
-                return dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host);
+                return context == null ? dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host)
+                        : FamilyFilterStore.installPrivateDnsPin(context, dpm, admin, host);
             }
 
             @Override
             public int setPrivateDnsAutomatic() {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw new UnsupportedOperationException();
-                return dpm.setGlobalPrivateDnsModeOpportunistic(admin);
+                return context == null ? dpm.setGlobalPrivateDnsModeOpportunistic(admin)
+                        : FamilyFilterStore.setPrivateDnsAutomatic(context, dpm, admin);
             }
 
             @Override
