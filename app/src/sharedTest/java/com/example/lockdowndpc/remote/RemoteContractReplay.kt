@@ -32,7 +32,9 @@ internal class RemoteContractReplay(
     /** Every signed document: key ids, signatures, canonical payloads and payload schema results. */
     fun signedDocuments() {
         val release = RemoteVerifier(f.schema)
-        assertEquals(f.keys.values.map { it.asObject().text("keyId") }.toSet(), RemoteVerifier.TEST_KEY_IDS)
+        val adminId = RemoteCrypto.keyId(f.offlineAdminSpki)
+        assertEquals(f.keys.values.map { it.asObject().text("keyId") }.toSet() + adminId, RemoteVerifier.TEST_KEY_IDS)
+        assertFalse(release.permitsKeyId(adminId))
         for (raw in f.keys.values) {
             val key = raw.asObject()
             assertEquals(key.text("keyId"), RemoteCrypto.keyId(key.text("spki")))
@@ -72,13 +74,14 @@ internal class RemoteContractReplay(
         val body = mapOf("schemaVersion" to 1L, "type" to "keyset", "fleetId" to f.binding.fleetId,
             "keySetVersion" to 1L, "serverKey" to server, "serverUrl" to "https://sync.example.org",
             "fleetPolicyKeys" to listOf(policy))
-        for (raw in f.keys.values) {
-            val key = raw.asObject()
-            val spki = key.text("spki")
+        val fixtureKeys = f.keys.values.map { it.asObject().text("spki") } + f.offlineAdminSpki
+        for (spki in fixtureKeys) {
+            val id = RemoteCrypto.keyId(spki)
             assertEquals("doc-key-unknown", failure {
-                release.bootstrap(key.text("keyId"), spki, RemoteBinding(f.binding.fleetId, rootId))
+                release.bootstrap(id, spki, RemoteBinding(f.binding.fleetId, rootId))
             }?.code)
-            for ((field, value) in mapOf("successorRoot" to spki, "serverKey" to spki, "fleetPolicyKeys" to listOf(spki))) {
+            for ((field, value) in mapOf("successorRoot" to spki, "serverKey" to spki,
+                "fleetPolicyKeys" to listOf(spki), "offlineAdminKey" to spki)) {
                 val payload = WireJson.canonical(body + (field to value))
                 val signature = Signature.getInstance("SHA256withECDSA").run {
                     initSign(root.private)
@@ -91,7 +94,7 @@ internal class RemoteContractReplay(
                     release.authenticate(RemoteDocument(DocumentType.KEY_SET, envelope), RemoteTrust(rootSpki), f.binding)
                 }
                 val path = if (field == "fleetPolicyKeys") "/fleetPolicyKeys/0" else "/$field"
-                assertEquals(key.text("keyId"), RemoteFailure("doc-field-invalid", path), denied)
+                assertEquals(id, RemoteFailure("doc-field-invalid", path), denied)
             }
         }
     }

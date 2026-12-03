@@ -161,6 +161,19 @@ class FleetAdminTest(unittest.TestCase):
         self.run_cli("keyset", *self.keyset_args(self.root_key[0]), "--force", status=2)
         self.assertEqual(self.root_key[0].read_bytes(), before)
 
+    def test_keyset_issues_a_distinct_offline_administrator_key(self):
+        admin = self.make_key("offline-admin")
+        self.run_cli("keyset", *self.keyset_args(), "--offline-admin-public-key", admin[1])
+        document = self.assert_envelope(self.keyset_file, self.root_key)
+        self.assertEqual(document["offlineAdminKey"], b64url(admin[2]))
+        self.assertEqual(document["fleetPolicyKeys"], [b64url(self.policy_key[2])])
+        for existing in (self.root_key, self.server_key, self.policy_key):
+            result = self.run_cli("keyset", *self.keyset_args(), "--force",
+                                  "--offline-admin-public-key", existing[1], status=2)
+            self.assertIn("must be distinct", result.stderr)
+        self.run_cli("keyset", *self.keyset_args(), "--force")
+        self.assertNotIn("offlineAdminKey", self.assert_envelope(self.keyset_file, self.root_key))
+
     def test_keyset_rejects_wrong_curve_key_roles_and_fixture_keys(self):
         policy = self.directory / "fixture.pub"
         policy.write_bytes(b"-----BEGIN PUBLIC KEY-----\n"

@@ -127,7 +127,7 @@ class RemoteContractTest {
             "re-anchor" to setOf("signer", "envelope", "cases"),
             "recovery" to setOf("testCode", "boot", "elapsedMs", "callsMadeOnPolicyThread", "initial", "cases"),
             "refusals" to setOf("notice", "report", "cases"),
-            "offline-admin" to setOf("notice", "binding", "policyKeySpki", "ephemeral", "challenge", "sharedSha256",
+            "offline-admin" to setOf("notice", "binding", "adminKeySpki", "ephemeral", "challenge", "sharedSha256",
                 "codes")
         )
         assertEquals(replayed.keys.map { "$it.json" }.toSet(), f.vectorFiles())
@@ -168,7 +168,7 @@ class RemoteContractTest {
         assertEquals(listOf("RemoteVerifier.kt"), mentions)
         val verifier = File(f.mainSources, "com/example/lockdowndpc/remote/RemoteVerifier.kt").readText()
         assertTrue(verifier.contains("private val allowFixtureKeys: Boolean = false"))
-        assertEquals(13, RemoteVerifier.TEST_KEY_IDS.size)
+        assertEquals(14, RemoteVerifier.TEST_KEY_IDS.size)
         val readme = f.readme
         for (id in RemoteVerifier.TEST_KEY_IDS) assertTrue(id, readme.contains("`$id`"))
     }

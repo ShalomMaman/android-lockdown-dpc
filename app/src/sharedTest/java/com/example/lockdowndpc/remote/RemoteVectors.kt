@@ -21,6 +21,7 @@ internal open class RemoteVectors(private val readVector: (String) -> String, sc
     val schema = RemoteSchema(schemaBytes)
     val signed = vectors("signed-documents")
     val keys = signed.obj("keys")
+    val offlineAdminSpki = vectors("offline-admin").text("adminKeySpki")
     val signedDocs = signed.obj("documents")
     val sync = vectors("sync")
     val hashes = vectors("hashes")
@@ -46,7 +47,7 @@ internal open class RemoteVectors(private val readVector: (String) -> String, sc
         val doc = doc(keyset)
         return RemoteTrust(keys.obj(root).text("spki"), doc["successorRoot"] as String?,
             doc.number("keySetVersion"), doc.items("fleetPolicyKeys").map { it as String },
-            doc.text("serverKey"), doc.text("serverUrl"))
+            doc.text("serverKey"), doc.text("serverUrl"), doc["offlineAdminKey"] as String?)
     }
 
     fun mac(bytes: ByteArray, create: Boolean = false): ByteArray =

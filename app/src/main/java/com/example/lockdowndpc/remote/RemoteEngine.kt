@@ -416,7 +416,7 @@ internal class RemoteEngine(
         failure?.let { return it }
         if (lost || !recoveryConverged || state.policy == null) return POLICY_UNAVAILABLE
         val trust = state.trust
-        if (state.binding == null || trust == null || trust.version == 0L || trust.policyKeys.isEmpty()) {
+        if (state.binding == null || trust == null || trust.version == 0L || trust.offlineAdminKey == null) {
             return ADMIN_UNAVAILABLE
         }
         if (!now.known) return ADMIN_CLOCK_UNAVAILABLE
@@ -467,7 +467,7 @@ internal class RemoteEngine(
         }
         val binding = requireNotNull(state.binding)
         val grant = try {
-            OfflineAdmin.verify(challenge, binding, requireNotNull(state.trust).policyKeys, code)
+            OfflineAdmin.verify(challenge, binding, requireNotNull(state.trust?.offlineAdminKey), code)
         } catch (_: Exception) {
             null
         }

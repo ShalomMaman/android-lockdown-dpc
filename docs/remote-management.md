@@ -914,15 +914,17 @@ few minutes) the console offers a separate, timed path. It never weakens
 
 1. The console's **Offline admin code** entry (from the kiosk gesture, next
    to Recovery) shows the device ID and a one-time 56-character challenge.
-2. The owner runs `fleet_admin.py admin-code` on the laptop with a fleet
-   policy private key, the fleet and device IDs and the challenge, and chooses
+2. The owner runs `fleet_admin.py admin-code` on the laptop with the dedicated
+   offline administrator private key, the fleet and device IDs and the challenge, and chooses
    the scopes and minutes. The tool prints a 20-character code.
-3. The device verifies the code against the fleet policy public keys from its
-   committed key set and opens the window. When the window ends, the next
-   pass enforces the committed policy again.
+3. The device verifies the code against `offlineAdminKey` from its committed
+   keyset and arms the closing job before opening the window. After expiry it
+   retries closure until committed policy read-back verifies.
 
-The window's scopes are `kiosk`, `wifi` and `settings`. It lasts 1 to 60
-minutes, is single-use and is bound to this boot and the committed policy.
+The window's scopes are `kiosk`, `wifi` and `settings`, with `kiosk` as the
+default. It lasts 1 to 60 minutes and is bound to the boot, committed
+generation and keyset version. A valid code retires its challenge and clears
+the shared attempt counter, including earlier recovery-code failures.
 The wire details are in the
 [contract](remote-contract/README.md#offline-administrator-code).
 

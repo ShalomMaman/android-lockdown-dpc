@@ -1186,6 +1186,9 @@
         "serverKey": {
           "$ref": "#/$defs/p256Spki"
         },
+        "offlineAdminKey": {
+          "$ref": "#/$defs/p256Spki"
+        },
         "serverUrl": {
           "$ref": "#/$defs/serverUrl"
         },

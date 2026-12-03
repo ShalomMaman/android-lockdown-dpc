@@ -13,7 +13,8 @@ internal data class RemoteTrust(
     val version: Long = 0,
     val policyKeys: List<String> = emptyList(),
     val server: String? = null,
-    val serverUrl: String? = null
+    val serverUrl: String? = null,
+    val offlineAdminKey: String? = null,
 ) {
     fun roots() = listOfNotNull(root, successor)
 
@@ -44,7 +45,8 @@ internal class RemoteVerifier(private val schema: RemoteSchema, private val allo
         fun rotatedTrust() = RemoteTrust(
             root = signer, successor = body["successorRoot"] as String?,
             version = keySetVersion, policyKeys = body.items("fleetPolicyKeys").map { it as String },
-            server = body.text("serverKey"), serverUrl = body.text("serverUrl")
+            server = body.text("serverKey"), serverUrl = body.text("serverUrl"),
+            offlineAdminKey = body["offlineAdminKey"] as String?,
         )
 
         companion object {
@@ -162,13 +164,18 @@ internal class RemoteVerifier(private val schema: RemoteSchema, private val allo
         val roots = trust.roots() + listOfNotNull(doc["successorRoot"] as String?)
         val servers = doc.text("serverKey")
         val policies = doc.items("fleetPolicyKeys").map { it as String }
+        val admin = doc["offlineAdminKey"] as String?
         val keys = listOf("serverKey" to servers) + policies.mapIndexed { i, key -> "fleetPolicyKeys/$i" to key } +
-            listOfNotNull((doc["successorRoot"] as String?)?.let { "successorRoot" to it })
+            listOfNotNull((doc["successorRoot"] as String?)?.let { "successorRoot" to it },
+                admin?.let { "offlineAdminKey" to it })
         for ((path, key) in keys) {
             if (!permitsKeyId(RemoteCrypto.keyId(key))) refuse("doc-field-invalid", "/$path")
         }
         if (servers in roots || servers in policies) refuse("doc-field-invalid", "/serverKey")
         if (policies.any { it in roots }) refuse("doc-field-invalid", "/fleetPolicyKeys")
+        if (admin != null && (admin in roots || admin in policies || admin == servers)) {
+            refuse("doc-field-invalid", "/offlineAdminKey")
+        }
     }
 
     companion object {
@@ -179,7 +186,7 @@ internal class RemoteVerifier(private val schema: RemoteSchema, private val allo
             "0N7UdpZGSywqoLCZa9dcI5BE7QtTB04SaEykPmwe74I", "yry0uOnre8zDLuLKEy0BbEzndWUotWqG1JSNz18Rh5o",
             "Ihuz3CXaARD5vI17XSYr3rE4zuHGSUphX-gk-9Nav70", "bBiF1hHDuE3iZhUHVRdArxFAUamsy29m94F8d7jc000",
             "Wt5dqGUiOGEOmQnsjREkEhaDTi-Gwutlowxos8oCfYw", "GcH_iCSKuBg3eIxngwpuYtYDy-GlCwjyfzHejbgNCZg",
-            "zFpgccW8b2hDsgIYtmCFrf3OcBrhtx8ahFN8skRU-Pg"
+            "zFpgccW8b2hDsgIYtmCFrf3OcBrhtx8ahFN8skRU-Pg", "yysGUOMOgJ6D-1yF-lUMIleouucg4IwrAuk4w2YXWL4"
         )
     }
 }

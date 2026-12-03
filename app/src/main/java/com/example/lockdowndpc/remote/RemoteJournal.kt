@@ -479,7 +479,7 @@ internal class RemoteJournal(
 private fun RemoteTrust.journalFields() = mapOf(
     "root" to root, "successor" to successor, "version" to version,
     "policies" to policyKeys, "server" to server, "serverUrl" to serverUrl
-)
+) + listOfNotNull(offlineAdminKey?.let { "offlineAdminKey" to it })
 
 internal object JournalCodec {
     private fun overrides(values: Set<RemoteOverride>) = values.map { it.code }.sorted()
@@ -540,7 +540,7 @@ internal object JournalCodec {
             trust = json.getValue("trust")?.asObject()?.let {
                 RemoteTrust(it.text("root"), it.getValue("successor") as String?, it.number("version"),
                     it.items("policies").map { key -> key as String }, it.getValue("server") as String?,
-                    it.getValue("serverUrl") as String?)
+                    it.getValue("serverUrl") as String?, it["offlineAdminKey"] as String?)
             },
             binding = json.getValue("binding")?.asObject()?.let { RemoteBinding(it.text("fleet"), it.text("device")) },
             policy = json.getValue("policy")?.asObject()?.let {

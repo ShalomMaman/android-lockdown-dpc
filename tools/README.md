@@ -297,6 +297,8 @@ records, credentials and signed outputs outside the checkout.
 - `keyset` signs the supplied public keys and server URL with the fleet root.
   Save the displayed root fingerprint for provisioning and keep the trusted
   root public PEM for use with `policy` and `recovery`.
+  Add `--offline-admin-public-key` to authorize a dedicated offline administrator
+  key. To revoke it, omit it in the next higher-version keyset.
 - `tickets` and `bench-code` accept `--devices`, a JSON array of objects with
   `identityType` (`serial` or `enrollmentSpecificId`), `identity` and
   `firmwareFamily`. Supply one device for `bench-code`. The tool writes
@@ -345,17 +347,18 @@ records, credentials and signed outputs outside the checkout.
   bytes.
   See the [re-anchor contract](../docs/remote-contract/README.md#console-re-anchor).
 - `admin-code` answers the tablet's offline administrator challenge. Pass
-  a fleet policy private key (`--private-key`, the same key that `policy`
-  uses), `--fleet-id`, `--device-id=<id>` and `--challenge "<56 characters>"`
-  exactly as the tablet shows them. Spaces and lower case are accepted.
+  `--offline-admin-private-key` for the active keyset's `offlineAdminKey`,
+  `--fleet-id`, `--device-id=<id>` and `--challenge "<56 characters>"`.
+  Spaces and lower case are accepted. On POSIX systems the private key file
+  must deny all group and other access, for example mode `0600`.
   `--minutes` takes 1 to 60 (default 30). `--scope` takes `kiosk`, `wifi` or
-  `settings` and can be repeated; without it all three apply. Only the
+  `settings` and can be repeated. It defaults to `kiosk`. Only the
   20-character code reaches stdout. Type it on the tablet within 15 minutes of
   opening the challenge, and before the tablet reboots. See the
   [offline administrator contract](../docs/remote-contract/README.md#offline-administrator-code).
 
   ```powershell
-  py tools\fleet_admin.py admin-code --private-key <policy.pem> --key-passphrase-env DG_POLICY_PASS --fleet-id <fleet> --device-id=<id> --challenge "<56 characters>" --minutes 30 --scope kiosk --scope wifi
+  py tools\fleet_admin.py admin-code --offline-admin-private-key <admin.pem> --key-passphrase-env DG_ADMIN_PASS --fleet-id <fleet> --device-id=<id> --challenge "<56 characters>" --minutes 30 --scope kiosk --scope wifi
   ```
 
 The offline enrolment record uses `fleetId`, `deviceId`, `ticketSha256`

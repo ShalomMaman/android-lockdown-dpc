@@ -42,6 +42,7 @@ when a vector file or section is added without a Kotlin test that replays it.
 | `review-policy` | `Wt5dqGUiOGEOmQnsjREkEhaDTi-Gwutlowxos8oCfYw` |
 | `review-server` | `GcH_iCSKuBg3eIxngwpuYtYDy-GlCwjyfzHejbgNCZg` |
 | `reanchor-root` | `zFpgccW8b2hDsgIYtmCFrf3OcBrhtx8ahFN8skRU-Pg` |
+| `offline-admin` | `yysGUOMOgJ6D-1yF-lUMIleouucg4IwrAuk4w2YXWL4` |
 
 ## Wire decisions for review
 
@@ -50,7 +51,7 @@ when a vector file or section is added without a Kotlin test that replays it.
   and `fleetPolicyVersion` alongside it. The optional `auditNote`
   carries the section 4.6 exception note. A keyset has implicit fleet-wide
   binding and carries at least one `fleetPolicyKeys` entry, a `serverKey`,
-  a `serverUrl` and an optional `successorRoot`. Recovery uses `deviceId`,
+  a `serverUrl`, and optional `successorRoot` and `offlineAdminKey` fields. Recovery uses `deviceId`,
   `recoveryVersion`, `salt` and `verifier`. Commands use `deviceId`, `sequence`, `nonce`
   and `kind`. The reserved Later names beyond the design's explicit
   examples are representative spellings grouped by section 14. The closed
@@ -109,7 +110,8 @@ when a vector file or section is added without a Kotlin test that replays it.
   the fleet binding for a recognized document type. The server key must be
   distinct from the root and successor roots and from all fleet policy
   keys. Fleet policy keys also sign recovery and must be distinct from
-  those roots. A collision reports `doc-field-invalid`.
+  those roots. The offline administrator key must be distinct from all of
+  these roles. A collision reports `doc-field-invalid`.
   The highest admissible listed fleet policy is selected. Once it advances
   the floor, lower authenticated candidates report rollback. Only an
   accepted keyset changes the active keys. When the named successor signs
@@ -441,8 +443,10 @@ then returns to `REMOTE`.
 A REMOTE device with no network can open a short, scoped administrator
 window from a code the owner computes offline. `protocol.json`
 `offlineAdmin` fixes every constant; `vectors/offline-admin.json` is the
-golden case. No secret is stored on the device and no schema or server
-change is needed.
+golden case. The optional P-256 `offlineAdminKey` in the root-signed keyset
+authorizes offline administrator codes. A device with that field absent
+refuses them. A higher-version keyset can replace or omit the key while
+keeping the policy-signing keys in place.
 
 - **Challenge (device to laptop, 56 characters).** The console generates an
   ephemeral P-256 key pair in memory and shows
@@ -451,30 +455,34 @@ change is needed.
   byte of `SHA-256(x || deviceTag)`. The tool refuses a typo, another device
   or fleet, and an x that is not on the curve. The challenge lives only in the
   device process. It expires after 15 minutes of elapsed time, on a reboot,
-  and when a code is checked against it.
+  and when a valid code is checked against it.
 - **Code (laptop to device, 20 characters).** `fleet_admin.py admin-code`
-  runs ECDH between a fleet policy private key (any key in the active key
-  set's `fleetPolicyKeys`) and the device's point. It then derives
+  runs ECDH between the private key for the active `offlineAdminKey` and the
+  device's point. It then derives
   `K = HKDF-SHA256(salt = domain, ikm = shared x,
-  info = canonical([domain, fleetId, deviceId, keyId(policy SPKI), b64url(x)]))`
+  info = canonical([domain, fleetId, deviceId, keyId(offline admin SPKI), b64url(x)]))`
   and prints `crockford(scopeBits || minutes || HMAC-SHA256(K, domain || 0x00 || scopeBits || minutes)[:10])`.
-  The device tries each policy key it holds and compares in constant time.
+  The device uses its active `offlineAdminKey` and compares in constant time.
   Crockford decoding reads `O` as `0` and `I`/`L` as `1`, and ignores spaces
   and hyphens.
-- **Scopes.** `kiosk` (1) projects the kiosk as `OFF`, `wifi` (2) clears
-  `wifi_configuration` and `settings` (4) clears `app_control_settings`.
-  The home-filter and family-filter floors still apply. Minutes are 1 to 60;
-  the tool defaults to 30.
-- **Window.** The window is a device-local overlay applied by
-  `ensureProjected()`, outside the target generation, so the verified
-  generation the server sees does not move. It is stored apart from the
-  journal and is live only in the same boot, before its elapsed-time deadline
-  and while the same committed policy is in force. It closes on the deadline,
-  a reboot, a newer policy, a recovery or re-anchor commit, or the owner's
-  "end now". A scheduled job runs the closing pass at the deadline.
+- **Scopes.** `kiosk` (1) projects the kiosk as `OFF` and keeps its required
+  controls. `wifi` (2) relaxes `wifi_configuration`, including the kiosk's
+  Wi-Fi configuration requirement. `settings` (4) relaxes `app_control_settings`.
+  The home-filter and family-filter requirements still apply. Minutes are 1
+  to 60. The defaults are 30 minutes and `kiosk` scope.
+- **Window.** `ensureProjected()` applies the temporary policy after the
+  deadline job is armed. The target generation stays the same. Its verified
+  record is cleared before applying the temporary policy and recorded again
+  after committed-policy read-back succeeds. The window is tied to the same
+  boot, elapsed-time deadline, committed generation and keyset version.
+  A deadline, unavailable clock, changed policy, changed keyset, recovery
+  change, re-anchor or manual end starts closure. The stored closure record
+  stays pending until read-back verifies. The job retries with backoff, and
+  app startup, boot and sync also retry a pending close.
 - **Attempts.** Every attempt is counted durably in the recovery-code
   lockout (`PinLockoutPolicy`) before the code is compared. The lockout is
-  shared with the recovery code.
+  shared with the recovery code. A valid administrator code clears the shared
+  count, including earlier recovery-code failures.
 - **Audit.** The device records `remote.offline.admin.opened`, `.closed` and
   `.refused` (with a reason) locally. They reach the server in the next
   report's `auditCodes`.

@@ -28,16 +28,15 @@ import javax.crypto.spec.SecretKeySpec
  * 1. The device makes a throwaway P-256 key pair in memory and shows the
  *    x-coordinate of its public half as the challenge (56 characters, typed on
  *    the owner's laptop).
- * 2. `tools/fleet_admin.py admin-code` does ECDH between that point and a fleet
- *    policy private key, derives a key bound to the fleet, the device, the
- *    policy key and the challenge, and prints a 20-character code: the chosen
+ * 2. `tools/fleet_admin.py admin-code` does ECDH between that point and the
+ *    offline administrator private key, derives a key bound to the fleet, the device,
+ *    the administrator key and the challenge, and prints a 20-character code: the chosen
  *    scopes, the minutes and an 80-bit tag.
- * 3. The device does ECDH with its ephemeral private key and each fleet policy
+ * 3. The device does ECDH with its ephemeral private key and the offline administrator
  *    public key of its active key set, and accepts a code whose tag matches.
  *
  * Nothing secret is stored on the device: the ephemeral private key lives only
- * in memory, for one challenge, and dies with the process. The fleet policy
- * public keys already arrived in the root-signed key set.
+ * in memory for one challenge. The administrator public key arrives in the root-signed key set.
  */
 internal object OfflineAdmin {
     const val DOMAIN = "dg-offline-admin/1"
@@ -129,30 +128,16 @@ internal object OfflineAdmin {
         return encode(head + tag(shared, binding, adminSpki, x, head))
     }
 
-    /**
-     * The grant [entered] carries when one of [policyKeys] produced it for this
-     * challenge and binding, else null. Every key is tried and every tag is
-     * compared in constant time.
-     */
-    fun verify(challenge: Challenge, binding: RemoteBinding, policyKeys: List<String>, entered: String): Grant? {
+    /** The grant for this challenge and binding, after a constant-time tag comparison. */
+    fun verify(challenge: Challenge, binding: RemoteBinding, adminSpki: String, entered: String): Grant? {
         val bytes = decode(normalize(entered), CODE_BYTES) ?: return null
         val bits = bytes[0].toInt() and 255
         val minutes = bytes[1].toInt() and 255
         if (bits == 0 || bits and Scope.ALL_BITS.inv() != 0 || minutes !in 1..MAX_MINUTES) return null
         val head = bytes.copyOf(2)
         val presented = bytes.copyOfRange(2, CODE_BYTES)
-        var matched = false
-        for (key in policyKeys) {
-            val expected = try {
-                tag(challenge.shared(key), binding, key, challenge.x, head)
-            } catch (_: RuntimeException) {
-                continue
-            } catch (_: java.security.GeneralSecurityException) {
-                continue
-            }
-            matched = MessageDigest.isEqual(expected, presented) or matched
-        }
-        return if (matched) Grant(Scope.fromBits(bits), minutes) else null
+        val expected = tag(challenge.shared(adminSpki), binding, adminSpki, challenge.x, head)
+        return if (MessageDigest.isEqual(expected, presented)) Grant(Scope.fromBits(bits), minutes) else null
     }
 
     private fun tag(shared: ByteArray, binding: RemoteBinding, adminSpki: String, x: ByteArray, head: ByteArray): ByteArray {

@@ -43,9 +43,11 @@ class FleetError(ValueError):
     """An operator-facing refusal with no credential values."""
 
 
+FIXTURE_VECTORS = CONTRACT / "vectors"
+OFFLINE_ADMIN_FIXTURE_SPKI = decode(load(FIXTURE_VECTORS / "offline-admin.json")["adminKeySpki"])
 FIXTURE_KEY_IDS = frozenset(
-    key["keyId"] for key in load(CONTRACT / "vectors" / "signed-documents.json")["keys"].values()
-)
+    key["keyId"] for key in load(FIXTURE_VECTORS / "signed-documents.json")["keys"].values()
+) | {b64url(hashlib.sha256(OFFLINE_ADMIN_FIXTURE_SPKI).digest())}
 IDENTITY_TYPES = {"serial", "enrollmentSpecificId"}
 MAX_INPUT_BYTES = 4 * 1024 * 1024
 DEFAULT_REVOCATION_MAX_AGE_DAYS = 7
@@ -168,13 +170,16 @@ def header(fleet: str, kind: str) -> dict:
 
 def checked_key_roles(document: dict, root: str) -> None:
     successor = document.get("successorRoot")
+    admin = document.get("offlineAdminKey")
     roles = [root, document["serverKey"], *document["fleetPolicyKeys"]]
     if successor is not None:
         roles.append(successor)
+    if admin is not None:
+        roles.append(admin)
     for role in roles:
         key_id(decode(role))
     if len(set(roles)) != len(roles):
-        raise FleetError("the root, successor, server and fleet policy keys must be distinct")
+        raise FleetError("the root, successor, server, fleet policy and offline administrator keys must be distinct")
 
 
 def keyset(args: argparse.Namespace) -> None:
@@ -182,6 +187,8 @@ def keyset(args: argparse.Namespace) -> None:
     public_inputs = [*args.policy_public_key, args.server_public_key]
     if args.successor_root_public_key:
         public_inputs.append(args.successor_root_public_key)
+    if args.offline_admin_public_key:
+        public_inputs.append(args.offline_admin_public_key)
     check_output(args.output, *public_inputs)
     document = {
         **header(args.fleet_id, "keyset"),
@@ -192,6 +199,8 @@ def keyset(args: argparse.Namespace) -> None:
     }
     if args.successor_root_public_key is not None:
         document["successorRoot"] = public_spki(args.successor_root_public_key)
+    if args.offline_admin_public_key is not None:
+        document["offlineAdminKey"] = public_spki(args.offline_admin_public_key)
     checked_key_roles(document, b64url(key.spki))
     emit(args, document, key)
     print(f"Signed key set version {args.key_set_version}. Root fingerprint {key.fingerprint}")
@@ -713,11 +722,11 @@ def admin_challenge_x(text: str, fleet: str, device: str) -> bytes:
     return x
 
 
-def admin_code(shared: bytes, fleet: str, device: str, policy_spki: str, x: bytes,
+def admin_code(shared: bytes, fleet: str, device: str, admin_spki: str, x: bytes,
                scopes: int, minutes: int) -> str:
     if len(shared) != 32 or not 1 <= scopes <= sum(ADMIN_SCOPES.values()) or not 1 <= minutes <= ADMIN_MAX_MINUTES:
         raise FleetError("invalid offline admin grant")
-    info = canonical([ADMIN_DOMAIN, fleet, device, b64url(hashlib.sha256(decode(policy_spki)).digest()), b64url(x)])
+    info = canonical([ADMIN_DOMAIN, fleet, device, b64url(hashlib.sha256(decode(admin_spki)).digest()), b64url(x)])
     domain = ADMIN_DOMAIN.encode("ascii")
     # HKDF-SHA256 (RFC 5869) with the domain as salt, one 32-byte output block.
     prk = hmac.new(domain, shared, hashlib.sha256).digest()
@@ -743,7 +752,7 @@ def admin_shared_secret(private_key: Path, passin: str, x: bytes) -> bytes:
 
 
 def admin_scopes(values: list[str] | None) -> int:
-    names = values or list(ADMIN_SCOPES)
+    names = values or [OFFLINE_ADMIN["defaultScope"]]
     unknown = sorted(set(names) - ADMIN_SCOPES.keys())
     if unknown:
         raise FleetError(f"unknown scope: {', '.join(unknown)} (choose from {', '.join(ADMIN_SCOPES)})")
@@ -759,21 +768,23 @@ def admin_code_command(args: argparse.Namespace) -> None:
     if not 1 <= args.minutes <= ADMIN_MAX_MINUTES:
         raise FleetError(f"--minutes must be 1 to {ADMIN_MAX_MINUTES}")
     scopes = admin_scopes(args.scope)
-    path = args.private_key.expanduser().resolve()
+    path = args.offline_admin_private_key.expanduser().resolve()
     if not path.is_file() or path.is_relative_to(CONTRACT.parents[1]):
-        raise FleetError("--private-key must name a PEM file outside the checkout")
+        raise FleetError("--offline-admin-private-key must name a PEM file outside the checkout")
+    if os.name != "nt" and path.stat().st_mode & 0o077:
+        raise FleetError("the offline administrator private key must deny all group and other access")
     passin = publish_update.openssl_passin(args.key_passphrase_env)
     try:
         spki = attestation.openssl(["pkey", "-inform", "PEM", "-in", str(path), "-passin", passin,
                                     "-pubout", "-outform", "DER"])
     except attestation.AttestationError:
         raise FleetError("OpenSSL could not read the private PEM; check the key and passphrase variable") from None
-    policy_spki = require_p256(spki)
+    admin_spki = require_p256(spki)
     x = admin_challenge_x(args.challenge, args.fleet_id, args.device_id)
-    code = admin_code(admin_shared_secret(path, passin, x), args.fleet_id, args.device_id, policy_spki,
+    code = admin_code(admin_shared_secret(path, passin, x), args.fleet_id, args.device_id, admin_spki,
                       x, scopes, args.minutes)
     names = ", ".join(name for name, bit in ADMIN_SCOPES.items() if scopes & bit)
-    print(f"Offline admin code for {args.minutes} minute(s): {names}. Policy key {key_id(spki)}.",
+    print(f"Offline admin code for {args.minutes} minute(s): {names}. Administrator key {key_id(spki)}.",
           file=sys.stderr)
     print(" ".join(code[at:at + 4] for at in range(0, len(code), 4)))
 
@@ -815,6 +826,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     keys.add_argument("--server-url", required=True)
     keys.add_argument("--server-public-key", type=Path, required=True, help="PEM server public key")
     keys.add_argument("--policy-public-key", action="append", type=Path, required=True, help="PEM policy public key")
+    keys.add_argument("--offline-admin-public-key", type=Path, help="PEM offline administrator public key")
     keys.add_argument("--successor-root-public-key", type=Path, help="PEM successor root public key")
     keys.set_defaults(run=keyset)
 
@@ -865,8 +877,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
     admin = subcommands.add_parser(
         "admin-code", help="Answer a remote tablet's offline admin challenge with a one-use code")
-    admin.add_argument("--private-key", required=True, type=Path,
-                       help="External PEM private key of a fleet policy key in the tablet's key set")
+    admin.add_argument("--offline-admin-private-key", "--private-key", required=True, type=Path,
+                       help="External PEM private key for offlineAdminKey in the tablet's key set")
     admin.add_argument("--key-passphrase-env", metavar="NAME", help="Environment variable read by OpenSSL")
     admin.add_argument("--fleet-id", required=True)
     admin.add_argument("--device-id", required=True, help="The tablet's device ID (shown under the challenge)")
@@ -874,7 +886,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     admin.add_argument("--minutes", type=int, default=ADMIN_DEFAULT_MINUTES,
                        help=f"Window length, 1 to {ADMIN_MAX_MINUTES} (default %(default)s)")
     admin.add_argument("--scope", action="append", choices=list(ADMIN_SCOPES),
-                       help="What the window opens (repeatable; default: all of " + ", ".join(ADMIN_SCOPES) + ")")
+                       help=f"Window scope (repeatable; default: {OFFLINE_ADMIN['defaultScope']})")
     admin.set_defaults(run=admin_code_command)
     return parser.parse_args(argv)
 

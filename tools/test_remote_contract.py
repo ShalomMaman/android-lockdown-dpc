@@ -156,7 +156,10 @@ def keyset_role_error(document, trusted_roots):
         roots.add(document["successorRoot"])
     policy_keys = set(document["fleetPolicyKeys"])
     server_key = document["serverKey"]
+    admin_key = document.get("offlineAdminKey")
     if server_key in roots or server_key in policy_keys or roots & policy_keys:
+        return FIELD_INVALID
+    if admin_key is not None and admin_key in roots | policy_keys | {server_key}:
         return FIELD_INVALID
     return None
 

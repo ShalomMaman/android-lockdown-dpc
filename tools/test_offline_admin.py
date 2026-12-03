@@ -69,6 +69,9 @@ class VectorTest(unittest.TestCase):
     def test_protocol_constants(self):
         spec = PROTOCOL["offlineAdmin"]
         self.assertEqual("dg-offline-admin/1", spec["domain"])
+        self.assertEqual("active-keyset-offlineAdminKey", spec["deviceKey"])
+        self.assertTrue(spec["keyRequired"])
+        self.assertEqual("kiosk", spec["defaultScope"])
         self.assertEqual(56, spec["challenge"]["characters"])
         self.assertEqual(20, spec["code"]["characters"])
         self.assertEqual({"kiosk": 1, "wifi": 2, "settings": 4}, spec["scopes"])
@@ -82,12 +85,12 @@ class VectorTest(unittest.TestCase):
         self.assertEqual(multiply(scalar, G)[0].to_bytes(32, "big"), x)
         self.assertEqual(VECTOR["challenge"], challenge_for(x, fleet, device))
         self.assertEqual(x, fleet_admin.admin_challenge_x(VECTOR["challenge"], fleet, device))
-        shared = multiply(scalar, point_of(VECTOR["policyKeySpki"]))[0].to_bytes(32, "big")
+        shared = multiply(scalar, point_of(VECTOR["adminKeySpki"]))[0].to_bytes(32, "big")
         self.assertEqual(VECTOR["sharedSha256"], hashlib.sha256(shared).hexdigest())
         for case in VECTOR["codes"]:
             bits = fleet_admin.admin_scopes(case["scopes"])
             self.assertEqual(case["code"], fleet_admin.admin_code(
-                shared, fleet, device, VECTOR["policyKeySpki"], x, bits, case["minutes"]))
+                shared, fleet, device, VECTOR["adminKeySpki"], x, bits, case["minutes"]))
             self.assertEqual(20, len(case["code"]))
 
     def test_challenge_checks(self):
@@ -120,7 +123,7 @@ class VectorTest(unittest.TestCase):
         self.assertEqual(b"\x01\x02", fleet_admin.crockford_decode(fleet_admin.crockford_encode(b"\x01\x02"), 2))
 
     def test_scopes(self):
-        self.assertEqual(7, fleet_admin.admin_scopes(None))
+        self.assertEqual(1, fleet_admin.admin_scopes(None))
         self.assertEqual(2, fleet_admin.admin_scopes(["wifi", "wifi"]))
         with self.assertRaises(fleet_admin.FleetError):
             fleet_admin.admin_scopes(["adb"])
@@ -131,9 +134,11 @@ class CommandTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
-        self.key = self.root / "policy.pem"
+        self.key = self.root / "admin.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
                         "-out", str(self.key)], check=True, capture_output=True)
+        if os.name != "nt":
+            self.key.chmod(0o600)
         der = subprocess.run(["openssl", "pkey", "-in", str(self.key), "-pubout", "-outform", "DER"],
                              check=True, capture_output=True).stdout
         self.spki = b64url(der)
@@ -149,7 +154,7 @@ class CommandTest(unittest.TestCase):
     def run_tool(self, *extra, challenge=None):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = fleet_admin.main(["admin-code", "--private-key", str(self.key), "--fleet-id", self.fleet,
+            status = fleet_admin.main(["admin-code", "--offline-admin-private-key", str(self.key), "--fleet-id", self.fleet,
                                        "--device-id", self.device, "--challenge", challenge or self.challenge,
                                        *extra])
         return status, out.getvalue(), err.getvalue()
@@ -163,8 +168,8 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(0, status, err)
         printed = out.strip()
         self.assertRegex(printed, r"^([0-9A-Z]{4} ){4}[0-9A-Z]{4}$")
-        self.assertEqual(self.expected(7, 30), printed.replace(" ", ""))
-        self.assertIn("30 minute(s): kiosk, wifi, settings", err)
+        self.assertEqual(self.expected(1, 30), printed.replace(" ", ""))
+        self.assertIn("30 minute(s): kiosk.", err)
         # Only the code reaches stdout; nothing derived from the shared secret is printed.
         self.assertEqual(1, len(out.splitlines()))
 
@@ -189,10 +194,12 @@ class CommandTest(unittest.TestCase):
         try:
             subprocess.run(["openssl", "pkey", "-in", str(self.key), "-aes-256-cbc", "-passout",
                             "env:DG_TEST_ADMIN_PASS", "-out", str(protected)], check=True, capture_output=True)
+            if os.name != "nt":
+                protected.chmod(0o600)
             self.key = protected
             status, out, err = self.run_tool("--key-passphrase-env", "DG_TEST_ADMIN_PASS")
             self.assertEqual(0, status, err)
-            self.assertEqual(self.expected(7, 30), out.strip().replace(" ", ""))
+            self.assertEqual(self.expected(1, 30), out.strip().replace(" ", ""))
             os.environ["DG_TEST_ADMIN_PASS"] = "wrong"
             status, out, err = self.run_tool("--key-passphrase-env", "DG_TEST_ADMIN_PASS")
             self.assertEqual((2, ""), (status, out))
@@ -205,6 +212,15 @@ class CommandTest(unittest.TestCase):
         status, _, err = self.run_tool()
         self.assertEqual(2, status)
         self.assertIn("outside the checkout", err)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file permissions")
+    def test_private_key_with_group_or_other_access_is_refused(self):
+        for mode in (0o640, 0o604):
+            with self.subTest(mode=oct(mode)):
+                self.key.chmod(mode)
+                status, out, err = self.run_tool()
+                self.assertEqual((2, ""), (status, out))
+                self.assertIn("deny all group and other access", err)
 
 
 if __name__ == "__main__":

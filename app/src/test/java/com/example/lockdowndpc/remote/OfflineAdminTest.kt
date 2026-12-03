@@ -6,6 +6,7 @@ import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.Signature
 import java.security.interfaces.ECPrivateKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
@@ -18,6 +19,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -26,7 +28,7 @@ class OfflineAdminTest {
     private val f = RemoteFixtures
     private val vector = f.vectors("offline-admin")
     private val vectorBinding = vector.obj("binding").let { RemoteBinding(it.text("fleetId"), it.text("deviceId")) }
-    private val vectorKey = vector.text("policyKeySpki")
+    private val vectorKey = f.offlineAdminSpki
     private fun vectorChallenge(at: RemoteTime = RemoteTime(1, 0)) = OfflineAdmin.challengeFor(
         BigInteger(vector.obj("ephemeral").text("scalarHex"), 16),
         RemoteCrypto.decode(vector.obj("ephemeral").text("x")), at)
@@ -42,10 +44,10 @@ class OfflineAdminTest {
             val grant = OfflineAdmin.Grant(scopes(case), case.number("minutes").toInt())
             assertEquals(case.text("code"), OfflineAdmin.code(challenge.shared(vectorKey), vectorBinding, vectorKey,
                 challenge.x, grant))
-            assertEquals(grant, OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), case.text("code")))
+            assertEquals(grant, OfflineAdmin.verify(challenge, vectorBinding, vectorKey, case.text("code")))
             // Printed in groups, typed in lower case, with look-alikes: still the same code.
             val typed = OfflineAdmin.group(case.text("code")).lowercase().replace('0', 'o').replace('1', 'l')
-            assertEquals(grant, OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), typed))
+            assertEquals(grant, OfflineAdmin.verify(challenge, vectorBinding, vectorKey, typed))
         }
     }
 
@@ -53,15 +55,12 @@ class OfflineAdminTest {
         val code = vector.items("codes").first().asObject().text("code")
         val challenge = vectorChallenge()
         val other = RemoteBinding(vectorBinding.fleetId, RemoteCrypto.encode(RemoteCrypto.sha256(byteArrayOf(9))))
-        assertNull(OfflineAdmin.verify(challenge, other, listOf(vectorKey), code))
+        assertNull(OfflineAdmin.verify(challenge, other, vectorKey, code))
         assertNull(OfflineAdmin.verify(challenge, RemoteBinding("another-fleet", vectorBinding.deviceId),
-            listOf(vectorKey), code))
-        // Another fleet policy key, or a fresh challenge, gives another tag.
-        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(spki(key())), code))
-        assertNull(OfflineAdmin.verify(OfflineAdmin.issue(RemoteTime(1, 0)), vectorBinding, listOf(vectorKey), code))
-        // Any active policy key may have answered: the others are tried too.
-        assertNotNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(spki(key()), vectorKey), code))
-        assertNull(OfflineAdmin.verify(challenge, vectorBinding, emptyList(), code))
+            vectorKey, code))
+        // Another administrator key, or a fresh challenge, gives another tag.
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, spki(key()), code))
+        assertNull(OfflineAdmin.verify(OfflineAdmin.issue(RemoteTime(1, 0)), vectorBinding, vectorKey, code))
     }
 
     @Test fun alteredCodesAreRefused() {
@@ -70,14 +69,14 @@ class OfflineAdminTest {
         val bytes = requireNotNull(OfflineAdmin.decode(code, 12))
         for (index in bytes.indices) {
             val changed = bytes.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() }
-            assertNull("byte $index", OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey),
+            assertNull("byte $index", OfflineAdmin.verify(challenge, vectorBinding, vectorKey,
                 OfflineAdmin.encode(changed)))
         }
-        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), code.dropLast(1)))
-        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), code + "0"))
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, vectorKey, code.dropLast(1)))
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, vectorKey, code + "0"))
         // The last character carries four unused bits that must be zero.
         val last = OfflineAdmin.ALPHABET[OfflineAdmin.ALPHABET.indexOf(code.last()) or 1]
-        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), code.dropLast(1) + last))
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, vectorKey, code.dropLast(1) + last))
     }
 
     @Test fun scopeBitsAndMinutesAreBounded() {
@@ -93,7 +92,7 @@ class OfflineAdminTest {
         }
         // Out-of-range heads are refused before any tag is compared.
         for ((bits, minutes) in listOf(0 to 10, 8 to 10, 1 to 0, 1 to 61)) {
-            assertNull("$bits/$minutes", OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey),
+            assertNull("$bits/$minutes", OfflineAdmin.verify(challenge, vectorBinding, vectorKey,
                 forged(bits, minutes)))
         }
         assertEquals(OfflineAdmin.MAX_MINUTES, 60)
@@ -154,7 +153,7 @@ class OfflineAdminTest {
         }
         override fun apply(target: Generation, stillCurrent: () -> Boolean) = applyPass()
     }
-    private val trust = f.trust("keyset-2", "successor").let { it.copy(policyKeys = it.policyKeys + spki(admin)) }
+    private val trust = f.trust("keyset-2", "successor").let { it.copy(offlineAdminKey = spki(admin)) }
     private val harness = f.harness(JournalState(trust = trust, binding = f.binding, policy = policy))
     private fun newEngine(store: OfflineAdminWindows = windows) =
         RemoteEngine(harness.journal, f.schema, projection, f::mac, adminWindows = store, clock = { time })
@@ -279,18 +278,101 @@ class OfflineAdminTest {
         assertNull(engine.endAdminWindow())
     }
 
-    @Test fun unavailableWithoutPolicyKeysClockOrPolicy() {
+    @Test fun unavailableWithoutAdministratorKeyClockOrPolicy() {
         assertEquals(RemoteEngine.ADMIN_CLOCK_UNAVAILABLE, engine.adminStatus(RemoteTime(-1, 5)).failure)
         fun engineWith(state: JournalState) = RemoteEngine(f.harness(state).journal, f.schema, projection, f::mac,
             adminWindows = windows, clock = { time })
-        val keyless = engineWith(JournalState(trust = trust.copy(policyKeys = emptyList()), binding = f.binding,
+        val keyless = engineWith(JournalState(trust = trust.copy(offlineAdminKey = null), binding = f.binding,
             policy = policy))
         assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, keyless.adminStatus(time).failure)
+        assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, keyless.redeemAdmin("0".repeat(20), time) { true }.failure)
         val unbound = engineWith(JournalState(trust = trust, policy = policy))
         assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, unbound.adminStatus(time).failure)
         val noPolicy = engineWith(JournalState(trust = trust, binding = f.binding))
         assertEquals("remote-policy-unavailable", noPolicy.adminStatus(time).failure?.code)
         assertEquals("remote-policy-unavailable", noPolicy.redeemAdmin("0".repeat(20), time) { true }.failure?.code)
+    }
+
+    @Test fun aPolicySigningKeyCannotAuthorizeAnAdministratorWindow() {
+        val policySigner = key()
+        assertTrue(harness.journal.save(engine.state.copy(trust = trust.copy(policyKeys = listOf(spki(policySigner))))))
+        val challenge = challenge()
+        assertEquals(RemoteEngine.AdminOutcome.REFUSED, redeem(answer(challenge, all, key = policySigner)).outcome)
+        assertEquals(challenge, challenge())
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, redeem(answer(challenge, all)).outcome)
+        assertEquals(PinLockoutPolicy.LockoutState.CLEARED, engine.state.lockout)
+    }
+
+    @Test fun theAdministratorRoleIsPersistedAndCanBeWithdrawn() {
+        val root = key()
+        val rootSpki = spki(root)
+        val initialTrust = RemoteTrust(rootSpki)
+        val body = f.doc("keyset-1") + ("offlineAdminKey" to spki(admin))
+        val verifier = RemoteVerifier(f.schema, allowFixtureKeys = true)
+        fun authenticate(fields: JsonObject, current: RemoteTrust): RemoteTrust {
+            val payload = WireJson.canonical(fields)
+            val signature = Signature.getInstance("SHA256withECDSA").run {
+                initSign(root.private)
+                update(payload)
+                sign()
+            }
+            val envelope = WireJson.canonical(mapOf("format" to "dg-signed/1", "keyId" to RemoteCrypto.keyId(rootSpki),
+                "payload" to RemoteCrypto.encode(payload), "signature" to RemoteCrypto.encode(signature)))
+            return verifier.authenticate(RemoteDocument(DocumentType.KEY_SET, envelope), current, f.binding).rotatedTrust()
+        }
+        val active = authenticate(body, initialTrust)
+        assertEquals(spki(admin), active.offlineAdminKey)
+        assertFalse(spki(admin) in active.signers(DocumentType.POLICY))
+        assertFalse(spki(admin) in active.signers(DocumentType.RECOVERY))
+        val upgraded = JournalState(trust = active, binding = f.binding)
+        assertEquals(active, JournalCodec.decode(JournalCodec.encode(upgraded)).trust)
+
+        val withdrawn = authenticate(body - "offlineAdminKey" + ("keySetVersion" to 2L), active)
+        assertNull(withdrawn.offlineAdminKey)
+        for (existing in active.roots() + active.policyKeys + requireNotNull(active.server)) {
+            val refused = assertThrows(Refused::class.java) {
+                authenticate(body + ("offlineAdminKey" to existing), initialTrust)
+            }
+            assertEquals(RemoteFailure("doc-field-invalid", "/offlineAdminKey"), refused.failure)
+        }
+    }
+
+    @Test fun aNewKeySetClosesAnExistingWindow() {
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, redeem(answer(challenge(), all)).outcome)
+        assertTrue(harness.journal.save(engine.state.copy(
+            trust = trust.copy(version = trust.version + 1, offlineAdminKey = null))))
+        assertNull(engine.liveAdminWindow(time))
+        assertTrue(engine.ensureProjected().verified)
+        assertEquals(baseline(), projected.last())
+        assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, engine.adminStatus(time).failure)
+    }
+
+    private fun installRecoveryVerifier() {
+        val doc = f.doc("recovery-2")
+        val salt = doc.text("salt")
+        val mac = f.mac(RemoteCrypto.decode(salt) + RemoteCrypto.decode(doc.text("verifier")))
+        assertTrue(harness.journal.save(engine.state.copy(recovery = RecoveryVerifier(salt, RemoteCrypto.encode(mac)))))
+    }
+
+    @Test fun aValidAdministratorCodeClearsEarlierRecoveryFailures() {
+        installRecoveryVerifier()
+        val wrong = engine.recover(setOf(RemoteOverride.COMMANDS_OFF), "0".repeat(20), time)
+        assertEquals(RemoteEngine.RecoveryOutcome.REFUSED, wrong.outcome)
+        assertEquals(1, engine.state.lockout.failures())
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, redeem(answer(challenge(), all)).outcome)
+        assertEquals(PinLockoutPolicy.LockoutState.CLEARED, engine.state.lockout)
+    }
+
+    @Test fun recoveryKeepsAnOpenWindowRecordUntilTheNewGenerationVerifies() {
+        installRecoveryVerifier()
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, redeem(answer(challenge(), all)).outcome)
+        val code = f.vectors("recovery").obj("testCode").text("display")
+        val result = engine.recover(setOf(RemoteOverride.COMMANDS_OFF), code, time)
+        assertEquals(RemoteEngine.RecoveryOutcome.COMMITTED, result.outcome)
+        assertEquals(true, windows.read()?.relockPending)
+        assertNull(engine.liveAdminWindow(time))
+        assertTrue(engine.ensureProjected().verified)
+        assertNull(windows.read())
     }
 
     @Test fun schedulingRefusalDoesNotOpenOrProjectAWindow() {
@@ -316,7 +398,10 @@ class OfflineAdminTest {
             throw ProcessDeath()
         }
         try {
-            redeem(answer(challenge(), all)) { armed = true; true }
+            redeem(answer(challenge(), all)) {
+                armed = true
+                true
+            }
             fail("Expected interruption during apply")
         } catch (_: ProcessDeath) {
         }
@@ -389,7 +474,7 @@ class OfflineAdminTest {
 
         fun spki(key: KeyPair) = RemoteCrypto.encode(key.public.encoded)
 
-        /** The owner's side: ECDH between a policy private key and the challenge's x (either y). */
+        /** The owner's side: ECDH between an administrator private key and the challenge's x (either y). */
         fun ecdh(key: KeyPair, x: ByteArray): ByteArray {
             val xs = BigInteger(1, x)
             val rhs = xs.pow(3).subtract(xs.multiply(BigInteger.valueOf(3))).add(b).mod(prime)
