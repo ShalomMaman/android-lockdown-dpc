@@ -355,8 +355,8 @@ class Device:
 
 def require_ok(answer: dict[str, str]) -> None:
     if answer.get("status") != "ok":
-        detail = answer.get("errors") or answer.get("detail") or ""
-        raise DgError(f"{answer.get('code', 'error')}" + (f": {detail}" if detail else ""))
+        parts = (answer.get("code", "error"), answer.get("errors"), answer.get("detail"))
+        raise DgError(": ".join(part for part in parts if part))
 
 
 # ------------------------------------------------------------------ documents
@@ -490,7 +490,7 @@ def cmd_get(device: Device, args: argparse.Namespace) -> int:
 def report(answer: dict[str, str], args: argparse.Namespace, *batch_codes: str) -> int:
     ok = answer.get("status") == "ok"
     if not getattr(args, "all", False):
-        print(summarize(answer, ("status", "code", "steps", "verified", "errors", "mode", "state", "locked")))
+        print(summarize(answer, ("status", "code", "steps", "verified", "errors", "detail", "mode", "state", "locked")))
     elif ok:
         print("status: ok")
         for code in batch_codes:

@@ -114,6 +114,44 @@ public class LocalPolicySettingsTest {
     }
 
     @Test
+    public void eachHalfOfTheFilterSwitchWorksInItsOwnDocument() {
+        HomeFilterPolicy.Config full = new HomeFilterPolicy.Config("", "https://filter.example/home.pac");
+        HomeFilterStore.write(context, new HomeFilterPolicy.Settings(full, true, null, false));
+        String familyOn = "\"filter\":{\"familyDns\":{\"enabled\":true}}";
+        String homeOff = "\"homeFilter\":{\"enabled\":false}";
+        assertEquals(List.of("filter:familyDns:home-filter-enabled"), check(doc(familyOn)).errors);
+
+        Recorder device = new Recorder() {
+            @Override public String saveHomeFilter(LocalPolicySettings.HomeFilterPlan plan, AdminAuthority a) {
+                assertEquals(LocalPolicySettings.HomeFilterOp.DISABLE, plan.op);
+                HomeFilterStore.write(context, HomeFilterPolicy.Settings.OFF);
+                return null;
+            }
+
+            @Override public String saveFilter(LocalPolicyDocument.FilterPlan filter, AdminAuthority a) {
+                assertTrue(FamilyFilterStore.write(context, filter.familyDns));
+                return null;
+            }
+        };
+        LocalPolicyDocument.Checked disableHome = check(doc(homeOff));
+        assertTrue(disableHome.errors.toString(), disableHome.getValid());
+        LocalPolicyApplier.Outcome disabled = LocalPolicyApplier.apply(disableHome.plan, null, device);
+        assertTrue(disabled.code(), disabled.ok());
+        assertEquals(List.of("homeFilter:disable"), disabled.steps());
+        assertFalse(HomeFilterController.isEnabled(context));
+        assertFalse(FamilyFilterStore.isEnabled(context));
+
+        assertTrue(check(doc(homeOff + "," + familyOn)).getValid());
+        LocalPolicyDocument.Checked enableFamily = check(doc(familyOn));
+        assertTrue(enableFamily.errors.toString(), enableFamily.getValid());
+        LocalPolicyApplier.Outcome enabled = LocalPolicyApplier.apply(enableFamily.plan, null, device);
+        assertTrue(enabled.code(), enabled.ok());
+        assertEquals(List.of("filter:saved"), enabled.steps());
+        assertTrue(FamilyFilterStore.isEnabled(context));
+        assertFalse(HomeFilterController.isEnabled(context));
+    }
+
+    @Test
     public void unconfirmedQrAccountsAreConfirmedOnlyByAnExplicitTrue() {
         // What a QR code leaves behind: accounts waiting for confirmation.
         assertTrue(FactoryResetProtectionStore.setAccounts(context, List.of("111"), false));

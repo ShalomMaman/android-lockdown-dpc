@@ -510,6 +510,7 @@
     <string name="kiosk_app_load_failed">Could not read the kiosk app list. Pull down to try again.</string>
     <string name="home_filter_apply_success">Home filter changes verified on this device.</string>
     <string name="home_filter_apply_unverified">The device has not confirmed the home filter changes. Review the status and reapply if needed.</string>
+    <string name="local_policy_family_dns_needs_home_filter_off_first">The home filter is on. Apply a policy document that turns it off and wait for the device to verify the change. Then send a separate document that turns on the light filter.</string>
     <string name="status_refresh_failed">Could not refresh the device status.</string>
     <!-- Wi-Fi networks the device owner saved. %1$s is a network name (SSID), never a password. -->
     <string name="audit_wifi_saved">Wi-Fi network saved by the device owner: %1$s (%2$s)</string>

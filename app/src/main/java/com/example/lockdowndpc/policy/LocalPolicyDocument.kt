@@ -1,6 +1,7 @@
 package com.example.lockdowndpc.policy
 
 import android.content.Context
+import com.example.lockdowndpc.R
 import com.example.lockdowndpc.classroom.DeviceName
 import com.example.lockdowndpc.classroom.SchoolHours
 import com.example.lockdowndpc.classroom.SessionReset
@@ -37,6 +38,7 @@ import com.example.lockdowndpc.remote.asObject
 object LocalPolicyDocument {
     const val MAX_BYTES = 65_536
     const val SCHEMA_VERSION = 1L
+    private const val FAMILY_DNS_NEEDS_HOME_FILTER_OFF_FIRST = "filter:familyDns:needs-home-filter-off-first"
 
     /** A validated kiosk section, normalized like the console stores it. */
     class KioskPlan(
@@ -104,8 +106,12 @@ object LocalPolicyDocument {
             this(kiosk, apps, filter, light, LocalPolicySettings.Plan(), classroom)
     }
 
-    /** Either a plan or the reasons there is none. Error codes never echo document values. */
-    class Checked(@JvmField val plan: Plan?, @JvmField val errors: List<String>) {
+    /** Either a plan or the reasons there is none. Error codes and detail never echo document values. */
+    class Checked @JvmOverloads constructor(
+        @JvmField val plan: Plan?,
+        @JvmField val errors: List<String>,
+        @JvmField val detail: String? = null,
+    ) {
         val valid: Boolean get() = plan != null && errors.isEmpty()
     }
 
@@ -123,7 +129,10 @@ object LocalPolicyDocument {
         val errors = mutableListOf<String>()
         val kiosk = (document["kiosk"] as Map<*, *>?)?.let { kioskPlan(context, it.asObject(), errors) }
         val apps = (document["apps"] as Map<*, *>?)?.let { appsPlan(context, it.asObject(), errors) }
-        val filter = (document["filter"] as Map<*, *>?)?.let { filterPlan(context, it.asObject(), errors) }
+        val disablesHomeFilter = (document["homeFilter"] as Map<*, *>?)?.get("enabled") == false
+        val filter = (document["filter"] as Map<*, *>?)?.let {
+            filterPlan(context, it.asObject(), disablesHomeFilter, errors)
+        }
         val light = (document["profile"] as String?)?.let { it == LightProfileStore.LIGHT }
         // LIGHT hides nothing, so it is only valid with the family filter on afterwards.
         val lightAfter = light ?: LightProfileStore.isEnabled(context)
@@ -137,7 +146,10 @@ object LocalPolicyDocument {
         return if (errors.isEmpty() && settings != null) {
             Checked(Plan(kiosk, apps, filter, light, settings, classroom), errors)
         } else {
-            Checked(null, errors)
+            val detail = if (FAMILY_DNS_NEEDS_HOME_FILTER_OFF_FIRST in errors) {
+                androidx.core.content.ContextCompat.getString(context, R.string.local_policy_family_dns_needs_home_filter_off_first)
+            } else null
+            Checked(null, errors, detail)
         }
     }
 
@@ -291,11 +303,22 @@ object LocalPolicyDocument {
         return AppsPlan(mode, selection.toSortedSet(), apps["playCompatibility"] as Boolean?, acceptances)
     }
 
-    private fun filterPlan(context: Context, filter: Map<String, Any?>, errors: MutableList<String>): FilterPlan? {
+    private fun filterPlan(
+        context: Context,
+        filter: Map<String, Any?>,
+        disablesHomeFilter: Boolean,
+        errors: MutableList<String>,
+    ): FilterPlan? {
         val plan = parseFilter(filter, errors) ?: return null
-        if (plan.familyDns.enabled() && HomeFilterController.isEnabled(context) && !HomeFilterController.isDnsOnly(context)) {
-            // The full home filter (proxy) owns DNS and Chrome; the two are exclusive.
-            errors += "filter:familyDns:home-filter-enabled"
+        if (!plan.familyDns.enabled()) return plan
+        val current = HomeFilterController.readStored(context)
+        if (current == null || (current.enabled() && !HomeFilterPolicy.dnsOnly(current))) {
+            // The family filter is saved first, so the full home filter must already be off.
+            errors += if (current != null && disablesHomeFilter) {
+                FAMILY_DNS_NEEDS_HOME_FILTER_OFF_FIRST
+            } else {
+                "filter:familyDns:home-filter-enabled"
+            }
             return null
         }
         return plan

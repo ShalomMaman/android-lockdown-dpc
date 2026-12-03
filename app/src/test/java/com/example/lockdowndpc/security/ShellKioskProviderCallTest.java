@@ -10,11 +10,13 @@ import android.os.Bundle;
 import android.os.Process;
 import android.provider.Settings;
 
+import com.example.lockdowndpc.R;
 import com.example.lockdowndpc.kiosk.KioskConfig;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.kiosk.KioskMode;
 import com.example.lockdowndpc.kiosk.KioskSite;
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState;
+import com.example.lockdowndpc.policy.LocalPolicyDocument;
 
 import org.junit.After;
 import org.junit.Before;
@@ -157,6 +159,37 @@ public class ShellKioskProviderCallTest {
         // An on-device unlock restores the shell budget.
         assertEquals(AdminPinStore.Status.SUCCESS, AdminPinStore.verify(context, PIN).status());
         assertCode("not-device-owner", provider.call("set-multi-site", null, schoolExtras(PIN)));
+    }
+
+    @Test
+    public void switchingFiltersInOneDocumentIsRefusedBeforeAnyWrite() {
+        assertTrue(AdminPinStore.setInitialPin(context, PIN));
+        SharedPreferences homeFilter = context.getSharedPreferences("home_filter", Context.MODE_PRIVATE);
+        assertTrue(homeFilter.edit().putString("pac_url", "https://filter.example/home.pac")
+                .putBoolean("enabled", true).commit());
+        var homeBefore = homeFilter.getAll();
+        var pinBefore = pinPrefs.getAll();
+        String policyBefore = LocalPolicyDocument.export(context);
+
+        Bundle extras = new Bundle();
+        extras.putString("policy", "{\"schemaVersion\":1,\"homeFilter\":{\"enabled\":false},"
+                + "\"filter\":{\"familyDns\":{\"enabled\":true}},"
+                + "\"classroom\":{\"deviceName\":\"Changed\"}}");
+        assertFilterSwitchRefused(provider.call("validate-policy", null, extras));
+        extras.putString("pin", PIN);
+        assertFilterSwitchRefused(provider.call("apply-policy", null, extras));
+
+        assertEquals(homeBefore, homeFilter.getAll());
+        assertEquals(pinBefore, pinPrefs.getAll());
+        assertEquals(policyBefore, LocalPolicyDocument.export(context));
+    }
+
+    private void assertFilterSwitchRefused(Bundle result) {
+        assertCode("invalid-policy", result);
+        assertEquals("filter:familyDns:needs-home-filter-off-first", result.getString("errors"));
+        assertEquals(context.getString(R.string.local_policy_family_dns_needs_home_filter_off_first),
+                result.getString("detail"));
+        assertFalse(result.containsKey("steps"));
     }
 
     @Test
