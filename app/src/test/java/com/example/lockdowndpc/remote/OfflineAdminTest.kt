@@ -534,6 +534,29 @@ class OfflineAdminTest {
         assertEquals(baseline(), projected.last())
     }
 
+    /** The marker holds no secret: only that a restore is owed and whether the kiosk scope was granted. */
+    @Test fun theRelockMarkerRecordsOnlyTheOwedRestore() {
+        val marker = com.example.lockdowndpc.testing.MemoryPreferences(emptyMap<String, Any>()).apply { failCommit = false }
+        val store = PreferencesOfflineAdminWindows(windowPrefs.preferences(), relockMarker = marker.preferences())
+        val wifi = OfflineAdminWindow(setOf(OfflineAdmin.Scope.WIFI), 5, "c".repeat(64), 1, 0, 5 * 60_000L)
+        assertTrue(store.write(wifi))
+        assertEquals(mapOf(PreferencesOfflineAdminWindows.MARKER_PENDING to true), marker.preferences().all)
+        assertTrue(store.write(wifi.copy(scopes = setOf(OfflineAdmin.Scope.KIOSK, OfflineAdmin.Scope.WIFI))))
+        assertEquals(mapOf(PreferencesOfflineAdminWindows.MARKER_PENDING to true,
+            PreferencesOfflineAdminWindows.MARKER_KIOSK to true), marker.preferences().all)
+        assertTrue(marker.preferences().edit()
+            .putBoolean(PreferencesOfflineAdminWindows.MARKER_KIOSK_HELD, true).commit())
+
+        // Only a cleared window record clears the marker, every key of it.
+        assertTrue(store.clear())
+        assertTrue(marker.preferences().all.isEmpty())
+        assertNull(store.read())
+
+        // A marker without its window record is an owed restore, not an empty record.
+        assertTrue(marker.preferences().edit().putBoolean(PreferencesOfflineAdminWindows.MARKER_PENDING, true).commit())
+        assertThrows(IllegalStateException::class.java) { store.read() }
+    }
+
     private fun baseline(): JsonObject = policy.body(f.schema)
 
     companion object {

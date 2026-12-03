@@ -990,6 +990,58 @@ public final class KioskController {
         return disableKiosk(context, dpm, admin, false, errors);
     }
 
+    /**
+     * Part of the strict local floor of a remote device that still owes the restore
+     * of its committed policy after an offline administrator window that released
+     * the kiosk (remote-management.md 8.4): the kiosk host is allowlisted for lock
+     * task and is the persistent HOME again. Only Device Owner and package manager
+     * calls are made before the first unlock; the stored HOME flag and the host
+     * start wait for {@code storageUnlocked}. The host shows its unavailable screen
+     * until a verified pass replaces the floor.
+     */
+    public static void holdForAdminRelock(Context context, DevicePolicyManager dpm, ComponentName admin,
+                                          boolean storageUnlocked, List<String> errors) {
+        setHostComponentEnabled(context, true, errors);
+        String self = context.getPackageName();
+        try {
+            String[] current = dpm.getLockTaskPackages(admin);
+            boolean allowlisted = false;
+            if (current != null) {
+                for (String packageName : current) {
+                    allowlisted |= self.equals(packageName);
+                }
+            }
+            // A list that already holds the host is kept: it is at least as strict.
+            if (!allowlisted) {
+                dpm.setLockTaskPackages(admin, new String[] {self});
+            }
+            if (!dpm.isLockTaskPermitted(self)) {
+                errors.add("kiosk-relock-lock-task-unverified");
+            }
+        } catch (RuntimeException exception) {
+            errors.add("kiosk-relock-lock-task:" + exception.getClass().getSimpleName());
+        }
+        try {
+            IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+            filter.addCategory(Intent.CATEGORY_HOME);
+            filter.addCategory(Intent.CATEGORY_DEFAULT);
+            dpm.addPersistentPreferredActivity(admin, filter, new ComponentName(self, HOST_ACTIVITY));
+        } catch (RuntimeException exception) {
+            errors.add("kiosk-relock-home:" + exception.getClass().getSimpleName());
+        }
+        if (!storageUnlocked) {
+            return;
+        }
+        // Recorded so the next verified pass releases this HOME when the committed policy has no kiosk.
+        if (!KioskConfigStore.isHomeRegistered(context) && !KioskConfigStore.setHomeRegistered(context, true)) {
+            errors.add("kiosk-home-state-save-failed");
+        }
+        ActivityManager activities = context.getSystemService(ActivityManager.class);
+        if (activities != null && activities.getLockTaskModeState() == ActivityManager.LOCK_TASK_MODE_NONE) {
+            startHost(context);
+        }
+    }
+
     /** Whether a kiosk is no longer wanted but its HOME preference is still installed. */
     public static boolean holdsKioskToRelease(Context context) {
         return !KioskConfigStore.requiresContainment(context) && KioskConfigStore.isHomeRegistered(context);

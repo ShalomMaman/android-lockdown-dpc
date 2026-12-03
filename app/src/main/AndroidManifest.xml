@@ -239,6 +239,20 @@
         <receiver
             android:name=".policy.OfflineAdminAlarmReceiver"
             android:exported="false" />
+        <!--
+            Before the first unlock, applies the strict local floor when an offline
+            administrator window still owes its restore. Direct-boot aware: it reads
+            only a device-protected marker and makes Device Owner calls; the full
+            restore runs after unlock. Not exported: only the system sends it.
+        -->
+        <receiver
+            android:name=".policy.AdminRelockBootReceiver"
+            android:directBootAware="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".policy.OfflineAdminJobService"
             android:exported="true"

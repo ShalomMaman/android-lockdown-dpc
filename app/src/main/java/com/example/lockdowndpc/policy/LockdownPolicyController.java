@@ -202,16 +202,38 @@ public final class LockdownPolicyController {
                 () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null, false));
     }
 
-    /** Restores the local restriction floor independently of projected policy stores. */
-    static synchronized void applyRemoteAdminContainment(Context context) {
+    /**
+     * The strict local floor (remote-management.md 8.4): what holds while a remote
+     * device owes the restore of its committed policy after an offline administrator
+     * window and that policy cannot be applied (journal unavailable, no committed
+     * policy, a failed or interrupted restore, or before the first unlock). It raises
+     * the student kiosk controls and the app settings control and, when the window
+     * included the kiosk scope, restores kiosk containment: lock task and the kiosk
+     * HOME. It reads no projected store and no journal, so every fail-closed path,
+     * including the locked-boot receiver, uses this one function. A verified pass
+     * replaces it.
+     */
+    static synchronized void applyStrictLocalFloor(Context context) {
         DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
         if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) return;
+        ComponentName admin = LockdownAdminReceiver.componentName(context);
         var floor = java.util.EnumSet.copyOf(StudentKioskHardening.requiredControls());
         floor.add(SystemPolicyControl.APP_CONTROL_SETTINGS);
         var report = SystemPolicyEnforcer.enforceFloor(Build.VERSION.SDK_INT, floor,
-                new SystemPolicyDeviceGateway(dpm, LockdownAdminReceiver.componentName(context)));
+                new SystemPolicyDeviceGateway(dpm, admin));
+        List<String> errors = new ArrayList<>();
         if (!report.faults().isEmpty()) {
-            Log.w(TAG, "Remote administrator restriction floor: " + report.faults());
+            errors.add("restriction-floor:" + report.faults());
+        }
+        if (AdminRelockFloor.kioskOwed(context)) {
+            KioskController.holdForAdminRelock(context, dpm, admin,
+                    AdminRelockFloor.storageUnlocked(context), errors);
+            if (!AdminRelockFloor.recordKioskHeld(context)) {
+                errors.add("relock-kiosk-marker-save-failed");
+            }
+        }
+        if (!errors.isEmpty()) {
+            Log.w(TAG, "Strict local floor: " + errors);
         }
     }
 

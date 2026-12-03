@@ -1,0 +1,114 @@
+package com.example.lockdowndpc.policy
+
+import android.app.Application
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.UserManager
+import com.example.lockdowndpc.admin.LockdownAdminReceiver
+import com.example.lockdowndpc.kiosk.KioskConfigStore
+import com.example.lockdowndpc.kiosk.KioskHostActivity
+import com.example.lockdowndpc.remote.OfflineAdmin
+import com.example.lockdowndpc.remote.OfflineAdminWindow
+import com.example.lockdowndpc.remote.PreferencesOfflineAdminWindows
+import java.util.function.Supplier
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+/**
+ * Before the first unlock only the device-protected relock marker can be read: the
+ * locked-boot receiver applies the strict local floor from it alone.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [32])
+class AdminRelockBootReceiverTest {
+    private val context: Context = RuntimeEnvironment.getApplication()
+    private val dpm = context.getSystemService(DevicePolicyManager::class.java)
+    private val admin = LockdownAdminReceiver.componentName(context)
+
+    @Before fun aRemoteDeviceOwnerBeforeTheFirstUnlock() {
+        assertTrue(Shadows.shadowOf(dpm).setDeviceOwner(admin))
+        assertTrue(context.createDeviceProtectedStorageContext()
+            .getSharedPreferences(ManagementModeStore.MARKER_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(ManagementModeStore.MARKER_KEY, true).commit())
+        Shadows.shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(false)
+    }
+
+    private fun openWindow(vararg scopes: OfflineAdmin.Scope) {
+        val windows = PreferencesOfflineAdminWindows(
+            context.getSharedPreferences(PreferencesOfflineAdminWindows.PREFS, Context.MODE_PRIVATE),
+            relockMarker = AdminRelockFloor.markerPrefs(context))
+        assertTrue(windows.write(OfflineAdminWindow(scopes.toSet(), 10, "c".repeat(64), 1, 0, 10 * 60_000L)))
+    }
+
+    private fun lockedBoot() {
+        AdminRelockBootReceiver().onReceive(context, Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED))
+        PolicyReconciliationCoordinator.callOnPolicyThread(Supplier { })
+    }
+
+    private fun restricted(name: String): Boolean = dpm.getUserRestrictions(admin).getBoolean(name)
+
+    private fun restrictionFloor(): Boolean = listOf(UserManager.DISALLOW_CONFIG_WIFI, UserManager.DISALLOW_APPS_CONTROL,
+        UserManager.DISALLOW_FACTORY_RESET, UserManager.DISALLOW_SAFE_BOOT).all(::restricted)
+
+    private fun kioskIsHome(): Boolean {
+        val filters = mutableListOf<IntentFilter>()
+        val activities = mutableListOf<ComponentName>()
+        Shadows.shadowOf(context.packageManager).getPersistentPreferredActivities(filters, activities, context.packageName)
+        val host = ComponentName(context.packageName, KioskHostActivity::class.java.name)
+        return activities.indices.any { activities[it] == host && filters[it].hasCategory(Intent.CATEGORY_HOME) }
+    }
+
+    @Test fun anOwedRestoreAfterAKioskWindowHoldsTheFloorBeforeTheFirstUnlock() {
+        openWindow(OfflineAdmin.Scope.KIOSK)
+        assertTrue(AdminRelockFloor.pending(context))
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+
+        lockedBoot()
+        assertTrue(restrictionFloor())
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+        assertTrue(kioskIsHome())
+        assertTrue(AdminRelockFloor.holdsKiosk(context))
+        // Credential-encrypted stores and the host wait for the unlock.
+        assertFalse(KioskConfigStore.isHomeRegistered(context))
+        assertNull(Shadows.shadowOf(context as Application).nextStartedActivity)
+        // Only a verified pass clears the owed restore.
+        assertTrue(AdminRelockFloor.pending(context))
+    }
+
+    @Test fun aWindowWithoutTheKioskScopeRestoresOnlyTheRestrictions() {
+        openWindow(OfflineAdmin.Scope.WIFI, OfflineAdmin.Scope.SETTINGS)
+        lockedBoot()
+        assertTrue(restrictionFloor())
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        assertFalse(kioskIsHome())
+        assertFalse(AdminRelockFloor.holdsKiosk(context))
+    }
+
+    @Test fun withoutAnOwedRestoreTheLockedBootChangesNothing() {
+        assertFalse(AdminRelockFloor.pending(context))
+        lockedBoot()
+        assertFalse(restricted(UserManager.DISALLOW_FACTORY_RESET))
+        assertFalse(restricted(UserManager.DISALLOW_CONFIG_WIFI))
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        assertFalse(kioskIsHome())
+    }
+
+    @Test fun anotherBroadcastIsIgnored() {
+        openWindow(OfflineAdmin.Scope.KIOSK)
+        AdminRelockBootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        PolicyReconciliationCoordinator.callOnPolicyThread(Supplier { })
+        assertFalse(restricted(UserManager.DISALLOW_FACTORY_RESET))
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+    }
+}

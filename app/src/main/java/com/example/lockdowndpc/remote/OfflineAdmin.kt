@@ -299,7 +299,7 @@ internal class PreferencesOfflineAdminWindows(
         if (!prefs.contains(SCOPES)) {
             val values = prefs.all
             // Android can return an empty map for unreadable XML.
-            check(relockMarker?.contains(RELOCK_PENDING) != true)
+            check(relockMarker?.contains(MARKER_PENDING) != true)
             check(values == mapOf(CLEARED to true) || (values.isEmpty() && fileAbsent()))
             return null
         }
@@ -315,9 +315,14 @@ internal class PreferencesOfflineAdminWindows(
 
     override fun write(window: OfflineAdminWindow): Boolean {
         // Keep an independent obligation if the window file is later unavailable.
+        // The marker holds no secret: only that a restore is owed, and whether the
+        // window could have released the kiosk.
         val marker = relockMarker
-        if (marker != null && !marker.contains(RELOCK_PENDING) &&
-            !DurablePreferences.commit(marker, marker.edit().putBoolean(RELOCK_PENDING, true), RELOCK_PENDING)
+        val kiosk = OfflineAdmin.Scope.KIOSK in window.scopes
+        if (marker != null && (!marker.contains(MARKER_PENDING) || (kiosk && !marker.contains(MARKER_KIOSK))) &&
+            !DurablePreferences.commit(marker, marker.edit().putBoolean(MARKER_PENDING, true).also {
+                if (kiosk) it.putBoolean(MARKER_KIOSK, true)
+            }, MARKER_PENDING, MARKER_KIOSK)
         ) return false
         return DurablePreferences.commit(prefs, prefs.edit().remove(CLEARED)
             .putInt(SCOPES, OfflineAdmin.Scope.bits(window.scopes)).putInt(MINUTES, window.minutes)
@@ -329,13 +334,19 @@ internal class PreferencesOfflineAdminWindows(
     override fun clear(): Boolean {
         if (!DurablePreferences.commit(prefs, prefs.edit().clear().putBoolean(CLEARED, true), *KEYS)) return false
         val marker = relockMarker ?: return true
-        return !marker.contains(RELOCK_PENDING) ||
-            DurablePreferences.commit(marker, marker.edit().remove(RELOCK_PENDING), RELOCK_PENDING)
+        return marker.all.isEmpty() ||
+            DurablePreferences.commit(marker, marker.edit().clear(), *MARKER_KEYS)
     }
 
     companion object {
         const val PREFS = "remote_offline_admin"
+        /** Kept in device-protected storage, so it can be read before the first unlock. */
         const val MARKER_PREFS = "remote_offline_admin_relock"
+        /** Set with the marker when the window included the kiosk scope. */
+        const val MARKER_KIOSK = "relock_kiosk"
+        /** Set when the strict local floor restored kiosk containment for the pending restore. */
+        const val MARKER_KIOSK_HELD = "relock_kiosk_held"
+        const val MARKER_PENDING = "relock_pending"
         private const val SCOPES = "scopes"
         private const val MINUTES = "minutes"
         private const val COMMITTED = "committed"
@@ -347,5 +358,6 @@ internal class PreferencesOfflineAdminWindows(
         private const val CLEARED = "cleared"
         private val KEYS = arrayOf(SCOPES, MINUTES, COMMITTED, BOOT, OPENED, EXPIRES, RELOCK_PENDING, KEY_SET_VERSION,
             CLEARED)
+        private val MARKER_KEYS = arrayOf(MARKER_PENDING, MARKER_KIOSK, MARKER_KIOSK_HELD)
     }
 }

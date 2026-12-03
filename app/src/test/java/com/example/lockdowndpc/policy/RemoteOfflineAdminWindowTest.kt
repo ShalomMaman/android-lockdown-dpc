@@ -1,7 +1,9 @@
 package com.example.lockdowndpc.policy
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import android.os.UserManager
@@ -13,6 +15,7 @@ import com.example.lockdowndpc.remote.DocumentType
 import com.example.lockdowndpc.remote.MemoryOfflineAdminWindows
 import com.example.lockdowndpc.remote.OfflineAdmin
 import com.example.lockdowndpc.remote.OfflineAdminWindow
+import com.example.lockdowndpc.remote.PreferencesOfflineAdminWindows
 import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteTime
 import org.junit.Assert.assertEquals
@@ -169,6 +172,48 @@ class RemoteOfflineAdminWindowTest : RemotePassFixture() {
         assertEquals("remote-policy-unavailable", pass.failure?.code)
         assertLocalFloor()
         assertTrue(restarted.needsAdminRelock(now, deadline = true))
+    }
+
+    /** The strict local floor after a kiosk-scope window also brings back lock task and the kiosk HOME. */
+    @Test fun aJournalFaultAfterAKioskWindowRestoresTheKioskContainment() {
+        hostResolvesHome()
+        commit(policy(extra = mapOf("kiosk" to school)))
+        assertVerified()
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+        // The runtime's store: the relock marker lives in device-protected storage.
+        val durable = PreferencesOfflineAdminWindows(
+            context.getSharedPreferences(PreferencesOfflineAdminWindows.PREFS, Context.MODE_PRIVATE),
+            relockMarker = AdminRelockFloor.markerPrefs(context))
+        fun durableEngine() = RemoteEngine(harness.journal, f.schema, projection, f::mac,
+            adminWindows = durable, clock = { now })
+        assertTrue(durable.write(OfflineAdminWindow(setOf(OfflineAdmin.Scope.KIOSK), 30, target().sha256,
+            now.boot, now.elapsed, now.elapsed + 30 * 60_000L)))
+        assertTrue(errors().toString(), projectedPass(durableEngine()).applied)
+        assertEquals(KioskState.OFF, KioskConfigStore.readState(context))
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        assertTrue(AdminRelockFloor.kioskOwed(context))
+        // An open window is not held: the kiosk is off on purpose.
+        assertFalse(AdminRelockFloor.holdsKiosk(context))
+
+        harness.damageJournal(null)
+        now = RemoteTime(now.boot, now.elapsed + 30 * 60_000L)
+        val pass = projectedPass(durableEngine())
+        assertFalse(pass.verified)
+        assertEquals("journal-lost", pass.failure?.code)
+        assertLocalFloor()
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+        assertTrue(KioskConfigStore.isHomeRegistered(context))
+        assertTrue(kioskIsHome())
+        assertTrue(AdminRelockFloor.holdsKiosk(context))
+        assertTrue(AdminRelockFloor.pending(context))
+    }
+
+    private fun kioskIsHome(): Boolean {
+        val filters = mutableListOf<IntentFilter>()
+        val activities = mutableListOf<ComponentName>()
+        Shadows.shadowOf(context.packageManager).getPersistentPreferredActivities(filters, activities, context.packageName)
+        val host = ComponentName(context.packageName, KioskHostActivity::class.java.name)
+        return activities.indices.any { activities[it] == host && filters[it].hasCategory(Intent.CATEGORY_HOME) }
     }
 
     private fun openWindowWithRelaxedControls() {

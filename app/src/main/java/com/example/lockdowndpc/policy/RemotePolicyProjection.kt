@@ -177,9 +177,9 @@ internal class RemotePolicyProjection(
 
     override fun containAdminRelock() {
         try {
-            LockdownPolicyController.applyRemoteAdminContainment(context)
+            LockdownPolicyController.applyStrictLocalFloor(context)
         } catch (refused: RuntimeException) {
-            android.util.Log.w("RemotePolicyProjection", "Remote administrator restriction floor unavailable", refused)
+            android.util.Log.w("RemotePolicyProjection", "Strict local floor unavailable", refused)
         }
     }
 

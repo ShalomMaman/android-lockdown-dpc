@@ -35,6 +35,8 @@ class RemoteProjectionStoreTest {
             "remote_policy_locale" to "choice"
         )
         val app: Context = RuntimeEnvironment.getApplication()
+        // Earlier queued policy work finishes before this process becomes remote.
+        PolicyReconciliationCoordinator.callOnPolicyThread(java.util.function.Supplier { })
         val device = app.createDeviceProtectedStorageContext()
         assertTrue(device.getSharedPreferences(ManagementModeStore.MARKER_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(ManagementModeStore.MARKER_KEY, true).commit())

@@ -382,10 +382,28 @@ internal object RemotePolicyRuntime {
             pass?.let { !it.verified } ?: (fromJob && engine.liveAdminWindow(now(context)) != null)
         }
 
+    /**
+     * At process start and after boot, once storage is unlocked: when an offline
+     * administrator window still owes its restore, the strict local floor holds
+     * first and the restore is attempted. Without the device-protected marker
+     * nothing is queued, so an ordinary start never opens the journal.
+     */
     @JvmStatic
     fun retryAdminRelockOnStart(context: Context) {
+        val app = context.applicationContext ?: context
+        if (!AdminRelockFloor.pending(app) || !AdminRelockFloor.storageUnlocked(app)) return
         PolicyReconciliationCoordinator.runOnPolicyThread {
-            onRemoteThread(context, Unit, resumeMode = false, revoke = false) { }
+            val reached = onRemoteThread(app, false, resumeMode = false, revoke = false, retryAdminRelock = false) {
+                if (engine.needsAdminRelock(now(app))) {
+                    projection.containAdminRelock()
+                    attemptAdminRelock(app, this)
+                }
+                true
+            }
+            // Without a runtime the restore cannot run; the floor still holds.
+            if (!reached && ManagementModeStore.hasCommittedRemoteIntent(app)) {
+                LockdownPolicyController.applyStrictLocalFloor(app)
+            }
         }
     }
 
@@ -484,7 +502,8 @@ internal object RemotePolicyRuntime {
             adminWindows = PreferencesOfflineAdminWindows(
                 context.getSharedPreferences(PreferencesOfflineAdminWindows.PREFS, Context.MODE_PRIVATE),
                 { preferencesFilesAbsent(context, PreferencesOfflineAdminWindows.PREFS) },
-                context.getSharedPreferences(PreferencesOfflineAdminWindows.MARKER_PREFS, Context.MODE_PRIVATE)),
+                // Device-protected, so the locked-boot receiver can read it (AdminRelockFloor).
+                AdminRelockFloor.markerPrefs(context)),
             clock = { now(context) })
         // Store writes are authorized only for the generation this journal holds.
         AdminAuthority.CommittedPolicy.bindJournal { if (engine.lost) null else engine.state.generation()?.sha256 }

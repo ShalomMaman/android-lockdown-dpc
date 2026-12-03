@@ -521,6 +521,21 @@ public final class KioskHostActivity extends AppCompatActivity {
             recreate();
             return;
         }
+        boolean relockHold = com.example.lockdowndpc.policy.AdminRelockFloor.holdsKiosk(this)
+                && ManagementModeStore.hasCommittedRemoteIntent(this);
+        if (relockHold && (!KioskConfigStore.isContainmentState(settings.state())
+                || Boolean.FALSE.equals(com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery()))) {
+            // The strict local floor after an offline administrator window: the
+            // committed kiosk cannot be shown yet, so the host stays contained.
+            renderedUsable = false;
+            if (!renderedClosed) {
+                renderedClosed = true;
+                dismissOverlays();
+            }
+            showError(str(R.string.remote_policy_unavailable));
+            enterLockTask();
+            return;
+        }
         if (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED) {
             // Kiosk was turned off by an authenticated administrator while this
             // screen was in the background. Release and step aside.

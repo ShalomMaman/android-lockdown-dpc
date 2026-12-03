@@ -52,6 +52,9 @@ abstract class RemotePassFixture {
 
     @Before fun enterRemoteMode() {
         context = RuntimeEnvironment.getApplication()
+        // Anything the application start queued on the policy thread runs before this device
+        // becomes remote, so it cannot open the process runtime and rebind the journal authority.
+        onPolicyThread { }
         // A device past Android's setup: setup.deferHides holds no hide back here.
         android.provider.Settings.Secure.putInt(context.contentResolver, "user_setup_complete", 1)
         admin = LockdownAdminReceiver.componentName(context)
