@@ -521,9 +521,27 @@ public final class KioskHostActivity extends AppCompatActivity {
             recreate();
             return;
         }
-        if (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED) {
+        // The hold, or an owed restore with no open window, comes only from an offline
+        // administrator window of a remote device, so it is honoured on its own, even
+        // when the remote-mode marker cannot be read or the hold was not saved.
+        boolean relockHold = com.example.lockdowndpc.policy.AdminRelockFloor.hostMustHold(this);
+        if (relockHold && (!KioskConfigStore.isContainmentState(settings.state())
+                || Boolean.FALSE.equals(com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery()))) {
+            // The strict local floor after an offline administrator window: the
+            // committed kiosk cannot be shown yet, so the host stays contained.
+            renderedUsable = false;
+            if (!renderedClosed) {
+                renderedClosed = true;
+                dismissOverlays();
+            }
+            showError(str(R.string.remote_policy_unavailable));
+            enterLockTask();
+            return;
+        }
+        if (!relockHold && (settings.state() == KioskState.OFF || settings.state() == KioskState.ARMED)) {
             // Kiosk was turned off by an authenticated administrator while this
-            // screen was in the background. Release and step aside.
+            // screen was in the background. Release and step aside. Never while the
+            // relock floor holds the host.
             RestingScreen.restoreTimeout(this);
             renderedResting = false;
             releaseLockTask();

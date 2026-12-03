@@ -13,9 +13,12 @@ import com.example.lockdowndpc.remote.CommittedPolicy
 import com.example.lockdowndpc.remote.Generation
 import com.example.lockdowndpc.remote.JournalState
 import com.example.lockdowndpc.remote.JsonObject
+import com.example.lockdowndpc.remote.RecoveryVerifier
+import com.example.lockdowndpc.remote.RemoteCrypto
 import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteFixtures
 import com.example.lockdowndpc.remote.WireJson
+import com.example.lockdowndpc.remote.text
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.function.Supplier
@@ -49,6 +52,9 @@ abstract class RemotePassFixture {
 
     @Before fun enterRemoteMode() {
         context = RuntimeEnvironment.getApplication()
+        // Anything the application start queued on the policy thread runs before this device
+        // becomes remote, so it cannot open the process runtime and rebind the journal authority.
+        onPolicyThread { }
         // A device past Android's setup: setup.deferHides holds no hide back here.
         android.provider.Settings.Secure.putInt(context.contentResolver, "user_setup_complete", 1)
         admin = LockdownAdminReceiver.componentName(context)
@@ -64,9 +70,7 @@ abstract class RemotePassFixture {
         }
         projection = RemotePolicyProjection(context)
         install(VPN)
-        // The pass runs on a test harness, not the runtime's journal: kiosk-off is available
-        // unless a test says otherwise.
-        RemotePolicyRuntime.setKioskRecoveryForTests { true }
+        RemotePolicyRuntime.setKioskRecoveryForTests { ::harness.isInitialized && harness.engine.kioskRecoveryAvailable }
     }
 
     @After fun leaveRemoteMode() {
@@ -80,7 +84,11 @@ abstract class RemotePassFixture {
 
     /** A device whose journal holds [policy], with [verified] as the last generation a pass read back. */
     internal fun commit(policy: JsonObject, verified: Generation? = previous) {
-        harness = f.harness(JournalState(policy = committed(policy), verified = verified), projection)
+        val recovery = f.doc("recovery-2")
+        val salt = recovery.text("salt")
+        val mac = f.mac(RemoteCrypto.decode(salt) + RemoteCrypto.decode(recovery.text("verifier")))
+        harness = f.harness(JournalState(policy = committed(policy), verified = verified,
+            recovery = RecoveryVerifier(salt, RemoteCrypto.encode(mac))), projection)
     }
 
     /** A newer policy becomes the journal's target. */

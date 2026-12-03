@@ -21,6 +21,7 @@ internal open class RemoteVectors(private val readVector: (String) -> String, sc
     val schema = RemoteSchema(schemaBytes)
     val signed = vectors("signed-documents")
     val keys = signed.obj("keys")
+    val offlineAdminSpki = vectors("offline-admin").text("adminKeySpki")
     val signedDocs = signed.obj("documents")
     val sync = vectors("sync")
     val hashes = vectors("hashes")
@@ -46,7 +47,7 @@ internal open class RemoteVectors(private val readVector: (String) -> String, sc
         val doc = doc(keyset)
         return RemoteTrust(keys.obj(root).text("spki"), doc["successorRoot"] as String?,
             doc.number("keySetVersion"), doc.items("fleetPolicyKeys").map { it as String },
-            doc.text("serverKey"), doc.text("serverUrl"))
+            doc.text("serverKey"), doc.text("serverUrl"), doc["offlineAdminKey"] as String?)
     }
 
     fun mac(bytes: ByteArray, create: Boolean = false): ByteArray =
@@ -84,10 +85,11 @@ internal open class RemoteVectors(private val readVector: (String) -> String, sc
         val REPLAYED_EVERYWHERE = setOf("signed-documents", "document-shapes", "hashes", "sync", "client-wire", "re-anchor")
 
         /**
-         * Engine state-machine vectors, replayed only by the JVM suites (RemoteJournalTest, RemoteRefusalsTest).
+         * Engine state-machine vectors, replayed only by the JVM suites (RemoteJournalTest, RemoteRefusalsTest,
+         * OfflineAdminTest).
          * On a device they are still parsed by [WireJson] and compared with org.json.
          */
-        val REPLAYED_ON_JVM_ONLY = setOf("journal", "dispatch", "recovery", "refusals")
+        val REPLAYED_ON_JVM_ONLY = setOf("journal", "dispatch", "recovery", "refusals", "offline-admin")
 
         private fun convertFixture(value: Any?): Any? = when {
             value === JSONObject.NULL -> null

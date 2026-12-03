@@ -102,6 +102,106 @@
     },
     "floorEquality": "keyset-and-fleet-policy-only-with-root-signed-exact-payload-digest"
   },
+  "offlineAdmin": {
+    "domain": "dg-offline-admin/1",
+    "keyAgreement": "ECDH-P256-x-coordinate",
+    "deviceKey": "active-keyset-offlineAdminKey",
+    "keyRequired": true,
+    "alphabet": "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+    "inputNormalization": "uppercase; O as 0; I and L as 1; drop characters outside the alphabet",
+    "challenge": {
+      "ephemeralKey": "P-256, memory only, one outstanding",
+      "parts": [
+        "x-coordinate-32",
+        "deviceTag-2",
+        "check-1"
+      ],
+      "deviceTag": "first 2 bytes of SHA-256(canonical([domain, fleetId, deviceId]))",
+      "check": "first byte of SHA-256(x-coordinate || deviceTag)",
+      "characters": 56,
+      "maxAgeMsExclusive": 900000,
+      "clock": "elapsedRealtime",
+      "sameBoot": true,
+      "consumeOnlyOnValidCode": true
+    },
+    "code": {
+      "parts": [
+        "scopeBits-1",
+        "minutes-1",
+        "tag-10"
+      ],
+      "characters": 20,
+      "kdf": "HKDF-SHA256(salt=ASCII domain, ikm=ECDH x-coordinate, info=canonical([domain, fleetId, deviceId, keyId(offline admin SPKI), base64url(challenge x)]), L=32)",
+      "tag": "first 10 bytes of HMAC-SHA256(key, ASCII domain || 0x00 || scopeBits || minutes)",
+      "minutes": {
+        "minimum": 1,
+        "maximum": 60
+      },
+      "attemptLimit": "shared recovery lockout, counted durably before the compare",
+      "validCodeClearsLockout": true
+    },
+    "scopes": {
+      "kiosk": 1,
+      "wifi": 2,
+      "settings": 4
+    },
+    "defaultScope": "kiosk",
+    "overlay": {
+      "kiosk": {
+        "kiosk": {
+          "mode": "OFF"
+        },
+        "preservesStudentKioskControls": true
+      },
+      "wifi": {
+        "systemControls": {
+          "wifi_configuration": false
+        }
+      },
+      "settings": {
+        "systemControls": {
+          "app_control_settings": false
+        }
+      }
+    },
+    "window": {
+      "generation": "unchanged",
+      "expiryJobRequiredBeforeApply": true,
+      "exactAlarmRequiredBeforeOpen": true,
+      "temporaryPassVerifiesGeneration": false,
+      "relockPendingUntilVerified": true,
+      "closesOn": [
+        "deadline",
+        "reboot",
+        "unknown-clock",
+        "new-committed-policy",
+        "new-keyset",
+        "recovery",
+        "re-anchor",
+        "owner-ends",
+        "exact-alarm-lost"
+      ],
+      "auditCodes": [
+        "remote.offline.admin.opened",
+        "remote.offline.admin.closed"
+      ],
+      "relockMarker": "device-protected; no secret; cleared with the window record after verification",
+      "strictLocalFloor": [
+        "student-kiosk-controls",
+        "app_control_settings",
+        "kiosk-containment-after-kiosk-scope"
+      ]
+    },
+    "refusals": [
+      "offline-admin-unavailable",
+      "offline-admin-clock-unavailable",
+      "offline-admin-exact-alarm-unavailable",
+      "offline-admin-challenge-expired",
+      "offline-admin-write-failed",
+      "offline-admin-schedule-failed",
+      "offline-admin-relock-pending"
+    ]
+  },
   "hashes": {
     "algorithm": "SHA-256",
     "digestBytes": 32,

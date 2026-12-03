@@ -122,6 +122,11 @@ public final class SystemPolicyStore {
      * including a pending teardown the pass holds, which must look enabled.
      */
     public static Map<SystemPolicyControl, Boolean> baseChoices(Context context, boolean homeFilterEnabled) {
+        return baseChoices(context, homeFilterEnabled, false);
+    }
+
+    static Map<SystemPolicyControl, Boolean> baseChoices(Context context, boolean homeFilterEnabled,
+                                                          boolean allowKioskWifiConfiguration) {
         Map<SystemPolicyControl, Boolean> choices = explicitChoices(context);
         boolean light = LightProfileStore.isEnabled(context);
         if (light) {
@@ -144,8 +149,12 @@ public final class SystemPolicyStore {
         var filteredChoices = HomeFilterPolicy.choicesFor(
                 compatibleChoices, homeFilterEnabled, HomeFilterController.isDnsOnly(context));
         // The student kiosk floor goes last, so no earlier step can lower it.
-        var kioskChoices = StudentKioskHardening.choicesFor(
-                filteredChoices, KioskConfigStore.requiresContainment(context));
+        boolean kioskContained = KioskConfigStore.requiresContainment(context);
+        var kioskChoices = StudentKioskHardening.choicesFor(filteredChoices, kioskContained);
+        if (kioskContained && allowKioskWifiConfiguration) {
+            kioskChoices.put(SystemPolicyControl.WIFI_CONFIGURATION,
+                    filteredChoices.getOrDefault(SystemPolicyControl.WIFI_CONFIGURATION, false));
+        }
         // The family filter's anti-bypass floor: VPN, Private DNS, reset, Safe Boot,
         // unknown sources, users and date/time stay locked while it is on.
         return FamilyFilter.choicesFor(kioskChoices, light || FamilyFilterStore.isEnabled(context));

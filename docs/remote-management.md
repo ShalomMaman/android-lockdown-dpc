@@ -905,6 +905,73 @@ equals the fleet policy plus the active overrides. They are a fixed
 enumeration, and the report lists them. A diagnostics screen (server host,
 last sync, last codes) is read-only and needs no code.
 
+### 8.5 Offline administrator code
+
+The recovery overrides last until the next policy. For routine maintenance
+on a device with no network (join a new Wi-Fi network, leave the kiosk for a
+few minutes) the console offers a separate, timed path. It never weakens
+`LOCAL_PIN` and adds no static PIN to REMOTE devices.
+
+1. The console's **Offline admin code** entry (from the kiosk gesture, next
+   to Recovery) shows the device ID and a one-time 56-character challenge.
+2. The owner runs `fleet_admin.py admin-code` on the laptop with the dedicated
+   offline administrator private key, the fleet and device IDs and the challenge, and chooses
+   the scopes and minutes. The tool prints a 20-character code.
+3. The device verifies the code against `offlineAdminKey` from its committed
+   keyset and arms a persisted closing job and an exact elapsed-time alarm
+   before opening the window. A window opens only while Android allows this app
+   exact alarms (always below Android 12; on Android 12 and later the "Alarms &
+   reminders" access that `SCHEDULE_EXACT_ALARM` asks for). Without it the
+   device refuses every code with `offline-admin-exact-alarm-unavailable`
+   before the code is checked or an attempt is counted, because an inexact
+   alarm can fire long after the deadline while the device idles. A valid code
+   also opens no window unless the exact alarm was actually armed: an inexact
+   fallback or a failed alarm refuses it with the same failure. If exact-alarm
+   access is lost while a window is open, the window ends early at the next
+   deadline job, app start or pass. Android power saving can still delay an
+   exact alarm set while the device idles, and a lost permission is handled only
+   at that next job, start or pass. The device retries closure until committed
+   policy read-back verifies.
+
+While the restore is owed and the committed policy cannot be applied (journal
+unavailable, no committed policy, a failed or interrupted restore, or before
+the first unlock), the device holds the **strict local floor**: the student
+kiosk controls and the app settings control are raised and, after a window
+that included the `kiosk` scope, kiosk containment comes back (the lock-task
+allowlist and the kiosk HOME preference, and after the unlock the kiosk host,
+showing its unavailable screen). The floor records that it holds the host
+before it starts the host. While that hold is recorded, the host never releases
+lock task, even if the management-mode marker cannot be read. The floor
+reads no projected store and no journal. Every fail-closed path uses this one
+floor; a pass that verifies the committed policy replaces it.
+
+Opening a window first writes a small marker in device-protected storage. It
+holds no secret: only that a restore is owed, whether the window included the
+`kiosk` scope, and whether the floor holds the kiosk host. A direct-boot aware
+receiver for `LOCKED_BOOT_COMPLETED` applies the strict local floor from this
+marker alone with Device Owner calls, before the first unlock, when the
+credential-protected journal cannot be read: the restrictions and, after a
+`kiosk`-scope window, the lock-task allowlist and the HOME preference. The host
+itself starts only after the unlock. A marker that cannot be read counts as an
+owed restore for the restrictions; the kiosk parts need a readable marker.
+After unlock the application start
+and the boot receiver apply the floor again and run the full restore. The marker
+is cleared only together with the window record, after a pass has verified the
+committed policy.
+
+The window's scopes are `kiosk`, `wifi` and `settings`, with `kiosk` as the
+default. It lasts 1 to 60 minutes and is bound to the boot, committed
+generation and keyset version. A reservation for a newer keyset closes the
+window and suspends offline code authorization until the keyset is committed.
+A valid code retires its challenge and clears
+the shared attempt counter, including earlier recovery-code failures.
+After reboot the window is expired. The journal and policy stores require
+credential-protected storage, so the full restoration starts at the first
+unlock in the policy queue, ahead of normal remote reconciliation; the strict
+local floor already holds from the locked boot.
+The wire details are in the
+[contract](remote-contract/README.md#offline-administrator-code).
+
 ---
 
 ## 9. Management server
@@ -1003,12 +1070,13 @@ notes describe the device and protocol boundary from revision 4.
   proof of possession; no exported bench entry; fresh devices only. *Not
   covered:* whoever holds a wiped device can provision it with a local QR.
   That is the intended local mode.
-- **Reboot before first unlock.** Nothing of Maakeh runs before the
-  first unlock: the journal is in credential-protected storage, and the boot
-  receiver is not direct-boot aware. v1 never relaxes a device temporarily,
-  and Android keeps Device Owner restrictions and hidden packages across a
-  reboot, so the device stays as the last pass left it (verify per firmware,
-  as a hardware check).
+- **Reboot before first unlock.** The journal is in credential-protected
+  storage, so no pass runs before the first unlock, and Android keeps Device
+  Owner restrictions and hidden packages across a reboot: the device stays as
+  the last pass left it (verify per firmware, as a hardware check). The one
+  exception is an offline administrator window that still owes its restore:
+  the direct-boot aware relock receiver applies the strict local floor from the
+  device-protected marker (section 8.5).
 - **Leaked recovery code.** One use on one device, limited to `network-off`,
   `commands-off` and `kiosk-off`.
 - **Malicious MCP agent.** Limited to reads, `lock_now` and `reapply`.

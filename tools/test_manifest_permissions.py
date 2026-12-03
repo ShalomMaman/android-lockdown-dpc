@@ -63,6 +63,22 @@ class ManifestPermissionsTest(unittest.TestCase):
         ):
             self.assertIn(action, actions)
 
+    def test_offline_admin_relock_floor_receiver_runs_before_the_first_unlock(self):
+        manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
+        receivers = [
+            receiver
+            for receiver in manifest.findall("application/receiver")
+            if receiver.get(ANDROID_NAME) == ".policy.AdminRelockBootReceiver"
+        ]
+        self.assertEqual(1, len(receivers))
+        receiver = receivers[0]
+        self.assertEqual("false", receiver.get(f"{ANDROID}exported"))
+        self.assertEqual("true", receiver.get(f"{ANDROID}directBootAware"))
+        actions = {
+            item.get(ANDROID_NAME) for item in receiver.findall("intent-filter/action")
+        }
+        self.assertEqual({"android.intent.action.LOCKED_BOOT_COMPLETED"}, actions)
+
     def test_setup_deferral_cap_alarm_receiver_is_unexported(self):
         manifest = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
         receivers = [
