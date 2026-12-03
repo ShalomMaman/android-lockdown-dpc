@@ -436,6 +436,52 @@ next keyset. Recovery codes and command processing
 resume after the first replacement policy passes live read-back. The device
 then returns to `REMOTE`.
 
+## Offline administrator code
+
+A REMOTE device with no network can open a short, scoped administrator
+window from a code the owner computes offline. `protocol.json`
+`offlineAdmin` fixes every constant; `vectors/offline-admin.json` is the
+golden case. No secret is stored on the device and no schema or server
+change is needed.
+
+- **Challenge (device to laptop, 56 characters).** The console generates an
+  ephemeral P-256 key pair in memory and shows
+  `crockford(x || deviceTag || check)`: the 32-byte x-coordinate, the first
+  two bytes of `SHA-256(canonical([domain, fleetId, deviceId]))`, and the first
+  byte of `SHA-256(x || deviceTag)`. The tool refuses a typo, another device
+  or fleet, and an x that is not on the curve. The challenge lives only in the
+  device process. It expires after 15 minutes of elapsed time, on a reboot,
+  and when a code is checked against it.
+- **Code (laptop to device, 20 characters).** `fleet_admin.py admin-code`
+  runs ECDH between a fleet policy private key (any key in the active key
+  set's `fleetPolicyKeys`) and the device's point. It then derives
+  `K = HKDF-SHA256(salt = domain, ikm = shared x,
+  info = canonical([domain, fleetId, deviceId, keyId(policy SPKI), b64url(x)]))`
+  and prints `crockford(scopeBits || minutes || HMAC-SHA256(K, domain || 0x00 || scopeBits || minutes)[:10])`.
+  The device tries each policy key it holds and compares in constant time.
+  Crockford decoding reads `O` as `0` and `I`/`L` as `1`, and ignores spaces
+  and hyphens.
+- **Scopes.** `kiosk` (1) projects the kiosk as `OFF`, `wifi` (2) clears
+  `wifi_configuration` and `settings` (4) clears `app_control_settings`.
+  The home-filter and family-filter floors still apply. Minutes are 1 to 60;
+  the tool defaults to 30.
+- **Window.** The window is a device-local overlay applied by
+  `ensureProjected()`, outside the target generation, so the verified
+  generation the server sees does not move. It is stored apart from the
+  journal and is live only in the same boot, before its elapsed-time deadline
+  and while the same committed policy is in force. It closes on the deadline,
+  a reboot, a newer policy, a recovery or re-anchor commit, or the owner's
+  "end now". A scheduled job runs the closing pass at the deadline.
+- **Attempts.** Every attempt is counted durably in the recovery-code
+  lockout (`PinLockoutPolicy`) before the code is compared. The lockout is
+  shared with the recovery code.
+- **Audit.** The device records `remote.offline.admin.opened`, `.closed` and
+  `.refused` (with a reason) locally. They reach the server in the next
+  report's `auditCodes`.
+
+This is a MAC, not a signature: the code proves the policy key holder to the
+device, but not to a third party afterwards.
+
 ## Fixture layout
 
 | File | Coverage |
@@ -449,6 +495,7 @@ then returns to `REMOTE`.
 | `vectors/journal.json` | The eight section 5.5 crash scenarios, each projection checkpoint, write failures and section 15 read-back requirements |
 | `vectors/recovery.json` | Code derivation, lockout, atomic-use outcomes, replay, in-flight commands and override lifetime |
 | `vectors/re-anchor.json` | Pinned-root signature, fleet and device binding, console nonce and replay floors |
+| `vectors/offline-admin.json` | Offline administrator challenge, shared-secret digest and codes for three scope and minute choices (JVM and Python only) |
 | `vectors/refusals.json` | The report's `lastRefusals` record: kept per document type until that type commits at or above the refused version (#206) |
 
 Shape fixtures apply a JSON Pointer mutation to a decoded signed document.

@@ -25,6 +25,9 @@ import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteFailure
 import com.example.lockdowndpc.remote.RemoteJournal
 import com.example.lockdowndpc.remote.RemoteJournalGuardFile
+import com.example.lockdowndpc.remote.OfflineAdmin
+import com.example.lockdowndpc.remote.OfflineAdminWindow
+import com.example.lockdowndpc.remote.PreferencesOfflineAdminWindows
 import com.example.lockdowndpc.remote.RemoteOverride
 import com.example.lockdowndpc.remote.RemoteRefusalStore
 import com.example.lockdowndpc.remote.RemoteRefusals
@@ -80,6 +83,8 @@ internal object RemotePolicyRuntime {
                 if (!BuildConfig.REMOTE_ENROLMENT_ENABLED) return LockdownPolicyController.applyRemoteContainment(context)
                 current.engine.commitBaseline(RemoteProvisioning.baseline())?.let { return failed(it) }
             }
+            // A lapsed offline administrator window is recorded here; this pass re-locks.
+            current.engine.lapsedAdminWindow(now(context))?.let { auditAdminClosed(context, it, ended = false) }
             val pass = current.engine.reconcile()
             if (pass.failure != null) {
                 if (isInlinePolicyRefusal(pass.failure.code)) policyRefusal.value = pass.failure.code
@@ -312,6 +317,67 @@ internal object RemotePolicyRuntime {
             } else result
         }
 
+    /** The offline administrator challenge to show, or the open window (remote-management.md 8.4). */
+    fun adminStatus(context: Context): RemoteEngine.AdminStatus =
+        onRemoteThread(context, RemoteEngine.AdminStatus(failure = DISABLED),
+            RemoteEngine.AdminStatus(failure = WRITE_FAILED), revoke = false) {
+            engine.adminStatus(now(context))
+        }
+
+    /**
+     * Checks an offline administrator code. An opened window is audited (and so
+     * reported in the next sync's `auditCodes`), the effective policy is projected
+     * with it, and a job is armed to re-lock at its deadline. A refused code is
+     * counted in the PIN-less buffer, which never displaces a security log entry.
+     */
+    fun redeemAdminCode(context: Context, code: String): RemoteEngine.AdminResult =
+        onRemoteThread(context,
+            RemoteEngine.AdminResult(RemoteEngine.AdminOutcome.REFUSED, failure = DISABLED),
+            RemoteEngine.AdminResult(RemoteEngine.AdminOutcome.REFUSED, failure = RemoteEngine.ADMIN_WRITE_FAILED_RESULT)) {
+            val result = engine.redeemAdmin(code, now(context))
+            val window = result.window
+            if (result.outcome == RemoteEngine.AdminOutcome.OPENED && window != null) {
+                AuditLog.append(context, AuditEvent.OFFLINE_ADMIN_OPENED, context.getString(
+                    com.example.lockdowndpc.R.string.audit_offline_admin_opened, window.minutes, scopeCodes(window)))
+                OfflineAdminJobService.schedule(context, window.remainingMillis(now(context)))
+            } else {
+                AuditLog.recordPinless(context, AuditEvent.OFFLINE_ADMIN_REFUSED, when {
+                    result.codeChecked == true -> "wrong-code"
+                    result.remainingMillis > 0 -> "locked"
+                    else -> result.failure?.code ?: "refused"
+                })
+            }
+            result
+        }
+
+    /** Ends an open offline administrator window now; the kiosk and the relaxed controls come back. */
+    fun endAdminWindow(context: Context): RemoteEngine.Pass? =
+        onRemoteThread(context, null, revoke = false) {
+            val ended = engine.endAdminWindow() ?: return@onRemoteThread null
+            auditAdminClosed(context, ended, ended = true)
+            OfflineAdminJobService.cancel(context)
+            engine.ensureProjected()
+        }
+
+    /** The scheduled re-lock: closes a lapsed window, or re-arms for one that still holds. */
+    fun settleAdminWindow(context: Context) {
+        onRemoteThread(context, Unit, revoke = false) {
+            // onRemoteThread itself closed and re-projected a lapsed window.
+            engine.liveAdminWindow(now(context))?.let {
+                OfflineAdminJobService.schedule(context, it.remainingMillis(now(context)))
+            }
+        }
+    }
+
+    private fun scopeCodes(window: OfflineAdminWindow) =
+        OfflineAdmin.Scope.entries.filter { it in window.scopes }.joinToString(",") { it.code }
+
+    private fun auditAdminClosed(context: Context, window: OfflineAdminWindow, ended: Boolean) {
+        AuditLog.append(context, AuditEvent.OFFLINE_ADMIN_CLOSED, context.getString(
+            if (ended) com.example.lockdowndpc.R.string.audit_offline_admin_ended
+            else com.example.lockdowndpc.R.string.audit_offline_admin_expired, scopeCodes(window)))
+    }
+
     fun dispatch(context: Context, sequence: Long): RemoteFailure? = onRemoteThread(context, DISABLED, WRITE_FAILED) {
         engine.dispatch(sequence, { now(context) }, object : RemoteEngine.CommandPlatform {
             override fun isDeviceSecure(): Boolean =
@@ -337,6 +403,11 @@ internal object RemotePolicyRuntime {
                 current.engine.checkStores()
                 // Whatever the caller came for, an exposed package is hidden again first.
                 if (revoke) current.engine.revokeReleases()
+                // An offline administrator window that ran out is closed before anything else.
+                current.engine.lapsedAdminWindow(now(app))?.let {
+                    auditAdminClosed(app, it, ended = false)
+                    current.engine.ensureProjected()
+                }
                 if (resumeMode && !commitRemoteMode(app, current.engine)) return@callOnPolicyThread failed
                 current.work()
             } catch (_: Exception) {
@@ -367,7 +438,10 @@ internal object RemotePolicyRuntime {
         val projection = RemotePolicyProjection(context)
         val journal = openJournal(context).also { it.preserveLegacyPin() }
         val engine = RemoteEngine(journal, schema, projection, { data, create -> recoveryMac(data, create) },
-            recoveredModeReady = { ManagementModeStore.read(context) == ManagementMode.REMOTE })
+            recoveredModeReady = { ManagementModeStore.read(context) == ManagementMode.REMOTE },
+            adminWindows = PreferencesOfflineAdminWindows(
+                context.getSharedPreferences(PreferencesOfflineAdminWindows.PREFS, Context.MODE_PRIVATE)),
+            clock = { now(context) })
         // Store writes are authorized only for the generation this journal holds.
         AdminAuthority.CommittedPolicy.bindJournal { if (engine.lost) null else engine.state.generation()?.sha256 }
         val refusals = RemoteRefusalStore(context.getSharedPreferences(RemoteRefusalStore.PREFS, Context.MODE_PRIVATE))

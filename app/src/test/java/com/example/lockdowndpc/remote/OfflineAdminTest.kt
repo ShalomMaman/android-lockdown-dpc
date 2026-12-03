@@ -1,0 +1,331 @@
+package com.example.lockdowndpc.remote
+
+import com.example.lockdowndpc.security.PinLockoutPolicy
+import java.math.BigInteger
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.interfaces.ECPrivateKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import javax.crypto.KeyAgreement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The offline administrator code: the contract vector, its codec, and the engine's window. */
+class OfflineAdminTest {
+    private val f = RemoteFixtures
+    private val vector = f.vectors("offline-admin")
+    private val vectorBinding = vector.obj("binding").let { RemoteBinding(it.text("fleetId"), it.text("deviceId")) }
+    private val vectorKey = vector.text("policyKeySpki")
+    private fun vectorChallenge(at: RemoteTime = RemoteTime(1, 0)) = OfflineAdmin.challengeFor(
+        BigInteger(vector.obj("ephemeral").text("scalarHex"), 16),
+        RemoteCrypto.decode(vector.obj("ephemeral").text("x")), at)
+
+    private fun scopes(case: JsonObject) =
+        case.items("scopes").map { name -> OfflineAdmin.Scope.entries.single { it.code == name } }.toSet()
+
+    @Test fun contractVectorChallengeAndCodes() {
+        val challenge = vectorChallenge()
+        assertEquals(vector.text("challenge"), challenge.text(vectorBinding))
+        assertEquals(vector.text("sharedSha256"), RemoteCrypto.hex(RemoteCrypto.sha256(challenge.shared(vectorKey))))
+        for (case in vector.items("codes").map { it.asObject() }) {
+            val grant = OfflineAdmin.Grant(scopes(case), case.number("minutes").toInt())
+            assertEquals(case.text("code"), OfflineAdmin.code(challenge.shared(vectorKey), vectorBinding, vectorKey,
+                challenge.x, grant))
+            assertEquals(grant, OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), case.text("code")))
+            // Printed in groups, typed in lower case, with look-alikes: still the same code.
+            val typed = OfflineAdmin.group(case.text("code")).lowercase().replace('0', 'o').replace('1', 'l')
+            assertEquals(grant, OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), typed))
+        }
+    }
+
+    @Test fun aCodeHoldsOnlyForItsDeviceKeyAndChallenge() {
+        val code = vector.items("codes").first().asObject().text("code")
+        val challenge = vectorChallenge()
+        val other = RemoteBinding(vectorBinding.fleetId, RemoteCrypto.encode(RemoteCrypto.sha256(byteArrayOf(9))))
+        assertNull(OfflineAdmin.verify(challenge, other, listOf(vectorKey), code))
+        assertNull(OfflineAdmin.verify(challenge, RemoteBinding("another-fleet", vectorBinding.deviceId),
+            listOf(vectorKey), code))
+        // Another fleet policy key, or a fresh challenge, gives another tag.
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(spki(key())), code))
+        assertNull(OfflineAdmin.verify(OfflineAdmin.issue(RemoteTime(1, 0)), vectorBinding, listOf(vectorKey), code))
+        // Any active policy key may have answered: the others are tried too.
+        assertNotNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(spki(key()), vectorKey), code))
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, emptyList(), code))
+    }
+
+    @Test fun alteredCodesAreRefused() {
+        val challenge = vectorChallenge()
+        val code = vector.items("codes").first().asObject().text("code")
+        val bytes = requireNotNull(OfflineAdmin.decode(code, 12))
+        for (index in bytes.indices) {
+            val changed = bytes.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() }
+            assertNull("byte $index", OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey),
+                OfflineAdmin.encode(changed)))
+        }
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), code.dropLast(1)))
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), code + "0"))
+        // The last character carries four unused bits that must be zero.
+        val last = OfflineAdmin.ALPHABET[OfflineAdmin.ALPHABET.indexOf(code.last()) or 1]
+        assertNull(OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey), code.dropLast(1) + last))
+    }
+
+    @Test fun scopeBitsAndMinutesAreBounded() {
+        val challenge = vectorChallenge()
+        val shared = challenge.shared(vectorKey)
+        fun forged(bits: Int, minutes: Int): String {
+            val good = OfflineAdmin.code(shared, vectorBinding, vectorKey, challenge.x,
+                OfflineAdmin.Grant(setOf(OfflineAdmin.Scope.KIOSK), 1))
+            val bytes = requireNotNull(OfflineAdmin.decode(good, 12))
+            bytes[0] = bits.toByte()
+            bytes[1] = minutes.toByte()
+            return OfflineAdmin.encode(bytes)
+        }
+        // Out-of-range heads are refused before any tag is compared.
+        for ((bits, minutes) in listOf(0 to 10, 8 to 10, 1 to 0, 1 to 61)) {
+            assertNull("$bits/$minutes", OfflineAdmin.verify(challenge, vectorBinding, listOf(vectorKey),
+                forged(bits, minutes)))
+        }
+        assertEquals(OfflineAdmin.MAX_MINUTES, 60)
+    }
+
+    @Test fun issuedChallengesAreFreshPointsAndExpire() {
+        val binding = f.binding
+        val first = OfflineAdmin.issue(RemoteTime(3, 1_000))
+        val second = OfflineAdmin.issue(RemoteTime(3, 1_000))
+        assertEquals(OfflineAdmin.CHALLENGE_CHARS, first.text(binding).length)
+        assertFalse(first.x.contentEquals(second.x))
+        assertNotNull(OfflineAdmin.decode(first.text(binding), 35))
+        assertTrue(first.fresh(RemoteTime(3, 1_000 + OfflineAdmin.CHALLENGE_WINDOW_MS - 1)))
+        assertFalse(first.fresh(RemoteTime(3, 1_000 + OfflineAdmin.CHALLENGE_WINDOW_MS)))
+        assertFalse(first.fresh(RemoteTime(4, 1_000)))
+        assertFalse(first.fresh(RemoteTime(3, 999)))
+        assertFalse(first.fresh(RemoteTime(-1, 1_000)))
+    }
+
+    @Test fun codecRoundTripsAndNormalizes() {
+        for (size in listOf(1, 12, 35)) {
+            val bytes = ByteArray(size) { (it * 37 + 11).toByte() }
+            assertTrue(bytes.contentEquals(OfflineAdmin.decode(OfflineAdmin.encode(bytes), size)))
+        }
+        assertEquals("0110ABZ", OfflineAdmin.normalize("o-I l0 a b z!"))
+        assertEquals("ABCD EFGH J", OfflineAdmin.group("ABCDEFGHJ"))
+        assertNull(OfflineAdmin.decode("U", 1))
+    }
+
+    @Test fun overlayReplacesOnlyTheScopedFields() {
+        val policy = mapOf("apps" to mapOf("mode" to "ALLOW_SELECTED"), "kiosk" to mapOf("mode" to "SINGLE_SITE"),
+            "systemControls" to mapOf("wifi_configuration" to true, "developer_options_and_adb" to true))
+        assertEquals(policy, OfflineAdmin.overlay(policy, emptySet()))
+        val all = OfflineAdmin.overlay(policy, OfflineAdmin.Scope.entries.toSet())
+        assertEquals(mapOf("mode" to "OFF"), all["kiosk"])
+        assertEquals(mapOf("wifi_configuration" to false, "developer_options_and_adb" to true,
+            "app_control_settings" to false), all["systemControls"])
+        assertEquals(policy["apps"], all["apps"])
+        val wifi = OfflineAdmin.overlay(policy, setOf(OfflineAdmin.Scope.WIFI))
+        assertEquals(policy["kiosk"], wifi["kiosk"])
+        assertEquals(mapOf("wifi_configuration" to false), OfflineAdmin.overlay(mapOf(), setOf(OfflineAdmin.Scope.WIFI))["systemControls"])
+    }
+
+    // --- The engine ---------------------------------------------------------------------------
+
+    private val admin = key()
+    private val policy = f.policy("policy-6")
+    private var time = RemoteTime(7, 10_000)
+    private val windows = MemoryOfflineAdminWindows()
+    private val projected = mutableListOf<JsonObject>()
+    private val projection = object : RemoteProjection {
+        override fun project(policy: JsonObject, target: Generation): Boolean {
+            projected.add(policy)
+            return true
+        }
+        override fun apply(target: Generation, stillCurrent: () -> Boolean) = true
+    }
+    private val trust = f.trust("keyset-2", "successor").let { it.copy(policyKeys = it.policyKeys + spki(admin)) }
+    private val harness = f.harness(JournalState(trust = trust, binding = f.binding, policy = policy))
+    private val engine = RemoteEngine(harness.journal, f.schema, projection, f::mac,
+        adminWindows = windows, clock = { time })
+
+    private fun answer(challenge: String, grant: OfflineAdmin.Grant, binding: RemoteBinding = f.binding,
+                       key: KeyPair = admin): String {
+        val x = requireNotNull(OfflineAdmin.decode(challenge, 35)).copyOf(32)
+        return OfflineAdmin.code(ecdh(key, x), binding, spki(key), x, grant)
+    }
+
+    private fun challenge() = requireNotNull(engine.adminStatus(time).challenge)
+    private val all = OfflineAdmin.Grant(OfflineAdmin.Scope.entries.toSet(), 30)
+
+    @Test fun aValidCodeOpensATimedWindowThatReLocks() {
+        val status = engine.adminStatus(time)
+        assertEquals(f.binding.deviceId, status.device)
+        val challenge = requireNotNull(status.challenge)
+        assertEquals("one outstanding challenge is shown until it is used", challenge, challenge())
+        val result = engine.redeemAdmin(answer(challenge, all), time)
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, result.outcome)
+        assertEquals(true, result.projection?.verified)
+        val effective = projected.last()
+        assertEquals(mapOf("mode" to "OFF"), effective["kiosk"])
+        assertEquals(false, effective.obj("systemControls")["wifi_configuration"])
+        assertEquals(false, effective.obj("systemControls")["app_control_settings"])
+        val window = requireNotNull(engine.adminStatus(time).window)
+        assertEquals(30, window.minutes)
+        assertEquals(30 * 60_000L, engine.adminStatus(time).remainingMillis)
+        // Single use: the challenge was consumed with the write.
+        assertEquals(RemoteEngine.ADMIN_CHALLENGE_EXPIRED,
+            engine.redeemAdmin(answer(challenge, all), time).failure)
+        // The generation is unchanged: the window is a device-local layer.
+        assertEquals(policy, engine.state.policy)
+        assertTrue(engine.state.overrides.isEmpty())
+
+        time = RemoteTime(7, 10_000 + 30 * 60_000L - 1)
+        assertNotNull(engine.liveAdminWindow(time))
+        assertNull(engine.lapsedAdminWindow(time))
+        time = RemoteTime(7, 10_000 + 30 * 60_000L)
+        assertNull(engine.liveAdminWindow(time))
+        // Every projection after the deadline is the committed policy again, even before the record is cleared.
+        engine.ensureProjected()
+        assertEquals(baseline(), projected.last())
+        assertEquals(window, engine.lapsedAdminWindow(time))
+        assertNull(windows.read())
+        assertNotNull(engine.adminStatus(time).challenge)
+    }
+
+    @Test fun scopesOpenOnlyWhatTheyName() {
+        val result = engine.redeemAdmin(answer(challenge(), OfflineAdmin.Grant(setOf(OfflineAdmin.Scope.WIFI), 5)), time)
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, result.outcome)
+        val effective = projected.last()
+        assertEquals(baseline()["kiosk"], effective["kiosk"])
+        assertEquals(false, effective.obj("systemControls")["wifi_configuration"])
+        assertEquals((baseline()["systemControls"] as Map<*, *>?)?.get("app_control_settings"),
+            effective.obj("systemControls")["app_control_settings"])
+        assertEquals(5 * 60_000L, engine.adminStatus(time).remainingMillis)
+    }
+
+    @Test fun wrongCodesAreCountedDurablyAndLockOut() {
+        val challenge = challenge()
+        val wrong = answer(challenge, all, key = key())
+        repeat(PinLockoutPolicy.FIRST_PENALTY_FAILURE) {
+            val result = engine.redeemAdmin(wrong, time)
+            assertEquals(RemoteEngine.AdminOutcome.REFUSED, result.outcome)
+            assertEquals(true, result.codeChecked)
+        }
+        assertEquals(PinLockoutPolicy.FIRST_PENALTY_FAILURE, harness.journal.state.lockout.failures())
+        // Locked: even the right code is not looked at.
+        val locked = engine.redeemAdmin(answer(challenge, all), time)
+        assertEquals(false, locked.codeChecked)
+        assertTrue(locked.remainingMillis > 0)
+        assertTrue(engine.adminStatus(time).remainingMillis > 0)
+        assertNull(windows.read())
+        time = RemoteTime(7, time.elapsed + 60_000)
+        val opened = engine.redeemAdmin(answer(challenge, all), time)
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, opened.outcome)
+        assertEquals(PinLockoutPolicy.LockoutState.CLEARED, harness.journal.state.lockout)
+    }
+
+    @Test fun aCodeForAnotherDeviceIsRefused() {
+        val other = RemoteBinding(f.binding.fleetId, RemoteCrypto.encode(RemoteCrypto.sha256(byteArrayOf(1))))
+        val result = engine.redeemAdmin(answer(challenge(), all, binding = other), time)
+        assertEquals(true, result.codeChecked)
+        assertEquals(RemoteEngine.AdminOutcome.REFUSED, result.outcome)
+    }
+
+    @Test fun theChallengeExpiresAndIsBoundToTheBoot() {
+        val first = challenge()
+        time = RemoteTime(7, time.elapsed + OfflineAdmin.CHALLENGE_WINDOW_MS)
+        assertEquals(RemoteEngine.ADMIN_CHALLENGE_EXPIRED, engine.redeemAdmin(answer(first, all), time).failure)
+        assertNotEquals(first, challenge())
+        val second = challenge()
+        time = RemoteTime(8, time.elapsed)
+        assertEquals(RemoteEngine.ADMIN_CHALLENGE_EXPIRED, engine.redeemAdmin(answer(second, all), time).failure)
+        assertEquals(0, harness.journal.state.lockout.failures())
+    }
+
+    @Test fun aRebootOrANewPolicyClosesTheWindow() {
+        assertEquals(RemoteEngine.AdminOutcome.OPENED, engine.redeemAdmin(answer(challenge(), all), time).outcome)
+        assertNull(engine.liveAdminWindow(RemoteTime(8, time.elapsed)))
+        assertNull(engine.liveAdminWindow(RemoteTime(-1, time.elapsed)))
+        assertNotNull(engine.liveAdminWindow(time))
+        // A window belongs to the fleet policy committed when it opened.
+        val opened = requireNotNull(windows.read())
+        assertTrue(windows.write(opened.copy(committed = f.policy("policy-7-other").hash)))
+        assertNull(engine.liveAdminWindow(time))
+        assertNotNull(engine.lapsedAdminWindow(time))
+        assertNull(windows.read())
+    }
+
+    @Test fun theOwnerCanEndTheWindowEarly() {
+        engine.redeemAdmin(answer(challenge(), all), time)
+        assertNotNull(engine.endAdminWindow())
+        assertNull(engine.liveAdminWindow(time))
+        engine.ensureProjected()
+        assertEquals(baseline(), projected.last())
+        assertNull(engine.endAdminWindow())
+    }
+
+    @Test fun unavailableWithoutPolicyKeysClockOrPolicy() {
+        assertEquals(RemoteEngine.ADMIN_CLOCK_UNAVAILABLE, engine.adminStatus(RemoteTime(-1, 5)).failure)
+        fun engineWith(state: JournalState) = RemoteEngine(f.harness(state).journal, f.schema, projection, f::mac,
+            adminWindows = windows, clock = { time })
+        val keyless = engineWith(JournalState(trust = trust.copy(policyKeys = emptyList()), binding = f.binding,
+            policy = policy))
+        assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, keyless.adminStatus(time).failure)
+        val unbound = engineWith(JournalState(trust = trust, policy = policy))
+        assertEquals(RemoteEngine.ADMIN_UNAVAILABLE, unbound.adminStatus(time).failure)
+        val noPolicy = engineWith(JournalState(trust = trust, binding = f.binding))
+        assertEquals("remote-policy-unavailable", noPolicy.adminStatus(time).failure?.code)
+        assertEquals("remote-policy-unavailable", noPolicy.redeemAdmin("0".repeat(20), time).failure?.code)
+    }
+
+    @Test fun storedWindowsSurviveAProcessButNotTheRules() {
+        val prefs = com.example.lockdowndpc.testing.MemoryPreferences(emptyMap<String, Any>()).apply { failCommit = false }
+        val store = PreferencesOfflineAdminWindows(prefs.preferences())
+        val window = OfflineAdminWindow(setOf(OfflineAdmin.Scope.KIOSK, OfflineAdmin.Scope.SETTINGS), 15, "abc", 3, 100,
+            100 + 15 * 60_000L)
+        assertTrue(store.write(window))
+        prefs.restart()
+        assertEquals(window, PreferencesOfflineAdminWindows(prefs.preferences()).read())
+        assertTrue(store.clear())
+        assertNull(store.read())
+        assertTrue(prefs.preferences().edit().putInt("scopes", 1).putInt("minutes", 99).commit())
+        assertNull("an impossible record is no window", store.read())
+    }
+
+    private fun baseline(): JsonObject = policy.body(f.schema)
+
+    companion object {
+        private val prime = BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16)
+        private val b = BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
+
+        fun key(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+
+        fun spki(key: KeyPair) = RemoteCrypto.encode(key.public.encoded)
+
+        /** The owner's side: ECDH between a policy private key and the challenge's x (either y). */
+        fun ecdh(key: KeyPair, x: ByteArray): ByteArray {
+            val xs = BigInteger(1, x)
+            val rhs = xs.pow(3).subtract(xs.multiply(BigInteger.valueOf(3))).add(b).mod(prime)
+            val y = rhs.modPow(prime.add(BigInteger.ONE).shiftRight(2), prime)
+            val params = AlgorithmParameters.getInstance("EC").run {
+                init(ECGenParameterSpec("secp256r1"))
+                getParameterSpec(ECParameterSpec::class.java)
+            }
+            val peer = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(xs, y), params))
+            return KeyAgreement.getInstance("ECDH").run {
+                init(key.private as ECPrivateKey)
+                doPhase(peer, true)
+                generateSecret()
+            }
+        }
+    }
+}

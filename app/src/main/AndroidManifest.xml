@@ -231,6 +231,16 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!--
+            Re-locks a remotely managed device when its offline administrator
+            window runs out. Exported with BIND_JOB_SERVICE for the same reason
+            as the maintenance guard: only the platform can bind it.
+        -->
+        <service
+            android:name=".policy.OfflineAdminJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!--
             Night and work hours catch-up sweep, armed only while a schedule is
             enforcing. Exported with BIND_JOB_SERVICE for the same reason as
             the maintenance guard: only the platform can bind it.

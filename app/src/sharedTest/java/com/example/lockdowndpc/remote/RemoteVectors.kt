@@ -84,10 +84,11 @@ internal open class RemoteVectors(private val readVector: (String) -> String, sc
         val REPLAYED_EVERYWHERE = setOf("signed-documents", "document-shapes", "hashes", "sync", "client-wire", "re-anchor")
 
         /**
-         * Engine state-machine vectors, replayed only by the JVM suites (RemoteJournalTest, RemoteRefusalsTest).
+         * Engine state-machine vectors, replayed only by the JVM suites (RemoteJournalTest, RemoteRefusalsTest,
+         * OfflineAdminTest).
          * On a device they are still parsed by [WireJson] and compared with org.json.
          */
-        val REPLAYED_ON_JVM_ONLY = setOf("journal", "dispatch", "recovery", "refusals")
+        val REPLAYED_ON_JVM_ONLY = setOf("journal", "dispatch", "recovery", "refusals", "offline-admin")
 
         private fun convertFixture(value: Any?): Any? = when {
             value === JSONObject.NULL -> null

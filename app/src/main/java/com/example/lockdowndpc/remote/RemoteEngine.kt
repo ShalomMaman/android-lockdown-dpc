@@ -30,7 +30,9 @@ internal class RemoteEngine(
     private val projection: RemoteProjection,
     private val recoveryMac: (ByteArray, Boolean) -> ByteArray,
     private val commandProcess: CommandProcess = CommandProcess(),
-    private val recoveredModeReady: () -> Boolean = { true }
+    private val recoveredModeReady: () -> Boolean = { true },
+    private val adminWindows: OfflineAdminWindows = MemoryOfflineAdminWindows(),
+    private val clock: () -> RemoteTime = { RemoteTime(-1, -1) }
 ) {
     internal class CommandProcess {
         val liveDispatches = mutableSetOf<Long>()
@@ -45,6 +47,7 @@ internal class RemoteEngine(
     private val ledger = ReleaseLedger { packages -> save(state.copy(releases = state.releases + packages)) == null }
     private var reconciling = false
     private var reanchorChallenge: RemoteReanchor.Challenge? = null
+    private var adminChallenge: OfflineAdmin.Challenge? = null
     val state: JournalState get() = journal.state
     val failure: RemoteFailure? get() = journal.failure
     val lost: Boolean get() = journal.lost
@@ -144,6 +147,8 @@ internal class RemoteEngine(
         }
         // Consume before writing. A failed write requires a fresh signed challenge.
         reanchorChallenge = null
+        adminChallenge = null
+        adminWindows.clear()
         if (!journal.reanchor(verified, enterEnrolling)) return WRITE_FAILED
         liveDispatches.clear()
         callsStarted.clear()
@@ -269,6 +274,9 @@ internal class RemoteEngine(
             if (RemoteOverride.KIOSK_OFF in target.overrides) {
                 effective = effective + ("kiosk" to mapOf("mode" to "OFF"))
             }
+            // An open offline administrator window is a device-local, timed layer: it is
+            // not part of the generation, so its end re-projects the same generation.
+            liveAdminWindow(clock())?.let { effective = OfflineAdmin.overlay(effective, it.scopes) }
             if (!projection.project(effective, target)) return Pass(false, WRITE_FAILED)
             if (state.generation() != target) return Pass(false)
             if (!journal.stamp(target)) return Pass(false, WRITE_FAILED)
@@ -357,9 +365,130 @@ internal class RemoteEngine(
         val next = state.copy(recovery = null, recoveryUses = state.recoveryUses + 1,
             lockout = PinLockoutPolicy.LockoutState.CLEARED, overrides = state.overrides + choices, commands = commands)
         if (!journal.save(next)) return RecoveryResult(RecoveryOutcome.REFUSED, RECOVERY_WRITE_FAILED)
+        // A recovery ends an offline administrator window; its overrides are what holds now.
+        adminChallenge = null
+        adminWindows.clear()
         settled()
         liveDispatches.retainAll(commands.filterValues { it.state == CommandState.DISPATCHING }.keys)
         return RecoveryResult(RecoveryOutcome.COMMITTED)
+    }
+
+    enum class AdminOutcome { OPENED, REFUSED }
+    data class AdminStatus(
+        val challenge: String? = null, val window: OfflineAdminWindow? = null,
+        val failure: RemoteFailure? = null, val remainingMillis: Long = 0, val device: String? = null
+    )
+    data class AdminResult(
+        val outcome: AdminOutcome, val window: OfflineAdminWindow? = null, val failure: RemoteFailure? = null,
+        val codeChecked: Boolean? = null, val remainingMillis: Long = 0, val projection: Pass? = null
+    )
+
+    /** The open window, when it still holds at [now] for the committed policy. */
+    fun liveAdminWindow(now: RemoteTime): OfflineAdminWindow? = try {
+        adminWindows.read()?.takeIf { it.live(now, state.policy?.hash) }
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /** Why no offline administrator code can be taken now, or null when one can. */
+    private fun adminUnavailable(now: RemoteTime): RemoteFailure? {
+        failure?.let { return it }
+        if (lost || !recoveryConverged || state.policy == null) return POLICY_UNAVAILABLE
+        val trust = state.trust
+        if (state.binding == null || trust == null || trust.version == 0L || trust.policyKeys.isEmpty()) {
+            return ADMIN_UNAVAILABLE
+        }
+        if (!now.known) return ADMIN_CLOCK_UNAVAILABLE
+        return null
+    }
+
+    /**
+     * The challenge to show, or the open window. One challenge is outstanding at a
+     * time: the same one is shown until it is used or [OfflineAdmin.CHALLENGE_WINDOW_MS]
+     * passes. Its private key never leaves this process.
+     */
+    fun adminStatus(now: RemoteTime): AdminStatus {
+        adminUnavailable(now)?.let { return AdminStatus(failure = it) }
+        val binding = requireNotNull(state.binding)
+        liveAdminWindow(now)?.let {
+            return AdminStatus(window = it, remainingMillis = it.remainingMillis(now), device = binding.deviceId)
+        }
+        val evaluated = PinLockoutPolicy.evaluate(state.lockout, PinLockoutPolicy.BootId.ofBootCount(now.boot), now.elapsed, 0)
+        val challenge = adminChallenge?.takeIf { it.fresh(now) } ?: OfflineAdmin.issue(now).also { adminChallenge = it }
+        return AdminStatus(challenge = challenge.text(binding),
+            remainingMillis = if (evaluated.locked()) evaluated.remainingMillis() else 0, device = binding.deviceId)
+    }
+
+    /**
+     * Checks an offline administrator code against the outstanding challenge. Like
+     * [recover], the attempt is counted durably in the shared lockout before the
+     * code is looked at. A matching code consumes the challenge, records the window
+     * and re-projects; the window closes itself at its deadline.
+     */
+    fun redeemAdmin(code: String, now: RemoteTime): AdminResult {
+        adminUnavailable(now)?.let { return AdminResult(AdminOutcome.REFUSED, failure = it, codeChecked = false) }
+        val challenge = adminChallenge?.takeIf { it.fresh(now) }
+            ?: return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_CHALLENGE_EXPIRED, codeChecked = false)
+        val boot = PinLockoutPolicy.BootId.ofBootCount(now.boot)
+        val evaluated = PinLockoutPolicy.evaluate(state.lockout, boot, now.elapsed, 0)
+        if (evaluated.locked()) {
+            if (evaluated.persistRequired() && !journal.save(state.copy(lockout = evaluated.state()))) {
+                return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_WRITE_FAILED_RESULT, codeChecked = false)
+            }
+            return AdminResult(AdminOutcome.REFUSED, codeChecked = false, remainingMillis = evaluated.remainingMillis())
+        }
+        val counted = PinLockoutPolicy.afterFailure(evaluated.state(), boot, now.elapsed, 0)
+        if (!journal.save(state.copy(lockout = counted))) {
+            return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_WRITE_FAILED_RESULT, codeChecked = false)
+        }
+        val binding = requireNotNull(state.binding)
+        val grant = try {
+            OfflineAdmin.verify(challenge, binding, requireNotNull(state.trust).policyKeys, code)
+        } catch (_: Exception) {
+            null
+        }
+        if (grant == null) {
+            return AdminResult(AdminOutcome.REFUSED, codeChecked = true, remainingMillis = counted.penaltyMillis())
+        }
+        // Consumed before the write: a failed write needs a fresh challenge and code.
+        adminChallenge = null
+        val committed = requireNotNull(state.policy).hash
+        val window = OfflineAdminWindow(grant.scopes, grant.minutes, committed, now.boot, now.elapsed,
+            now.elapsed + grant.minutes * 60_000L)
+        if (!adminWindows.write(window)) {
+            adminWindows.clear()
+            return AdminResult(AdminOutcome.REFUSED, failure = ADMIN_WRITE_FAILED_RESULT, codeChecked = true)
+        }
+        // Only a person holding a valid code gets here; the count it added is cleared.
+        journal.save(state.copy(lockout = PinLockoutPolicy.LockoutState.CLEARED))
+        return AdminResult(AdminOutcome.OPENED, window, codeChecked = true, projection = ensureProjected())
+    }
+
+    /** Ends the window now. Returns the stored window, if any; the caller re-projects. */
+    fun endAdminWindow(): OfflineAdminWindow? {
+        val stored = try {
+            adminWindows.read()
+        } catch (_: RuntimeException) {
+            null
+        }
+        adminWindows.clear()
+        return stored
+    }
+
+    /**
+     * Removes a stored window that no longer holds (its deadline passed, a reboot,
+     * an unknown clock, another committed policy) and returns it; null when there
+     * is none or it still holds. The caller re-projects.
+     */
+    fun lapsedAdminWindow(now: RemoteTime): OfflineAdminWindow? {
+        val stored = try {
+            adminWindows.read()
+        } catch (_: RuntimeException) {
+            null
+        } ?: return null
+        if (stored.live(now, state.policy?.hash)) return null
+        adminWindows.clear()
+        return stored
     }
 
     interface CommandPlatform {
@@ -457,6 +586,10 @@ internal class RemoteEngine(
         private val POLICY_UNAVAILABLE = RemoteFailure("remote-policy-unavailable")
         private val WRITE_FAILED = RemoteFailure("journal-write-failed")
         private val RECOVERY_WRITE_FAILED = RemoteFailure("recovery-commit-failed")
+        val ADMIN_UNAVAILABLE = RemoteFailure("offline-admin-unavailable")
+        val ADMIN_CLOCK_UNAVAILABLE = RemoteFailure("offline-admin-clock-unavailable")
+        val ADMIN_CHALLENGE_EXPIRED = RemoteFailure("offline-admin-challenge-expired")
+        val ADMIN_WRITE_FAILED_RESULT = RemoteFailure("offline-admin-write-failed")
         const val KIOSK_NEEDS_RECOVERY_CODE = "remote-kiosk-needs-recovery"
         val KIOSK_NEEDS_RECOVERY = RemoteFailure(KIOSK_NEEDS_RECOVERY_CODE, "/policy/kiosk")
     }

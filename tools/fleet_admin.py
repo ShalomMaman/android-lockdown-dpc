@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import hmac
 import os
 import re
 import secrets
 import sys
+import tempfile
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -656,6 +658,126 @@ def reanchor(args: argparse.Namespace) -> None:
     print("Signed the re-anchor document for the supplied console nonce.")
 
 
+# Offline administrator code (remote-contract README, "Offline administrator code").
+OFFLINE_ADMIN = PROTOCOL["offlineAdmin"]
+ADMIN_DOMAIN = OFFLINE_ADMIN["domain"]
+ADMIN_ALPHABET = OFFLINE_ADMIN["alphabet"]
+ADMIN_SCOPES = OFFLINE_ADMIN["scopes"]
+ADMIN_MAX_MINUTES = OFFLINE_ADMIN["code"]["minutes"]["maximum"]
+ADMIN_DEFAULT_MINUTES = 30
+ADMIN_CHALLENGE_BYTES = 35
+ADMIN_TAG_BYTES = 10
+P256_PRIME = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+# DER SubjectPublicKeyInfo prefix of a compressed named P-256 point (0x02 || x follows).
+COMPRESSED_P256_SPKI_PREFIX = bytes.fromhex("3039301306072a8648ce3d020106082a8648ce3d030107032200")
+
+
+def crockford_normalize(raw: str) -> str:
+    text = raw.upper().replace("O", "0").replace("I", "1").replace("L", "1")
+    return "".join(char for char in text if char in ADMIN_ALPHABET)
+
+
+def crockford_encode(data: bytes) -> str:
+    bits = "".join(f"{byte:08b}" for byte in data)
+    bits += "0" * (-len(bits) % 5)
+    return "".join(ADMIN_ALPHABET[int(bits[at:at + 5], 2)] for at in range(0, len(bits), 5))
+
+
+def crockford_decode(text: str, size: int) -> bytes:
+    if len(text) != (size * 8 + 4) // 5 or any(char not in ADMIN_ALPHABET for char in text):
+        raise FleetError("the challenge must be 56 characters from the tablet screen")
+    bits = "".join(f"{ADMIN_ALPHABET.index(char):05b}" for char in text)
+    if "1" in bits[size * 8:]:
+        raise FleetError("the challenge has a typing error; check it against the tablet")
+    return int(bits[:size * 8], 2).to_bytes(size, "big")
+
+
+def admin_device_tag(fleet: str, device: str) -> bytes:
+    return hashlib.sha256(canonical([ADMIN_DOMAIN, fleet, device])).digest()[:2]
+
+
+def admin_challenge_x(text: str, fleet: str, device: str) -> bytes:
+    """The challenge's x-coordinate after the check byte, device tag and curve checks."""
+    raw = crockford_decode(crockford_normalize(text), ADMIN_CHALLENGE_BYTES)
+    body, check = raw[:-1], raw[-1:]
+    if hashlib.sha256(body).digest()[:1] != check:
+        raise FleetError("the challenge has a typing error; check it against the tablet")
+    x, tag = body[:32], body[32:]
+    if tag != admin_device_tag(fleet, device):
+        raise FleetError("the challenge is from another device or fleet; check --device-id and --fleet-id")
+    value = int.from_bytes(x, "big")
+    rhs = (pow(value, 3, P256_PRIME) - 3 * value + P256_B) % P256_PRIME
+    if value >= P256_PRIME or pow(rhs, (P256_PRIME - 1) // 2, P256_PRIME) != 1:
+        raise FleetError("the challenge is not a valid device challenge")
+    return x
+
+
+def admin_code(shared: bytes, fleet: str, device: str, policy_spki: str, x: bytes,
+               scopes: int, minutes: int) -> str:
+    if len(shared) != 32 or not 1 <= scopes <= sum(ADMIN_SCOPES.values()) or not 1 <= minutes <= ADMIN_MAX_MINUTES:
+        raise FleetError("invalid offline admin grant")
+    info = canonical([ADMIN_DOMAIN, fleet, device, b64url(hashlib.sha256(decode(policy_spki)).digest()), b64url(x)])
+    domain = ADMIN_DOMAIN.encode("ascii")
+    # HKDF-SHA256 (RFC 5869) with the domain as salt, one 32-byte output block.
+    prk = hmac.new(domain, shared, hashlib.sha256).digest()
+    key = hmac.new(prk, info + b"\x01", hashlib.sha256).digest()
+    head = bytes([scopes, minutes])
+    tag = hmac.new(key, domain + b"\x00" + head, hashlib.sha256).digest()[:ADMIN_TAG_BYTES]
+    return crockford_encode(head + tag)
+
+
+def admin_shared_secret(private_key: Path, passin: str, x: bytes) -> bytes:
+    with tempfile.TemporaryDirectory(prefix="dg-admin-code-") as temporary:
+        peer = Path(temporary) / "challenge.der"
+        # Either y works: ECDH with -P has the same x-coordinate as with P.
+        peer.write_bytes(COMPRESSED_P256_SPKI_PREFIX + b"\x02" + x)
+        try:
+            shared = attestation.openssl(["pkeyutl", "-derive", "-inkey", str(private_key), "-passin", passin,
+                                          "-peerkey", str(peer), "-peerform", "DER"])
+        except attestation.AttestationError:
+            raise FleetError("OpenSSL could not derive the code; check the key and passphrase variable") from None
+    if len(shared) != 32:
+        raise FleetError("OpenSSL returned an unexpected shared value")
+    return shared
+
+
+def admin_scopes(values: list[str] | None) -> int:
+    names = values or list(ADMIN_SCOPES)
+    unknown = sorted(set(names) - ADMIN_SCOPES.keys())
+    if unknown:
+        raise FleetError(f"unknown scope: {', '.join(unknown)} (choose from {', '.join(ADMIN_SCOPES)})")
+    return sum(ADMIN_SCOPES[name] for name in set(names))
+
+
+def admin_code_command(args: argparse.Namespace) -> None:
+    if not args.fleet_id.strip():
+        raise FleetError("--fleet-id must not be empty")
+    check_definition("base64url32", args.device_id, "device ID")
+    if args.device_id in FIXTURE_KEY_IDS:
+        raise FleetError("contract fixture keys are refused as device IDs")
+    if not 1 <= args.minutes <= ADMIN_MAX_MINUTES:
+        raise FleetError(f"--minutes must be 1 to {ADMIN_MAX_MINUTES}")
+    scopes = admin_scopes(args.scope)
+    path = args.private_key.expanduser().resolve()
+    if not path.is_file() or path.is_relative_to(CONTRACT.parents[1]):
+        raise FleetError("--private-key must name a PEM file outside the checkout")
+    passin = publish_update.openssl_passin(args.key_passphrase_env)
+    try:
+        spki = attestation.openssl(["pkey", "-inform", "PEM", "-in", str(path), "-passin", passin,
+                                    "-pubout", "-outform", "DER"])
+    except attestation.AttestationError:
+        raise FleetError("OpenSSL could not read the private PEM; check the key and passphrase variable") from None
+    policy_spki = require_p256(spki)
+    x = admin_challenge_x(args.challenge, args.fleet_id, args.device_id)
+    code = admin_code(admin_shared_secret(path, passin, x), args.fleet_id, args.device_id, policy_spki,
+                      x, scopes, args.minutes)
+    names = ", ".join(name for name, bit in ADMIN_SCOPES.items() if scopes & bit)
+    print(f"Offline admin code for {args.minutes} minute(s): {names}. Policy key {key_id(spki)}.",
+          file=sys.stderr)
+    print(" ".join(code[at:at + 4] for at in range(0, len(code), 4)))
+
+
 def add_signing_options(parser: argparse.ArgumentParser, *, fleet_policy: bool = False,
                         bundle_output: bool = False) -> None:
     parser.add_argument("--private-key", required=True, type=Path, help="External PEM private key")
@@ -740,6 +862,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     anchor.add_argument("--policy-envelope", type=Path,
                         help="Issued policy envelope at --policy-floor (requires --keyset-envelope)")
     anchor.set_defaults(run=reanchor)
+
+    admin = subcommands.add_parser(
+        "admin-code", help="Answer a remote tablet's offline admin challenge with a one-use code")
+    admin.add_argument("--private-key", required=True, type=Path,
+                       help="External PEM private key of a fleet policy key in the tablet's key set")
+    admin.add_argument("--key-passphrase-env", metavar="NAME", help="Environment variable read by OpenSSL")
+    admin.add_argument("--fleet-id", required=True)
+    admin.add_argument("--device-id", required=True, help="The tablet's device ID (shown under the challenge)")
+    admin.add_argument("--challenge", required=True, help="The 56-character challenge on the tablet screen")
+    admin.add_argument("--minutes", type=int, default=ADMIN_DEFAULT_MINUTES,
+                       help=f"Window length, 1 to {ADMIN_MAX_MINUTES} (default %(default)s)")
+    admin.add_argument("--scope", action="append", choices=list(ADMIN_SCOPES),
+                       help="What the window opens (repeatable; default: all of " + ", ".join(ADMIN_SCOPES) + ")")
+    admin.set_defaults(run=admin_code_command)
     return parser.parse_args(argv)
 
 

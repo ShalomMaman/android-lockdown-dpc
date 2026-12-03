@@ -344,6 +344,19 @@ records, credentials and signed outputs outside the checkout.
   the fleet and its floor version. The tool hashes the exact decoded payload
   bytes.
   See the [re-anchor contract](../docs/remote-contract/README.md#console-re-anchor).
+- `admin-code` answers the tablet's offline administrator challenge. Pass
+  a fleet policy private key (`--private-key`, the same key that `policy`
+  uses), `--fleet-id`, `--device-id=<id>` and `--challenge "<56 characters>"`
+  exactly as the tablet shows them. Spaces and lower case are accepted.
+  `--minutes` takes 1 to 60 (default 30). `--scope` takes `kiosk`, `wifi` or
+  `settings` and can be repeated; without it all three apply. Only the
+  20-character code reaches stdout. Type it on the tablet within 15 minutes of
+  opening the challenge, and before the tablet reboots. See the
+  [offline administrator contract](../docs/remote-contract/README.md#offline-administrator-code).
+
+  ```powershell
+  py tools\fleet_admin.py admin-code --private-key <policy.pem> --key-passphrase-env DG_POLICY_PASS --fleet-id <fleet> --device-id=<id> --challenge "<56 characters>" --minutes 30 --scope kiosk --scope wifi
+  ```
 
 The offline enrolment record uses `fleetId`, `deviceId`, `ticketSha256`
 (lowercase hex), `challenge` (32 bytes in unpadded base64url),

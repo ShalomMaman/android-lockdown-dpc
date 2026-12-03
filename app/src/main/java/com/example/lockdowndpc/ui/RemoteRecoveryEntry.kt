@@ -92,7 +92,7 @@ internal fun recoveryFeedback(result: RemoteEngine.RecoveryResult): RecoveryFeed
 }
 
 @Composable
-internal fun RemoteRecoveryEntry(onClose: () -> Unit) {
+internal fun RemoteRecoveryEntry(onClose: () -> Unit, onAdminCode: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
@@ -170,6 +170,14 @@ internal fun RemoteRecoveryEntry(onClose: () -> Unit) {
             val text = stringResource(it.message)
             val full = if (it.waitMillis > 0) "$text ${lockoutText(context, it.waitMillis)}" else text
             MessageBanner(UiMessage(full, isError = it.isError))
+            Spacer(Modifier.height(12.dp))
+        }
+        if (onAdminCode != null && !committed) {
+            // The owner's other way in without a network: a timed window that ends by itself.
+            SecondaryAction(stringResource(R.string.remote_admin_entry), enabled = !busy, onClick = {
+                haptics.tick()
+                onAdminCode()
+            })
             Spacer(Modifier.height(12.dp))
         }
         SecondaryAction(stringResource(R.string.remote_reanchor_back), enabled = !busy, onClick = {

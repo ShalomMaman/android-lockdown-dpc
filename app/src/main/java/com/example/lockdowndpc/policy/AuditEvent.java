@@ -83,7 +83,13 @@ public enum AuditEvent {
     CLASSROOM_SCHOOL_HOURS_CHANGED("policy.classroom.hours.changed"),
     CLASSROOM_SCHOOL_HOURS_OVERRIDE("policy.classroom.hours.override"),
     CLASSROOM_UPDATE_RING_CHANGED("policy.classroom.update.ring.changed"),
-    UPDATE_DEFERRED("update.deferred");
+    UPDATE_DEFERRED("update.deferred"),
+    /** A remote device's offline administrator code opened a timed window. */
+    OFFLINE_ADMIN_OPENED("remote.offline.admin.opened"),
+    /** The offline administrator window ended (expired, or ended early by the owner). */
+    OFFLINE_ADMIN_CLOSED("remote.offline.admin.closed"),
+    /** An offline administrator code was refused; counted in the PIN-less buffer. */
+    OFFLINE_ADMIN_REFUSED("remote.offline.admin.refused");
 
     /** Reserved for historical records that were written before event codes existed. */
     public static final String LEGACY_CODE = "legacy";

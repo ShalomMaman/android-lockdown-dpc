@@ -905,6 +905,27 @@ equals the fleet policy plus the active overrides. They are a fixed
 enumeration, and the report lists them. A diagnostics screen (server host,
 last sync, last codes) is read-only and needs no code.
 
+### 8.5 Offline administrator code
+
+The recovery overrides last until the next policy. For routine maintenance
+on a device with no network (join a new Wi-Fi network, leave the kiosk for a
+few minutes) the console offers a separate, timed path. It never weakens
+`LOCAL_PIN` and adds no static PIN to REMOTE devices.
+
+1. The console's **Offline admin code** entry (from the kiosk gesture, next
+   to Recovery) shows the device ID and a one-time 56-character challenge.
+2. The owner runs `fleet_admin.py admin-code` on the laptop with a fleet
+   policy private key, the fleet and device IDs and the challenge, and chooses
+   the scopes and minutes. The tool prints a 20-character code.
+3. The device verifies the code against the fleet policy public keys from its
+   committed key set and opens the window. When the window ends, the next
+   pass enforces the committed policy again.
+
+The window's scopes are `kiosk`, `wifi` and `settings`. It lasts 1 to 60
+minutes, is single-use and is bound to this boot and the committed policy.
+The wire details are in the
+[contract](remote-contract/README.md#offline-administrator-code).
+
 ---
 
 ## 9. Management server

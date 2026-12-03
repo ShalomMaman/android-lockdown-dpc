@@ -1,0 +1,40 @@
+{
+  "notice": "Contract vector for the offline administrator code. The policy key's private half was discarded; the ephemeral scalar stands in for the tablet's in-memory key. Never use these keys outside tests.",
+  "binding": {
+    "fleetId": "fleet-offline-admin-vector",
+    "deviceId": "gQcEIRJn71EQJgAqILCoTie-ZK-vPQbeFWsk495cinQ"
+  },
+  "policyKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE934r247ZVCG1txYqeGkAMw7HS78MNxoMXwnJCTuMsOFzOuWhUuXfkD-I75yWwz8WQ4x3l8xHUG0or8AQgL1VKQ",
+  "ephemeral": {
+    "scalarHex": "1150c83c706bf3cd6bf577dafa48ce7481269db8a79d0ba5d563d2a7b81969da",
+    "x": "D0968JHn0Wc6rpiDEUYli19ZtBOVK_i7uMor7yoSQzY"
+  },
+  "challenge": "1X7QNW4HWZ8PEENEK21H2HH5HDFNKD0KJMNZHEXRS8NYYAGJ8CV5NF3Z",
+  "sharedSha256": "139a3c2c2ccd18934eefcbe23e535a6d02b01817e8e2cb9c1429dcb2790140a4",
+  "codes": [
+    {
+      "scopes": [
+        "kiosk",
+        "wifi",
+        "settings"
+      ],
+      "minutes": 30,
+      "code": "0WFBB6SSXMEAZ4CA69A0"
+    },
+    {
+      "scopes": [
+        "wifi"
+      ],
+      "minutes": 5,
+      "code": "082Y0FF6WYEBH93W7BJ0"
+    },
+    {
+      "scopes": [
+        "kiosk",
+        "settings"
+      ],
+      "minutes": 60,
+      "code": "0MY8Y0SK2MK2FQD4PYDG"
+    }
+  ]
+}

@@ -126,7 +126,9 @@ class RemoteContractTest {
             "dispatch" to setOf("initial", "cases"),
             "re-anchor" to setOf("signer", "envelope", "cases"),
             "recovery" to setOf("testCode", "boot", "elapsedMs", "callsMadeOnPolicyThread", "initial", "cases"),
-            "refusals" to setOf("notice", "report", "cases")
+            "refusals" to setOf("notice", "report", "cases"),
+            "offline-admin" to setOf("notice", "binding", "policyKeySpki", "ephemeral", "challenge", "sharedSha256",
+                "codes")
         )
         assertEquals(replayed.keys.map { "$it.json" }.toSet(), f.vectorFiles())
         for ((name, sections) in replayed) assertEquals(name, sections, f.vectors(name).keys)
