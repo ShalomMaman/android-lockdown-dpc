@@ -5,10 +5,11 @@
   dg.py get [--out FILE]            the whole local policy document
   dg.py apply FILE                  validate, then apply a local policy document
                                     (Wi-Fi passwords from passwordEnv / passwordPrompt)
-  dg.py add-site LABEL URL          add a kiosk tile (multi-site kiosk)
+  dg.py add-site LABEL URL [--unlocked]
+                                    add a tile; a new kiosk starts locked by default
   dg.py remove-site LABEL_OR_URL    remove a kiosk tile
   dg.py lock | unlock               enter or leave the kiosk
-  dg.py set-pin                     first PIN, from the credential store (once, after the QR)
+  dg.py -s SERIAL set-pin           first PIN from the credential store (once, after the QR)
 
   dg.py fleet push FILE             remote path: fleet body, review, sign offline with
                                     fleet_admin.py, upload the envelope for relay
@@ -51,6 +52,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Callable, Sequence
@@ -69,7 +71,7 @@ FLEET_SECTIONS = ("apps", "systemControls", "homeFilter", "managementPins", "kio
 
 
 class DgError(Exception):
-    """A user-facing failure; the message never contains the PIN."""
+    """A command failure whose details may include untrusted input."""
 
 
 # ------------------------------------------------------------------ credentials
@@ -179,32 +181,72 @@ def _keychain_password(name: str) -> str | None:
 # ------------------------------------------------------------------------ ADB
 
 
+class AdbError(DgError):
+    """An adb invocation failed."""
+
+
+class TransportChanged(AdbError):
+    """A batch transport no longer identifies the enumerated device."""
+
+
 class Adb:
     """One device over adb. Every call goes through ``run`` so tests can replace it."""
 
     def __init__(self, serial: str | None = None, adb: str | None = None,
-                 run: Callable[..., subprocess.CompletedProcess] = subprocess.run):
+                 run: Callable[..., subprocess.CompletedProcess] = subprocess.run, *,
+                 transport_id: str | None = None):
         self.serial = serial
+        self.transport_id = transport_id
         self.adb = adb or shutil.which("adb") or "adb"
         self.run = run
 
     def _base(self) -> list[str]:
+        if self.transport_id is not None:
+            return [self.adb, "-t", self.transport_id]
         return [self.adb] + (["-s", self.serial] if self.serial else [])
 
     def shell(self, command: str, stdin: str | None = None) -> str:
         """Runs ``command`` in the device shell. With ``stdin`` the command is read from it."""
+        base = self._base()
+        if self.transport_id is not None:
+            # A new adb server can reuse this ID. Check immediately before each shell call.
+            try:
+                serial = self._run(base + ["get-serialno"], "adb did not confirm the serial within 120 s")
+            except (AdbError, OSError, UnicodeError):
+                raise TransportChanged() from None
+            if serial.rstrip("\r\n") != self.serial:
+                raise TransportChanged()
         # -T: no PTY, so a command read from stdin (with the PIN) is never echoed back.
-        args = self._base() + ["shell", "-T"] + ([] if stdin is not None else [command])
+        args = base + ["shell", "-T"] + ([] if stdin is not None else [command])
+        return self._run(args, "the device did not answer within 120 s", stdin)
+
+    def connected_transports(self) -> list[tuple[str, str | None]]:
+        """Return one entry per online row, in discovery order."""
+        output = self._run([self.adb, "devices", "-l"], "adb did not list devices within 120 s")
+        transports = []
+        for line in output.splitlines():
+            fields = line.split()
+            if len(fields) < 2 or fields[1] != "device":
+                continue
+            ids = [field.removeprefix("transport_id:") for field in fields[2:]
+                   if field.startswith("transport_id:")]
+            transport = ids[0] if len(ids) == 1 else ""
+            valid = re.fullmatch(r"[1-9][0-9]{0,19}", transport) and int(transport) < 2**64
+            transports.append((fields[0], transport if valid else None))
+        counts = Counter(transport for _, transport in transports)
+        return [(serial, transport if counts[transport] == 1 else None) for serial, transport in transports]
+
+    def _run(self, args: list[str], timeout_error: str, stdin: str | None = None) -> str:
         try:
-            result = self.run(args, input=stdin if stdin is not None else None,
+            result = self.run(args, input=stdin,
                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         except FileNotFoundError:
-            raise DgError("adb was not found; install Android platform-tools and put adb on PATH") from None
+            raise AdbError("adb was not found; install Android platform-tools and put adb on PATH") from None
         except subprocess.TimeoutExpired:
-            raise DgError("the device did not answer within 120 s") from None
+            raise AdbError(timeout_error) from None
         if result.returncode != 0:
             # Redact first: a cut could split a secret so it no longer matches.
-            raise DgError(f"adb failed: {redact((result.stderr or result.stdout).strip(), stdin)[:300]}")
+            raise AdbError(f"adb failed: {redact((result.stderr or result.stdout).strip(), stdin)[:300]}")
         return redact(result.stdout, stdin) if stdin is not None else result.stdout
 
     def prop(self, name: str) -> str:
@@ -339,7 +381,7 @@ def read_document(path: Path) -> dict:
     return {"schemaVersion": 1, **document}
 
 
-def add_site(policy: dict, label: str, url: str) -> dict:
+def add_site(policy: dict, label: str, url: str, *, unlocked: bool = False) -> dict:
     """A kiosk-only document with one more tile; the rest of the kiosk (app tiles too) is kept."""
     kiosk = dict(policy.get("kiosk") or {"mode": "OFF"})
     if kiosk.get("mode") not in ("OFF", "MULTI_SITE"):
@@ -353,7 +395,7 @@ def add_site(policy: dict, label: str, url: str) -> dict:
         raise DgError(f"a kiosk has at most {MAX_TILES} tiles, app tiles included")
     sites.append({"label": label, "url": url})
     if kiosk.get("mode") == "OFF":
-        kiosk = {"mode": "MULTI_SITE", "locked": True}
+        kiosk = {"mode": "MULTI_SITE", "locked": not unlocked}
     kiosk["sites"] = sites
     return {"schemaVersion": 1, "kiosk": kiosk}
 
@@ -407,20 +449,31 @@ def summarize(answer: dict[str, str], keys: Sequence[str]) -> str:
 def cmd_status(device: Device, args: argparse.Namespace) -> int:
     status = device.kiosk("status")
     require_ok(status)
-    print(f"device: {device.model} ({device.package})")
-    print(summarize(status, ("mode", "state", "locked", "lock-task", "protection", "readback", "fault",
-                             "policy-error")))
+    if getattr(args, "all", False):
+        if status.get("readback") not in (None, "ok", "unavailable"):
+            status["readback"] = "failed"
+        for key in ("fault", "policy-error"):
+            if status.get(key):
+                status[key] = "reported"
+
+    # Collect the report before printing in case a later adb call fails.
+    lines = [
+        f"device: {device.model} ({device.package})",
+        summarize(status, ("mode", "state", "locked", "lock-task", "protection", "readback", "fault",
+                           "policy-error")),
+    ]
     for index in range(1, MAX_SITES + 1):
         if f"site{index}-url" in status:
             label = unb64(status[f"site{index}-label-b64"]) if f"site{index}-label-b64" in status else ""
-            print(f"site{index}: {label} {status[f'site{index}-url']}")
+            lines.append(f"site{index}: {label} {status[f'site{index}-url']}")
     for index in range(1, MAX_APPS + 1):
         if f"app{index}-package" in status:
             label = unb64(status[f"app{index}-label-b64"]) if f"app{index}-label-b64" in status else ""
-            print(f"app{index}: {label} {status[f'app{index}-package']}")
+            lines.append(f"app{index}: {label} {status[f'app{index}-package']}")
     frp = device.kiosk("frp-status")
     if frp.get("status") == "ok":
-        print(summarize(frp, ("frp-outcome", "frp-confirmed")))
+        lines.append(summarize(frp, ("frp-outcome", "frp-confirmed")))
+    print("\n".join(lines))
     return 0
 
 
@@ -434,9 +487,17 @@ def cmd_get(device: Device, args: argparse.Namespace) -> int:
     return 0
 
 
-def report(answer: dict[str, str]) -> int:
-    print(summarize(answer, ("status", "code", "steps", "verified", "errors", "mode", "state", "locked")))
-    return 0 if answer.get("status") == "ok" else 1
+def report(answer: dict[str, str], args: argparse.Namespace, *batch_codes: str) -> int:
+    ok = answer.get("status") == "ok"
+    if not getattr(args, "all", False):
+        print(summarize(answer, ("status", "code", "steps", "verified", "errors", "mode", "state", "locked")))
+    elif ok:
+        print("status: ok")
+        for code in batch_codes:
+            if answer.get("code") == code:
+                print(f"code: {code}")
+                break
+    return 0 if ok else 1
 
 
 def with_wifi_passwords(document: dict, read_secret: Callable[[str], str] | None = None) -> tuple[dict, bool]:
@@ -454,24 +515,27 @@ def with_wifi_passwords(document: dict, read_secret: Callable[[str], str] | None
 
 
 def cmd_apply(device: Device, args: argparse.Namespace) -> int:
+    if getattr(args, "all", False):
+        return report(device.apply(args.batch_document), args, "applied")
     document, private = with_wifi_passwords(read_document(Path(args.file)))
-    return report(device.apply(document, private=private))
+    return report(device.apply(document, private=private), args)
 
 
 def cmd_add_site(device: Device, args: argparse.Namespace) -> int:
-    return report(device.apply(add_site(device.get_policy(), args.label, args.url)))
+    document = add_site(device.get_policy(), args.label, args.url, unlocked=getattr(args, "unlocked", False))
+    return report(device.apply(document), args, "applied")
 
 
 def cmd_remove_site(device: Device, args: argparse.Namespace) -> int:
-    return report(device.apply(remove_site(device.get_policy(), args.site)))
+    return report(device.apply(remove_site(device.get_policy(), args.site)), args, "applied")
 
 
 def cmd_lock(device: Device, args: argparse.Namespace) -> int:
-    return report(device.kiosk("lock", pin=True))
+    return report(device.kiosk("lock", pin=True), args, "locked", "already-locked")
 
 
 def cmd_unlock(device: Device, args: argparse.Namespace) -> int:
-    return report(device.kiosk("unlock", pin=True))
+    return report(device.kiosk("unlock", pin=True), args, "unlocked", "already-unlocked")
 
 
 def cmd_set_pin(device: Device, args: argparse.Namespace,
@@ -1257,34 +1321,91 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="dg.py", description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    parser.add_argument("-s", "--serial", help="adb device serial (when more than one is connected)")
+    targets = parser.add_mutually_exclusive_group()
+    targets.add_argument("-s", "--serial", help="adb device serial (when more than one is connected)")
+    targets.add_argument("--all", action="store_true",
+                         help="run a local command on each authorized, online adb device")
     parser.add_argument("--package", help=f"application ID (default: {DEFAULT_PACKAGE}, else the pilot ID)")
     parser.add_argument("--model", help="model for the PIN credential name (default: the device's ro.product.model)")
     parser.add_argument("--adb", help="adb executable")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("status").set_defaults(run=cmd_status)
+    commands.add_parser("status").set_defaults(run=cmd_status, batch_allowed=True)
     get = commands.add_parser("get")
     get.add_argument("--out", help="write the document to this file")
-    get.set_defaults(run=cmd_get)
+    get.set_defaults(run=cmd_get, batch_allowed=True)
     apply = commands.add_parser("apply")
     apply.add_argument("file")
-    apply.set_defaults(run=cmd_apply)
+    apply.set_defaults(run=cmd_apply, batch_allowed=True)
     add = commands.add_parser("add-site")
     add.add_argument("label")
     add.add_argument("url")
-    add.set_defaults(run=cmd_add_site)
+    add.add_argument("--unlocked", action="store_true",
+                     help="when the kiosk is off, create it unlocked (default: locked)")
+    add.set_defaults(run=cmd_add_site, batch_allowed=True)
     remove = commands.add_parser("remove-site")
     remove.add_argument("site", help="the tile's label or URL")
-    remove.set_defaults(run=cmd_remove_site)
-    commands.add_parser("lock").set_defaults(run=cmd_lock)
-    commands.add_parser("unlock").set_defaults(run=cmd_unlock)
+    remove.set_defaults(run=cmd_remove_site, batch_allowed=True)
+    commands.add_parser("lock").set_defaults(run=cmd_lock, batch_allowed=True)
+    commands.add_parser("unlock").set_defaults(run=cmd_unlock, batch_allowed=True)
     commands.add_parser("set-pin", help=f"first PIN from the credential {CREDENTIAL_TEMPLATE}").set_defaults(
         run=cmd_set_pin)
     body = commands.add_parser("fleet-body", help="print the fleet policy body for fleet_admin.py policy --body")
     body.add_argument("file")
     body.set_defaults(run=cmd_fleet_body, offline=True)
     add_fleet_parsers(commands)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.command == "set-pin" and not args.serial:
+        parser.error("set-pin requires explicit -s SERIAL or --serial SERIAL")
+    if args.all and getattr(args, "offline", False):
+        parser.error("--all only works with local adb commands")
+    if args.all and not getattr(args, "batch_allowed", False):
+        parser.error("--all is unavailable for this command")
+    if args.all and args.command == "get" and args.out is not None:
+        parser.error("--all get writes policies to stdout; --out would overwrite the same file for each device")
+    return args
+
+
+def run_all_devices(args: argparse.Namespace) -> int:
+    if args.command == "apply":
+        try:
+            args.batch_document = read_document(Path(args.file))
+        except (DgError, ValueError):
+            raise DgError("batch-policy-unreadable: could not read the policy document") from None
+        # The Wi-Fi section can replace or remove networks with saved credentials.
+        if "wifi" in args.batch_document:
+            raise DgError("Wi-Fi policy changes require explicit -s SERIAL or --serial SERIAL")
+
+    try:
+        adb = Adb(adb=args.adb)
+        transports = adb.connected_transports()
+    except Exception:
+        raise DgError("discovery-failed: could not list online adb transports") from None
+    if not transports:
+        raise DgError("no authorized, online adb devices found")
+
+    failed = False
+    for index, (serial, transport) in enumerate(transports, start=1):
+        result = ("transport-id-unavailable" if transport is None
+                  else run_batch_device(adb, serial, transport, args))
+        # Even a serial is adb output. Use the row's ordinal as the diagnostic label.
+        print(f"dg: device #{index}: {result}", file=sys.stderr)
+        failed = failed or result != "ok"
+    return int(failed)
+
+
+def run_batch_device(adb: Adb, serial: str, transport: str, args: argparse.Namespace) -> str:
+    phase = "preflight"
+    try:
+        device = Device(Adb(serial=serial, adb=adb.adb, transport_id=transport), args.package, args.model)
+        phase = "command"
+        return "ok" if args.run(device, args) == 0 else "command-failed"
+    except TransportChanged:
+        return "transport-changed"
+    except AdbError:
+        return f"adb-{phase}-failed"
+    except Exception:
+        # Command errors and exceptions can contain raw device text.
+        return f"{phase}-failed"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1294,6 +1415,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     try:
+        if args.all:
+            return run_all_devices(args)
         device = None
         if not getattr(args, "offline", False):
             device = Device(Adb(args.serial, args.adb), args.package, args.model)

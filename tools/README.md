@@ -118,10 +118,12 @@ py tools\dg.py status
 py tools\dg.py get --out class.json
 py tools\dg.py apply class.json
 py tools\dg.py add-site "ספרייה" https://library.example.org
+py tools\dg.py add-site "ספרייה" https://library.example.org --unlocked
+py tools\dg.py --all status
 py tools\dg.py remove-site "ספרייה"
 py tools\dg.py lock
 py tools\dg.py unlock
-py tools\dg.py set-pin
+py tools\dg.py -s SERIAL set-pin
 ```
 
 - The administrator PIN is read from Windows Credential Manager or the macOS
@@ -133,15 +135,27 @@ py tools\dg.py set-pin
   `DG_ADMIN_PIN`.
 - `dg.py` sends the PIN over the adb shell's standard input. It is on no command
   line, never printed and never written to a file.
-- `set-pin` sets the first PIN of a newly scanned tablet from that credential. The
-  recovery code the device issues goes into the credential store as
-  `DeviceGuard/<model>/<serial>/recovery-code`; it is not shown.
+- `set-pin` requires `-s SERIAL` and sets the first PIN of the selected tablet
+  from that credential. The recovery code goes into the credential store as
+  `DeviceGuard/<model>/<serial>/recovery-code`.
 - `apply` runs `validate-policy` first, so a broken file costs no PIN attempt.
   `add-site` and `remove-site` read the device's own document and send back only
-  the changed kiosk section, with its look and lock state kept.
-- `-s SERIAL` picks one of several connected tablets. `--package` overrides the
-  application ID (the default is `il.co.shalommaman.deviceguard`, and the pilot ID
-  when that is not installed).
+  the changed kiosk section. They preserve an existing multi-site kiosk's look
+  and lock state. When the kiosk is `OFF`, `add-site` creates a multi-site kiosk
+  and locks the tablet immediately by default. Add `--unlocked` to create it
+  without locking the tablet.
+- `-s SERIAL` picks one of several connected tablets. Put `--all` before a local
+  adb command to run it sequentially on online, authorized devices from
+  `adb devices -l`. Each operation uses that listing's transport ID. A missing,
+  ambiguous or disconnected transport fails only its own operation. Result lines
+  on stderr number the eligible rows in listing order and use fixed diagnostics.
+  The command exits nonzero if any operation fails or there are no eligible devices.
+- Use `-s SERIAL apply FILE` for a policy with a Wi-Fi section, which can replace
+  or remove saved network credentials.
+- `--all` and `-s` / `--serial` are mutually exclusive. `--all get` writes each
+  policy to stdout. Use `-s SERIAL get --out FILE` to save an individual policy.
+- `--package` overrides the application ID (the default is
+  `il.co.shalommaman.deviceguard`, and the pilot ID when that is not installed).
 
 The remote path is a signed fleet policy, built offline: `dg.py fleet-body
 class.json` prints the part of a local document a v1 fleet policy carries, for

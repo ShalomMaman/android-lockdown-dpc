@@ -580,7 +580,8 @@ and audited; the provisioning pass enforces it all.
   `policy-provisioning-unsupported:schedule`. Reset the tablet and scan a corrected
   QR code.
 - The QR code never carries a PIN. Set it once from the computer after the scan
-  (`tools/dg.py set-pin`, from Windows Credential Manager or the macOS Keychain).
+  with `tools/dg.py -s SERIAL set-pin`. The command reads the PIN from Windows
+  Credential Manager or the macOS Keychain.
 
 ## Administrator PIN: set at the first administrator entry
 
