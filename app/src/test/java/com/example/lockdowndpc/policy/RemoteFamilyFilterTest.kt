@@ -150,7 +150,7 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
      * and the lockdown go, and leaves it off.
      */
     @Test fun networkOffSwitchesTunnelDnsOffBeforeTheConnectedRouteGoes() {
-        activeRoute("closed", "1.76.1")
+        activeRoute("closed", "1.80.1")
         assertEquals("always", tailscaleConfig().getString(HomeFilterPolicy.VPN_DNS))
         device.beforeVpnWrite = Runnable { assertEquals("never", tailscaleConfig().getString(HomeFilterPolicy.VPN_DNS)) }
 
@@ -165,7 +165,7 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
 
     /** A Tailscale app too old to read the setting: the network is released, but nothing is verified until it is updated. */
     @Test fun anOldTailscaleKeepsTheNetworkOffUnverified() {
-        activeRoute("closed", "1.64.0")
+        activeRoute("closed", "1.76.0")
         networkOff()
         assertFalse(pass().verified)
         assertTrue(errors().toString(), "home-filter:vpn-dns-setting-unsupported" in errors())
@@ -174,7 +174,7 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         // The retired route stays recorded, so the next pass checks the app again.
         assertTrue(HomeFilterStore.read(context).configured())
 
-        install(HomeFilterPolicy.DEFAULT_VPN_PACKAGE, versionName = "1.70.0")
+        install(HomeFilterPolicy.DEFAULT_VPN_PACKAGE, versionName = "1.80.0")
         assertVerified()
         assertFalse(FamilyFilterStore.networkOffPending(context))
         assertFalse(HomeFilterStore.read(context).configured())
@@ -186,7 +186,7 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
      * automatic mode with no stored provider. The obligation ends on the next pass that reads it again.
      */
     @Test fun networkOffClearsThePublicPinOfAConnectedRouteWithoutChrome() {
-        activeRoute("fallback", "1.76.1")
+        activeRoute("fallback", "1.80.1")
         assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME, device.privateDnsMode)
         assertEquals(HOST, device.privateDnsHost)
         assertEquals("never", tailscaleConfig().getString(HomeFilterPolicy.VPN_DNS))
@@ -210,7 +210,7 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
      * by someone else is kept by network-off.
      */
     @Test fun aRoutePinFoundInForceEndsLegacyOwnership() {
-        activeRoute("fallback", "1.76.1")
+        activeRoute("fallback", "1.80.1")
         assertEquals(HOST, device.privateDnsHost)
         assertVerified()
         assertEquals(HOST, device.privateDnsHost)

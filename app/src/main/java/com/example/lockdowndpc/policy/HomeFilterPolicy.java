@@ -25,7 +25,7 @@ public final class HomeFilterPolicy {
     static final String VPN_DNS_OFF = "never";
     /** The first Tailscale Android release that reads {@link #VPN_DNS} from its managed configuration. */
     static final int VPN_DNS_MIN_MAJOR = 1;
-    static final int VPN_DNS_MIN_MINOR = 66;
+    static final int VPN_DNS_MIN_MINOR = 78;
     // Additional profile restrictions belong to the home filter only.
     private static final List<SystemPolicyControl.Restriction> PROFILE_RESTRICTIONS = List.of(
             new SystemPolicyControl.Restriction(UserManager.DISALLOW_ADD_MANAGED_PROFILE, MIN_SDK),
@@ -239,7 +239,7 @@ public final class HomeFilterPolicy {
      */
     public enum VpnDnsSupport { SUPPORTED, TOO_OLD, NOT_INSTALLED, UNREADABLE }
 
-    /** From an installed Tailscale version name such as {@code 1.76.1-t0123abcd}. */
+    /** From an installed Tailscale version name such as {@code 1.80.1-t0123abcd}. */
     static VpnDnsSupport vpnDnsSupportOf(String versionName) {
         java.util.regex.Matcher version = versionName == null ? null
                 : java.util.regex.Pattern.compile("^(\\d{1,4})\\.(\\d{1,4})(\\D|$)").matcher(versionName.trim());

@@ -229,7 +229,9 @@ or interrupted pass, and any newer fleet policy, keep it.
   VPN app and reads it back. The value stays after the teardown. Once Tailscale
   is no longer managed, it may keep its tunnel up, and the tailnet's resolver
   may be the one that is down. The pass also requires the installed app to read
-  that setting: Tailscale 1.66 or later, from the app's version name. An older
+  that setting and apply it without a restart: Tailscale 1.78 or later (1.66
+  added the setting; 1.78 reloads managed settings on its own), from the app's
+  version name. An older
   app fails with `home-filter:vpn-dns-setting-unsupported`, and an unreadable
   version with `home-filter:vpn-version-unreadable`. The teardown still runs,
   but the pass is unverified and the retired route and the obligation stay

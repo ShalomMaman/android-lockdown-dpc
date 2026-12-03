@@ -418,11 +418,11 @@ public class HomeFilterPolicyTest {
     }
 
     @Test
-    public void tunnelDnsSettingNeedsTailscale166OrLater() {
-        assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("1.66.0"));
-        assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("1.76.1-t0123abcd-g4567"));
+    public void tunnelDnsSettingNeedsTailscale178OrLater() {
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("1.78.0"));
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("1.80.1-t0123abcd-g4567"));
         assertEquals(HomeFilterPolicy.VpnDnsSupport.SUPPORTED, HomeFilterPolicy.vpnDnsSupportOf("2.0"));
-        assertEquals(HomeFilterPolicy.VpnDnsSupport.TOO_OLD, HomeFilterPolicy.vpnDnsSupportOf("1.64.2"));
+        assertEquals(HomeFilterPolicy.VpnDnsSupport.TOO_OLD, HomeFilterPolicy.vpnDnsSupportOf("1.76.2"));
         assertEquals(HomeFilterPolicy.VpnDnsSupport.TOO_OLD, HomeFilterPolicy.vpnDnsSupportOf("0.99"));
         for (String unreadable : new String[] {null, "", "unknown", "1", "1.x", "v1.70"}) {
             assertEquals(String.valueOf(unreadable), HomeFilterPolicy.VpnDnsSupport.UNREADABLE,
