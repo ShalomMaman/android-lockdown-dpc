@@ -401,7 +401,7 @@ internal object RemotePolicyRuntime {
                 true
             }
             // Without a runtime the restore cannot run; the floor still holds.
-            if (!reached && ManagementModeStore.hasCommittedRemoteIntent(app)) {
+            if (!reached && AdminRelockBootReceiver.owesRestore(app)) {
                 LockdownPolicyController.applyStrictLocalFloor(app)
             }
         }

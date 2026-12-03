@@ -212,10 +212,12 @@ public final class LockdownPolicyController {
      * HOME. It reads no projected store and no journal, so every fail-closed path,
      * including the locked-boot receiver, uses this one function. A verified pass
      * replaces it.
+     *
+     * @return what the floor could not apply; empty when all of it holds
      */
-    static synchronized void applyStrictLocalFloor(Context context) {
+    static synchronized List<String> applyStrictLocalFloor(Context context) {
         DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
-        if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) return;
+        if (dpm == null || !dpm.isDeviceOwnerApp(context.getPackageName())) return List.of("not-device-owner");
         ComponentName admin = LockdownAdminReceiver.componentName(context);
         var floor = java.util.EnumSet.copyOf(StudentKioskHardening.requiredControls());
         floor.add(SystemPolicyControl.APP_CONTROL_SETTINGS);
@@ -235,6 +237,7 @@ public final class LockdownPolicyController {
         if (!errors.isEmpty()) {
             Log.w(TAG, "Strict local floor: " + errors);
         }
+        return errors;
     }
 
     /**

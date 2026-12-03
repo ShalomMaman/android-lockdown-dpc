@@ -14,9 +14,11 @@ import com.example.lockdowndpc.remote.OfflineAdmin
 import com.example.lockdowndpc.remote.OfflineAdminWindow
 import com.example.lockdowndpc.remote.PreferencesOfflineAdminWindows
 import java.util.function.Supplier
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,11 +39,20 @@ class AdminRelockBootReceiverTest {
     private val admin = LockdownAdminReceiver.componentName(context)
 
     @Before fun aRemoteDeviceOwnerBeforeTheFirstUnlock() {
+        // Process-wide fault state another test in this sandbox may have left behind.
+        ManagementModeStore::class.java.getDeclaredField("markerWriteFailed").apply { isAccessible = true }
+            .setBoolean(null, false)
+        AdminRelockBootReceiver.lastOutcome = null
         assertTrue(Shadows.shadowOf(dpm).setDeviceOwner(admin))
         assertTrue(context.createDeviceProtectedStorageContext()
             .getSharedPreferences(ManagementModeStore.MARKER_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(ManagementModeStore.MARKER_KEY, true).commit())
         Shadows.shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(false)
+    }
+
+    @After fun unlockAgain() {
+        Shadows.shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
+        AdminRelockBootReceiver.lastOutcome = null
     }
 
     private fun openWindow(vararg scopes: OfflineAdmin.Scope) {
@@ -56,10 +67,22 @@ class AdminRelockBootReceiverTest {
         PolicyReconciliationCoordinator.callOnPolicyThread(Supplier { })
     }
 
+    /** The boot of a device that owes a restore: the floor ran and reported nothing it could not apply. */
+    private fun owedLockedBoot() {
+        assertTrue(AdminRelockFloor.pending(context))
+        assertTrue(ManagementModeStore.hasCommittedRemoteIntent(context))
+        assertTrue(AdminRelockBootReceiver.owesRestore(context))
+        lockedBoot()
+        assertEquals("applied:[]", AdminRelockBootReceiver.lastOutcome)
+    }
+
     private fun restricted(name: String): Boolean = dpm.getUserRestrictions(admin).getBoolean(name)
 
-    private fun restrictionFloor(): Boolean = listOf(UserManager.DISALLOW_CONFIG_WIFI, UserManager.DISALLOW_APPS_CONTROL,
-        UserManager.DISALLOW_FACTORY_RESET, UserManager.DISALLOW_SAFE_BOOT).all(::restricted)
+    private fun assertRestrictionFloor() {
+        val floor = listOf(UserManager.DISALLOW_CONFIG_WIFI, UserManager.DISALLOW_APPS_CONTROL,
+            UserManager.DISALLOW_FACTORY_RESET, UserManager.DISALLOW_SAFE_BOOT)
+        assertTrue("${AdminRelockBootReceiver.lastOutcome} ${dpm.getUserRestrictions(admin)}", floor.all(::restricted))
+    }
 
     private fun kioskIsHome(): Boolean {
         val filters = mutableListOf<IntentFilter>()
@@ -74,8 +97,8 @@ class AdminRelockBootReceiverTest {
         assertTrue(AdminRelockFloor.pending(context))
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
 
-        lockedBoot()
-        assertTrue(restrictionFloor())
+        owedLockedBoot()
+        assertRestrictionFloor()
         assertTrue(dpm.isLockTaskPermitted(context.packageName))
         assertTrue(kioskIsHome())
         assertTrue(AdminRelockFloor.holdsKiosk(context))
@@ -88,8 +111,8 @@ class AdminRelockBootReceiverTest {
 
     @Test fun aWindowWithoutTheKioskScopeRestoresOnlyTheRestrictions() {
         openWindow(OfflineAdmin.Scope.WIFI, OfflineAdmin.Scope.SETTINGS)
-        lockedBoot()
-        assertTrue(restrictionFloor())
+        owedLockedBoot()
+        assertRestrictionFloor()
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
         assertFalse(kioskIsHome())
         assertFalse(AdminRelockFloor.holdsKiosk(context))
@@ -98,16 +121,35 @@ class AdminRelockBootReceiverTest {
     @Test fun withoutAnOwedRestoreTheLockedBootChangesNothing() {
         assertFalse(AdminRelockFloor.pending(context))
         lockedBoot()
+        assertEquals(AdminRelockBootReceiver.NOT_OWED, AdminRelockBootReceiver.lastOutcome)
         assertFalse(restricted(UserManager.DISALLOW_FACTORY_RESET))
         assertFalse(restricted(UserManager.DISALLOW_CONFIG_WIFI))
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
         assertFalse(kioskIsHome())
     }
 
+    /** An unreadable mode marker never skips the floor; only a proven absent one does. */
+    @Test fun anUnreadableRemoteIntentStillGetsTheFloor() {
+        openWindow(OfflineAdmin.Scope.WIFI)
+        ManagementModeStore::class.java.getDeclaredField("markerWriteFailed").apply { isAccessible = true }
+            .setBoolean(null, true)
+        try {
+            assertFalse(ManagementModeStore.hasCommittedRemoteIntent(context))
+            assertTrue(AdminRelockBootReceiver.owesRestore(context))
+            lockedBoot()
+            assertEquals("applied:[]", AdminRelockBootReceiver.lastOutcome)
+            assertRestrictionFloor()
+        } finally {
+            ManagementModeStore::class.java.getDeclaredField("markerWriteFailed").apply { isAccessible = true }
+                .setBoolean(null, false)
+        }
+    }
+
     @Test fun anotherBroadcastIsIgnored() {
         openWindow(OfflineAdmin.Scope.KIOSK)
         AdminRelockBootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         PolicyReconciliationCoordinator.callOnPolicyThread(Supplier { })
+        assertNull(AdminRelockBootReceiver.lastOutcome)
         assertFalse(restricted(UserManager.DISALLOW_FACTORY_RESET))
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
     }

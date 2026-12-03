@@ -14,7 +14,11 @@ import android.content.Intent
  */
 class AdminRelockBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED || !owesRestore(context)) return
+        if (intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
+        if (!owesRestore(context)) {
+            lastOutcome = NOT_OWED
+            return
+        }
         val pending: BroadcastReceiver.PendingResult? = goAsync()
         PolicyReconciliationCoordinator.runOnPolicyThread {
             try {
@@ -26,14 +30,25 @@ class AdminRelockBootReceiver : BroadcastReceiver() {
     }
 
     internal companion object {
+        const val NOT_OWED = "not-owed"
+
+        /** The last locked-boot outcome: [NOT_OWED], `applied:<what failed>` or `failed:<exception>`. */
+        @Volatile var lastOutcome: String? = null
+
+        /**
+         * A pending restore with a remote intent that is present, or unreadable: an
+         * unreadable mode marker never skips the floor, only a proven absent one does.
+         */
         fun owesRestore(context: Context): Boolean =
-            AdminRelockFloor.pending(context) && ManagementModeStore.hasCommittedRemoteIntent(context)
+            AdminRelockFloor.pending(context) && (ManagementModeStore.hasCommittedRemoteIntent(context) ||
+                ManagementModeStore.hasUnreadableRemoteIntent(context))
 
         fun applyFloor(context: Context) {
-            try {
-                LockdownPolicyController.applyStrictLocalFloor(context)
+            lastOutcome = try {
+                "applied:" + LockdownPolicyController.applyStrictLocalFloor(context)
             } catch (refused: RuntimeException) {
                 android.util.Log.w("AdminRelockBoot", "Strict local floor unavailable", refused)
+                "failed:$refused"
             }
         }
     }
