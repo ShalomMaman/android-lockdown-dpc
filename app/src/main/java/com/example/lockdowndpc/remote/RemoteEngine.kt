@@ -296,7 +296,11 @@ internal class RemoteEngine(
                 (window == null || adminWindowLive(window, clock())) }
             if (!stillCurrent()) return Pass(false)
             val verified = try {
-                projection.apply(target, stillCurrent, ledger, window?.scopes?.contains(OfflineAdmin.Scope.WIFI) == true)
+                if (window?.scopes?.contains(OfflineAdmin.Scope.WIFI) == true) {
+                    projection.apply(target, stillCurrent, ledger, allowKioskWifiConfiguration = true)
+                } else {
+                    projection.apply(target, stillCurrent, ledger)
+                }
             } catch (_: RuntimeException) {
                 false
             }
