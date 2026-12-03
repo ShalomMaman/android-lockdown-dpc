@@ -52,7 +52,7 @@ public final class LockdownPolicyController {
         }
         return runRecordedPass(context, () -> LightProfileStore.isEnabled(context)
                 ? applyLight(context)
-                : applyProtectionOn(context, true, new ArrayList<>(), null, null));
+                : applyProtectionOn(context, true, new ArrayList<>(), null, null, false));
     }
 
     /**
@@ -199,7 +199,7 @@ public final class LockdownPolicyController {
         // A follow-up pass (the cap fell mid-pass) starts from the same errors.
         List<String> startErrors = List.copyOf(errors);
         return runRecordedPass(context,
-                () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null));
+                () -> applyProtectionOn(context, false, new ArrayList<>(startErrors), null, null, false));
     }
 
     /**
@@ -210,6 +210,7 @@ public final class LockdownPolicyController {
      */
     static synchronized PolicyResult applyRemoteProjection(Context context, AdminAuthority authority,
                                                            BooleanSupplier stillCurrent, boolean localeVerified,
+                                                           boolean networkOff,
                                                            Predicate<Set<String>> recordReleases) {
         if (!AdminAuthority.CommittedPolicy.permits(context, authority) || !stillCurrent.getAsBoolean()) {
             return RemotePolicyApplier.refusedLegacyPass();
@@ -218,7 +219,7 @@ public final class LockdownPolicyController {
         if (!localeVerified) errors.add("remote-locale-unverified");
         List<String> startErrors = List.copyOf(errors);
         return runRecordedPass(context, () -> applyProtectionOn(
-                context, false, new ArrayList<>(startErrors), stillCurrent, recordReleases));
+                context, false, new ArrayList<>(startErrors), stillCurrent, recordReleases, networkOff));
     }
 
     /**
@@ -293,7 +294,7 @@ public final class LockdownPolicyController {
 
     private static PolicyResult applyProtectionOn(Context context, boolean local, ArrayList<String> errors,
                                                   BooleanSupplier stillCurrent,
-                                                  Predicate<Set<String>> recordReleases) {
+                                                  Predicate<Set<String>> recordReleases, boolean networkOff) {
         boolean strictRemote = stillCurrent != null;
         DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
         ComponentName admin = LockdownAdminReceiver.componentName(context);
@@ -474,7 +475,8 @@ public final class LockdownPolicyController {
         boolean networkVerified = false;
         try {
             networkVerified = strictRemote
-                    ? HomeFilterController.reconcileRemote(context, dpm, admin, enforcedFilter, recordReleases, errors)
+                    ? HomeFilterController.reconcileRemote(context, dpm, admin, enforcedFilter, networkOff,
+                            recordReleases, errors)
                     : HomeFilterController.reconcile(context, dpm, admin, errors, passFilter);
         } catch (RuntimeException exception) {
             errors.add("home-filter:reconcile:" + exception.getClass().getSimpleName());

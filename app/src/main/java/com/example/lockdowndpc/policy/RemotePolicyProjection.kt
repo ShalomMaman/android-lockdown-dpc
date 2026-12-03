@@ -9,6 +9,7 @@ import com.example.lockdowndpc.kiosk.KioskPresentation
 import com.example.lockdowndpc.remote.Generation
 import com.example.lockdowndpc.remote.JsonObject
 import com.example.lockdowndpc.remote.ReleaseLedger
+import com.example.lockdowndpc.remote.RemoteOverride
 import com.example.lockdowndpc.remote.RemoteProjection
 import com.example.lockdowndpc.remote.asObject
 import com.example.lockdowndpc.remote.items
@@ -154,6 +155,7 @@ internal class RemotePolicyProjection(
             if (authority.generation() != target.sha256) return false
             val result = LockdownPolicyController.applyRemoteProjection(
                 context, authority, BooleanSupplier(stillCurrent), localeVerified,
+                RemoteOverride.NETWORK_OFF in target.overrides,
                 Predicate { packages -> releases.record(packages) })
             lastResult = result
             return result.applied()

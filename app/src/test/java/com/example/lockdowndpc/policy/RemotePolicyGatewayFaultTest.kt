@@ -255,7 +255,7 @@ class RemotePolicyGatewayFaultTest : RemotePassFixture() {
         assertFalse(onPolicyThread { permitted() })
         val refused = onPolicyThread {
             withAuthority {
-                LockdownPolicyController.applyRemoteProjection(context, it, { true }, true, { true })
+                LockdownPolicyController.applyRemoteProjection(context, it, { true }, true, false, { true })
             }
         }
         assertEquals(listOf(RemotePolicyApplier.UNAVAILABLE), refused.errors())

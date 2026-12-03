@@ -11,6 +11,7 @@ import java.util.function.BooleanSupplier
 import java.util.function.Predicate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,7 +61,7 @@ class RemotePolicyReadbackTest {
                     val report = SystemPolicyEnforcer.enforce(sdk, SystemPolicyProfile.PILOT, choices, device)
                     LockdownPolicyController.verifyRemoteControls(report, choices.keys, sdk, errors)
                     val network = HomeFilterController.reconcileRemote(settings, sdk, vpn,
-                        if (caDebt) setOf(ca) else emptySet(), emptySet(), BooleanSupplier {
+                        if (caDebt) setOf(ca) else emptySet(), emptySet(), false, BooleanSupplier {
                             caDebt = false
                             filterDebt = false
                             true
@@ -101,8 +102,76 @@ class RemotePolicyReadbackTest {
     @Test fun cleanupThatCannotBeRecordedLeavesThePassUnverified() {
         val errors = mutableListOf<String>()
         assertFalse(HomeFilterController.reconcileRemote(HomeFilterPolicy.Settings.OFF, 35,
-            HomeFilterPolicyTest.FakeGateway(), emptySet(), emptySet(), BooleanSupplier { false }, errors))
+            HomeFilterPolicyTest.FakeGateway(), emptySet(), emptySet(), false, BooleanSupplier { false }, errors))
         assertEquals(listOf("journal-write-failed"), errors)
+    }
+
+    @Test fun networkOffKeepsTheDnsHandoffPendingUntilNamesResolve() {
+        val config = FamilyFilter.tailscaleRoute("Ttest", HomeFilterPolicy.DEFAULT_LOGIN_URL, "Fixture", "")
+        val dnsSetting = "UseTailscaleDNSSettings"
+        val lookups = mutableListOf<Any?>()
+        var dnsWorks = false
+        var dnsWorksAfterRelease = false
+        val vpn = object : HomeFilterPolicyTest.FakeGateway() {
+            override fun resolvesNames(): Boolean {
+                assertNull(vpnPackage)
+                assertTrue(privateDns)
+                val setting = managed[dnsSetting]
+                lookups.add(setting)
+                return if (setting == "never") dnsWorks else dnsWorksAfterRelease
+            }
+        }
+        vpn.vpnPackage = config.vpnPackage()
+        vpn.lockdown = true
+        vpn.managed.putAll(config.routing().restrictions())
+        val before = vpn.managed.toMap()
+        val settings = HomeFilterPolicy.Settings(config, true, null, false).requestDisable()
+        val errors = mutableListOf<String>()
+        var finished = false
+        fun reconcile(): Boolean {
+            errors.clear()
+            return HomeFilterController.reconcileRemote(settings, 35, vpn,
+                emptySet(), setOf(config), true, BooleanSupplier {
+                    finished = true
+                    true
+                }, errors)
+        }
+
+        vpn.ignoreManagedConfig = true
+        assertFalse(reconcile())
+        assertEquals(listOf("home-filter:vpn-dns-disable-unverified"), errors)
+        assertEquals(before, vpn.managed)
+        assertTrue(vpn.lockdown)
+        assertTrue(lookups.isEmpty())
+
+        vpn.ignoreManagedConfig = false
+        assertFalse(reconcile())
+        assertEquals(listOf("home-filter:dns-resolution-unverified"), errors)
+        assertEquals(mapOf(dnsSetting to "never"), vpn.managed)
+        assertEquals(listOf("never"), lookups)
+        assertFalse(finished)
+
+        dnsWorks = true
+        assertFalse(reconcile())
+        assertEquals(listOf("home-filter:dns-resolution-unverified"), errors)
+        assertEquals(listOf("never", "never", null), lookups)
+        assertTrue(vpn.managed.isEmpty())
+        assertFalse(finished)
+
+        dnsWorksAfterRelease = true
+        assertTrue(reconcile())
+        assertTrue(finished)
+    }
+
+    @Test fun aNewPolicyCanFinishInterruptedNetworkOffCleanup() {
+        val retired = FamilyFilter.tailscaleRoute("Ttest", HomeFilterPolicy.DEFAULT_LOGIN_URL, "Fixture", "")
+        val device = HomeFilterPolicyTest.FakeGateway()
+        device.managed["UseTailscaleDNSSettings"] = "never"
+        val errors = mutableListOf<String>()
+
+        assertTrue(HomeFilterController.reconcileRemote(HomeFilterPolicy.Settings.OFF, 35, device,
+            emptySet(), setOf(retired), false, BooleanSupplier { true }, errors))
+        assertTrue(device.managed.isEmpty())
     }
 
     @Test fun onlyAControlThatIsOnMustBeInForce() {

@@ -6,20 +6,28 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
+import android.net.DnsResolver;
 import android.net.ProxyInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 
 import com.example.lockdowndpc.admin.LockdownAdminReceiver;
 
+import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -208,7 +216,8 @@ public final class HomeFilterController {
     }
 
     static boolean reconcileRemote(Context context, DevicePolicyManager dpm, ComponentName admin,
-                                   HomeFilterPolicy.Settings settings, Predicate<Set<String>> recordReleases,
+                                   HomeFilterPolicy.Settings settings, boolean networkOff,
+                                   Predicate<Set<String>> recordReleases,
                                    List<String> errors) {
         AndroidGateway gateway = new AndroidGateway(context, dpm, admin);
         try {
@@ -221,7 +230,7 @@ public final class HomeFilterController {
             return false;
         }
         return reconcileRemote(settings, Build.VERSION.SDK_INT, gateway, HomeFilterStore.retiredCas(context),
-                HomeFilterStore.retiredFilters(context),
+                HomeFilterStore.retiredFilters(context), networkOff,
                 () -> AuthorizedPolicyWriter.finishRemoteFilterReadback(context), errors);
     }
 
@@ -233,14 +242,22 @@ public final class HomeFilterController {
      * app configuration are restored and read back. A teardown removes the PAC
      * proxy and certificates, then the uninstall block, routing settings and
      * profile restrictions, each read back, before releasing the VPN lockdown.
+     * In network-off, the temporary DNS setting outlasts the lockdown so the
+     * phone can verify name resolution before dropping the setting.
      */
     static boolean reconcileRemote(HomeFilterPolicy.Settings settings, int sdk, HomeFilterPolicy.Gateway gateway,
                                    Set<String> retiredCas, Set<HomeFilterPolicy.Config> retiredFilters,
-                                   BooleanSupplier finish, List<String> errors) {
+                                   boolean networkOff, BooleanSupplier finish, List<String> errors) {
         HomeFilterPolicy.Config active = settings.enabled() ? settings.config() : null;
-        Set<HomeFilterPolicy.Config> previous = new java.util.LinkedHashSet<>(retiredFilters);
+        Set<HomeFilterPolicy.Config> previous = new LinkedHashSet<>(retiredFilters);
         if (active == null && settings.configured()) {
             previous.add(settings.config());
+        }
+        Set<String> dnsRoutes = new LinkedHashSet<>();
+        if (networkOff && active == null) {
+            for (HomeFilterPolicy.Config retired : previous) {
+                if (retired.dnsOnly()) dnsRoutes.add(retired.vpnPackage());
+            }
         }
         boolean verified = true;
         if (active != null) {
@@ -276,8 +293,16 @@ public final class HomeFilterController {
             }
         }
         if (verified) {
+            // Keep Tailscale DNS off through the handoff to the system resolver.
+            for (String packageName : dnsRoutes) {
+                if (!HomeFilterPolicy.switchOffVpnDns(packageName, gateway)) {
+                    errors.add("home-filter:vpn-dns-disable-unverified");
+                    return false;
+                }
+            }
             for (HomeFilterPolicy.Config retired : previous) {
-                if (!HomeFilterPolicy.releaseVpnSettings(retired, active, gateway)) {
+                if (!HomeFilterPolicy.releaseVpnSettings(retired, active, gateway,
+                        dnsRoutes.contains(retired.vpnPackage()))) {
                     errors.add("home-filter:previous-config-removal-unverified");
                     verified = false;
                 }
@@ -289,7 +314,7 @@ public final class HomeFilterController {
             verified = false;
         }
         if (verified) {
-            // Everything else is proven gone. Only now does the old VPN lockdown go.
+            // The old VPN lockdown goes after the other filter settings are removed.
             for (HomeFilterPolicy.Config retired : previous) {
                 if (!HomeFilterPolicy.clearVpnLockdown(retired, active, gateway)) {
                     errors.add("home-filter:previous-config-removal-unverified");
@@ -300,6 +325,27 @@ public final class HomeFilterController {
         if (verified && active == null && settings.configured()) {
             // Read the whole teardown back.
             verified = verifyReadback(settings, HomeFilterPolicy.reconcile(settings, sdk, gateway), errors);
+        }
+        if (verified && networkOff && active == null && HomeFilterPolicy.supportedOn(sdk)
+                && !HomeFilterPolicy.restoreAutomaticDns(gateway)) {
+            errors.add("home-filter:private-dns-clear-unverified");
+            return false;
+        }
+        if (verified && !dnsRoutes.isEmpty()) {
+            if (!gateway.resolvesNames()) {
+                errors.add("home-filter:dns-resolution-unverified");
+                return false;
+            }
+            for (String packageName : dnsRoutes) {
+                if (!HomeFilterPolicy.releaseVpnDns(packageName, gateway)) {
+                    errors.add("home-filter:previous-config-removal-unverified");
+                    return false;
+                }
+            }
+            if (!gateway.resolvesNames()) {
+                errors.add("home-filter:dns-resolution-unverified");
+                return false;
+            }
         }
         if (verified && !finish.getAsBoolean()) {
             errors.add("journal-write-failed");
@@ -702,6 +748,37 @@ public final class HomeFilterController {
         public boolean privateDnsOpportunistic() {
             return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                     && dpm.getGlobalPrivateDnsMode(admin) == DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public boolean resolvesNames() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
+            CancellationSignal cancel = new CancellationSignal();
+            CompletableFuture<Boolean> resolved = new CompletableFuture<>();
+            try {
+                DnsResolver.getInstance().query(null, FamilyFilter.DEFAULT_HOST,
+                        DnsResolver.FLAG_NO_CACHE_LOOKUP | DnsResolver.FLAG_NO_CACHE_STORE,
+                        Runnable::run, cancel, new DnsResolver.Callback<List<InetAddress>>() {
+                            @Override
+                            public void onAnswer(List<InetAddress> addresses, int rcode) {
+                                resolved.complete(rcode == 0 && !addresses.isEmpty());
+                            }
+
+                            @Override
+                            public void onError(DnsResolver.DnsException error) {
+                                resolved.complete(false);
+                            }
+                        });
+                return resolved.get(3, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (ExecutionException | TimeoutException | RuntimeException failed) {
+                return false;
+            } finally {
+                cancel.cancel();
+            }
         }
 
         @Override

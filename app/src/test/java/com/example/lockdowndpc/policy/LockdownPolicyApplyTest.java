@@ -718,6 +718,7 @@ public class LockdownPolicyApplyTest {
         String privateDnsHost;
         /** Accepts a host write and keeps the old setting, as a device that does not read back. */
         boolean ignorePrivateDnsHost;
+        boolean ignorePrivateDnsAutomatic;
 
         @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
         protected int getGlobalPrivateDnsMode(ComponentName admin) {
@@ -739,6 +740,7 @@ public class LockdownPolicyApplyTest {
 
         @Implementation(minSdk = android.os.Build.VERSION_CODES.Q)
         protected int setGlobalPrivateDnsModeOpportunistic(ComponentName admin) {
+            if (ignorePrivateDnsAutomatic) return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;
             privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC;
             privateDnsHost = null;
             return DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR;

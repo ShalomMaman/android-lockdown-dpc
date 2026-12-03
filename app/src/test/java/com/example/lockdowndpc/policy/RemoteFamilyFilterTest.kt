@@ -61,6 +61,28 @@ class RemoteFamilyFilterTest : RemotePassFixture() {
         assertVerified()
     }
 
+    @Test fun networkOffReadsBackAnUnrecordedPrivateDnsPinWithoutChrome() {
+        // A DNS-only route could have left a pin after its configuration was removed.
+        commit(policy(filter = null, extra = familyDns()))
+        assertFalse(FamilyFilterStore.wasAppliedOnDevice(context))
+        assertFalse(FamilyFilter.android(dpm, admin, context.packageManager).chromeInstalled())
+        device.privateDnsMode = DevicePolicyManager.PRIVATE_DNS_MODE_PROVIDER_HOSTNAME
+        device.privateDnsHost = HOST
+        device.ignorePrivateDnsAutomatic = true
+        assertTrue(harness.journal.save(harness.engine.state.copy(overrides = setOf(RemoteOverride.NETWORK_OFF))))
+
+        assertFalse(pass().verified)
+        assertTrue(errors().toString(), "home-filter:private-dns-clear-unverified" in errors())
+        assertEquals(HOST, device.privateDnsHost)
+        assertEquals(previous, verified())
+
+        device.ignorePrivateDnsAutomatic = false
+        assertVerified()
+        assertEquals(DevicePolicyManager.PRIVATE_DNS_MODE_OPPORTUNISTIC, device.privateDnsMode)
+        assertNull(device.privateDnsHost)
+        assertEquals(target(), verified())
+    }
+
     @Test fun lightProfileIsRefusedAndStandardIsCarried() {
         assertEquals(RemoteFailure(RemotePolicyProjection.LIGHT_UNSUPPORTED, "/policy/profile"),
             refusal(policy(filter = null, extra = familyDns() + ("profile" to "light"))))

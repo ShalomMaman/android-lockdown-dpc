@@ -216,8 +216,13 @@ A fleet policy carries the light family filter (`filter`, the `localFilter`
 shape) and the profile. The family filter is stored with the local document's
 code (`LocalPolicyDocument.parseFilter`), its Tailscale route becomes the
 DNS-only home filter, and the strict remote pass reconciles Private DNS and
-Chrome's DoH and reads them back. `network-off` turns the family filter off
-together with the home filter. The `macDns` pattern accepts only addresses
+Chrome's DoH and reads them back. `network-off` turns both filters off and
+verifies that Android uses automatic Private DNS even on devices without
+Chrome. When retiring a DNS-only Tailscale route, it sets
+`UseTailscaleDNSSettings=never` before removing the managed routing settings and
+checks that names resolve as it removes the route.
+
+The `macDns` pattern accepts only addresses
 inside 100.64.0.0/10 with octets 0–255 and no leading zeros.
 
 A kiosk in a fleet policy ([blocker 10](../remote-v1-activation.md#3-remote-kiosk-blocker-10))

@@ -20,6 +20,8 @@ public final class HomeFilterPolicy {
     public static final String DEFAULT_LOGIN_URL = "https://controlplane.tailscale.com";
     private static final int MIN_SDK = 29;
     private static final int PRIVATE_PROFILE_SDK = 35;
+    private static final String TAILSCALE_DNS_SETTING = "UseTailscaleDNSSettings";
+    private static final Map<String, Object> TAILSCALE_DNS_OFF = Map.of(TAILSCALE_DNS_SETTING, "never");
     // Additional profile restrictions belong to the home filter only.
     private static final List<SystemPolicyControl.Restriction> PROFILE_RESTRICTIONS = List.of(
             new SystemPolicyControl.Restriction(UserManager.DISALLOW_ADD_MANAGED_PROFILE, MIN_SDK),
@@ -95,7 +97,7 @@ public final class HomeFilterPolicy {
                         "ForceEnabled", true,
                         "Tailnet", "required:" + tailnetId,
                         "LoginURL", loginUrl,
-                        "UseTailscaleDNSSettings", "always",
+                        TAILSCALE_DNS_SETTING, "always",
                         "ExitNodesPicker", "hide",
                         "ManagedByOrganizationName", organizationName);
             }
@@ -278,6 +280,9 @@ public final class HomeFilterPolicy {
         BooleanSupplier captureManagedConfig(String packageName);
         boolean privateDnsOpportunistic();
         boolean setPrivateDnsOpportunistic();
+        default boolean resolvesNames() {
+            return false;
+        }
         /**
          * DNS-only: the public filtering host Private DNS should use right now
          * because the filter's own resolver is down, or null to use the tailnet's.
@@ -447,7 +452,7 @@ public final class HomeFilterPolicy {
 
     /** Removes only settings issued for a superseded filter, preserving an active replacement. */
     static boolean reconcileRetiredConfig(Config previous, Config active, Gateway gateway) {
-        return retireProxy(previous, active, gateway) && releaseVpnSettings(previous, active, gateway)
+        return retireProxy(previous, active, gateway) && releaseVpnSettings(previous, active, gateway, false)
                 && clearVpnLockdown(previous, active, gateway);
     }
 
@@ -458,22 +463,52 @@ public final class HomeFilterPolicy {
                         () -> gateway.setProxy(null), true) == State.CONFIRMED;
     }
 
+    static boolean switchOffVpnDns(String packageName, Gateway gateway) {
+        try {
+            Object current = gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING);
+            if (!"always".equals(current) && !packageName.equals(gateway.alwaysOnPackage())) return true;
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        return verify(() -> "never".equals(gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING)),
+                () -> gateway.setManagedConfig(packageName, TAILSCALE_DNS_OFF, true), true) == State.CONFIRMED;
+    }
+
+    static boolean releaseVpnDns(String packageName, Gateway gateway) {
+        return verify(() -> !"never".equals(gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING)),
+                () -> gateway.setManagedConfig(packageName, TAILSCALE_DNS_OFF, false), true) == State.CONFIRMED;
+    }
+
+    static boolean restoreAutomaticDns(Gateway gateway) {
+        return verify(gateway::privateDnsOpportunistic, gateway::setPrivateDnsOpportunistic, true) == State.CONFIRMED;
+    }
+
     /**
      * The second step: the superseded uninstall block and managed routing
      * settings, each read back. The VPN lockdown is still untouched, so a
      * refusal here leaves it in force.
      */
-    static boolean releaseVpnSettings(Config previous, Config active, Gateway gateway) {
+    static boolean releaseVpnSettings(Config previous, Config active, Gateway gateway, boolean keepVpnDnsOff) {
         String packageName = previous.vpnPackage();
-        if ((active == null || !packageName.equals(active.vpnPackage()))
+        boolean samePackage = active != null && packageName.equals(active.vpnPackage());
+        if (!samePackage
                 && verify(() -> gateway.retainVpnUninstallBlock(packageName) || !gateway.uninstallBlocked(packageName),
                         () -> gateway.setVpnUninstallBlocked(packageName, false), true) != State.CONFIRMED) {
             return false;
         }
         if (previous.routing() == null) return true;
         Map<String, Object> retired = new LinkedHashMap<>(previous.routing().restrictions());
-        if (active != null && packageName.equals(active.vpnPackage()) && active.routing() != null) {
+        if (samePackage && active.routing() != null) {
             retired.entrySet().removeAll(active.routing().restrictions().entrySet());
+        }
+        if (previous.dnsOnly() && !keepVpnDnsOff && !(samePackage && active.dnsOnly())) {
+            try {
+                if ("never".equals(gateway.managedConfig(packageName).get(TAILSCALE_DNS_SETTING))) {
+                    retired.putAll(TAILSCALE_DNS_OFF);
+                }
+            } catch (RuntimeException unreadable) {
+                return false;
+            }
         }
         return retired.isEmpty() || verify(
                 () -> retired.entrySet().stream().noneMatch(gateway.managedConfig(packageName).entrySet()::contains),
@@ -506,7 +541,7 @@ public final class HomeFilterPolicy {
             // While a public pin holds, Tailscale's DNS (the Mac) is off, so the pin's
             // hostname resolves through the underlying network.
             Map<String, Object> adjusted = new LinkedHashMap<>(expected);
-            adjusted.put("UseTailscaleDNSSettings", "never");
+            adjusted.putAll(TAILSCALE_DNS_OFF);
             wanted = Map.copyOf(adjusted);
         }
         Map<String, Object> target = wanted;
