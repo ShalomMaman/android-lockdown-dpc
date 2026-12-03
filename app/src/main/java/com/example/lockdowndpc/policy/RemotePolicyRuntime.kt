@@ -375,12 +375,25 @@ internal object RemotePolicyRuntime {
             pass
         }
 
-    /** Returns whether the scheduled re-lock still needs another attempt. */
-    fun settleAdminWindow(context: Context, fromJob: Boolean): Boolean =
-        onRemoteThread(context, false, true, resumeMode = false, revoke = false, retryAdminRelock = false) {
+    /**
+     * Returns whether the scheduled re-lock still needs another attempt. When the
+     * remote runtime cannot be reached (for example an unreadable management-mode
+     * marker) while a restore is owed, the strict local floor holds and another
+     * attempt is asked for.
+     */
+    fun settleAdminWindow(context: Context, fromJob: Boolean): Boolean {
+        var reached = false
+        val retry = onRemoteThread(context, false, true, resumeMode = false, revoke = false, retryAdminRelock = false) {
+            reached = true
             val pass = attemptAdminRelock(context, this, deadline = true, fromJob = fromJob)
             pass?.let { !it.verified } ?: (fromJob && engine.liveAdminWindow(now(context)) != null)
         }
+        if (reached) return retry
+        val app = context.applicationContext ?: context
+        if (!AdminRelockFloor.pending(app)) return retry
+        PolicyReconciliationCoordinator.callOnPolicyThread { LockdownPolicyController.applyStrictLocalFloor(app) }
+        return true
+    }
 
     /**
      * At process start and after boot, once storage is unlocked: when an offline

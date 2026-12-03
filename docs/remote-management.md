@@ -928,7 +928,9 @@ few minutes) the console offers a separate, timed path. It never weakens
    also opens no window unless the exact alarm was actually armed: an inexact
    fallback or a failed alarm refuses it with the same failure. If exact-alarm
    access is lost while a window is open, the window ends early at the next
-   deadline job, app start or pass. The device retries closure until committed
+   deadline job, app start or pass. Android power saving can still delay an
+   exact alarm set while the device idles, and a lost permission is handled only
+   at that next job, start or pass. The device retries closure until committed
    policy read-back verifies.
 
 While the restore is owed and the committed policy cannot be applied (journal

@@ -558,7 +558,7 @@ class OfflineAdminTest {
         assertTrue(restarted.needsAdminRelock(time))
         assertTrue(restarted.ensureProjected().verified)
         assertFalse(restarted.needsAdminRelock(time))
-        assertTrue(marker.preferences().all.isEmpty())
+        assertEquals(mapOf(PreferencesOfflineAdminWindows.MARKER_CLEARED to true), marker.preferences().all)
         assertEquals(baseline(), projected.last())
     }
 
@@ -577,7 +577,7 @@ class OfflineAdminTest {
 
         // Only a cleared window record clears the marker, every key of it.
         assertTrue(store.clear())
-        assertTrue(marker.preferences().all.isEmpty())
+        assertEquals(mapOf(PreferencesOfflineAdminWindows.MARKER_CLEARED to true), marker.preferences().all)
         assertNull(store.read())
 
         // A marker without its window record is an owed restore, not an empty record.

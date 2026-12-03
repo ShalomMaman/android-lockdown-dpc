@@ -320,9 +320,9 @@ internal class PreferencesOfflineAdminWindows(
         val marker = relockMarker
         val kiosk = OfflineAdmin.Scope.KIOSK in window.scopes
         if (marker != null && (!marker.contains(MARKER_PENDING) || (kiosk && !marker.contains(MARKER_KIOSK))) &&
-            !DurablePreferences.commit(marker, marker.edit().putBoolean(MARKER_PENDING, true).also {
+            !DurablePreferences.commit(marker, marker.edit().remove(MARKER_CLEARED).putBoolean(MARKER_PENDING, true).also {
                 if (kiosk) it.putBoolean(MARKER_KIOSK, true)
-            }, MARKER_PENDING, MARKER_KIOSK)
+            }, MARKER_PENDING, MARKER_KIOSK, MARKER_CLEARED)
         ) return false
         return DurablePreferences.commit(prefs, prefs.edit().remove(CLEARED)
             .putInt(SCOPES, OfflineAdmin.Scope.bits(window.scopes)).putInt(MINUTES, window.minutes)
@@ -334,8 +334,9 @@ internal class PreferencesOfflineAdminWindows(
     override fun clear(): Boolean {
         if (!DurablePreferences.commit(prefs, prefs.edit().clear().putBoolean(CLEARED, true), *KEYS)) return false
         val marker = relockMarker ?: return true
-        return marker.all.isEmpty() ||
-            DurablePreferences.commit(marker, marker.edit().clear(), *MARKER_KEYS)
+        // A cleared marker says so: an empty one may be malformed XML that Android loaded as empty.
+        return marker.all == CLEARED_MARKER ||
+            DurablePreferences.commit(marker, marker.edit().clear().putBoolean(MARKER_CLEARED, true), *MARKER_KEYS)
     }
 
     companion object {
@@ -347,6 +348,8 @@ internal class PreferencesOfflineAdminWindows(
         /** Set when the strict local floor restored kiosk containment for the pending restore. */
         const val MARKER_KIOSK_HELD = "relock_kiosk_held"
         const val MARKER_PENDING = "relock_pending"
+        /** Written when the marker is cleared, so a cleared marker is told apart from an unreadable one. */
+        const val MARKER_CLEARED = "relock_cleared"
         private const val SCOPES = "scopes"
         private const val MINUTES = "minutes"
         private const val COMMITTED = "committed"
@@ -358,6 +361,7 @@ internal class PreferencesOfflineAdminWindows(
         private const val CLEARED = "cleared"
         private val KEYS = arrayOf(SCOPES, MINUTES, COMMITTED, BOOT, OPENED, EXPIRES, RELOCK_PENDING, KEY_SET_VERSION,
             CLEARED)
-        private val MARKER_KEYS = arrayOf(MARKER_PENDING, MARKER_KIOSK, MARKER_KIOSK_HELD)
+        private val MARKER_KEYS = arrayOf(MARKER_PENDING, MARKER_KIOSK, MARKER_KIOSK_HELD, MARKER_CLEARED)
+        private val CLEARED_MARKER = mapOf(MARKER_CLEARED to true)
     }
 }

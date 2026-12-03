@@ -1000,12 +1000,24 @@ public final class KioskController {
      * start wait for {@code storageUnlocked}. The host shows its unavailable screen
      * until a verified pass replaces the floor.
      *
-     * @param recordHold records that the floor holds the host; runs before the host
-     *                   can start, and a host whose hold was not recorded is not started
+     * @param recordHold records that the floor holds the host; runs before the HOME
+     *                   preference, the lock-task allowlist and the host. A failed record
+     *                   still publishes both (the host also holds while a restore is
+     *                   owed), but does not start the host.
      */
     public static void holdForAdminRelock(Context context, DevicePolicyManager dpm, ComponentName admin,
                                           boolean storageUnlocked, BooleanSupplier recordHold,
                                           List<String> errors) {
+        // Recorded first: a host that becomes HOME or starts reads the hold and stays contained.
+        boolean held;
+        try {
+            held = recordHold.getAsBoolean();
+        } catch (RuntimeException exception) {
+            held = false;
+        }
+        if (!held) {
+            errors.add("relock-kiosk-marker-save-failed");
+        }
         setHostComponentEnabled(context, true, errors);
         String self = context.getPackageName();
         try {
@@ -1033,16 +1045,6 @@ public final class KioskController {
             dpm.addPersistentPreferredActivity(admin, filter, new ComponentName(self, HOST_ACTIVITY));
         } catch (RuntimeException exception) {
             errors.add("kiosk-relock-home:" + exception.getClass().getSimpleName());
-        }
-        // Recorded first: a host that starts reads the hold and stays contained.
-        boolean held;
-        try {
-            held = recordHold.getAsBoolean();
-        } catch (RuntimeException exception) {
-            held = false;
-        }
-        if (!held) {
-            errors.add("relock-kiosk-marker-save-failed");
         }
         if (!storageUnlocked) {
             return;

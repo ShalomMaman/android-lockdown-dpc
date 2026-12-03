@@ -6,7 +6,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.SystemClock
 import android.os.UserManager
+import android.provider.Settings
 import com.example.lockdowndpc.admin.LockdownAdminReceiver
 import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskController
@@ -14,6 +16,7 @@ import com.example.lockdowndpc.kiosk.KioskHostActivity
 import com.example.lockdowndpc.remote.OfflineAdmin
 import com.example.lockdowndpc.remote.OfflineAdminWindow
 import com.example.lockdowndpc.remote.PreferencesOfflineAdminWindows
+import java.io.File
 import java.util.function.BooleanSupplier
 import java.util.function.Supplier
 import org.junit.Assert.assertEquals
@@ -60,11 +63,12 @@ class AdminRelockBootReceiverTest {
         AdminRelockBootReceiver.lastOutcome = null
     }
 
+    private fun windows() = PreferencesOfflineAdminWindows(
+        context.getSharedPreferences(PreferencesOfflineAdminWindows.PREFS, Context.MODE_PRIVATE),
+        relockMarker = AdminRelockFloor.markerPrefs(context))
+
     private fun openWindow(vararg scopes: OfflineAdmin.Scope) {
-        val windows = PreferencesOfflineAdminWindows(
-            context.getSharedPreferences(PreferencesOfflineAdminWindows.PREFS, Context.MODE_PRIVATE),
-            relockMarker = AdminRelockFloor.markerPrefs(context))
-        assertTrue(windows.write(OfflineAdminWindow(scopes.toSet(), 10, "c".repeat(64), 1, 0, 10 * 60_000L)))
+        assertTrue(windows().write(OfflineAdminWindow(scopes.toSet(), 10, "c".repeat(64), 1, 0, 10 * 60_000L)))
     }
 
     private fun lockedBoot() {
@@ -156,19 +160,22 @@ class AdminRelockBootReceiverTest {
         ManagementModeStore::class.java.getDeclaredField("markerWriteFailed").apply { isAccessible = true }
             .setBoolean(null, failed)
 
-    /** A host that starts reads the hold, so the hold is recorded before the host can start. */
-    @Test fun theHoldIsRecordedBeforeTheHostStarts() {
+    /** The host reads the hold, so the hold is recorded before HOME, lock task or the host. */
+    @Test fun theHoldIsRecordedBeforeAnythingIsPublished() {
         openWindow(OfflineAdmin.Scope.KIOSK)
         unlock()
         val app = Shadows.shadowOf(context as Application)
-        var startedBeforeRecord: Boolean? = null
+        var publishedBeforeRecord: Boolean? = null
         val errors = mutableListOf<String>()
         KioskController.holdForAdminRelock(context, dpm, admin, true, BooleanSupplier {
-            startedBeforeRecord = app.peekNextStartedActivity() != null
+            publishedBeforeRecord = app.peekNextStartedActivity() != null || kioskIsHome() ||
+                dpm.isLockTaskPermitted(context.packageName)
             AdminRelockFloor.recordKioskHeld(context)
         }, errors)
         assertEquals(emptyList<String>(), errors)
-        assertEquals(false, startedBeforeRecord)
+        assertEquals(false, publishedBeforeRecord)
+        assertTrue(kioskIsHome())
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
         assertTrue(AdminRelockFloor.holdsKiosk(context))
         assertEquals(KioskHostActivity::class.java.name, app.nextStartedActivity?.component?.className)
     }
@@ -212,6 +219,72 @@ class AdminRelockBootReceiverTest {
         assertFalse(AdminRelockFloor.kioskOwed(context))
         owedLockedBoot()
         assertRestrictionFloor()
+    }
+
+    /** A hold that could not be saved: HOME and lock task still hold, and so does the host while the restore is owed. */
+    @Test fun anUnsavedHoldStillHoldsTheHostWhileARestoreIsOwed() {
+        assertTrue(windows().write(OfflineAdminWindow(setOf(OfflineAdmin.Scope.KIOSK), 10, "c".repeat(64), 1, 0,
+            10 * 60_000L, relockPending = true)))
+        unlock()
+        val errors = mutableListOf<String>()
+        KioskController.holdForAdminRelock(context, dpm, admin, true, BooleanSupplier { false }, errors)
+        assertTrue(errors.toString(), "relock-kiosk-marker-save-failed" in errors)
+        assertTrue(kioskIsHome())
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+        assertFalse(AdminRelockFloor.holdsKiosk(context))
+        assertTrue(AdminRelockFloor.hostMustHold(context))
+        assertFalse(KioskConfigStore.isContainmentState(KioskConfigStore.readState(context)))
+        Robolectric.buildActivity(KioskHostActivity::class.java).setup().use { host ->
+            assertFalse(host.get().isFinishing)
+        }
+    }
+
+    /** An open window releases the kiosk on purpose: only a closing one makes the host hold. */
+    @Test fun anOpenWindowDoesNotHoldTheHost() {
+        unlock()
+        assertTrue(Settings.Global.putInt(context.contentResolver, Settings.Global.BOOT_COUNT, 4))
+        val now = SystemClock.elapsedRealtime()
+        val open = OfflineAdminWindow(setOf(OfflineAdmin.Scope.KIOSK), 10, "c".repeat(64), 4, now, now + 10 * 60_000L)
+        assertTrue(windows().write(open))
+        assertTrue(AdminRelockFloor.pending(context))
+        assertFalse(AdminRelockFloor.hostMustHold(context))
+        assertTrue(windows().write(open.copy(relockPending = true)))
+        assertTrue(AdminRelockFloor.hostMustHold(context))
+    }
+
+    /** A deadline that cannot reach the remote runtime still holds the floor and asks for another attempt. */
+    @Test fun aDeadlineWithoutTheRuntimeHoldsTheFloorAndRetries() {
+        openWindow(OfflineAdmin.Scope.WIFI)
+        unlock()
+        assertFalse(restricted(UserManager.DISALLOW_FACTORY_RESET))
+        modeMarkerFault(true)
+        try {
+            assertTrue(RemotePolicyRuntime.settleAdminWindow(context, fromJob = true))
+            assertRestrictionFloor()
+        } finally {
+            modeMarkerFault(false)
+        }
+    }
+
+    /** Android loads malformed preferences XML as an empty map: that marker is owed, not absent. */
+    @Test fun aMalformedRelockMarkerFileStillGetsTheFloor() {
+        val file = File(context.createDeviceProtectedStorageContext().dataDir,
+            "shared_prefs/${PreferencesOfflineAdminWindows.MARKER_PREFS}.xml")
+        file.parentFile?.mkdirs()
+        file.writeText("<map>")
+        assertTrue(AdminRelockFloor.markerPrefs(context).all.isEmpty())
+        assertTrue(AdminRelockFloor.pending(context))
+        owedLockedBoot()
+        assertRestrictionFloor()
+    }
+
+    /** A cleared marker says so, and is not owed. */
+    @Test fun aClearedRelockMarkerIsNotOwed() {
+        openWindow(OfflineAdmin.Scope.KIOSK)
+        assertTrue(AdminRelockFloor.pending(context))
+        assertTrue(windows().clear())
+        assertFalse(AdminRelockFloor.pending(context))
+        assertFalse(AdminRelockFloor.hostMustHold(context))
     }
 
     @Test fun anotherBroadcastIsIgnored() {

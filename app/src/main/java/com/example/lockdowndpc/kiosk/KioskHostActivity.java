@@ -521,9 +521,10 @@ public final class KioskHostActivity extends AppCompatActivity {
             recreate();
             return;
         }
-        // The hold is recorded only by the strict local floor of a remote device, so it
-        // is honoured on its own, even when the remote-mode marker cannot be read.
-        boolean relockHold = com.example.lockdowndpc.policy.AdminRelockFloor.holdsKiosk(this);
+        // The hold, or an owed restore with no open window, comes only from an offline
+        // administrator window of a remote device, so it is honoured on its own, even
+        // when the remote-mode marker cannot be read or the hold was not saved.
+        boolean relockHold = com.example.lockdowndpc.policy.AdminRelockFloor.hostMustHold(this);
         if (relockHold && (!KioskConfigStore.isContainmentState(settings.state())
                 || Boolean.FALSE.equals(com.example.lockdowndpc.policy.RemotePolicyRuntime.cachedKioskRecovery()))) {
             // The strict local floor after an offline administrator window: the

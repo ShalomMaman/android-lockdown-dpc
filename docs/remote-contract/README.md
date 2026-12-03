@@ -488,7 +488,9 @@ keeping the policy-signing keys in place.
   cancelled. A refused deadline job gives `offline-admin-schedule-failed`. A
   window is live only while exact alarms are still allowed. If that access is
   lost, the window closes early (`exact-alarm-lost`), at the next deadline job,
-  app start or pass. `offlineAdmin.refusals` lists every refusal code.
+  app start or pass. Android power saving can still delay an exact alarm set
+  while the device idles, and a lost permission is handled only at that next
+  job, start or pass. `offlineAdmin.refusals` lists every refusal code.
 - **Strict local floor.** While closure is pending and the committed policy
   cannot be applied, the device raises the student kiosk controls and
   `app_control_settings`. After a `kiosk`-scope window it also restores the
