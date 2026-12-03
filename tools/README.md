@@ -351,6 +351,8 @@ records, credentials and signed outputs outside the checkout.
   `--fleet-id`, `--device-id=<id>` and `--challenge "<56 characters>"`.
   Spaces and lower case are accepted. On POSIX systems the private key file
   must deny all group and other access, for example mode `0600`.
+  On Windows the tool skips this check. Use Windows file permissions to limit
+  access to the authorized account before running the command.
   `--minutes` takes 1 to 60 (default 30). `--scope` takes `kiosk`, `wifi` or
   `settings` and can be repeated. It defaults to `kiosk`. Only the
   20-character code reaches stdout. Type it on the tablet within 15 minutes of

@@ -487,8 +487,8 @@ keeping the policy-signing keys in place.
   `.refused` (with a reason) locally. They reach the server in the next
   report's `auditCodes`.
 
-This is a MAC, not a signature: the code proves the policy key holder to the
-device, but not to a third party afterwards.
+The device uses the MAC to authenticate the holder of the dedicated offline
+administrator key. The code provides no evidence to a third party afterwards.
 
 ## Fixture layout
 

@@ -918,13 +918,21 @@ few minutes) the console offers a separate, timed path. It never weakens
    offline administrator private key, the fleet and device IDs and the challenge, and chooses
    the scopes and minutes. The tool prints a 20-character code.
 3. The device verifies the code against `offlineAdminKey` from its committed
-   keyset and arms the closing job before opening the window. After expiry it
-   retries closure until committed policy read-back verifies.
+   keyset and arms a persisted closing job and an elapsed-time alarm before
+   opening the window. The alarm is exact while idle when Android allows exact
+   alarms. Without exact-alarm access Android can batch it. The device retries closure until
+   committed policy read-back verifies and applies the local restriction floor
+   while committed policy is unavailable.
 
 The window's scopes are `kiosk`, `wifi` and `settings`, with `kiosk` as the
 default. It lasts 1 to 60 minutes and is bound to the boot, committed
-generation and keyset version. A valid code retires its challenge and clears
+generation and keyset version. A reservation for a newer keyset closes the
+window and suspends offline code authorization until the keyset is committed.
+A valid code retires its challenge and clears
 the shared attempt counter, including earlier recovery-code failures.
+After reboot the window is expired. The journal and policy stores require
+credential-protected storage, so restoration starts at the first unlock in
+the policy queue, ahead of normal remote reconciliation.
 The wire details are in the
 [contract](remote-contract/README.md#offline-administrator-code).
 
