@@ -356,7 +356,9 @@ records, credentials and signed outputs outside the checkout.
   `--minutes` takes 1 to 60 (default 30). `--scope` takes `kiosk`, `wifi` or
   `settings` and can be repeated. It defaults to `kiosk`. Only the
   20-character code reaches stdout. Type it on the tablet within 15 minutes of
-  opening the challenge, and before the tablet reboots. See the
+  opening the challenge, and before the tablet reboots. The tablet shows no
+  challenge and refuses codes while Android denies this app exact alarms
+  ("Alarms & reminders"), so the window can close on time. See the
   [offline administrator contract](../docs/remote-contract/README.md#offline-administrator-code).
 
   ```powershell

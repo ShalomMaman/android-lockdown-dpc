@@ -479,6 +479,17 @@ keeping the policy-signing keys in place.
   change, re-anchor or manual end starts closure. The stored closure record
   stays pending until read-back verifies. The job retries with backoff, and
   app startup, boot and sync also retry a pending close.
+- **Exact alarm.** A window opens only while Android allows the app exact
+  alarms (`exactAlarmRequiredBeforeOpen`). Otherwise the device refuses with
+  `offline-admin-exact-alarm-unavailable` before the code is compared or an
+  attempt is counted. `offlineAdmin.refusals` lists every refusal code.
+- **Strict local floor.** While closure is pending and the committed policy
+  cannot be applied, the device raises the student kiosk controls and
+  `app_control_settings` and, after a `kiosk`-scope window, restores lock task
+  and the kiosk HOME. A device-protected marker with no secret records the
+  pending closure, so a direct-boot aware receiver applies the same floor
+  before the first unlock. The marker is cleared with the window record after
+  committed-policy read-back succeeds.
 - **Attempts.** Every attempt is counted durably in the recovery-code
   lockout (`PinLockoutPolicy`) before the code is compared. The lockout is
   shared with the recovery code. A valid administrator code clears the shared

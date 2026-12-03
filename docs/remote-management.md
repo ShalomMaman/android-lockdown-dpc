@@ -918,11 +918,33 @@ few minutes) the console offers a separate, timed path. It never weakens
    offline administrator private key, the fleet and device IDs and the challenge, and chooses
    the scopes and minutes. The tool prints a 20-character code.
 3. The device verifies the code against `offlineAdminKey` from its committed
-   keyset and arms a persisted closing job and an elapsed-time alarm before
-   opening the window. The alarm is exact while idle when Android allows exact
-   alarms. Without exact-alarm access Android can batch it. The device retries closure until
-   committed policy read-back verifies and applies the local restriction floor
-   while committed policy is unavailable.
+   keyset and arms a persisted closing job and an exact elapsed-time alarm
+   before opening the window. A window opens only while Android allows this app
+   exact alarms (always below Android 12; on Android 12 and later the "Alarms &
+   reminders" access that `SCHEDULE_EXACT_ALARM` asks for). Without it the
+   device refuses every code with `offline-admin-exact-alarm-unavailable`
+   before the code is checked or an attempt is counted, because an inexact
+   alarm can fire long after the deadline while the device idles. The device
+   retries closure until committed policy read-back verifies.
+
+While the restore is owed and the committed policy cannot be applied (journal
+unavailable, no committed policy, a failed or interrupted restore, or before
+the first unlock), the device holds the **strict local floor**: the student
+kiosk controls and the app settings control are raised and, after a window
+that included the `kiosk` scope, kiosk containment comes back (lock task and
+the kiosk HOME, with the kiosk host showing its unavailable screen). The floor
+reads no projected store and no journal. Every fail-closed path uses this one
+floor; a pass that verifies the committed policy replaces it.
+
+Opening a window first writes a small marker in device-protected storage. It
+holds no secret: only that a restore is owed, whether the window included the
+`kiosk` scope, and whether the floor holds the kiosk host. A direct-boot aware
+receiver for `LOCKED_BOOT_COMPLETED` applies the strict local floor from this
+marker alone with Device Owner calls, before the first unlock, when the
+credential-protected journal cannot be read. After unlock the application start
+and the boot receiver apply the floor again and run the full restore. The marker
+is cleared only together with the window record, after a pass has verified the
+committed policy.
 
 The window's scopes are `kiosk`, `wifi` and `settings`, with `kiosk` as the
 default. It lasts 1 to 60 minutes and is bound to the boot, committed
@@ -931,8 +953,9 @@ window and suspends offline code authorization until the keyset is committed.
 A valid code retires its challenge and clears
 the shared attempt counter, including earlier recovery-code failures.
 After reboot the window is expired. The journal and policy stores require
-credential-protected storage, so restoration starts at the first unlock in
-the policy queue, ahead of normal remote reconciliation.
+credential-protected storage, so the full restoration starts at the first
+unlock in the policy queue, ahead of normal remote reconciliation; the strict
+local floor already holds from the locked boot.
 The wire details are in the
 [contract](remote-contract/README.md#offline-administrator-code).
 
