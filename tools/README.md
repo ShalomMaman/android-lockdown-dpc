@@ -264,6 +264,16 @@ the expected next version, which must equal the reviewed fleet version plus one.
   anything is signed: a `read` or `command` token cannot upload (`status`
   accepts them), a token for another fleet is refused, and the server's
   all-fleet bootstrap token is refused unless `--bootstrap` is passed.
+- **Cloudflare Access (optional).** When the admin host sits behind Cloudflare
+  Access, set `"accessHost": "<admin host name>"` in `fleet.json` and save the
+  Access service token once with `py tools\dg.py fleet set-access` (client ID
+  `<32 hex>.access` and the 64-hex secret, both asked with no echo). They are
+  stored as `DeviceGuard/fleet/cf-access-id` and `DeviceGuard/fleet/cf-access-secret`
+  (Linux/CI: `DG_CF_ACCESS_CLIENT_ID` and `DG_CF_ACCESS_CLIENT_SECRET`) and sent as
+  `CF-Access-Client-Id` / `CF-Access-Client-Secret` only when the server URL's
+  host is exactly `accessHost`; `--server` to any other host never receives them.
+  The admin bearer token is still sent and checked by the server. A redirect or
+  an HTML 401/403 from the edge is reported as an Access refusal.
 - The state file (`fleet-state.json` next to the default `fleet.json`, or
   `--state`) keeps the last signed version, its envelope path and digest, the
   server used for the review, and whether the upload succeeded. Signed envelopes
