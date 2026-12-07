@@ -3,6 +3,10 @@
 **Status: Proposed design. Docs only; nothing here is built.** Each slice in
 [section 11](#11-phased-plan) is one future PR, reviewed on its own.
 
+**Pending owner decision: whether to record children's voices at all.** Voice is off by
+default and every other feature works fully without it (sections 5.3 and 11).
+A privacy review of this document is folded in; see [Review changes](#review-changes).
+
 <div dir="rtl">
 
 ## סיכום לבעלים (עמוד אחד)
@@ -13,10 +17,13 @@
 
 **מה ממליצים לבנות קודם (שלושת הדברים החשובים):**
 
-1. **מקליט קריאה בקול.** כשהילד באתר קידום קריאה, מופיע כפתור מיקרופון גדול.
-   הוא קורא בקול, וההקלטה נשמרת אצלו. ככה שומעים התקדמות משבוע לשבוע.
-2. **מסך סקירה למורה.** מאחורי קוד, המורה רואה ושומעת את מה שנשמר, מוחקת
-   או מסמנת "לשמור", ואפשר להוציא את הכול למחשב שלכם בפקודה אחת.
+1. **מקליט קריאה בקול: ממתין להחלטת הבעלים אם להקליט קול של ילדים בכלל.**
+   קול של ילד קרוב למידע ביומטרי, ולכן הוא כבוי כברירת מחדל, דורש הסכמה
+   נפרדת של ההורים והערכת השפעה על פרטיות לפני בנייה. כל שאר התכנון עובד
+   במלואו גם בלי קול: ציור, מסך סקירה ותמונת שימוש.
+2. **מסך סקירה למורה.** מאחורי קוד, המורה רואה את מה שנשמר (ושומעת, אם יוחלט
+   להקליט), מוחקת או מסמנת "לשמור", ואפשר להוציא את הכול למחשב שלכם בפקודה
+   אחת. הייצוא מוצפן ופג תוקף אחרי זמן שתקבעו.
 3. **תמונת שימוש לכיתה.** כמה זמן הכיתה הייתה בכל אתר, כמה ילדים השתמשו
    היום. בברירת מחדל רק מספרים כלליים לכיתה, בלי ילד מסוים.
 
@@ -37,8 +44,11 @@
 
 - הכול **כבוי** עד שמדליקים. כל דבר הוא מתג, עם ברירת מחדל זהירה.
 - בטאבלט אין שמות. רק "דמות 7". הרשימה מי זה דמות 7 נשארת אצל הצוות.
-- ילד בלי **אישור הורים** יכול לצייר ולהקליט, אבל שום דבר לא נשמר אחרי
-  שסוגרים.
+- ילד בלי **אישור הורים** יכול לצייר, אבל שום דבר לא נשמר אחרי שסוגרים.
+  אישור ניתן לכל ילד בנפרד ורק על ידי מנהל (קוד מנהל, לא קוד מורה). מורה יכולה
+  רק לבטל אישור, ומיד, לפי בקשת הורים. להקלטת קול נדרש אישור נפרד.
+- ילד רואה בטאבלט רק את מה ששמר בשיעור הנוכחי. עבודות קודמות גלויות לצוות
+  בלבד, ומחיקה של ילד מחכה לאישור הצוות.
 - אין צילום פנים (המצלמה האחורית בלבד, ואם יש פנים בתמונה היא לא נשמרת), אין
   מיקום, ואין שמירה של מה שקורה באתרים.
 - הכול **מוצפן** בטאבלט, **נמחק** בסוף שיעור (אלא אם בחרתם אחרת) ותמיד אחרי
@@ -46,8 +56,8 @@
 - המידע נשאר בטאבלט או במערכת של בית הספר. **השרת שלנו לא יכול להדליק
   שום דבר מזה**, בדיוק כמו בכל שאר המעקה.
 
-**מה צריך מהצוות:** לאסוף אישורי הורים, לשמור את רשימת הדמויות, להחליט כמה
-זמן לשמור הקלטות, ואם רוצים שהעבודות יגיעו אוטומטית לדרייב או לאתר שלהם,
+**מה צריך מהצוות:** לאסוף אישורי הורים (ואישור נפרד להקלטת קול, רק אם יוחלט
+להקליט), לשמור את רשימת הדמויות, להחליט כמה זמן לשמור עבודות, ואם רוצים שהעבודות יגיעו אוטומטית לדרייב או לאתר שלהם,
 לבנות "תיבת דואר" פשוטה לפי מפרט שנכתוב. עד אז, ייצוא ידני.
 
 **מאמץ משוער:** כ־6 בקשות שינוי (PR) עד הגרסה הראשונה, בערך 3–4 שבועות
@@ -74,6 +84,7 @@
 13. [Privacy and legal checklist](#13-privacy-and-legal-checklist)
 - [Appendix A: Upload contract (draft)](#appendix-a-upload-contract-draft)
 - [Appendix B: Audit events](#appendix-b-audit-events)
+- [Review changes](#review-changes)
 
 ---
 
@@ -115,14 +126,14 @@
 
 | # | Idea | Verdict | Why |
 | --- | --- | --- | --- |
-| 1 | Learning journal tile (photo, voice, drawing) | **Keep, staged** | Real value, fully under our control. Drawing first (no camera, no face risk), photo with guardrails, voice through the reading recorder. |
+| 1 | Learning journal tile (photo, voice, drawing) | **Keep, staged** | Real value, fully under our control. Drawing first (no camera, no face risk), photo with guardrails, voice through the reading recorder (voice: pending owner decision). |
 | 2 | Kid-friendly identity without passwords | **Keep: avatar picker. QR cards later** | Required for anything "over time". A picture grid needs no camera, works for six-year-olds and puts no name on the device. QR cards add a camera scanner and cards that get lost or swapped; worth it for older classes only. |
-| 3 | Reading-aloud recorder | **Keep: flagship** | Directly serves kidumlemida's purpose. Hearing the same child in week 1 and week 6 is something staff cannot get today. It runs beside the site without touching it. |
+| 3 | Reading-aloud recorder | **Designed, pending owner decision** | Directly serves kidumlemida's purpose, but it records a child's voice, which is close to biometric data. **Pending owner decision: whether to record children's voices at all.** Off by default; needs its own consent and a DPIA (section 5.3). Not on the critical path of the MVP. |
 | 4 | "Show the teacher" button | **Cut** | Sending the current screen is a screenshot of browsing content and may show other children's data from the site. It needs a teacher device and a live channel, and the teacher is in the room. What remains useful (keep *my own* work) is idea 1. |
 | 5 | Staff insights and weekly digest | **Keep, modified** | Aggregated by default, local first. Per-child "hasn't used it today" is opt-in and local only. Streaks are class-level only. The digest goes to a school system, not to Telegram or WhatsApp (section 7). |
 | 6 | Stickers and badges | **Keep, small, later** | Only for journal actions and teacher-awarded, private to the child's avatar, no leaderboard. Never for time on screen: rewarding minutes rewards screen time, and we cannot see whether a site session was "completed". |
 | 7 | Mood check-in | **Recommend against** | Emotional state of a minor is sensitive information. A child marking "sad" creates a duty of care a tablet cannot meet, and class aggregates of a 25-child class are thin enough to re-identify. If the school ever wants it, it is designed with the school counsellor, off by default, class-level counters only (section 7.5). |
-| 8 | Export and integration | **Keep: manual export first, signed upload contract next** | Manual export over the existing `dg.py` path works with no staff effort. The upload contract (Appendix A) is the opt-in door to the school's Drive or site. |
+| 8 | Export and integration | **Keep: manual encrypted export first, signed upload contract next** | Manual export over the existing `dg.py` management path, where that path is enabled (section 6.2), works with little staff effort. The upload contract (Appendix A) is the opt-in door to the school's Drive or site. |
 
 ---
 
@@ -134,13 +145,13 @@
  taps "my journal" ──► avatar picker (slot 7, class 3b) ──► journal screen
                                                            ├─ draw
                                                            ├─ photo of my work (rear camera, face check)
- opens קידום קריאה ──► site in WebView + native 🎤 pill ──► reading recording
+ opens קידום קריאה ──► site in WebView + native 🎤 pill ──► reading recording (voice: pending owner decision, off)
                                                            │
                                       encrypted item store (per-slot keys, retention, session reset)
                                                            │
             teacher ──staff PIN──► review sheet: play, view, delete, keep, award sticker
                                                            │
-                      admin computer ◄── dg.py portfolio export / insights (USB or ADB)       (manual, MVP)
+                      admin computer ◄── dg.py portfolio export (encrypted) / insights  (manual, MVP, section 6.2)
                                                            │
                                      outbox ──signed HTTPS POST──► school endpoint ──► Drive / site DB / email
                                                                    (Appendix A, built by staff, optional)
@@ -183,21 +194,64 @@ otherwise the staff mapping is per tablet. **Default: a class secret is
 generated by `dg.py` and sent to every tablet of the class**, so "slot 7" is the
 same pseudonym on all of them, and the staff map one pseudonym per child.
 
-### 4.2 Consent per slot
+### 4.2 Consent per child (slot)
 
-`consent.mode`:
+A consent record is bound to `(classId, rosterEpoch, slot, slotGen)`. `slotGen`
+is a per-slot counter the admin bumps when a slot goes to a different child
+(reassignment mid-year, a child who leaves). Consent therefore never moves to
+another child with the avatar. There are two separate lines:
 
-- `perStudent` (default): the staff mark, on the review sheet or with
-  `portfolio.roster.consented: [1, 2, 5, …]`, which slots have parental consent.
-- `classConfirmed`: the school confirms it holds consent for every child in the
-  class; every slot saves.
+- **`media`**: drawings and photos of work.
+- **`voice`**: recordings. Separate, never implied by `media`.
+  **Pending owner decision: whether to record children's voices at all.** See 5.3.
 
-There is no "not required" value. A slot without consent can still draw, take a
-photo of the worksheet or record reading, and play it back, so no child is
-singled out, but **the item is discarded when the journal closes**: it is
-practice mode. The screen says "this stays only until you close" in child
-language. Insights about a non-consented slot are counted only inside class
-aggregates (never per child), and only if `insights` is on.
+**Who can do what.**
+
+- Only the **admin PIN grants** consent: console, `dg.py portfolio consent
+  grant --slot N`, or `portfolio.roster.*` in a policy document applied with
+  the admin PIN. A QR cannot carry `roster` (refused and audited).
+- The **staff PIN can only withdraw** consent (below). Granting or re-granting
+  needs the admin PIN. Grants and withdrawals are audited with the slot number
+  and the authority.
+- `consent.mode`: `perStudent` (default; the only mode for voice) or
+  `classConfirmed` (admin only: the school confirms it holds `media` consent
+  for every child). **`classConfirmed` never covers voice.**
+
+**Withdrawal flow** (no reason needed; never blocked by a missing admin PIN):
+
+1. A parent asks the school (the parent notice, section 13, names the contact).
+   No tablet is needed.
+2. A staff member opens the review sheet with the staff PIN, picks the slot and
+   taps "withdraw consent and delete" for `media`, `voice` or both, then
+   confirms a second time.
+3. On that tablet the consent record is removed, the slot's wrapped data keys
+   are shredded and its items deleted (8.1), and the slot's outbox entries are
+   dropped. Audit: `portfolio.consent.changed`, `portfolio.item.deleted`.
+4. For the other tablets of the class, `dg.py portfolio consent withdraw --slot
+   N --all-devices` applies it. `dg.py` keeps the pending withdrawals (slot
+   numbers only) and applies them to every tablet it reaches, reporting any not
+   yet reached.
+5. Copies already exported or uploaded: `dg.py portfolio delete --pseudonym`
+   removes them from export archives (6.2), and the upload contract carries a
+   `withdrawal` notice so the school can delete its copy (Appendix A).
+6. Re-granting needs the admin PIN and starts from zero; shredded items do not
+   come back.
+
+**Reassignment.** Bumping `slotGen` (console or `dg.py`) removes the slot's
+consent and shreds its keys and items exactly as a withdrawal does.
+
+**Practice mode.** A slot without `media` consent can still draw or photograph a
+worksheet and play it back, so no child is singled out, but **the item is
+discarded when the journal closes**. The screen says "this stays only until you
+close" in child language. **A slot without `voice` consent gets no recorder at
+all**: even a practice recording is a capture of the child's voice. Insights
+about a non-consented slot are counted only inside class aggregates (never per
+child), and only if `insights` is on.
+
+**Wrong-avatar guard.** A child who taps the wrong avatar must not save under a
+consented slot. When voice is enabled, `identity.secondPicture` is on for slots
+with voice consent, and the journal shows only the current session's items
+(5.1), so a mis-tap can add at most one item that staff then remove in review.
 
 ### 4.3 QR student cards (later)
 
@@ -224,9 +278,21 @@ The journal screen, for the chosen avatar:
 - **Draw** (`capture.drawing`, default `true` once the portfolio is on): a
   canvas with a few thick colours, eraser, undo. PNG, max 2048 px.
 - **Photo of my work** (`capture.photo`, default `false`): see 5.2.
-- **My recordings** (from the reading recorder).
-- A strip of my saved items from this retention window, newest first, with
-  play and view. A child can delete their own item; they cannot see other slots.
+- **My recordings** (from the reading recorder; only if voice is enabled:
+  pending owner decision, 5.3).
+- A strip of the items **saved in this session**, newest first, with play and
+  view. The strip is keyed to the session, not only to the avatar: choosing a
+  classmate's avatar shows nothing saved earlier, so no child can play or
+  delete another child's earlier work. Items from earlier sessions are visible
+  to staff only (6.1). A session runs from choosing an avatar until "not me",
+  the idle timeout or a reset.
+- A child's delete is a **soft delete**: the item leaves the child's view and
+  waits in "deleted by child" on the staff sheet, where staff confirm (shred) or
+  restore it. Unconfirmed items are shredded at the latest by `retention.days`.
+- **Per-slot quota** (`retention.maxMegabytesPerSlot`, default 12): one child
+  cannot fill the shared cap. The console refuses `slots x maxMegabytesPerSlot`
+  above `retention.maxMegabytes` (`portfolio:quota-overcommit`). A full slot
+  shows "your journal is full, ask your teacher" to that slot only.
 
 ### 5.2 Photos, without faces
 
@@ -248,27 +314,53 @@ The journal screen, for the chosen avatar:
   `setPermissionGrantState`, so no dialog reaches a student, and revokes it
   (`DENIED`) whenever `capture.photo` and QR cards are both off.
 
-### 5.3 Reading-aloud recorder
+### 5.3 Reading-aloud recorder (voice)
 
-The flagship. When `reading.enabled` and the open tile's origin is in
-`reading.sites` (default `["https://kidumlemida.com"]`):
+> **Pending owner decision: whether to record children's voices at all.** Nothing in
+> this section is committed. Voice is **off by default** (`voice.enabled:
+> false`) and the product works fully without it: drawing, review, export and
+> insights do not depend on it. A child's voice can identify the child and is
+> treated as close to biometric data, not like a drawing. Slice 4 does not start
+> until the owner decides yes, the school's consent process exists (section 12,
+> question 2) and the DPIA below is done.
+
+If the owner decides yes, these rules apply:
+
+- **Separate consent.** The `voice` consent line (4.2) is granted per slot with
+  the admin PIN. `classConfirmed` never covers it. A slot without it has no
+  recorder.
+- **DPIA first.** The school completes and records a data protection impact
+  assessment (purpose, necessity, alternatives such as live listening without
+  recording, retention, recipients, re-identification risk) before voice is
+  enabled. The device refuses `voice.enabled: true` until an admin attests it
+  with the PIN (`voice.dpiaAttested`, `portfolio:voice-needs-dpia`). The audit
+  line holds the date only, never content.
+- **Parents can hear and delete.** On request, staff play a recording to the
+  parent at school on the review sheet (staff PIN). Deletion follows the
+  withdrawal flow (4.2), and `dg.py portfolio delete --pseudonym` removes
+  archived copies.
+- **Shorter retention.** Voice items are shredded after `voice.retentionDays`
+  (default 14, never above `retention.days`).
+
+When `voice.enabled` is on and the open tile's origin is in `voice.sites`
+(default `["https://kidumlemida.com"]`), the design is:
 
 - A native round 🎤 pill floats over the bottom edge of the WebView (the side
   opposite the home button corner). It is drawn by the kiosk host, outside the
   page; the page cannot see, trigger or read it.
 - First tap asks "who is reading?" if no avatar is chosen. Then **tap to start,
   tap to stop**, with a visible level meter and timer; it stops at
-  `reading.maxSeconds` (default 180, max 600).
+  `voice.maxSeconds` (default 180, max 600).
 - The child hears it back and taps "keep" or "again". "Keep" saves an item of
   type `reading` with the site origin, the date and the duration. Nothing about
   the page (URL path, title, text) is stored.
-- Optional `reading.label`: the teacher can type a short passage label on the
+- Optional passage label: the teacher can type a short passage label on the
   review sheet afterwards ("level 3, the cat story"). The device never guesses it.
 - Audio: AAC-LC mono 16 kHz in an MP4 container, ~16 kbit/s (≈ 360 KB for
   three minutes). Speech-only quality keeps the store small and avoids
   capturing the room in detail.
 - New manifest permission: `RECORD_AUDIO`, granted and revoked by the Device
-  Owner as for the camera. **The WebView's own microphone requests stay
+  Owner as for the camera, and granted only while `voice.enabled` is on. **The WebView's own microphone requests stay
   refused**, as today.
 - Background voices of other children are possible. Mitigations: push-to-talk,
   short maximum, speech-band encoding, and the staff guidance to record in a
@@ -295,10 +387,14 @@ progressive lockout and audit trail.
 
 A staff session (three minutes, like the admin session) can only:
 
-- view and play items, by slot;
-- delete an item or all items of a slot;
+- view and play items, by slot (voice items only if voice is enabled: pending
+  owner decision);
+- delete an item or all items of a slot, and confirm or restore items a child
+  deleted (5.1); items from earlier sessions are visible here and nowhere else;
 - mark an item "keep until retention" when `onSessionReset` would delete it;
-- mark slot consent (`perStudent` mode), audited with the slot number;
+- **withdraw** a slot's consent and delete its items on a parent's or the
+  school's request (4.2), audited with the slot number; it can never grant or
+  re-grant consent, which needs the admin PIN;
 - add a passage label to a reading item;
 - award a sticker (when `stickers` is on);
 - see this tablet's own insights (section 7).
@@ -311,28 +407,51 @@ enumerates that. Without a staff PIN set, the admin PIN opens the same sheet.
 The sheet is reached from the journal header (a small "teacher" key icon) and
 from the existing ⚙ sheet.
 
-### 6.2 Manual export (MVP)
+### 6.2 Manual export (MVP): encrypted, over the management path
 
-The kiosk forbids share sheets, file managers and USB file transfer, so export
-uses the existing management path:
+Section 8.1 keeps USB file transfer off in the student kiosk. Export does not
+reopen it, and it does not ask for ADB to be left on for the portfolio. It runs
+only over the existing PIN-guarded management bridge that `dg.py` already uses
+([provisioning.md](provisioning.md)), which exists where ADB is the management
+path: the pilot profile today. The production profile disables debugging by
+default ([production-roadmap.md](production-roadmap.md)); there, manual export
+is **not available**, and the routes are the upload outbox (slice 9) or a later,
+separately reviewed time-boxed service window. Every bridge call needs the admin
+PIN.
 
 ```powershell
+py tools\dg.py portfolio export-key init     # once: staff export key pair
 py tools\dg.py portfolio export --out D:\school\class-3b\2026-12-01
 py tools\dg.py portfolio export --all-devices --out ...   # every connected tablet
+py tools\dg.py portfolio open --archive ... --to <folder>  # decrypt to listen
+py tools\dg.py portfolio purge-exports
 ```
 
-`dg.py` reads the admin PIN from Windows Credential Manager (as `set-pin` does),
-asks the device over the shell provider, and receives one archive per tablet:
-
-- a folder per pseudonym, items named `YYYY-MM-DD_type_<itemId>.ext`;
-- `manifest.json` with the item metadata of Appendix A, and the SHA-256 of each
-  file;
-- no names, nothing about pages.
-
-The archive is streamed over the adb channel and written only to the path the
-owner gave. With `--delete-after`, the device deletes each exported item once
-`dg.py` confirms its hash (two-phase: list, pull, verify, delete). Every export
-is audited with the item count and the trigger, never the path.
+- **Encrypted before it leaves the tablet.** The admin registers the staff
+  export public key once (`export.recipientKey`, P-256, the same envelope as
+  Appendix A). The tablet encrypts every item to it, so plaintext never crosses
+  the bridge and is never written on the computer. `portfolio-export` refuses
+  without a key (`portfolio:export-needs-key`). The private key stays in Windows
+  Credential Manager on the staff computer, never in a file or QR.
+- **Archive shape.** A folder per pseudonym, one encrypted file per item (so one
+  child's items can be removed alone), `manifest.json` with the Appendix A
+  metadata, the SHA-256 of each plain file and `expiresOn`. No names, nothing
+  about pages.
+- **Viewing.** `open` decrypts only onto a volume that reports BitLocker
+  protection on, and refuses otherwise. The working copy is temporary: deleted
+  when the session closes, and `purge-exports` removes leftovers older than one
+  day.
+- **Retention on the computer.** Archives live at most `export.retentionDays`
+  (a `dg.py` setting, default 30, not above `retention.days` unless the school
+  records a longer period). `purge-exports` deletes expired archives and also
+  runs at the start of every `dg.py portfolio` and `insights` command, reporting
+  counts, never paths. The export folder must not sit in a synced or
+  backed-up location.
+- **Key custody.** Losing the private key makes archives unreadable, so the
+  school backs it up under its own procedure. With `--delete-after`, the tablet
+  deletes each item only after `dg.py` has decrypted it and verified its hash
+  (two-phase: list, pull, verify, delete).
+- Every export is audited with the item count and the trigger, never the path.
 
 ---
 
@@ -419,21 +538,27 @@ is off. On top of it:
 
 - A non-exportable AES-256-GCM **key-encryption key** in the Android Keystore
   (StrongBox when the SM-X230 offers it; **(verify)** on the device).
-- A random **data key per slot per day** (`slot|date`), wrapped by the KEK and
-  stored next to the items. Each item file is AES-GCM encrypted with its data
+- A random **data key per slot per day** (`slot|date`), tagged with
+  `rosterEpoch` and `slotGen`, wrapped by the KEK and stored next to the items. Each item file is AES-GCM encrypted with its data
   key; the item metadata (type, duration, time) is encrypted too.
 - Files live in `noBackupFilesDir`, excluded from backup and device-to-device
   transfer in `data_extraction_rules.xml`.
 - **Deletion is crypto-shredding**: deleting the wrapped data key makes every
   item under it unreadable even where flash wear-levelling kept old blocks;
-  the files are deleted as well.
+  the files are deleted as well. Withdrawing consent, bumping `slotGen` or
+  bumping `rosterEpoch` shreds every wrapped key tagged for that slot (or epoch)
+  at once (4.2).
 - Honest limit: the kiosk has no lock screen, so the Keystore key is usable
   whenever Device Guard runs. Encryption protects a removed flash chip, backups
-  and other apps, not someone who can run code as Device Guard. ADB, developer
-  options and USB file transfer stay off in the student kiosk floor.
-- Storage cap: `retention.maxMegabytes` (default 512). When full, the journal
-  says "the journal is full, ask your teacher" and saves nothing new; it never
-  deletes old items silently.
+  and other apps, not someone who can run code as Device Guard. USB file
+  transfer stays off in the student kiosk. ADB and developer options follow the
+  profile: off on the production profile; the pilot profile keeps ADB as its
+  management path, where every portfolio method still needs the admin PIN and
+  exported items leave the device already encrypted (6.2).
+- Storage cap: `retention.maxMegabytes` (default 512), with a per-slot quota
+  `retention.maxMegabytesPerSlot` (default 12, 5.1). When a slot or the cap is
+  full, the journal says "the journal is full, ask your teacher" and saves
+  nothing new; it never deletes old items silently.
 
 ### 8.2 Retention
 
@@ -441,6 +566,8 @@ is off. On top of it:
   shredded at the nightly run, whether exported or not.
 - `upload.deleteAfterAck`: default `true`. An item the school endpoint
   acknowledged with the matching hash is shredded on the device.
+- Voice items (pending owner decision) obey the shorter `voice.retentionDays`
+  (default 14).
 - Items marked "keep" by staff still obey `retention.days`. Nothing is kept
   forever on a tablet.
 
@@ -467,6 +594,7 @@ The same `kiosk.session.cleared` audit line gains `portfolio=<deleted count>`.
   `"keepDataWhileOff": true`, which still obeys retention.
 - A `rosterEpoch` bump shreds every item of the previous epoch after export
   confirmation in the console (refused headless unless `--confirm-delete`).
+- Consent withdrawal and `slotGen` bumps shred that slot (4.2).
 - Factory reset and Device Owner removal destroy the Keystore key.
 
 ---
@@ -487,10 +615,11 @@ before `kiosk` (so the tile count check sees the final tiles).
     "rosterEpoch": 1,
     "identity": {"ask": "journal", "slots": 32, "idleMinutes": 10, "secondPicture": false},
     "consent": {"mode": "perStudent"},
-    "roster": {"consented": []},
+    "roster": {"consented": [], "voiceConsented": [], "slotGen": {}},
     "capture": {"drawing": true, "photo": false, "frontCamera": false, "faces": "block"},
-    "reading": {"enabled": false, "sites": ["https://kidumlemida.com"], "maxSeconds": 180},
-    "retention": {"days": 30, "onSessionReset": "deleteAll", "maxMegabytes": 512},
+    "voice": {"enabled": false, "dpiaAttested": false, "sites": ["https://kidumlemida.com"], "maxSeconds": 180, "retentionDays": 14},
+    "retention": {"days": 30, "onSessionReset": "deleteAll", "maxMegabytes": 512, "maxMegabytesPerSlot": 12},
+    "export": {"recipientKey": null},
     "insights": {"enabled": false, "perStudent": false, "minGroup": 5},
     "stickers": false,
     "upload": {"enabled": false, "endpoint": null, "auth": "ecdsa", "recipientKey": null, "deleteAfterAck": true},
@@ -508,18 +637,24 @@ before `kiosk` (so the tile count check sees the final tiles).
 | `identity.slots` | 2–40 | `32` | Avatars in the grid. |
 | `identity.idleMinutes` | 1–60 | `10` | Forget the avatar after this long without a touch. |
 | `identity.secondPicture` | boolean | `false` | Two-picture choice. |
-| `consent.mode` | `perStudent`, `classConfirmed` | `perStudent` | Section 4.2. |
-| `roster.consented` | slot numbers | `[]` | Slots with consent in `perStudent` mode. The whole list. |
+| `consent.mode` | `perStudent`, `classConfirmed` | `perStudent` | Section 4.2. `classConfirmed` never covers voice. |
+| `roster.consented` | slot numbers | `[]` | Slots with `media` consent. The whole list. Admin PIN only, never in a QR; dropping a slot is a withdrawal and shreds it. |
+| `roster.voiceConsented` | slot numbers | `[]` | Slots with `voice` consent. Same rules. Pending owner decision (5.3). |
+| `roster.slotGen` | slot to integer | `{}` | Bumped when a slot goes to another child; shreds the slot (4.2). |
 | `capture.drawing` | boolean | `true` | Drawing in the journal. |
 | `capture.photo` | boolean | `false` | Photo of work. |
 | `capture.frontCamera` | boolean | `false` | Allow the front camera. Console shows a warning. |
 | `capture.faces` | `block`, `warn` | `block` | Face-detector action. |
-| `reading.enabled` | boolean | `false` | The 🎤 pill. |
-| `reading.sites` | HTTPS origins of existing tiles | `["https://kidumlemida.com"]` | Where the pill shows. |
-| `reading.maxSeconds` | 30–600 | `180` | Longest recording. |
+| `voice.enabled` | boolean | `false` | The 🎤 pill. **Pending owner decision: whether to record children's voices at all.** Refused without `voice.dpiaAttested` and at least one `voiceConsented` slot. |
+| `voice.dpiaAttested` | boolean | `false` | Admin PIN only, never in a QR. Records that the school completed the DPIA (5.3). |
+| `voice.sites` | HTTPS origins of existing tiles | `["https://kidumlemida.com"]` | Where the pill shows. |
+| `voice.maxSeconds` | 30–600 | `180` | Longest recording. |
+| `voice.retentionDays` | 1–365, at most `retention.days` | `14` | Voice items are shredded after this. |
 | `retention.days` | 1–365 | `30` | Hard maximum age on the tablet. |
 | `retention.onSessionReset` | `deleteAll`, `keepSaved` | `deleteAll` | Section 8.3. |
 | `retention.maxMegabytes` | 64–4096 | `512` | Storage cap. |
+| `retention.maxMegabytesPerSlot` | 1–256 | `12` | Quota per slot; `slots x this` must not exceed the cap. |
+| `export.recipientKey` | P-256 public key, base64 | none | Staff key the tablet encrypts exports to (6.2). Export refuses without it. |
 | `insights.enabled` | boolean | `false` | Counters and aggregates. |
 | `insights.perStudent` | boolean | `false` | Per-slot view, local only. |
 | `insights.minGroup` | 3–20 | `5` | Small-number suppression. |
@@ -531,7 +666,9 @@ before `kiosk` (so the tile count check sees the final tiles).
 | `upload.deleteAfterAck` | boolean | `true` | Shred after a verified acknowledgement. |
 | `digest.enabled` / `day` / `time` | boolean, `sun`…`sat`, `HH:MM` | `false`, `fri`, `13:00` | Weekly digest to the endpoint. Needs `upload.enabled`. |
 
-Validation codes follow the existing style (`portfolio:<rule>`), and the
+Validation codes follow the existing style (`portfolio:<rule>`; new ones include
+`portfolio:voice-needs-dpia`, `portfolio:quota-overcommit` and
+`portfolio:export-needs-key`), and the
 document's values are never echoed. `get-policy` exports the section without the
 staff PIN, the class secret or the HMAC secret, which are write-only.
 
@@ -539,7 +676,7 @@ staff PIN, the class secret or the HMAC secret, which are write-only.
 
 A new **Portfolio and insights** screen behind the admin PIN, next to
 Classroom settings, with the same rows. Rows that loosen privacy (photo, front
-camera, `keepSaved`, longer retention, per-student insights, upload) show a
+camera, voice, consent grants, `keepSaved`, longer retention, per-student insights, upload) show a
 one-line consequence before saving ("recordings will stay on this tablet up to
 90 days"). `ConsoleParityTest` gains every row; each is *local by design* in
 `ConsoleParity`, like the `classroom` rows.
@@ -552,14 +689,17 @@ budget alongside a two-site kiosk; the tool reports the size. `--portfolio
 on|off` is a shortcut for `dg.portfolio.enabled`. The class secret, staff PIN
 and HMAC secret are **never** in a QR: the existing payload tool already refuses
 admin-extras keys containing `pin` and `secret`, and they are set after
-enrolment with `dg.py` from Windows Credential Manager. A malformed extra is
+enrolment with `dg.py` from Windows Credential Manager. `portfolio.roster`
+(consent) and `voice.dpiaAttested` are refused in a QR too, because they need
+the admin PIN, which a QR does not carry. A malformed extra is
 ignored and audited as `policy.portfolio.provisioning.invalid`; provisioning
 completes with everything off.
 
 ### 9.4 Shell methods
 
-`portfolio-status`, `portfolio-export` (streamed), `portfolio-delete`
-(`slot`, `all`), `portfolio-insights`, `portfolio-set-staff-pin`,
+`portfolio-status`, `portfolio-export` (streamed, encrypted),
+`portfolio-consent` (`grant`, `withdraw`), `portfolio-delete` (`slot`, `all`,
+`pseudonym`), `portfolio-insights`, `portfolio-set-staff-pin`,
 `portfolio-set-class-secret`, `portfolio-pubkey`. All need the admin PIN, as
 `apply-policy` does. `dg.py` wraps them.
 
@@ -571,10 +711,10 @@ completes with everything off.
 
 | Actor | Can | Cannot |
 | --- | --- | --- |
-| Admin PIN (console, `apply-policy`, `dg.py`) | Every switch, export, delete, secrets | — |
-| QR at enrolment | Every switch except secrets | Secrets |
-| Staff PIN | Review, delete, keep, consent marks, labels, stickers, tablet insights | Any switch, export, secrets, leaving the kiosk |
-| Child | Choose an avatar, capture, keep or delete own items | See other slots, export |
+| Admin PIN (console, `apply-policy`, `dg.py`) | Every switch, grant consent, export, delete, secrets | — |
+| QR at enrolment | Every switch except secrets, consent (`roster`) and the voice DPIA attestation | Secrets, consent |
+| Staff PIN | Review, delete, confirm or restore child deletions, keep, **withdraw** consent, labels, stickers, tablet insights | Grant consent, any switch, export, secrets, leaving the kiosk |
+| Child | Choose an avatar, capture, keep or soft-delete items of this session | See earlier sessions or other slots, hard-delete, export |
 | Fleet policy (remote v1, offline key) | Nothing: v1 does not carry `portfolio` | — |
 | Server, MCP, `lock_now`, `reapply` | Nothing in this design; later, read aggregates (10.3) | Enable, extend, export, upload elsewhere |
 | Recovery code | Nothing portfolio-specific | — |
@@ -583,7 +723,7 @@ completes with everything off.
 
 For this feature "loosening" means **collect more, keep longer, show at finer
 grain, or send further**: enabling the portfolio, photo, front camera, faces
-`warn`, voice, `keepSaved`, longer retention, per-student insights, upload, a
+`warn`, voice (pending owner decision), consent grants, `keepSaved`, longer retention, per-student insights, upload, a
 new endpoint or recipient key, `classConfirmed`. Under ADR 43 only the local
 PIN or the owner's offline key may loosen. So:
 
@@ -593,6 +733,7 @@ PIN or the owner's offline key may loosen. So:
   complete fleet policies, never in server overlays
   ([section 14.1](remote-management.md#141-server-overlays)), and the server
   remains unable to turn anything on.
+- Withdrawing consent is tightening, so the staff PIN may do it (4.2).
 - Tightening commands (for example "shred all portfolio data now") would be a
   new command type and need their own review; they are not proposed here.
 
@@ -610,11 +751,13 @@ question locally through `dg.py insights`.
 
 | Threat | Mitigation | Residual |
 | --- | --- | --- |
-| A child picks another child's avatar | Teacher review; "not me"; optional second picture | Mixed items under one slot; low harm |
+| A child picks another child's avatar | The journal shows this session's items only, so no earlier item can be played or deleted; child deletes are soft; per-slot quota; "not me"; second picture (on for voice slots); teacher review | A mis-tap can add one item to the wrong slot; staff remove it in review |
+| Consent outlives a child's place in a slot | Consent bound to epoch and `slotGen`; reassignment and withdrawal shred the slot (4.2) | The admin must bump `slotGen` |
+| Export archive read or left on the computer | Encrypted on the tablet to a staff key; BitLocker needed to open; `expiresOn` and purge (6.2) | Whoever holds the staff private key |
 | A page tries to start the microphone or camera | No JS bridge; pages' media requests refused; the pill is native | None known |
 | Tablet stolen | FBE + Keystore-wrapped per-day keys; retention; ADB off | Someone who can run code as Device Guard on an unlocked kiosk |
 | Face in a photo | Rear camera only, work UI, detector `block`, review | Detector misses |
-| Other children's voices in a recording | Push-to-talk, short max, speech-band encoding, guidance | Some background speech |
+| Other children's voices in a recording (voice: pending owner decision) | Push-to-talk, short max, speech-band encoding, guidance | Some background speech |
 | Staff PIN shared widely | Narrow scope, lockout, audit | Review access by any holder |
 | School endpoint compromised | Optional `recipientKey` encryption; minimal metadata; pseudonyms | Whatever the school stores |
 | Upload replay or tampering | Signed, timestamped, `itemId`-idempotent requests; hash in ack | — |
@@ -633,10 +776,10 @@ including the local `testDebugUnitTest` and `lintRelease` runs.
 | --- | --- | --- | --- |
 | 0 | This design | done | Review section 12 |
 | 1 | `portfolio` switches: schema, document, console screen, QR, audit codes, parity; everything off and inert | 2–3 d | — |
-| 2 | Encrypted item store: Keystore KEK, per-slot-day keys, retention job, session-reset hook, storage cap | 3 d | Retention decision (default 30 d) |
-| 3 | Avatar picker, class secret, pseudonyms, `perStudent` consent, practice mode | 3 d | Assign avatars, keep the mapping, collect consent |
-| 4 | **Reading recorder** pill on kidumlemida, `RECORD_AUDIO` grant/revoke | 3 d | Agree when children record; a quiet corner |
-| 5 | **Staff PIN and review sheet** + `dg.py portfolio export/delete` | 3–4 d | Teachers get the staff PIN |
+| 2 | Encrypted item store: Keystore KEK, per-slot-day keys tagged with epoch and `slotGen`, retention job, session-reset hook, storage cap and per-slot quota | 3 d | Retention decision (default 30 d) |
+| 3 | Avatar picker, class secret, pseudonyms, admin-only `perStudent` consent, withdrawal flow, `slotGen`, session-only child view, practice mode | 4 d | Assign avatars, keep the mapping, collect consent |
+| 4 | **Reading recorder** (voice) pill on kidumlemida, `RECORD_AUDIO` grant/revoke, voice consent line, DPIA attestation. **Blocked: pending owner decision on recording children's voices at all**, plus the school's voice consent process and a completed DPIA | 3 d | Owner decision; consent process; DPIA; a quiet corner |
+| 5 | **Staff PIN and review sheet** (soft-delete queue, withdrawal) + `dg.py portfolio export/open/purge-exports/delete`, encrypted export | 4 d | Teachers get the staff PIN; staff export key |
 | 6 | **Insights**: tile counters, daily roll-up, tablet view, `dg.py insights --all-devices`, `--digest` text | 3 d | Say which numbers are useful |
 | 7 | Journal tile: drawing | 2 d | — |
 | 8 | Journal photo: rear camera, face detector, `CAMERA` grant/revoke | 3–4 d | Agree on photos at all |
@@ -646,10 +789,11 @@ including the local `testDebugUnitTest` and `lintRelease` runs.
 | 12 | QR student cards | 3 d | Print and hand out cards |
 | later | `insights.report` + MCP `class_insights` | separate design | Server operated for the school under an agreement |
 
-**MVP = slices 1–6** (about 17–19 days, 3–4 weeks). The three value slices are
-4 (reading recorder), 5 (review and export) and 6 (class insights); 1–3 are
-their foundations. Drawing (7) is cheap and can join the MVP if the staff want
-it for younger classes.
+**MVP = slices 1–3, 5, 6 and 7** (about 18–19 days, 3–4 weeks), which is
+complete with **voice off**. The value slices are 5 (review and encrypted
+export), 6 (class insights) and 7 (drawing); 1–3 are their foundations. Slice 4
+(reading recorder) joins only if the owner decides to record voices at all and
+the consent and DPIA steps are done; nothing else waits on it.
 
 Hardware checks before slices 4 and 8 on the SM-X230 **(verify)**: microphone
 quality at 16 kHz, `FaceDetector` behaviour on the rear camera, StrongBox
@@ -663,6 +807,8 @@ availability, and storage write speed during a running WebView.
    class? Can the youngest reliably recognise their own picture?
 2. **Consent.** Is there a parental consent process today? Which items need
    consent in the school's view: drawings, photos of work, voice recordings?
+   Can voice have its own separate consent and a DPIA? **Pending owner
+   decision: whether to record children's voices at all.**
 3. **Retention.** How long should reading recordings be kept: a month, a term,
    the school year? Who decides (principal, privacy officer)?
 4. **Approval.** Does a new data-collecting feature on the tablets need the
@@ -681,6 +827,10 @@ availability, and storage write speed during a running WebView.
    tablet-level numbers are per-child data.
 10. **Digest.** Is a weekly email to staff through the school's own system
     acceptable instead of WhatsApp or Telegram?
+11. **Export custody.** Who holds the staff export key, and how long may
+    exports stay on the computer (default 30 days)?
+12. **Consent roles.** Who holds the admin PIN that grants consent (principal or
+    office), and who may withdraw it with the staff PIN?
 
 ---
 
@@ -695,21 +845,30 @@ officer or counsel before any slice beyond 1–2 is switched on.
 | Israeli Privacy Protection Law, Amendment 13 (in force since August 2025): data minimisation, purpose limitation, transparency, stricter handling of sensitive information | Minimal item metadata (Appendix A); no names; no mood data; capture switches off by default; parent notice text below |
 | Privacy Protection (Data Security) Regulations, 2017: access control, access logging, retention | Admin and staff PINs with lockout; audit events (Appendix B); retention switch |
 | Ministry of Education guidance on student data and approved tools | Data stays on the tablet or in school systems; open question 4 |
-| Parental consent as a switch | `consent.mode`, `roster.consented`, practice mode |
+| Parental consent per child, granted only with the admin PIN, withdrawable by staff at once | Section 4.2: consent bound to epoch and `slotGen`, withdrawal flow, practice mode |
+| Voice is close to biometric data (pending owner decision) | Separate `voice` consent, never `classConfirmed`; DPIA before slice 4 (5.3); parents can hear and delete |
+| Children cannot reach each other's work on a shared tablet | Session-only child view, soft delete, per-slot quota (5.1) |
+| Export is protected on the computer | Encrypted on the tablet, BitLocker to open, expiry and purge (6.2) |
 | Retention policy as a switch, with a default | `retention.days` = 30, `onSessionReset` = `deleteAll` |
 | Data stays on the tablet or the school's systems | No project cloud; manual export to the owner's computer; upload only to the school endpoint; no Telegram/WhatsApp from the device |
 | No photos of faces by default (warn) | Rear camera only, `faces: block`, review marker |
 | No location, no browsing content | No location permission; tile-level minutes only; no screenshots, URLs or titles |
 | Deletion on session reset | `deleteAll` default, crypto-shredding |
 | Audit log | Appendix B, stable codes, no content |
+| Impact assessment for voice | Section 5.3: DPIA attested before `voice.enabled` |
 | Encryption at rest | Section 8.1 |
 
 **Parent notice (draft for the staff to adapt).** The tablet can save your
 child's drawings, photos of worksheets and recordings of reading aloud, so the
 teacher can follow progress. Your child is identified on the tablet only by a
-picture, not a name. Nothing is saved without your consent. Recordings may
-include background classroom sounds. Items are kept for at most N days, on the
-tablet or in the school's systems only, and you may ask to see or delete them.
+picture, not a name. Nothing is saved without your consent, given separately
+for each child. *[Only if the owner decides to record voices, and after the
+school's impact assessment: recording your child's voice needs its own,
+separate consent, and recordings may include background classroom sounds.]*
+Items are kept for at most N days, on the tablet or in the school's systems
+only. You may ask the school (contact: N) at any time to let you see, export or
+delete what is saved, or to withdraw your consent; a staff member does it at
+once.
 
 ---
 
@@ -760,7 +919,9 @@ can check HMAC but not ECDSA easily.
 
 No device serial, no tablet name, no time of day (date only), no URL path.
 `kind` is also `dailyAggregate` and `digest`, without `student` and with
-suppressed small numbers.
+suppressed small numbers, and `withdrawal`, which carries only `student` and the
+date so the school can delete its copy. `type` `reading` exists only if the
+owner decides to record voices (section 5.3).
 
 **Response.** `200` with `{"received": "<itemId>", "sha256": "<hex>"}`. Only a
 matching hash counts as an acknowledgement; anything else is retried. `409` for a
@@ -782,13 +943,29 @@ redacted health export. None carries content, a name, a page, or a secret.
 | Code | Detail |
 | --- | --- |
 | `portfolio.settings.changed` | Changed keys, never values of secrets |
-| `portfolio.consent.changed` | Slot number, on/off, authority (admin/staff) |
+| `portfolio.consent.changed` | Slot number, line (`media`/`voice`), grant or withdraw, authority (admin grants; staff or admin withdraws) |
+| `portfolio.voice.dpia` | Attested on/off, date only, no content |
 | `portfolio.item.saved` | Type, slot number, size bucket |
 | `portfolio.item.discarded` | Type, reason (`practice`, `face`, `full`) |
-| `portfolio.item.deleted` | Count, reason (`child`, `staff`, `retention`, `session-reset`, `ack`, `disable`, `epoch`) |
+| `portfolio.item.deleted` | Count, reason (`child`, `staff`, `retention`, `session-reset`, `ack`, `disable`, `epoch`, `withdrawal`, `slot-reassigned`) |
 | `portfolio.review.opened` / `.refused` | Staff or admin PIN matched / wrong |
-| `portfolio.export` | Item count, trigger (`dg.py`), with or without delete |
+| `portfolio.export` | Item count, trigger (`dg.py`), encrypted, with or without delete |
 | `portfolio.upload.ok` / `.failed` | Count, error class |
-| `portfolio.permission.granted` / `.revoked` | `CAMERA` or `RECORD_AUDIO` |
+| `portfolio.permission.granted` / `.revoked` | `CAMERA` or `RECORD_AUDIO` (voice only, pending owner decision) |
 | `portfolio.insights.rollup` | Day, number of aggregates |
 | `policy.portfolio.provisioning.invalid` | Which extra |
+
+---
+
+## Review changes
+
+Folds in the independent children's-data privacy review of this design. Nothing
+is built; each fix lands in the slice shown in section 11.
+
+| Review item | Fixed in |
+| --- | --- |
+| 1. Consent per slot, admin-only grant, staff withdrawal only, tied to roster epoch, crypto-shred on withdrawal or reassignment, withdrawal flow including parents | 4.2 (grant, withdrawal flow, `slotGen`), 6.1 (staff scope), 8.1 and 8.4 (shred), 9.1 and 9.3 (`roster`, no QR), 10.1, Appendix A and B |
+| 2. Voice separate from drawings: own consent line, `classConfirmed` excluded, DPIA before slice 4, parents can see and delete | 4.2, 5.3 (DPIA gate, parent access, shorter retention), 9.1 (`voice.*`), 11 (slice 4 blocked), 13 |
+| 3. Children reaching each other's work: session-only child view, soft delete, per-slot quota | 5.1, 6.1, 8.1, 9.1 (`maxMegabytesPerSlot`), 10.1, 10.4 |
+| 4. Unencrypted export and ADB conflict: encrypted archive, retention on the computer, export with ADB off | 6.2 (encrypted on the tablet, BitLocker, `expiresOn` and purge, production-profile limit), 8.1 (ADB wording), 9.1 (`export.recipientKey`), 10.4 |
+| Owner decision: whether to record children's voices at all | Marked "Pending owner decision" in the header, 2, 3, 5.1, 5.3, 9.1, 10.2, 10.4, 11, 12, 13 and Appendix A and B; the design works fully with voice off |
