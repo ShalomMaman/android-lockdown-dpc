@@ -89,7 +89,10 @@ public final class AuditEventTest {
             entry(AuditEvent.CLASSROOM_SCHOOL_HOURS_CHANGED, "policy.classroom.hours.changed"),
             entry(AuditEvent.CLASSROOM_SCHOOL_HOURS_OVERRIDE, "policy.classroom.hours.override"),
             entry(AuditEvent.CLASSROOM_UPDATE_RING_CHANGED, "policy.classroom.update.ring.changed"),
-            entry(AuditEvent.UPDATE_DEFERRED, "update.deferred"));
+            entry(AuditEvent.UPDATE_DEFERRED, "update.deferred"),
+            entry(AuditEvent.OFFLINE_ADMIN_OPENED, "remote.offline.admin.opened"),
+            entry(AuditEvent.OFFLINE_ADMIN_CLOSED, "remote.offline.admin.closed"),
+            entry(AuditEvent.OFFLINE_ADMIN_REFUSED, "remote.offline.admin.refused"));
 
     @Test
     public void eventCodesAreStableUniqueAndLowercaseDotted() {

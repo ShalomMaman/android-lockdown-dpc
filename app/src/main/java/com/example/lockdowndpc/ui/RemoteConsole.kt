@@ -49,6 +49,8 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
     var showingRecovery by remember { mutableStateOf(false) }
     // The kiosk administrator gesture opens the recovery code entry directly (kiosk-off).
     var showingCodeEntry by remember { mutableStateOf(openRecoveryEntry) }
+    // The offline administrator code (8.4): a timed window from the owner's laptop, without a network.
+    var showingAdminEntry by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var refreshFailed by remember { mutableStateOf(false) }
@@ -78,12 +80,23 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshStatus() }
-    SideEffect { onSecureScreen(showingRecovery || showingCodeEntry) }
+    SideEffect { onSecureScreen(showingRecovery || showingCodeEntry || showingAdminEntry) }
+
+    if (showingAdminEntry && !showingRecovery) {
+        RemoteAdminCodeEntry(onClose = {
+            showingAdminEntry = false
+            refreshStatus()
+        })
+        return
+    }
 
     if (showingCodeEntry && !showingRecovery) {
         RemoteRecoveryEntry(onClose = {
             showingCodeEntry = false
             refreshStatus()
+        }, onAdminCode = {
+            showingCodeEntry = false
+            showingAdminEntry = true
         })
         return
     }
@@ -131,6 +144,12 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
             SecondaryAction(stringResource(R.string.remote_recovery_entry), onClick = {
                 haptics.tick()
                 showingCodeEntry = true
+            })
+            Spacer(Modifier.height(12.dp))
+            // 8.4: a timed administrator window from the owner's laptop, also without a network.
+            SecondaryAction(stringResource(R.string.remote_admin_entry), onClick = {
+                haptics.tick()
+                showingAdminEntry = true
             })
         }
         return

@@ -151,7 +151,11 @@ internal class RemotePolicyProjection(
         return DurablePreferences.commit(prefs, prefs.edit().putString(LOCALE, locale.name), LOCALE)
     }
 
-    override fun apply(target: Generation, stillCurrent: () -> Boolean, releases: ReleaseLedger): Boolean {
+    override fun apply(target: Generation, stillCurrent: () -> Boolean, releases: ReleaseLedger): Boolean =
+        apply(target, stillCurrent, releases, allowKioskWifiConfiguration = false)
+
+    override fun apply(target: Generation, stillCurrent: () -> Boolean, releases: ReleaseLedger,
+                       allowKioskWifiConfiguration: Boolean): Boolean {
         if (!stillCurrent()) return false
         val localeVerified = try {
             applyLocale()
@@ -162,7 +166,7 @@ internal class RemotePolicyProjection(
             if (authority.generation() != target.sha256) return false
             val result = LockdownPolicyController.applyRemoteProjection(
                 context, authority, BooleanSupplier(stillCurrent), localeVerified,
-                Predicate { packages -> releases.record(packages) })
+                Predicate { packages -> releases.record(packages) }, allowKioskWifiConfiguration)
             lastResult = result
             return result.applied()
         }
@@ -170,6 +174,14 @@ internal class RemotePolicyProjection(
 
     override fun revoke(packages: Set<String>): Set<String> =
         LockdownPolicyController.revokeRemoteReleases(context, packages)
+
+    override fun containAdminRelock() {
+        try {
+            LockdownPolicyController.applyStrictLocalFloor(context)
+        } catch (refused: RuntimeException) {
+            android.util.Log.w("RemotePolicyProjection", "Strict local floor unavailable", refused)
+        }
+    }
 
     /**
      * Android 13 and later keep the application language in the platform, where

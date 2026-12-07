@@ -42,6 +42,7 @@ when a vector file or section is added without a Kotlin test that replays it.
 | `review-policy` | `Wt5dqGUiOGEOmQnsjREkEhaDTi-Gwutlowxos8oCfYw` |
 | `review-server` | `GcH_iCSKuBg3eIxngwpuYtYDy-GlCwjyfzHejbgNCZg` |
 | `reanchor-root` | `zFpgccW8b2hDsgIYtmCFrf3OcBrhtx8ahFN8skRU-Pg` |
+| `offline-admin` | `yysGUOMOgJ6D-1yF-lUMIleouucg4IwrAuk4w2YXWL4` |
 
 ## Wire decisions for review
 
@@ -50,7 +51,7 @@ when a vector file or section is added without a Kotlin test that replays it.
   and `fleetPolicyVersion` alongside it. The optional `auditNote`
   carries the section 4.6 exception note. A keyset has implicit fleet-wide
   binding and carries at least one `fleetPolicyKeys` entry, a `serverKey`,
-  a `serverUrl` and an optional `successorRoot`. Recovery uses `deviceId`,
+  a `serverUrl`, and optional `successorRoot` and `offlineAdminKey` fields. Recovery uses `deviceId`,
   `recoveryVersion`, `salt` and `verifier`. Commands use `deviceId`, `sequence`, `nonce`
   and `kind`. The reserved Later names beyond the design's explicit
   examples are representative spellings grouped by section 14. The closed
@@ -109,7 +110,8 @@ when a vector file or section is added without a Kotlin test that replays it.
   the fleet binding for a recognized document type. The server key must be
   distinct from the root and successor roots and from all fleet policy
   keys. Fleet policy keys also sign recovery and must be distinct from
-  those roots. A collision reports `doc-field-invalid`.
+  those roots. The offline administrator key must be distinct from all of
+  these roles. A collision reports `doc-field-invalid`.
   The highest admissible listed fleet policy is selected. Once it advances
   the floor, lower authenticated candidates report rollback. Only an
   accepted keyset changes the active keys. When the named successor signs
@@ -436,6 +438,83 @@ next keyset. Recovery codes and command processing
 resume after the first replacement policy passes live read-back. The device
 then returns to `REMOTE`.
 
+## Offline administrator code
+
+A REMOTE device with no network can open a short, scoped administrator
+window from a code the owner computes offline. `protocol.json`
+`offlineAdmin` fixes every constant; `vectors/offline-admin.json` is the
+golden case. The optional P-256 `offlineAdminKey` in the root-signed keyset
+authorizes offline administrator codes. A device with that field absent
+refuses them. A higher-version keyset can replace or omit the key while
+keeping the policy-signing keys in place.
+
+- **Challenge (device to laptop, 56 characters).** The console generates an
+  ephemeral P-256 key pair in memory and shows
+  `crockford(x || deviceTag || check)`: the 32-byte x-coordinate, the first
+  two bytes of `SHA-256(canonical([domain, fleetId, deviceId]))`, and the first
+  byte of `SHA-256(x || deviceTag)`. The tool refuses a typo, another device
+  or fleet, and an x that is not on the curve. The challenge lives only in the
+  device process. It expires after 15 minutes of elapsed time, on a reboot,
+  and when a valid code is checked against it.
+- **Code (laptop to device, 20 characters).** `fleet_admin.py admin-code`
+  runs ECDH between the private key for the active `offlineAdminKey` and the
+  device's point. It then derives
+  `K = HKDF-SHA256(salt = domain, ikm = shared x,
+  info = canonical([domain, fleetId, deviceId, keyId(offline admin SPKI), b64url(x)]))`
+  and prints `crockford(scopeBits || minutes || HMAC-SHA256(K, domain || 0x00 || scopeBits || minutes)[:10])`.
+  The device uses its active `offlineAdminKey` and compares in constant time.
+  Crockford decoding reads `O` as `0` and `I`/`L` as `1`, and ignores spaces
+  and hyphens.
+- **Scopes.** `kiosk` (1) projects the kiosk as `OFF` and keeps its required
+  controls. `wifi` (2) relaxes `wifi_configuration`, including the kiosk's
+  Wi-Fi configuration requirement. `settings` (4) relaxes `app_control_settings`.
+  The home-filter and family-filter requirements still apply. Minutes are 1
+  to 60. The defaults are 30 minutes and `kiosk` scope.
+- **Window.** `ensureProjected()` applies the temporary policy after the
+  deadline job is armed. The target generation stays the same. Its verified
+  record is cleared before applying the temporary policy and recorded again
+  after committed-policy read-back succeeds. The window is tied to the same
+  boot, elapsed-time deadline, committed generation and keyset version.
+  A deadline, unavailable clock, changed policy, changed keyset, recovery
+  change, re-anchor or manual end starts closure. The stored closure record
+  stays pending until read-back verifies. The job retries with backoff, and
+  app startup, boot and sync also retry a pending close.
+- **Exact alarm.** A window opens only while Android allows the app exact
+  alarms (`exactAlarmRequiredBeforeOpen`). Otherwise the device refuses with
+  `offline-admin-exact-alarm-unavailable` before the code is compared or an
+  attempt is counted. After a valid code, the window opens only if the
+  deadline's exact alarm was actually armed. An inexact fallback or a failed
+  alarm refuses the code with the same failure, and the deadline job is
+  cancelled. A refused deadline job gives `offline-admin-schedule-failed`. A
+  window is live only while exact alarms are still allowed. If that access is
+  lost, the window closes early (`exact-alarm-lost`), at the next deadline job,
+  app start or pass. Android power saving can still delay an exact alarm set
+  while the device idles, and a lost permission is handled only at that next
+  job, start or pass. `offlineAdmin.refusals` lists every refusal code.
+- **Strict local floor.** While closure is pending and the committed policy
+  cannot be applied, the device raises the student kiosk controls and
+  `app_control_settings`. After a `kiosk`-scope window it also restores the
+  lock-task allowlist and the kiosk HOME preference. A device-protected marker
+  with no secret records the pending closure. A direct-boot aware
+  `LOCKED_BOOT_COMPLETED` receiver applies the floor from that marker before
+  the first unlock, with Device Owner calls only: the restrictions, the
+  lock-task allowlist and the HOME preference. A marker that cannot be read
+  counts as owed for the restrictions; the kiosk parts need a readable marker.
+  The kiosk host starts only after the unlock, once the floor has recorded
+  that it holds the host. While that hold is recorded, the host keeps its
+  unavailable screen and never releases lock task. The marker is cleared with
+  the window record after committed-policy read-back succeeds.
+- **Attempts.** Every attempt is counted durably in the recovery-code
+  lockout (`PinLockoutPolicy`) before the code is compared. The lockout is
+  shared with the recovery code. A valid administrator code clears the shared
+  count, including earlier recovery-code failures.
+- **Audit.** The device records `remote.offline.admin.opened`, `.closed` and
+  `.refused` (with a reason) locally. They reach the server in the next
+  report's `auditCodes`.
+
+The device uses the MAC to authenticate the holder of the dedicated offline
+administrator key. The code provides no evidence to a third party afterwards.
+
 ## Fixture layout
 
 | File | Coverage |
@@ -449,6 +528,7 @@ then returns to `REMOTE`.
 | `vectors/journal.json` | The eight section 5.5 crash scenarios, each projection checkpoint, write failures and section 15 read-back requirements |
 | `vectors/recovery.json` | Code derivation, lockout, atomic-use outcomes, replay, in-flight commands and override lifetime |
 | `vectors/re-anchor.json` | Pinned-root signature, fleet and device binding, console nonce and replay floors |
+| `vectors/offline-admin.json` | Offline administrator challenge, shared-secret digest and codes for three scope and minute choices (JVM and Python only) |
 | `vectors/refusals.json` | The report's `lastRefusals` record: kept per document type until that type commits at or above the refused version (#206) |
 
 Shape fixtures apply a JSON Pointer mutation to a decoded signed document.

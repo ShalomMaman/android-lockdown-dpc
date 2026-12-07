@@ -56,6 +56,15 @@ public final class SystemPolicyEnforcer {
         return new SystemPolicyReport(statuses);
     }
 
+    /** Applies only the requested floor, preserving every other restriction. */
+    static SystemPolicyReport enforceFloor(int sdk, Set<SystemPolicyControl> floor, SystemPolicyGateway gateway) {
+        List<SystemPolicyControlStatus> statuses = new ArrayList<>();
+        for (SystemPolicyControl control : floor) {
+            statuses.add(applyOne(control, sdk, true, gateway));
+        }
+        return new SystemPolicyReport(statuses);
+    }
+
     /**
      * Withdraws every control, for {@code pause}.
      *

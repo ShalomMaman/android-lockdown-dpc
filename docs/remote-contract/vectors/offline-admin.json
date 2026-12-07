@@ -1,0 +1,40 @@
+{
+  "notice": "Offline administrator test vector. The administrator private key was discarded. The ephemeral scalar is a test fixture. Use fixture keys only in tests.",
+  "binding": {
+    "fleetId": "fleet-offline-admin-vector",
+    "deviceId": "gQcEIRJn71EQJgAqILCoTie-ZK-vPQbeFWsk495cinQ"
+  },
+  "adminKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEblr7V3vZKlKyb6cWWsK43oWoNa23OhtZCQ4o_AjLPVoqcWW1Dq7IwdoayLcOtj3ihnb3tL4dzic6N7TjMZ2ZAg",
+  "ephemeral": {
+    "scalarHex": "1150c83c706bf3cd6bf577dafa48ce7481269db8a79d0ba5d563d2a7b81969da",
+    "x": "D0968JHn0Wc6rpiDEUYli19ZtBOVK_i7uMor7yoSQzY"
+  },
+  "challenge": "1X7QNW4HWZ8PEENEK21H2HH5HDFNKD0KJMNZHEXRS8NYYAGJ8CV5NF3Z",
+  "sharedSha256": "a97f2f9b084b6e3042c84fa44017314e529fe710563e45977f8c07d32e98e3d5",
+  "codes": [
+    {
+      "scopes": [
+        "kiosk",
+        "wifi",
+        "settings"
+      ],
+      "minutes": 30,
+      "code": "0WF85PNK42T00724KRW0"
+    },
+    {
+      "scopes": [
+        "wifi"
+      ],
+      "minutes": 5,
+      "code": "082GH9QQ6B9RPS8FQYRG"
+    },
+    {
+      "scopes": [
+        "kiosk",
+        "settings"
+      ],
+      "minutes": 60,
+      "code": "0MY59W8NQAMSAQC22A7G"
+    }
+  ]
+}
