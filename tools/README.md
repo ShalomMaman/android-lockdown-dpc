@@ -267,7 +267,7 @@ the expected next version, which must equal the reviewed fleet version plus one.
 - **Cloudflare Access (optional).** When the admin host sits behind Cloudflare
   Access, set `"accessHost": "<admin host name>"` in `fleet.json` and save the
   Access service token once with `py tools\dg.py fleet set-access` (client ID
-  `<32 hex>.access` and the 64-hex secret, both asked with no echo). They are
+  `<32 hex>.access` and the secret, URL-safe, 32 to 128 characters, both asked with no echo). They are
   stored as `DeviceGuard/fleet/cf-access-id` and `DeviceGuard/fleet/cf-access-secret`
   (Linux/CI: `DG_CF_ACCESS_CLIENT_ID` and `DG_CF_ACCESS_CLIENT_SECRET`) and sent as
   `CF-Access-Client-Id` / `CF-Access-Client-Secret` only when the server URL's

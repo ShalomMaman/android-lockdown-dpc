@@ -584,7 +584,8 @@ FLEET_ACCESS_KEY_TARGET = "DeviceGuard/fleet/cf-access-secret"
 FLEET_ACCESS_ID_ENV = "DG_CF_ACCESS_CLIENT_ID"
 FLEET_ACCESS_SECRET_ENV = "DG_CF_ACCESS_CLIENT_SECRET"
 ACCESS_ID_PATTERN = r"[0-9a-f]{32}\.access"
-ACCESS_SECRET_PATTERN = r"[0-9a-f]{64}"
+# Cloudflare has issued 64-hex secrets and, since, URL-safe base64 ones.
+ACCESS_SECRET_PATTERN = r"[A-Za-z0-9_-]{32,128}"
 FLEET_TOKEN_ENV = "DG_FLEET_ADMIN_TOKEN"
 FLEET_SERVER_ENV = "DG_FLEET_SERVER_URL"
 FLEET_POLICY_UPLOAD = "/v1/admin/documents/fleet-policy"
@@ -651,7 +652,7 @@ def read_access(platform: str = sys.platform) -> tuple[str, str]:
                       f"{FLEET_ACCESS_ID_TARGET} and {FLEET_ACCESS_KEY_TARGET}; see `dg.py fleet set-access`")
     if not re.fullmatch(ACCESS_ID_PATTERN, client_id) or not re.fullmatch(ACCESS_SECRET_PATTERN, secret):
         raise DgError(f"the stored Cloudflare Access service token does not look like a client ID "
-                      f"(<32 hex>.access) and a 64-hex secret; store it again with `dg.py fleet set-access`")
+                      f"(<32 hex>.access) and a URL-safe secret of 32 to 128 characters; store it again with `dg.py fleet set-access`")
     return client_id, secret
 
 
@@ -1338,7 +1339,7 @@ def cmd_fleet_set_access(device: Device | None, args: argparse.Namespace) -> int
     client_id = getpass.getpass("Cloudflare Access client ID (not shown): ").strip()
     secret = getpass.getpass("Cloudflare Access client secret (not shown): ").strip()
     if not re.fullmatch(ACCESS_ID_PATTERN, client_id) or not re.fullmatch(ACCESS_SECRET_PATTERN, secret):
-        raise DgError("expected a client ID (<32 hex>.access) and a 64-hex secret; nothing was saved")
+        raise DgError("expected a client ID (<32 hex>.access) and a URL-safe secret of 32 to 128 characters; nothing was saved")
     # Secret first: if the second save fails, the old ID no longer pairs with a stale secret unnoticed.
     if not store_secret(FLEET_ACCESS_KEY_TARGET, secret):
         raise DgError("the credential store did not save the service token; nothing was changed")

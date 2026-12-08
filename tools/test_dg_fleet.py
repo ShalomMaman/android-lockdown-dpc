@@ -825,6 +825,10 @@ class FleetSettingsTest(unittest.TestCase):
         self.assertNotIn("nothex", str(caught.exception))
         with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(dg.DgError, "set-access"):
             dg.read_access(platform="linux")
+        # Cloudflare's current secrets are URL-safe base64, not hex.
+        current = "Ab3_" * 13 + "-x"
+        with patch.dict(os.environ, {**environ, "DG_CF_ACCESS_CLIENT_SECRET": current}):
+            self.assertEqual((ACCESS_ID, current), dg.read_access(platform="linux"))
         server = dg.FleetServer("https://admin.example.invalid", TOKEN, dg.FLEET_TOKEN_NAME,
                                 (ACCESS_ID, ACCESS_SECRET))
         self.assertNotIn(ACCESS_SECRET, repr(server))
