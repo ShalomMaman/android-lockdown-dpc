@@ -848,9 +848,105 @@ class FleetSettingsTest(unittest.TestCase):
         self.addCleanup(wall.shutdown)
         server = dg.FleetServer(f"http://127.0.0.1:{wall.server_address[1]}", TOKEN, dg.FLEET_TOKEN_NAME,
                                 (ACCESS_ID, ACCESS_SECRET))
-        with self.assertRaisesRegex(dg.ServerRefusal, "Cloudflare Access refused") as caught:
+        with self.assertRaisesRegex(dg.ServerRefusal, "likely Cloudflare Access.*set-access.*admin token") as caught:
             server.request("GET", "/v1/admin/devices")
         self.assertNotIn(ACCESS_SECRET, str(caught.exception))
+
+    def test_access_host_matching_is_exact_on_name_and_https_port(self):
+        def gets_access(server_url, access_host):
+            with patch.object(dg, "read_token", return_value=TOKEN), \
+                    patch.object(dg, "read_access", return_value=(ACCESS_ID, ACCESS_SECRET)), \
+                    patch("sys.stderr", new_callable=io.StringIO):
+                return dg.fleet_server({"serverUrl": dg.server_base(server_url), "tokenName": dg.FLEET_TOKEN_NAME,
+                                        "accessHost": access_host})._access is not None
+
+        self.assertTrue(gets_access("https://Admin.Example.invalid", "admin.example.invalid"))
+        self.assertTrue(gets_access("https://admin.example.invalid:443", "ADMIN.example.invalid"))
+        self.assertFalse(gets_access("https://admin.example.invalid:8443", "admin.example.invalid"))
+        self.assertFalse(gets_access("https://admin.example.invalid.", "admin.example.invalid"))
+        self.assertFalse(gets_access("https://other.example.invalid", "admin.example.invalid"))
+        self.assertFalse(gets_access("https://admin.example.invalid.evil.example", "admin.example.invalid"))
+
+    def test_a_server_override_still_needs_the_access_host(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "fleet.json"
+            config.write_text(json.dumps({"serverUrl": "https://admin.example.invalid",
+                                          "accessHost": "admin.example.invalid"}), encoding="utf-8")
+            args = SimpleNamespace(config=str(config), server="https://elsewhere.example.invalid", token_name=None)
+            settings = dg.fleet_settings(args)
+        with patch.object(dg, "read_token", return_value=TOKEN), \
+                patch.object(dg, "read_access", return_value=(ACCESS_ID, ACCESS_SECRET)) as reader, \
+                patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertIsNone(dg.fleet_server(settings)._access)
+        reader.assert_not_called()
+        self.assertIn("no Cloudflare Access service token is sent", err.getvalue())
+
+    def edge_server(self, status, body, content_type, location=None):
+        class Edge(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def do_GET(self):
+                raw = body
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                if location:
+                    self.send_header("Location", location)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        edge = ThreadingHTTPServer(("127.0.0.1", 0), Edge)
+        threading.Thread(target=edge.serve_forever, daemon=True).start()
+        self.addCleanup(edge.server_close)
+        self.addCleanup(edge.shutdown)
+        return f"http://127.0.0.1:{edge.server_address[1]}"
+
+    def test_an_access_login_redirect_is_named_and_a_server_json_refusal_keeps_its_hint(self):
+        login = "https://team.cloudflareaccess.com/cdn-cgi/access/login/admin.example.invalid"
+        for status in (302, 308):
+            server = dg.FleetServer(self.edge_server(status, b"", "text/html", login), TOKEN, dg.FLEET_TOKEN_NAME,
+                                    (ACCESS_ID, ACCESS_SECRET))
+            with self.assertRaisesRegex(dg.ServerRefusal, "^Cloudflare Access refused") as caught:
+                server.request("GET", "/v1/admin/devices")
+            self.assertNotIn(ACCESS_SECRET, str(caught.exception))
+            self.assertNotIn(ACCESS_ID, str(caught.exception))
+        refusal = json.dumps({"code": "credential-unknown"}).encode()
+        server = dg.FleetServer(self.edge_server(401, refusal, "application/json"), TOKEN, dg.FLEET_TOKEN_NAME,
+                                (ACCESS_ID, ACCESS_SECRET))
+        with self.assertRaisesRegex(dg.ServerRefusal, "the server refused .*credential-unknown.*check the token"):
+            server.request("GET", "/v1/admin/devices")
+        server = dg.FleetServer(self.edge_server(401, b"", "text/plain"), TOKEN, dg.FLEET_TOKEN_NAME)
+        with self.assertRaisesRegex(dg.ServerRefusal, "may need a Cloudflare Access service token"):
+            server.request("GET", "/v1/admin/devices")
+
+    def test_set_access_saves_nothing_on_bad_input_and_names_a_half_save(self):
+        saved = {}
+
+        def store(name, value):
+            saved[name] = value
+            return name != dg.FLEET_ACCESS_ID_TARGET
+
+        with patch.object(dg.sys, "platform", "win32"), patch.object(dg, "store_secret", side_effect=store), \
+                patch("getpass.getpass", side_effect=["not-an-id", ACCESS_SECRET]):
+            with self.assertRaisesRegex(dg.DgError, "nothing was saved"):
+                dg.cmd_fleet_set_access(None, SimpleNamespace())
+        self.assertEqual({}, saved)
+        with patch.object(dg.sys, "platform", "win32"), patch.object(dg, "store_secret", side_effect=store), \
+                patch("getpass.getpass", side_effect=[ACCESS_ID, ACCESS_SECRET]):
+            with self.assertRaisesRegex(dg.DgError, "may not match") as caught:
+                dg.cmd_fleet_set_access(None, SimpleNamespace())
+        self.assertNotIn(ACCESS_SECRET, str(caught.exception))
+        self.assertEqual([dg.FLEET_ACCESS_KEY_TARGET, dg.FLEET_ACCESS_ID_TARGET], list(saved))
+
+    def test_access_host_rejects_a_trailing_dot_and_empty_labels(self):
+        for bad in ("admin.example.org.", ".", "..", "-", "a..b", "-a.example"):
+            with tempfile.TemporaryDirectory() as folder:
+                config = Path(folder) / "fleet.json"
+                config.write_text(json.dumps({"serverUrl": "https://a.example.invalid", "accessHost": bad}),
+                                  encoding="utf-8")
+                with self.assertRaisesRegex(dg.DgError, "bare host name"):
+                    dg.fleet_settings(SimpleNamespace(config=str(config), server=None, token_name=None))
 
     def test_access_host_must_be_a_bare_name(self):
         with tempfile.TemporaryDirectory() as folder:
