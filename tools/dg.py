@@ -16,6 +16,7 @@
   dg.py fleet status [DEVICE_ID..]  the devices' reports through the server (filterStatus too)
   dg.py fleet upload ENVELOPE       retry the exact envelope saved by fleet push
   dg.py fleet set-token             save the server admin token in the credential store
+  dg.py fleet set-access            save a Cloudflare Access service token (fleet.json accessHost)
 
 Transport: ADB today, through the PIN-guarded shell bridge
 (content://<applicationId>.shellkiosk). The remote path is a signed fleet policy
@@ -576,10 +577,23 @@ def cmd_fleet_body(device: Device | None, args: argparse.Namespace) -> int:
 # ------------------------------------------------------------- fleet (remote)
 
 FLEET_TOKEN_NAME = "DeviceGuard/fleet/admin-token"
+# Optional Cloudflare Access service token in front of the admin host. Sent only to fleet.json's
+# accessHost, never logged. On Linux the two values come from these environment variables.
+FLEET_ACCESS_ID_TARGET = "DeviceGuard/fleet/cf-access-id"
+FLEET_ACCESS_KEY_TARGET = "DeviceGuard/fleet/cf-access-secret"
+FLEET_ACCESS_ID_ENV = "DG_CF_ACCESS_CLIENT_ID"
+FLEET_ACCESS_SECRET_ENV = "DG_CF_ACCESS_CLIENT_SECRET"
+ACCESS_ID_PATTERN = r"[0-9a-f]{32}\.access"
+# Cloudflare has issued 64-hex secrets and, since, URL-safe base64 ones.
+ACCESS_SECRET_PATTERN = r"[A-Za-z0-9_-]{32,128}"
 FLEET_TOKEN_ENV = "DG_FLEET_ADMIN_TOKEN"
 FLEET_SERVER_ENV = "DG_FLEET_SERVER_URL"
 FLEET_POLICY_UPLOAD = "/v1/admin/documents/fleet-policy"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+ACCESS_HOST_PATTERN = rf"(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*"
+# Statuses Cloudflare's edge answers with (login redirect or refusal) instead of the server's JSON.
+EDGE_REFUSAL_STATUSES = (301, 302, 303, 307, 308, 401, 403)
 DEVICE_ID = re.compile(r"[A-Za-z0-9_-]{43}")
 FLEET_HTTP_TIMEOUT = 30
 MAX_SERVER_ANSWER = 4 * 1024 * 1024
@@ -601,7 +615,7 @@ FLEET_OPTIONS = (
     ("expectedSignerSha256", "--expected-signer-sha256", "str"),
     ("drillEvidence", "--drill-evidence", "path"),
 )
-FLEET_CONFIG_KEYS = {key for key, _, _ in FLEET_OPTIONS} | {"serverUrl", "tokenName"}
+FLEET_CONFIG_KEYS = {key for key, _, _ in FLEET_OPTIONS} | {"serverUrl", "tokenName", "accessHost"}
 FLEET_REQUIRED = ("fleetId", "privateKey", "keyset", "rootPublicKey", "keySetVersion", "deviceIds")
 ISSUE_FLEET_TOKEN = (
     "Issue a fleet-scoped token on the server machine, then save it here:\n"
@@ -627,6 +641,19 @@ def config_dir(platform: str = sys.platform, environ: dict | None = None) -> Pat
     else:
         base = Path(environ["XDG_CONFIG_HOME"]) if environ.get("XDG_CONFIG_HOME") else Path.home() / ".config"
     return base / "DeviceGuard"
+
+
+def read_access(platform: str = sys.platform) -> tuple[str, str]:
+    """The Cloudflare Access service-token pair. Never printed, logged or written to a file."""
+    client_id = _stored_secret(FLEET_ACCESS_ID_TARGET, ACCESS_ID_PATTERN, FLEET_ACCESS_ID_ENV, platform)
+    secret = _stored_secret(FLEET_ACCESS_KEY_TARGET, ACCESS_SECRET_PATTERN, FLEET_ACCESS_SECRET_ENV, platform)
+    if not client_id or not secret:
+        raise DgError(f"fleet.json names an accessHost but no Cloudflare Access service token is stored as "
+                      f"{FLEET_ACCESS_ID_TARGET} and {FLEET_ACCESS_KEY_TARGET}; see `dg.py fleet set-access`")
+    if not re.fullmatch(ACCESS_ID_PATTERN, client_id) or not re.fullmatch(ACCESS_SECRET_PATTERN, secret):
+        raise DgError(f"the stored Cloudflare Access service token does not look like a client ID "
+                      f"(<32 hex>.access) and a URL-safe secret of 32 to 128 characters; store it again with `dg.py fleet set-access`")
+    return client_id, secret
 
 
 def read_token(name: str, platform: str = sys.platform) -> str:
@@ -689,7 +716,7 @@ def load_fleet_config(path: Path, explicit: bool) -> dict:
         elif kind == "paths":
             value = [base / Path(item).expanduser() for item in value]
         settings[key] = value
-    for key in ("serverUrl", "tokenName"):
+    for key in ("serverUrl", "tokenName", "accessHost"):
         if key in config:
             if not isinstance(config[key], str):
                 raise DgError(f"{path}: {key} has the wrong type")
@@ -715,6 +742,10 @@ def fleet_settings(args: argparse.Namespace) -> dict:
         raise DgError(f"no server URL: pass --server, set {FLEET_SERVER_ENV} or add serverUrl to fleet.json")
     settings["serverUrl"] = server_base(server)
     settings["tokenName"] = args.token_name or settings.get("tokenName") or FLEET_TOKEN_NAME
+    if "accessHost" in settings and not (isinstance(settings["accessHost"], str)
+                                         and re.fullmatch(ACCESS_HOST_PATTERN, settings["accessHost"])):
+        raise DgError("accessHost in fleet.json must be a bare host name, such as admin.example.org "
+                      "(no scheme, port, path or trailing dot)")
     for device_id in settings.get("deviceIds", []):
         if not DEVICE_ID.fullmatch(device_id):
             raise DgError(f"not a device ID: {plain(device_id)}")
@@ -748,10 +779,11 @@ class ServerRefusal(DgError):
 class FleetServer:
     """The server's admin API. The token goes only into the Authorization header."""
 
-    def __init__(self, base: str, token: str, token_name: str):
+    def __init__(self, base: str, token: str, token_name: str, access: tuple[str, str] | None = None):
         self.base = base
         self._token = token
         self.token_name = token_name
+        self._access = access
 
     def __repr__(self) -> str:
         return f"FleetServer({self.base})"
@@ -764,6 +796,8 @@ class FleetServer:
         else:
             connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=FLEET_HTTP_TIMEOUT)
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
+        if self._access is not None:
+            headers["CF-Access-Client-Id"], headers["CF-Access-Client-Secret"] = self._access
         if body is not None:
             headers["Content-Type"] = "application/json"
         try:
@@ -772,6 +806,10 @@ class FleetServer:
             response = connection.getresponse()
             raw = response.read(MAX_SERVER_ANSWER + 1)
             status = response.status
+            location = (response.getheader("Location") or "") if status in EDGE_REFUSAL_STATUSES else ""
+            # Access's own answers carry Cf-Access-Domain (a JSON 401 when JSON is accepted); the
+            # origin's refusals passed through Access do not.
+            from_access = status in EDGE_REFUSAL_STATUSES and bool(response.getheader("Cf-Access-Domain"))
         except (OSError, http.client.HTTPException) as exc:
             raise DgError(f"the server at {self.base} did not answer: {plain(exc)[:200]}") from None
         finally:
@@ -780,6 +818,18 @@ class FleetServer:
             answer = json.loads(raw) if len(raw) <= MAX_SERVER_ANSWER else None
         except (UnicodeDecodeError, json.JSONDecodeError):
             answer = None
+        if status in EDGE_REFUSAL_STATUSES and (from_access or not isinstance(answer, dict)):
+            # Not the Device Guard server's own JSON refusal: something in front of it answered.
+            to_access_login = from_access or "cloudflareaccess.com" in location.lower() or "/cdn-cgi/access/" in location
+            who = "Cloudflare Access" if to_access_login else "the edge in front of the server (likely Cloudflare Access)"
+            check = ("check the service token saved with `dg.py fleet set-access` and the Access policy"
+                     if self._access is not None else
+                     "this host may need a Cloudflare Access service token: set accessHost in fleet.json "
+                     "and run `dg.py fleet set-access`")
+            if not to_access_login:
+                check += f", and the admin token stored as {self.token_name}"
+            raise ServerRefusal(f"{who} refused {method} {path.split('?')[0]} at {self.base} "
+                                f"(HTTP {status}, not a server answer); {check}", status, "")
         if status not in (200, 201):
             code = answer.get("code") if isinstance(answer, dict) and isinstance(answer.get("code"), str) else ""
             hint = {
@@ -861,7 +911,18 @@ class FleetServer:
 
 
 def fleet_server(settings: dict) -> FleetServer:
-    return FleetServer(settings["serverUrl"], read_token(settings["tokenName"]), settings["tokenName"])
+    # The Access pair goes only to the host fleet.json names; --server pointing elsewhere never receives it.
+    access_host = settings.get("accessHost")
+    parts = urlsplit(settings["serverUrl"])
+    # Same host name and, over https, the default port only: another port on that host is another service.
+    # (Plain http is allowed only to loopback by server_base, which local tests use.)
+    default_port = parts.port in (None, 443) if parts.scheme == "https" else True
+    to_access_host = bool(access_host) and parts.hostname == access_host.lower() and default_port
+    if access_host and not to_access_host:
+        print(f"note: the server {settings['serverUrl']} is not https://{access_host.lower()} (accessHost); "
+              "so no Cloudflare Access service token is sent", file=sys.stderr)
+    access = read_access() if to_access_host else None
+    return FleetServer(settings["serverUrl"], read_token(settings["tokenName"]), settings["tokenName"], access)
 
 
 def state_path(args: argparse.Namespace) -> Path:
@@ -1273,6 +1334,26 @@ def cmd_fleet_set_token(device: Device | None, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fleet_set_access(device: Device | None, args: argparse.Namespace) -> int:
+    """Saves a Cloudflare Access service token (client ID and secret), typed with no echo. Never shown."""
+    if sys.platform not in ("win32", "darwin"):
+        raise DgError(f"no credential store here; let a secret manager fill {FLEET_ACCESS_ID_ENV} and "
+                      f"{FLEET_ACCESS_SECRET_ENV}")
+    client_id = getpass.getpass("Cloudflare Access client ID (not shown): ").strip()
+    secret = getpass.getpass("Cloudflare Access client secret (not shown): ").strip()
+    if not re.fullmatch(ACCESS_ID_PATTERN, client_id) or not re.fullmatch(ACCESS_SECRET_PATTERN, secret):
+        raise DgError("expected a client ID (<32 hex>.access) and a URL-safe secret of 32 to 128 characters; nothing was saved")
+    # Secret first: if the second save fails, the old ID no longer pairs with a stale secret unnoticed.
+    if not store_secret(FLEET_ACCESS_KEY_TARGET, secret):
+        raise DgError("the credential store did not save the service token; nothing was changed")
+    if not store_secret(FLEET_ACCESS_ID_TARGET, client_id):
+        raise DgError("the credential store saved the secret but not the client ID; the stored pair may not "
+                      "match now, so run `dg.py fleet set-access` again")
+    print("Saved the Cloudflare Access service token in the credential store. "
+          "It is sent only to accessHost in fleet.json.")
+    return 0
+
+
 def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
     fleet = commands.add_parser("fleet", help="remote path: sign a fleet policy offline, upload it for relay")
     actions = fleet.add_subparsers(dest="fleet_command", required=True)
@@ -1316,6 +1397,9 @@ def add_fleet_parsers(commands: argparse._SubParsersAction) -> None:
 
     token = common(actions.add_parser("set-token", help="save the admin token in the credential store"))
     token.set_defaults(run=cmd_fleet_set_token)
+
+    access = common(actions.add_parser("set-access", help="save a Cloudflare Access service token for accessHost"))
+    access.set_defaults(run=cmd_fleet_set_access)
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
