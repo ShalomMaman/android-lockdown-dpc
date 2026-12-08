@@ -885,7 +885,7 @@ class FleetSettingsTest(unittest.TestCase):
         reader.assert_not_called()
         self.assertIn("no Cloudflare Access service token is sent", err.getvalue())
 
-    def edge_server(self, status, body, content_type, location=None):
+    def edge_server(self, status, body, content_type, location=None, access_domain=None):
         class Edge(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 return
@@ -896,6 +896,8 @@ class FleetSettingsTest(unittest.TestCase):
                 self.send_header("Content-Type", content_type)
                 if location:
                     self.send_header("Location", location)
+                if access_domain:
+                    self.send_header("Cf-Access-Domain", access_domain)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -919,6 +921,12 @@ class FleetSettingsTest(unittest.TestCase):
         server = dg.FleetServer(self.edge_server(401, refusal, "application/json"), TOKEN, dg.FLEET_TOKEN_NAME,
                                 (ACCESS_ID, ACCESS_SECRET))
         with self.assertRaisesRegex(dg.ServerRefusal, "the server refused .*credential-unknown.*check the token"):
+            server.request("GET", "/v1/admin/devices")
+        # Access answers a refused service token with JSON when JSON is accepted; its header names it.
+        access_json = json.dumps({"message": "Unauthorized.", "status_code": 401}).encode()
+        server = dg.FleetServer(self.edge_server(401, access_json, "application/json", None, "admin.example.invalid"),
+                                TOKEN, dg.FLEET_TOKEN_NAME, (ACCESS_ID, ACCESS_SECRET))
+        with self.assertRaisesRegex(dg.ServerRefusal, "^Cloudflare Access refused.*set-access"):
             server.request("GET", "/v1/admin/devices")
         server = dg.FleetServer(self.edge_server(401, b"", "text/plain"), TOKEN, dg.FLEET_TOKEN_NAME)
         with self.assertRaisesRegex(dg.ServerRefusal, "may need a Cloudflare Access service token"):

@@ -807,6 +807,9 @@ class FleetServer:
             raw = response.read(MAX_SERVER_ANSWER + 1)
             status = response.status
             location = (response.getheader("Location") or "") if status in EDGE_REFUSAL_STATUSES else ""
+            # Access's own answers carry Cf-Access-Domain (a JSON 401 when JSON is accepted); the
+            # origin's refusals passed through Access do not.
+            from_access = status in EDGE_REFUSAL_STATUSES and bool(response.getheader("Cf-Access-Domain"))
         except (OSError, http.client.HTTPException) as exc:
             raise DgError(f"the server at {self.base} did not answer: {plain(exc)[:200]}") from None
         finally:
@@ -815,9 +818,9 @@ class FleetServer:
             answer = json.loads(raw) if len(raw) <= MAX_SERVER_ANSWER else None
         except (UnicodeDecodeError, json.JSONDecodeError):
             answer = None
-        if status in EDGE_REFUSAL_STATUSES and not isinstance(answer, dict):
+        if status in EDGE_REFUSAL_STATUSES and (from_access or not isinstance(answer, dict)):
             # Not the Device Guard server's own JSON refusal: something in front of it answered.
-            to_access_login = "cloudflareaccess.com" in location.lower() or "/cdn-cgi/access/" in location
+            to_access_login = from_access or "cloudflareaccess.com" in location.lower() or "/cdn-cgi/access/" in location
             who = "Cloudflare Access" if to_access_login else "the edge in front of the server (likely Cloudflare Access)"
             check = ("check the service token saved with `dg.py fleet set-access` and the Access policy"
                      if self._access is not None else
@@ -826,7 +829,7 @@ class FleetServer:
             if not to_access_login:
                 check += f", and the admin token stored as {self.token_name}"
             raise ServerRefusal(f"{who} refused {method} {path.split('?')[0]} at {self.base} "
-                                f"(HTTP {status}, not a server JSON answer); {check}", status, "")
+                                f"(HTTP {status}, not a server answer); {check}", status, "")
         if status not in (200, 201):
             code = answer.get("code") if isinstance(answer, dict) and isinstance(answer.get("code"), str) else ""
             hint = {
