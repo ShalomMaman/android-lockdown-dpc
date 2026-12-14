@@ -369,6 +369,24 @@ and the application signer. A device that fails is refused without
 signed by the current root, or by the successor root that the current key set
 names. Key sets have no time-based expiry; revocation is by a newer version.
 
+**Server list.** The optional `serverUrls` (one to three URLs, the first equal
+to `serverUrl`) lets a fleet move or add servers without re-enrolment. It is
+routing data only: commands still verify only under `serverKey`, and
+documents under the root and policy keys, so a server that is not the primary
+can relay documents but never commands. Each sync job tries the signed list in
+order, primary first, then the previously confirmed list (at first the QR's
+`dg.remote.server`), with the existing timeouts and one attempt per server.
+A server counts as reachable only after a reply that matched the exchange and
+passed verification; the job then stays with it. A new list replaces the
+confirmed one only after such a reply from one of its own servers, so a wrong
+or unreachable signed URL cannot strand a tablet. Enrolment always uses the
+QR's server. `dg.remote.tls` pins apply to every server; leave them empty
+when the list names hosts with different certificates.
+
+Rollout: install the app with the server list on every tablet first (older apps
+refuse a key set with `serverUrls`, as for any unknown field), then move the
+server's pinned contract, then sign a key set with more than one URL.
+
 ### 4.7 Failure modes
 
 | Failure | Behaviour |

@@ -182,6 +182,48 @@ internal object RemoteClientCycle {
     }
 }
 
+/**
+ * Ordered failover over the signed server list (C1). Every job tries the list in order, primary
+ * first, so a tablet goes back to the primary (the only server that signs commands) as soon as
+ * it answers. A server counts as reachable only after a reply that passed verification; after
+ * that the job stays with it. A newly signed list replaces the confirmed one only after such a
+ * reply from a server on the new list, so a wrong or unreachable URL cannot strand the tablet.
+ */
+internal object RemoteServerFailover {
+    const val MAX_SERVERS = 6
+
+    class Attempt {
+        var replied = false
+        var accepted = false
+    }
+
+    fun candidates(listed: List<String>, confirmed: List<String>): List<String> =
+        (listed + confirmed).mapNotNull { runCatching { RemoteClientWire.serverUrl(it) }.getOrNull() }
+            .distinct().take(MAX_SERVERS)
+
+    /** The list to keep after [server] answered: the signed list once one of its servers answered. */
+    fun confirmed(server: String, listed: List<String>, confirmed: List<String>): List<String> {
+        val normalised = listed.mapNotNull { runCatching { RemoteClientWire.serverUrl(it) }.getOrNull() }
+        return if (server in normalised) normalised else confirmed
+    }
+
+    fun <T> run(
+        candidates: List<String>, cancelled: () -> Boolean, verified: (String) -> Unit,
+        attempt: (String, Attempt) -> T, idle: T,
+    ): T {
+        var outcome: Result<T> = Result.success(idle)
+        for (server in candidates) {
+            if (cancelled()) break
+            val state = Attempt()
+            outcome = runCatching { attempt(server, state) }
+            if (state.accepted) verified(server)
+            // A later failure on a server that answered stays on that server for this job.
+            if (state.accepted || (outcome.isSuccess && !state.replied)) break
+        }
+        return outcome.getOrThrow()
+    }
+}
+
 internal class RemoteSyncClock(private val wallMillis: () -> Long = System::currentTimeMillis) {
     private var offsetMillis = 0L
 
@@ -208,11 +250,27 @@ private class RemoteTestClient(private val context: Context) {
 
     fun run(cancelled: () -> Boolean): Boolean {
         val config = store.config() ?: return false
-        val api = RemoteHttps(config.server, config.pins)
-        if (config.ticket != null && !enrol(api, config, config.ticket, cancelled)) return true
+        // Enrolment always uses the QR's server.
+        if (config.ticket != null && !enrol(RemoteHttps(config.server, config.pins), config, config.ticket, cancelled)) {
+            return true
+        }
         val key = store.identity() ?: return true
+        val listed = RemotePolicyRuntime.keySetServers(context)
+        val confirmed = store.servers(config)
 
-        return RemoteClientCycle.sync(
+        return RemoteServerFailover.run(
+            RemoteServerFailover.candidates(listed, confirmed), cancelled,
+            verified = { server ->
+                val next = RemoteServerFailover.confirmed(server, listed, confirmed)
+                if (next != confirmed) store.confirmServers(next)
+            },
+            attempt = { server, state -> sync(RemoteHttps(server, config.pins), key, cancelled, state) },
+            idle = true,
+        )
+    }
+
+    private fun sync(api: RemoteHttps, key: String, cancelled: () -> Boolean, state: RemoteServerFailover.Attempt) =
+        RemoteClientCycle.sync(
             clock, cancelled,
             prepare = { RemotePolicyRuntime.prepareSync(context) },
             send = { request, timestamp ->
@@ -223,12 +281,13 @@ private class RemoteTestClient(private val context: Context) {
                 ))
             },
             apply = { request, bytes ->
+                state.replied = true
                 RemotePolicyRuntime.receiveAndApply(context, request.exchange, RemoteClientWire.syncReply(bytes))
+                    .also { if (it.accepted) state.accepted = true }
             },
             discard = { RemotePolicyRuntime.discardExchange(context, it.exchange) },
             reportError = { RemotePolicyRuntime.recordSyncError(context, it) },
         )
-    }
 
     private fun enrol(api: RemoteHttps, config: RemoteClientConfig, ticket: String, cancelled: () -> Boolean): Boolean {
         var pending = store.pending()

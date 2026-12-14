@@ -174,6 +174,21 @@ class FleetAdminTest(unittest.TestCase):
         self.run_cli("keyset", *self.keyset_args(), "--force")
         self.assertNotIn("offlineAdminKey", self.assert_envelope(self.keyset_file, self.root_key))
 
+    def test_keyset_lists_servers_in_order_only_when_there_are_several(self):
+        self.run_cli("keyset", *self.keyset_args())
+        self.assertNotIn("serverUrls", self.assert_envelope(self.keyset_file, self.root_key))
+        self.run_cli("keyset", *self.keyset_args(), "--force", "--server-url", "https://relay.example.net")
+        document = self.assert_envelope(self.keyset_file, self.root_key)
+        self.assertEqual(document["serverUrl"], "https://127.0.0.1/fleet")
+        self.assertEqual(document["serverUrls"], ["https://127.0.0.1/fleet", "https://relay.example.net"])
+        for extra in (["https://127.0.0.1/fleet"], ["http://relay.example.net"],
+                      ["https://a.example.net", "https://b.example.net", "https://c.example.net"]):
+            before = self.keyset_file.read_bytes()
+            result = self.run_cli("keyset", *self.keyset_args(), "--force",
+                                  *[arg for url in extra for arg in ("--server-url", url)], status=2)
+            self.assertIn("serverUrls", result.stderr)
+            self.assertEqual(self.keyset_file.read_bytes(), before)
+
     def test_keyset_rejects_wrong_curve_key_roles_and_fixture_keys(self):
         policy = self.directory / "fixture.pub"
         policy.write_bytes(b"-----BEGIN PUBLIC KEY-----\n"

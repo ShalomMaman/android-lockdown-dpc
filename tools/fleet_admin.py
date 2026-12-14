@@ -180,6 +180,9 @@ def checked_key_roles(document: dict, root: str) -> None:
         key_id(decode(role))
     if len(set(roles)) != len(roles):
         raise FleetError("the root, successor, server, fleet policy and offline administrator keys must be distinct")
+    servers = document.get("serverUrls")
+    if servers is not None and (not servers or servers[0] != document["serverUrl"]):
+        raise FleetError("serverUrls must start with serverUrl")
 
 
 def keyset(args: argparse.Namespace) -> None:
@@ -193,7 +196,7 @@ def keyset(args: argparse.Namespace) -> None:
     document = {
         **header(args.fleet_id, "keyset"),
         "keySetVersion": args.key_set_version,
-        "serverUrl": args.server_url,
+        "serverUrl": args.server_url[0],
         "fleetPolicyKeys": [public_spki(path) for path in args.policy_public_key],
         "serverKey": public_spki(args.server_public_key),
     }
@@ -201,6 +204,10 @@ def keyset(args: argparse.Namespace) -> None:
         document["successorRoot"] = public_spki(args.successor_root_public_key)
     if args.offline_admin_public_key is not None:
         document["offlineAdminKey"] = public_spki(args.offline_admin_public_key)
+    if len(args.server_url) > 1:
+        # Only a list: installed apps that predate serverUrls refuse the field,
+        # so a single-server key set keeps the old shape.
+        document["serverUrls"] = args.server_url
     checked_key_roles(document, b64url(key.spki))
     emit(args, document, key)
     print(f"Signed key set version {args.key_set_version}. Root fingerprint {key.fingerprint}")
@@ -823,7 +830,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     keys = subcommands.add_parser("keyset", help="Build and root-sign a fleet key set")
     add_signing_options(keys)
     keys.add_argument("--key-set-version", required=True, type=int)
-    keys.add_argument("--server-url", required=True)
+    keys.add_argument("--server-url", action="append", required=True,
+                      help="Server base URL; repeat for an ordered list (first = primary, at most 3)")
     keys.add_argument("--server-public-key", type=Path, required=True, help="PEM server public key")
     keys.add_argument("--policy-public-key", action="append", type=Path, required=True, help="PEM policy public key")
     keys.add_argument("--offline-admin-public-key", type=Path, help="PEM offline administrator public key")

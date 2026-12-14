@@ -120,6 +120,11 @@ internal object RemotePolicyRuntime {
         else engine.state.binding?.deviceId
     }
 
+    /** The verified key set's ordered server list, primary first; empty before enrolment. */
+    fun keySetServers(context: Context): List<String> = onRemoteThread(context, emptyList(), revoke = false) {
+        if (engine.failure != null) emptyList() else engine.state.trust?.servers().orEmpty()
+    }
+
     fun finishEnrolment(
         context: Context, device: RemoteClientWire.Enrolled, pin: String, root: String,
     ): RemoteFailure? = onRemoteThread(context, DISABLED, WRITE_FAILED, resumeMode = false) {
@@ -222,6 +227,7 @@ internal object RemotePolicyRuntime {
         syncErrors = listOfNotNull(response.failure?.code) +
             response.decisions.mapNotNull { it.failure?.code }.distinct()
         if (response.failure != null) return@onRemoteThread SyncResult(retry = true)
+        // From here the reply passed the nonce and every document check: the server answered for real.
         val accepted = engine.state
         (accepted.commands.keys - previous.commands.keys).sorted().forEach { dispatch(context, it) }
         val changed = accepted.generation() != previous.generation()
@@ -233,14 +239,15 @@ internal object RemotePolicyRuntime {
         }
         val verified = pass.verified
         if (verified && engine.state.reanchored && !ManagementModeStore.commitRemote(context)) {
-            return@onRemoteThread SyncResult(retry = true)
+            return@onRemoteThread SyncResult(retry = true, accepted = true)
         }
-        SyncResult(retry = !pass.applied || WRITE_FAILED.code in syncErrors,
+        SyncResult(retry = !pass.applied || WRITE_FAILED.code in syncErrors, accepted = true,
             followUp = changed || accepted.trust != previous.trust || accepted.recoveryVersion != previous.recoveryVersion ||
                 accepted.commandFloor != previous.commandFloor)
     }
 
-    data class SyncResult(val retry: Boolean, val followUp: Boolean = false)
+    /** [accepted]: the reply matched the exchange and passed verification, so the server counts as reachable. */
+    data class SyncResult(val retry: Boolean, val followUp: Boolean = false, val accepted: Boolean = false)
 
     private fun report(context: Context, current: Open): JsonObject {
         val health = DeviceHealthRedaction.redact(DeviceHealthCollector.read(context))
