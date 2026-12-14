@@ -33,13 +33,9 @@ class RemoteTestJobService : JobService() {
             RemoteSyncDiagnostics.attempt(this, "not-eligible-$it")
             return false
         }
-        RemoteJobWatchdog.check(SystemClock.elapsedRealtime())?.let {
-            // A run blocked this long would hold every later job behind it until the
-            // process dies, which a kiosk host rarely does. Leave it and start afresh.
-            RemoteSyncDiagnostics.attempt(this, it)
-            executor = newExecutor()
-            client = null
-        }
+        // Report only: a run blocked this long is waiting on the shared policy thread, which
+        // a second executor would wait on too. The sync path bounds that wait itself.
+        RemoteJobWatchdog.check(SystemClock.elapsedRealtime())?.let { RemoteSyncDiagnostics.attempt(this, it) }
         val cancelled = AtomicBoolean(false)
         cancellations.put(params.jobId, cancelled)?.set(true)
         executor.execute {
@@ -71,10 +67,8 @@ class RemoteTestJobService : JobService() {
 
     private companion object {
         // Only the single job executor accesses the client and its clock offset.
-        @Volatile var client: RemoteTestClient? = null
-        @Volatile var executor = newExecutor()
-
-        fun newExecutor(): ExecutorService = Executors.newSingleThreadExecutor { task ->
+        var client: RemoteTestClient? = null
+        val executor: ExecutorService = Executors.newSingleThreadExecutor { task ->
             Thread(task, "device-guard-remote-test").apply { isDaemon = true }
         }
     }
@@ -91,7 +85,7 @@ internal object RemoteJobWatchdog {
         running.compareAndSet(run, 0L)
     }
 
-    /** "job-stuck" once a run has been going for longer than [STUCK_AFTER_MS]; the stuck run is forgotten. */
+    /** "job-stuck" once a run has been going for longer than [STUCK_AFTER_MS]; reported once per run. */
     fun check(now: Long): String? {
         val since = running.get()
         if (since == 0L || now - since <= STUCK_AFTER_MS) return null
@@ -122,14 +116,17 @@ internal object RemoteTestScheduler {
     fun eligible(context: Context): Boolean = ineligibleReason(context) == null
 
     /** The first reason a job may not run, as a fixed code for the console, or null. */
-    fun ineligibleReason(context: Context): String? = when {
-        !BuildConfig.REMOTE_ENROLMENT_ENABLED -> "build"
-        !RemoteTransport.supportsArtifact(context) -> "artifact"
-        !unlocked(context) -> "locked"
-        !deviceOwner(context) -> "not-device-owner"
-        !ManagementModeStore.hasCommittedRemoteIntent(context) -> "no-remote-intent"
-        else -> null
-    }
+    fun ineligibleReason(context: Context): String? = firstFailing(
+        "build" to { BuildConfig.REMOTE_ENROLMENT_ENABLED },
+        "artifact" to { RemoteTransport.supportsArtifact(context) },
+        "locked" to { unlocked(context) },
+        "not-device-owner" to { deviceOwner(context) },
+        "no-remote-intent" to { ManagementModeStore.hasCommittedRemoteIntent(context) },
+    )
+
+    /** The code of the first check that fails, in order; later checks are not evaluated. */
+    internal fun firstFailing(vararg checks: Pair<String, () -> Boolean>): String? =
+        checks.firstOrNull { !it.second() }?.first
 
     fun unlocked(context: Context): Boolean =
         context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
@@ -196,14 +193,15 @@ internal object RemoteClientCycle {
         }
     }
 
-    /** A fixed code for the console: the HTTP status, a network failure, or the exception's class. */
+    /** A fixed code for the console. Never an exception's class name, which R8 renames. */
     fun failureCode(error: Exception): String = when (error) {
         is RemoteHttpRefusal -> "http-${error.status}" + (error.code?.let { "-$it" } ?: "")
+        is PolicyReconciliationCoordinator.PolicyThreadTimeoutException -> "policy-thread-timeout"
         is java.net.UnknownHostException -> "dns"
         is javax.net.ssl.SSLException, is java.security.cert.CertificateException -> "tls"
         is java.net.SocketTimeoutException -> "timeout"
         is java.io.IOException -> "network"
-        else -> RemoteSyncDiagnostics.errorCode("sync", error)
+        else -> "sync-error"
     }.let(RemoteSyncDiagnostics::normalise)
 
     fun sync(
@@ -337,10 +335,11 @@ private class RemoteTestClient(private val context: Context) {
         RemoteClientCycle.sync(
             clock, cancelled,
             prepare = {
-                RemotePolicyRuntime.prepareSync(context).also {
+                var blocker: String? = null
+                RemotePolicyRuntime.prepareSync(context) { blocker = it }.also {
                     // A job always has something to send; nothing on its first request is a blocker (#233).
                     if (it == null && firstPrepare) {
-                        RemoteSyncDiagnostics.attempt(context, RemoteSyncDiagnostics.prepareBlocker ?: "prepare-blocked")
+                        RemoteSyncDiagnostics.attempt(context, blocker ?: "prepare-blocked")
                     }
                     firstPrepare = false
                 }

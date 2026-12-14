@@ -192,39 +192,36 @@ internal object RemotePolicyRuntime {
 
     data class SyncRequest(val exchange: RemoteSync.Exchange, val body: ByteArray)
 
-    fun prepareSync(context: Context): SyncRequest? {
-        // Every way out without a request leaves a code for the console (#233).
-        RemoteSyncDiagnostics.prepareBlocker = "remote-unavailable"
-        return onRemoteThread(context, null) {
-            try {
-                val generation = engine.state.generation()
-                if (!engine.needsAdminRelock(now(context)) &&
-                    (generation == null || engine.state.verified != generation)
-                ) {
-                    finishAdminPass(context, engine, engine.reconcile())
-                }
-                engine.failure?.let {
-                    RemoteSyncDiagnostics.prepareBlocker = "engine-${it.code}"
-                    return@onRemoteThread null
-                }
-                if (engine.state.generation() == null && !engine.state.awaitingReplacementPolicy) {
-                    RemoteSyncDiagnostics.prepareBlocker = "no-policy"
-                    return@onRemoteThread null
-                }
-                val report = report(context, this)
-                val exchange = beginExchange(context) ?: run {
-                    RemoteSyncDiagnostics.prepareBlocker = "exchange-unavailable"
-                    return@onRemoteThread null
-                }
-                SyncRequest(exchange, RemoteClientWire.syncBody(exchange, engine.state, report)).also {
-                    RemoteSyncDiagnostics.prepareBlocker = null
-                }
-            } catch (error: Exception) {
-                RemoteSyncDiagnostics.prepareBlocker = RemoteSyncDiagnostics.errorCode("prepare", error)
-                throw error
+    /**
+     * [blocked] receives a fixed code for every way out without a request (#233). A policy
+     * thread that stays busy past [SYNC_POLICY_WAIT_MS] throws PolicyThreadTimeoutException.
+     */
+    fun prepareSync(context: Context, blocked: (String) -> Unit = {}): SyncRequest? =
+        onRemoteThread(context, null, timeoutMillis = SYNC_POLICY_WAIT_MS, blockedBy = blocked) {
+            val generation = engine.state.generation()
+            if (!engine.needsAdminRelock(now(context)) &&
+                (generation == null || engine.state.verified != generation)
+            ) {
+                finishAdminPass(context, engine, engine.reconcile())
             }
+            engine.failure?.let {
+                blocked(RemoteSyncDiagnostics.normalise("engine-${it.code}"))
+                return@onRemoteThread null
+            }
+            if (engine.state.generation() == null && !engine.state.awaitingReplacementPolicy) {
+                blocked("no-policy")
+                return@onRemoteThread null
+            }
+            val report = report(context, this)
+            val exchange = beginExchange(context) ?: run {
+                blocked("exchange-unavailable")
+                return@onRemoteThread null
+            }
+            SyncRequest(exchange, RemoteClientWire.syncBody(exchange, engine.state, report))
         }
-    }
+
+    /** How long a sync waits for the shared policy thread before giving up with a code. */
+    const val SYNC_POLICY_WAIT_MS = 3 * 60_000L
 
     fun discardExchange(context: Context, exchange: RemoteSync.Exchange) {
         onRemoteThread(context, Unit, revoke = false) { sync?.discard(exchange) }
@@ -242,7 +239,7 @@ internal object RemotePolicyRuntime {
     /** Apply an arrived response through the live exchange and its journal, even if the job stopped. */
     fun receiveAndApply(
         context: Context, exchange: RemoteSync.Exchange, reply: RemoteClientWire.SyncReply,
-    ): SyncResult = onRemoteThread(context, SyncResult(retry = true)) {
+    ): SyncResult = onRemoteThread(context, SyncResult(retry = true), timeoutMillis = SYNC_POLICY_WAIT_MS) {
         val previous = engine.state
         val response = receive(context, exchange, reply.nonce, reply.documents)
         syncErrors = listOfNotNull(response.failure?.code) +
@@ -500,24 +497,53 @@ internal object RemotePolicyRuntime {
         })
     }
 
+    /**
+     * [blockedBy] receives a fixed code when the work does not run or fails: gate-closed,
+     * intent-missing, local-mode, open-failed, checkstores-failed, relock-failed,
+     * revoke-failed, commit-mode-failed or work-failed. Never an exception's class name,
+     * which R8 renames. [timeoutMillis] bounds the wait for the shared policy thread (0: none).
+     */
     private fun <T> onRemoteThread(
         context: Context, blocked: T, failed: T = blocked, resumeMode: Boolean = true,
-        revoke: Boolean = true, retryAdminRelock: Boolean = true, work: Open.() -> T
+        revoke: Boolean = true, retryAdminRelock: Boolean = true, timeoutMillis: Long = 0L,
+        blockedBy: (String) -> Unit = {}, work: Open.() -> T
     ): T =
-        PolicyReconciliationCoordinator.callOnPolicyThread {
+        PolicyReconciliationCoordinator.callOnPolicyThread({
+            val app = context.applicationContext
+            var stage = "gate-closed"
             try {
-                val app = context.applicationContext
-                if (!remoteEnabled(app)) return@callOnPolicyThread blocked
+                remoteDisabledReason(app)?.let {
+                    blockedBy(it)
+                    return@callOnPolicyThread blocked
+                }
+                stage = "open-failed"
                 val current = open(app)
+                stage = "checkstores-failed"
                 current.engine.checkStores()
+                stage = "relock-failed"
                 if (retryAdminRelock) attemptAdminRelock(app, current)
+                stage = "revoke-failed"
                 if (revoke) current.engine.revokeReleases()
-                if (resumeMode && !commitRemoteMode(app, current.engine)) return@callOnPolicyThread failed
+                stage = "commit-mode-failed"
+                if (resumeMode && !commitRemoteMode(app, current.engine)) {
+                    blockedBy(stage)
+                    return@callOnPolicyThread failed
+                }
+                stage = "work-failed"
                 current.work()
             } catch (_: Exception) {
+                blockedBy(stage)
                 failed
             }
-        }
+        }, timeoutMillis)
+
+    /** Why remote management is off, as a fixed code, or null when it is on. */
+    private fun remoteDisabledReason(context: Context): String? = when {
+        !RemoteEnrolmentGate.permits() -> "gate-closed"
+        !ManagementModeStore.hasCommittedRemoteIntent(context) -> "intent-missing"
+        ManagementModeStore.read(context).usesLocalPolicy() -> "local-mode"
+        else -> null
+    }
 
     private fun remoteEnabled(context: Context): Boolean =
         RemoteEnrolmentGate.permits() && ManagementModeStore.hasCommittedRemoteIntent(context) &&

@@ -18,9 +18,6 @@ internal object RemoteSyncDiagnostics {
     private const val MAX_CODE = 64
     private val CODE_SHAPE = Regex("[a-z0-9][a-z0-9-]*")
 
-    /** Why the last prepareSync call returned no request; read once by the job that asked. */
-    @Volatile var prepareBlocker: String? = null
-
     fun attempt(context: Context, code: String) = write(context) {
         putLong(ATTEMPT, System.currentTimeMillis()).putString(CODE, normalise(code))
     }
@@ -39,9 +36,6 @@ internal object RemoteSyncDiagnostics {
         val lower = code.lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(MAX_CODE)
         return if (lower.matches(CODE_SHAPE)) lower else "unknown"
     }
-
-    fun errorCode(prefix: String, error: Throwable): String =
-        normalise("$prefix-${error.javaClass.simpleName.ifBlank { "error" }}")
 
     private fun prefs(context: Context) = runCatching {
         context.applicationContext.createDeviceProtectedStorageContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
