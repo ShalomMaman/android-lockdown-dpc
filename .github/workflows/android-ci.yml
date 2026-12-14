@@ -200,6 +200,10 @@ jobs:
             tasks: verifyReleaseHardening verifyChannelDisabledRelease
           - name: remote-isolation
             tasks: verifyRemoteTestIsolation
+          # The remote-test update channel switch, end to end with throwaway
+          # keys: refusals, a complete build, a signed manifest and its binding.
+          - name: remote-test-channel
+            script: tools/remote_test_channel_check.py
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -216,9 +220,16 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Release checks (${{ matrix.name }})
+        if: matrix.tasks
         env:
           TASKS: ${{ matrix.tasks }}
         run: ./gradlew $GRADLE_FLAGS $TASKS
+
+      - name: Release check script (${{ matrix.name }})
+        if: matrix.script
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: python3 "$SCRIPT"
 
   pilot-channel:
     needs: changes

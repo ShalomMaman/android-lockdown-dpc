@@ -24,6 +24,7 @@ linked documents.
 | 5 | [Rotate a signing key, or the admin PIN is lost](#5-rotate-a-signing-key-or-the-admin-pin-is-lost) | החלפת מפתח חתימה, או אובדן קוד המנהל |
 | 6 | [A lost or stolen tablet](#6-a-lost-or-stolen-tablet) | טאבלט שאבד או נגנב |
 | 7 | [Collect a health report](#7-collect-a-health-report) | איסוף דוח תקינות |
+| 8 | [Update remote-managed lab tablets](#8-update-remote-managed-lab-tablets) | עדכון טאבלטים בניהול מרחוק |
 
 **Ground rules for every procedure**
 
@@ -619,6 +620,81 @@ adb logcat -d -v threadtime -s KioskHost KioskController PolicyReconciliation Lo
 ```
 
 Background: [provisioning.md, Prove Device Owner took effect](provisioning.md#prove-device-owner-took-effect).
+
+---
+
+## 8. Update remote-managed lab tablets
+
+**English**
+
+Tablets enrolled with a **channel-enabled** remote-test APK
+(`il.co.shalommaman.deviceguard.remotetest`) update over the air, with no
+factory reset. A tablet enrolled with an APK built without the channel cannot
+update: it needs one more factory reset onto a channel-enabled APK. The full
+procedure, settings and hosting are in
+[secure-updates.md, Remote-test channel](secure-updates.md#remote-test-channel).
+
+1. **Build N+1** with the same remote-test keystore, signer pin and channel
+   settings as the enrolment APK, and a higher
+   `DEVICE_GUARD_REMOTE_TEST_VERSION_CODE`. Verify it with
+   `tools/verify_pilot_apk.py`.
+2. **Upload the APK** under a new name in `updates/remotetest/apk/` on the
+   device host. Never overwrite an APK that is already published.
+3. **Sign the manifest** with `tools/publish_update.py --remote-test` and the
+   channel key. Bind it with `verify_pilot_apk.py --manifest`.
+4. **Replace `manifest.json`** atomically (temporary name, then `mv`), and read
+   it back through the public URL.
+5. **Pull it onto a tablet now** with the console (*Check for a secure update*)
+   or the adb command below. Otherwise the daily check picks it up. In the
+   `general` ring it installs 24 hours after signing.
+6. **Bad release:** put the previous `manifest.json` back, then roll forward
+   with a higher versionCode. A downgrade is impossible (procedure 4).
+
+If the build stops with "cannot install this APK as an update", it is using the
+wrong keystore. Do not pin the new certificate. Find the keystore that signed
+the enrolled APK. A new signer means re-enrolling every tablet.
+
+<div dir="rtl">
+
+**עברית**
+
+טאבלטים שנרשמו עם APK של remote-test **שיש בו ערוץ עדכון**
+(`il.co.shalommaman.deviceguard.remotetest`) מתעדכנים באוויר, בלי איפוס יצרן.
+טאבלט שנרשם עם APK בלי ערוץ לא יכול להתעדכן, וצריך עוד איפוס יצרן אחד אל APK
+עם ערוץ. הנוהל המלא, ההגדרות והאחסון:
+[secure-updates.md, Remote-test channel](secure-updates.md#remote-test-channel).
+
+1. **בונים את N+1** עם אותו keystore של remote-test, אותו signer pin ואותן
+   הגדרות ערוץ כמו ה-APK של הרישום, ועם `DEVICE_GUARD_REMOTE_TEST_VERSION_CODE`
+   גבוה יותר. מאמתים עם `tools/verify_pilot_apk.py`.
+2. **מעלים את ה-APK** בשם חדש לתיקייה `updates/remotetest/apk/` בשרת המכשירים.
+   אף פעם לא דורסים APK שכבר פורסם.
+3. **חותמים את ה-manifest** עם `tools/publish_update.py --remote-test` ומפתח
+   הערוץ. קושרים אותו ל-APK עם `verify_pilot_apk.py --manifest`.
+4. **מחליפים את `manifest.json`** באופן אטומי (שם זמני ואז `mv`). קוראים אותו
+   בחזרה מהכתובת הציבורית.
+5. **מושכים לטאבלט עכשיו** מהקונסולה (*בדיקת עדכון מאובטח*) או בפקודת adb
+   למטה. אחרת הבדיקה היומית תמצא אותו. בטבעת `general` ההתקנה מתחילה 24 שעות
+   אחרי החתימה.
+6. **גרסה פגומה:** מחזירים את `manifest.json` הקודם, ואז מתקדמים עם versionCode
+   גבוה יותר. אי אפשר להוריד גרסה (נוהל 4).
+
+אם הבנייה נעצרת עם "cannot install this APK as an update", היא משתמשת ב-keystore
+הלא נכון. לא מצמידים את התעודה החדשה. מוצאים את ה-keystore שחתם על ה-APK
+הרשום. חתימה חדשה פירושה רישום מחדש של כל הטאבלטים.
+
+</div>
+
+```powershell
+# 5. Trigger the update check now (user 0, periodic update job id)
+adb shell cmd jobscheduler run -f -u 0 il.co.shalommaman.deviceguard.remotetest 1146441796
+adb logcat -d -v threadtime | Select-String -Pattern 'SecureUpdate|manifest-version-rollback|apk-signer-mismatch'
+
+# Signer of the enrolled APK, to compare with DEVICE_GUARD_REMOTE_TEST_APK_SIGNER_SHA256
+keytool -list -v -alias remote-test -storepass android -keystore $env:DEVICE_GUARD_REMOTE_TEST_KEYSTORE | Select-String 'SHA256:'
+```
+
+Background: [secure-updates.md, Remote-test channel](secure-updates.md#remote-test-channel).
 
 ---
 

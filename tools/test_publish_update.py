@@ -432,6 +432,128 @@ class PublishUpdateTest(unittest.TestCase):
         self.assertEqual(Path("/opt/sdk/dexdump"), override_args.dexdump)
 
 
+class PublishRemoteTestTest(unittest.TestCase):
+    """--remote-test publishes lab APKs without weakening the release path."""
+
+    KEY_DER = b"test-only-metadata-public-key-der"
+    KEY_SHA256 = hashlib.sha256(KEY_DER).hexdigest()
+    PACKAGE = "il.co.shalommaman.deviceguard.remotetest"
+    URL = "https://updates.example.test/updates/remotetest/manifest.json"
+
+    def fields(self, **overrides: str) -> dict[str, str]:
+        fields = {
+            "REMOTE_ENROLMENT_ENABLED": "true",
+            "UPDATE_MANIFEST_URL": self.URL,
+            "UPDATE_PUBLIC_KEY": base64.b64encode(self.KEY_DER).decode("ascii"),
+        }
+        fields.update(overrides)
+        return fields
+
+    def check(
+        self,
+        fields: dict[str, str],
+        package: str = PACKAGE,
+        application: str = "    A: android:debuggable(0x0101000f)=false\n",
+    ) -> None:
+        import verify_pilot_apk
+
+        xmltree = "N: android=http://schemas.android.com/apk/res/android\n  E: application (line=1)\n" + application
+        with (
+            mock.patch.object(publish_update.subprocess, "check_output", return_value=xmltree),
+            mock.patch.object(verify_pilot_apk, "read_compiled_build_config", return_value=fields),
+        ):
+            publish_update.verify_remote_test_build(
+                Path("lab.apk"), Path("/mock/aapt2"), Path("/mock/dexdump"), package, self.KEY_SHA256,
+            )
+
+    def test_accepts_a_lab_apk_with_the_approved_channel(self) -> None:
+        self.check(self.fields())
+
+    def test_rejects_the_release_package(self) -> None:
+        with self.assertRaisesRegex(publish_update.PublishError, "requires a .remotetest package"):
+            self.check(self.fields(), package="il.co.shalommaman.deviceguard")
+
+    def test_rejects_an_apk_without_a_channel(self) -> None:
+        for missing in ("UPDATE_MANIFEST_URL", "UPDATE_PUBLIC_KEY"):
+            with self.subTest(missing=missing):
+                with self.assertRaisesRegex(publish_update.PublishError, "could never update again"):
+                    self.check(self.fields(**{missing: ""}))
+
+    def test_rejects_an_apk_bound_to_another_metadata_key(self) -> None:
+        other = base64.b64encode(b"another-key").decode("ascii")
+        with self.assertRaisesRegex(publish_update.PublishError, "different update public key"):
+            self.check(self.fields(UPDATE_PUBLIC_KEY=other))
+
+    def test_rejects_an_unclean_manifest_url(self) -> None:
+        with self.assertRaisesRegex(publish_update.PublishError, "unclean update manifest URL"):
+            self.check(self.fields(UPDATE_MANIFEST_URL="http://updates.example.test/manifest.json"))
+
+    def test_rejects_a_non_remote_test_build(self) -> None:
+        with self.assertRaisesRegex(publish_update.PublishError, "not a remote-test build"):
+            self.check(self.fields(REMOTE_ENROLMENT_ENABLED="false"))
+
+    def test_rejects_a_debuggable_apk(self) -> None:
+        with self.assertRaisesRegex(publish_update.PublishError, "enables debuggable"):
+            self.check(self.fields(), application="    A: android:debuggable(0x0101000f)=true\n")
+
+    def publish(self, remote_test: bool) -> tuple[mock.MagicMock, mock.MagicMock]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "lab.apk"
+            key = root / "offline.pem"
+            apk.write_bytes(b"lab-apk")
+            key.write_text("external key placeholder")
+            args = argparse.Namespace(
+                apk=apk, apk_url="https://updates.example.test/apk/lab.apk",
+                expected_package=self.PACKAGE, expected_signer_sha256="ab" * 32,
+                expected_metadata_key_sha256=self.KEY_SHA256, private_key=key,
+                key_passphrase_env=None, output=root / "manifest.json", valid_for_hours=1,
+                aapt2=None, apksigner=None, dexdump=None, force=False, remote_test=remote_test,
+            )
+            with (
+                mock.patch.object(
+                    publish_update, "find_android_build_tool",
+                    side_effect=lambda name, explicit: Path(f"/mock/{name}"),
+                ),
+                mock.patch.object(publish_update, "read_apk_identity", return_value=(self.PACKAGE, 28, "0.7.6")),
+                mock.patch.object(publish_update, "verify_apk_signer"),
+                mock.patch.object(
+                    verify_release_apk, "verify_release",
+                    side_effect=verify_release_apk.VerificationError("release uses the lab package identity"),
+                ) as release_verifier,
+                mock.patch.object(publish_update, "verify_remote_test_build") as lab_verifier,
+                mock.patch.object(publish_update, "metadata_public_key_sha256", return_value=self.KEY_SHA256),
+                mock.patch.object(publish_update, "sign_payload", return_value=b"der-signature"),
+            ):
+                try:
+                    publish_update.publish(args, now_epoch_seconds=1_800_000_000)
+                except publish_update.PublishError:
+                    pass
+                return release_verifier, lab_verifier
+
+    def test_remote_test_mode_replaces_only_the_hardening_check(self) -> None:
+        release_verifier, lab_verifier = self.publish(remote_test=True)
+        release_verifier.assert_not_called()
+        lab_verifier.assert_called_once()
+        self.assertEqual(self.PACKAGE, lab_verifier.call_args.args[3])
+        self.assertEqual(self.KEY_SHA256, lab_verifier.call_args.args[4])
+
+    def test_default_mode_still_refuses_a_lab_package(self) -> None:
+        release_verifier, lab_verifier = self.publish(remote_test=False)
+        release_verifier.assert_called_once()
+        lab_verifier.assert_not_called()
+
+    def test_parse_args_remote_test_flag_defaults_off(self) -> None:
+        argv = [
+            "--apk", "lab.apk", "--apk-url", "https://updates.example.test/apk/lab.apk",
+            "--expected-package", self.PACKAGE, "--expected-signer-sha256", "ab" * 32,
+            "--private-key", "offline.pem", "--expected-metadata-key-sha256", "ef" * 32,
+            "--output", "manifest.json",
+        ]
+        self.assertFalse(publish_update.parse_args(argv).remote_test)
+        self.assertTrue(publish_update.parse_args(argv + ["--remote-test"]).remote_test)
+
+
 def _decode_url_base64(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
