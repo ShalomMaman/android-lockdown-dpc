@@ -15,6 +15,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -65,13 +67,37 @@ public final class PolicyReconciliationCoordinator {
     }
 
     public static <T> T callOnPolicyThread(Supplier<T> work) {
+        return callOnPolicyThread(work, 0L);
+    }
+
+    /** Thrown by a bounded {@link #callOnPolicyThread(Supplier, long)} whose work did not finish in time. */
+    public static final class PolicyThreadTimeoutException extends RuntimeException {
+        PolicyThreadTimeoutException() {
+            super("Policy thread did not finish in time");
+        }
+    }
+
+    /**
+     * Like {@link #callOnPolicyThread(Supplier)}, but waits at most {@code timeoutMillis}
+     * (0 waits forever). On timeout, work that has not started is cancelled and never runs;
+     * work already running finishes on the policy thread, and its result is dropped.
+     */
+    public static <T> T callOnPolicyThread(Supplier<T> work, long timeoutMillis) {
         if (Thread.currentThread() == ReconciliationThreadFactory.policyThread) {
             return work.get();
         }
         FutureTask<T> task = new FutureTask<>(work::get);
         EXECUTOR.execute(task);
         try {
-            return task.get();
+            if (timeoutMillis <= 0L) {
+                return task.get();
+            }
+            try {
+                return task.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException timeout) {
+                task.cancel(false);
+                throw new PolicyThreadTimeoutException();
+            }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while waiting for policy work", exception);

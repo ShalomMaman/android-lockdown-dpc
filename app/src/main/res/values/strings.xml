@@ -61,6 +61,9 @@
     <string name="remote_recovery_policy_unavailable">Recovery becomes available after this device receives its fleet policy.</string>
     <string name="remote_recovery_unavailable">Recovery is not available right now. Reopen the console and try again.</string>
     <string name="remote_admin_entry">Offline admin code</string>
+    <string name="remote_sync_last_success">Last successful sync: %1$s</string>
+    <string name="remote_sync_last_attempt">Last attempt: %1$s (%2$s)</string>
+    <string name="remote_sync_never">never</string>
     <string name="remote_admin_title">Offline admin code</string>
     <string name="remote_admin_instructions">For the owner, without a network. On the laptop, run fleet_admin.py admin-code with the device ID and the challenge below, then type the code it prints. A code works once, for this challenge only.</string>
     <string name="remote_admin_challenge_label">Challenge (type it on the laptop)</string>

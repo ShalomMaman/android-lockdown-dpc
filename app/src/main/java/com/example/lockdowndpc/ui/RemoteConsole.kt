@@ -33,6 +33,7 @@ import com.example.lockdowndpc.R
 import com.example.lockdowndpc.policy.ClassroomStore
 import com.example.lockdowndpc.policy.RemotePolicyProjection
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
+import com.example.lockdowndpc.policy.RemoteSyncDiagnostics
 import com.example.lockdowndpc.remote.RemoteEngine
 import com.example.lockdowndpc.remote.RemoteReanchor
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,7 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var status by remember { mutableStateOf(RemoteReanchor.Status()) }
+    var diagnostics by remember { mutableStateOf(RemoteSyncDiagnostics.Snapshot(0L, 0L, null)) }
     var showingRecovery by remember { mutableStateOf(false) }
     // The kiosk administrator gesture opens the recovery code entry directly (kiosk-off).
     var showingCodeEntry by remember { mutableStateOf(openRecoveryEntry) }
@@ -62,6 +64,9 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
         refreshing = true
         scope.launch {
             try {
+                // Diagnostics first: they are plain prefs, and they matter most when the policy
+                // thread is stuck and the status call below waits on it.
+                diagnostics = withContext(Dispatchers.IO) { RemoteSyncDiagnostics.read(context) }
                 val latest = withContext(Dispatchers.IO) { RemotePolicyRuntime.reanchorStatus(context) }
                 if (!busy) {
                     if (latest.reason != status.reason) showingRecovery = RemoteReanchor.supports(latest.reason)
@@ -128,6 +133,9 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
                 MessageBanner(UiMessage(stringResource(refusalMessage), isError = true))
                 Spacer(Modifier.height(12.dp))
             }
+            // Read-only sync diagnostics (#233): when the device last reached its server, and why not since.
+            SyncDiagnostics(diagnostics)
+            Spacer(Modifier.height(12.dp))
             if (RemoteReanchor.supports(status.reason)) {
                 PrimaryAction(stringResource(R.string.remote_reanchor_title), onClick = {
                     haptics.tick()
@@ -242,6 +250,21 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
                 haptics.tick()
                 showingRecovery = false
             })
+    }
+}
+
+@Composable
+private fun SyncDiagnostics(snapshot: RemoteSyncDiagnostics.Snapshot) {
+    val never = stringResource(R.string.remote_sync_never)
+    fun time(millis: Long) = if (millis <= 0L) never else
+        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+            .format(java.util.Date(millis))
+    Text(stringResource(R.string.remote_sync_last_success, time(snapshot.lastSuccessMillis)),
+        modifier = Modifier.fillMaxWidth(), style = LocalTextStyle.current)
+    snapshot.code?.let {
+        // The code is a fixed ASCII token; wrapped in an LTR isolate inside Hebrew text.
+        Text(stringResource(R.string.remote_sync_last_attempt, time(snapshot.lastAttemptMillis), "\u2066$it\u2069"),
+            modifier = Modifier.fillMaxWidth(), style = LocalTextStyle.current)
     }
 }
 
