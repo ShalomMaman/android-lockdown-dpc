@@ -550,6 +550,22 @@ class DocumentTest(unittest.TestCase):
         with self.assertRaisesRegex(dg.DgError, "apps"):
             dg.fleet_body({"locale": "he"})
 
+    def test_fleet_body_carries_wifi_access_and_drops_local_only_kiosk_fields(self):
+        local = dict(POLICY, kiosk=dict(POLICY["kiosk"], wifiAccess="open", adminControls=False,
+                                        brightness="auto", volume=40))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            body = dg.fleet_body(local)
+        self.assertEqual(dict(POLICY["kiosk"], wifiAccess="open"), body["kiosk"])
+        self.assertIn("kiosk.adminControls", err.getvalue())
+        self.assertIn("kiosk.volume", err.getvalue())
+        self.assertNotIn("wifiAccess", err.getvalue())
+        # The document itself is left as it was.
+        self.assertIs(False, local["kiosk"]["adminControls"])
+        # The body validates against the closed v1 fleet policy schema.
+        import remote_contract
+        self.assertIsNone(remote_contract.schema_error(remote_contract.SCHEMA["$defs"]["fleetKiosk"],
+                                                       body["kiosk"]))
+
     def test_fleet_body_carries_the_light_filter_and_refuses_light(self):
         family = {"familyDns": {"enabled": True, "host": "family-dns.example.org", "onMacDown": "closed"}}
         document = dict(POLICY, filter=family, profile="standard")

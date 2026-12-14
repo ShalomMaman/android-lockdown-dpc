@@ -1509,6 +1509,71 @@
       }
     },
     {
+      "id": "kiosk-wifiAccess-open",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_SITE",
+        "siteUrl": "https://kiosk.example.org/lesson#page",
+        "wifiAccess": "open"
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-wifiAccess-approved",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_APP",
+        "targetPackage": "org.example.reader",
+        "wifiAccess": "approved"
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-wifiAccess-unknown-value",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_SITE",
+        "siteUrl": "https://kiosk.example.org/lesson#page",
+        "wifiAccess": "any"
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/wifiAccess"
+      }
+    },
+    {
+      "id": "kiosk-off-wifiAccess",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "OFF",
+        "wifiAccess": "open"
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk"
+      }
+    },
+    {
       "id": "kiosk-multi-site",
       "section": "6",
       "document": "policy-5",

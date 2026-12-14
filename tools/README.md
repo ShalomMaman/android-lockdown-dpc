@@ -160,8 +160,9 @@ py tools\dg.py -s SERIAL set-pin
 The remote path is a signed fleet policy, built offline: `dg.py fleet-body
 class.json` prints the part of a local document a v1 fleet policy carries, for
 `fleet_admin.py policy --body`. The server only relays the signed envelope
-(ADR 43). The kiosk is carried as is, `locked` included: a fleet kiosk is
-entered unless it says `locked: false`. The light filter (`filter`) and
+(ADR 43). The kiosk is carried as is, `locked` and `wifiAccess` included: a
+fleet kiosk is entered unless it says `locked: false`. Its local-only fields
+(`adminControls`, `brightness`, `volume`) are left out and listed. The light filter (`filter`) and
 `profile` are carried too; `fleet-body` refuses `profile: light`, which the
 device would refuse (`remote-light-unsupported`).
 

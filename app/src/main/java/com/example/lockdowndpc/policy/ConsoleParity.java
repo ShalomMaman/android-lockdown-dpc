@@ -107,8 +107,11 @@ public final class ConsoleParity {
                 + "localPolicy only, not in the v1 fleet body", "doc:kiosk.adminControls");
         // The kiosk sheet saves a network through the same Device Owner gateway as
         // wifi.networks; headless, the owner lists the network in the document.
-        put(r, KIOSK_WIFI, Kind.LATER, "kiosk Wi-Fi picker; headless, the network goes in wifi.networks, "
-                + "which stays local (no Wi-Fi password in a fleet policy)", "doc:wifi.networks");
+        // kiosk.wifiAccess "open" offers the same picker to anyone, without the PIN; that switch is
+        // part of the kiosk section, which a fleet policy carries.
+        put(r, KIOSK_WIFI, Kind.LATER, "kiosk Wi-Fi picker (PIN, or anyone with kiosk.wifiAccess open); "
+                + "headless, the network goes in wifi.networks, which stays local (no Wi-Fi password in a "
+                + "fleet policy)", "doc:wifi.networks");
         put(r, KIOSK_BRIGHTNESS, Kind.LATER, "kiosk.brightness: localPolicy only, not in the v1 fleet body",
                 "doc:kiosk.brightness");
         put(r, KIOSK_VOLUME, Kind.LATER, "kiosk.volume: localPolicy only, not in the v1 fleet body",

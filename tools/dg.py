@@ -69,6 +69,9 @@ MAX_APPS = 4
 MAX_TILES = 6
 # Sections a v1 fleet policy carries (docs/remote-contract/v1.schema.json, $defs/policy).
 FLEET_SECTIONS = ("apps", "systemControls", "homeFilter", "managementPins", "kiosk", "filter", "profile", "locale")
+# Kiosk fields only a local document sets ($defs/kiosk but not $defs/fleetKiosk). kiosk.wifiAccess
+# is not one of them: a fleet policy carries it.
+LOCAL_ONLY_KIOSK_FIELDS = ("adminControls", "brightness", "volume")
 
 
 class DgError(Exception):
@@ -428,6 +431,12 @@ def fleet_body(document: dict) -> dict:
     for section in FLEET_SECTIONS:
         if section in document:
             body[section] = document[section]
+    kiosk = body.get("kiosk")
+    if isinstance(kiosk, dict):
+        dropped = [field for field in LOCAL_ONLY_KIOSK_FIELDS if field in kiosk]
+        if dropped:
+            body["kiosk"] = {key: value for key, value in kiosk.items() if key not in dropped}
+            local_only += [f"kiosk.{field}" for field in dropped]
     if "apps" not in body:
         raise DgError("a fleet policy needs an apps section")
     if body.get("profile") == "light":
