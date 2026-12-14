@@ -32,7 +32,41 @@ public final class AuditLog {
     }
 
     public static synchronized void append(Context context, AuditEvent event, String text) {
+        if (Boolean.TRUE.equals(QUIET.get())) {
+            return;
+        }
         edit(preferences(context), event, text).apply();
+    }
+
+    /** Set on a thread running a PIN-less action past its daily log cap ({@link #runPinlessCapped}). */
+    private static final ThreadLocal<Boolean> QUIET = new ThreadLocal<>();
+
+    /**
+     * Runs {@code action}, a PIN-less action anyone can repeat, so that the entries
+     * it appends with {@link #append(Context, AuditEvent, String)} on this thread
+     * (such as a network save's own entry) reach the security log only while
+     * {@code event} has been counted fewer than {@code dailyLogCap} times this UTC
+     * day: past the cap repeating it can never push other entries out. Call
+     * {@link #recordPinlessLogged} with the same cap after it, which counts it.
+     * Entries persisted with {@link #appendCommitted} are never held back.
+     */
+    public static <T> T runPinlessCapped(Context context, AuditEvent event, int dailyLogCap,
+                                         java.util.function.Supplier<T> action) {
+        boolean quiet;
+        synchronized (AuditLog.class) {
+            quiet = pinlessCountToday(preferences(context), event, System.currentTimeMillis()) >= dailyLogCap;
+        }
+        Boolean outer = QUIET.get();
+        QUIET.set(quiet || Boolean.TRUE.equals(outer));
+        try {
+            return action.get();
+        } finally {
+            if (outer == null) {
+                QUIET.remove();
+            } else {
+                QUIET.set(outer);
+            }
+        }
     }
 
     /**

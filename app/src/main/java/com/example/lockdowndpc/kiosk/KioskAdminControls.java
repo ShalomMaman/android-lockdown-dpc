@@ -209,7 +209,10 @@ public final class KioskAdminControls {
                 // nobody can break the school network by typing a wrong one.
                 outcome = new KioskWifi.Outcome(false, KioskWifi.MANAGED_NETWORK);
             } else {
-                outcome = KioskWifi.add(context, network, passphrase);
+                // The save audits itself too: past the day's cap that entry is held
+                // back with this one, so the save cannot flood the security log either.
+                outcome = AuditLog.runPinlessCapped(context, AuditEvent.KIOSK_WIFI_OPEN,
+                        OpenWifi.DAILY_LOG_CAP, () -> KioskWifi.add(context, network, passphrase));
             }
         }
         KioskWifi.Security security = network == null ? null : network.security();

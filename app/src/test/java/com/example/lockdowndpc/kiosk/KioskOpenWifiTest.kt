@@ -15,6 +15,8 @@ import com.example.lockdowndpc.admin.LockdownAdminReceiver
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
 import com.example.lockdowndpc.policy.AuditEvent
 import com.example.lockdowndpc.policy.AuditLog
+import com.example.lockdowndpc.wifi.SecurityAwareFakeWifi
+import com.example.lockdowndpc.wifi.WifiNetworkSpec
 import com.example.lockdowndpc.policy.ManagementModeFixture
 import com.example.lockdowndpc.policy.ManagementModeStore
 import com.example.lockdowndpc.policy.RemotePolicyRuntime
@@ -172,11 +174,23 @@ class KioskOpenWifiTest {
     @Test
     fun repeatedOpenAddsCannotPushTheSecurityLogOut() {
         AuditLog.append(context, AuditEvent.PIN_SET, "earlier PIN event")
+        // The real save path, which writes its own Wi-Fi entry for every save.
+        val wifi = SecurityAwareFakeWifi()
+        KioskWifi.install { ctx, network, _ ->
+            added += network.ssid()
+            KioskWifi.saveFromSheet(ctx, wifi, WifiNetworkSpec(network.ssid(), WifiNetworkSpec.Security.NONE, false), null)
+            KioskWifi.Outcome(true, "added")
+        }
         val network = KioskWifi.Network("Cafe", KioskWifi.Security.OPEN, false)
         repeat(25) { KioskAdminControls.addWhileOpen(context, network, "") { true } }
         assertEquals(25, added.size)
-        // The day's first ones are in the security log in full; the rest only count.
+        // The day's first ones are in the security log in full, with their saves'
+        // own entries; the rest only count.
         assertEquals(OpenWifi.DAILY_LOG_CAP, openEntries())
+        assertEquals(OpenWifi.DAILY_LOG_CAP, wifiEntries())
+        // Outside a PIN-less action the save's entry is written as before.
+        KioskWifi.saveFromSheet(context, wifi, WifiNetworkSpec("Hall", WifiNetworkSpec.Security.NONE, false), null)
+        assertEquals(OpenWifi.DAILY_LOG_CAP + 1, wifiEntries())
         val audit = AuditLog.formatted(context)
         assertTrue(audit, audit.contains("earlier PIN event"))
         assertTrue(audit, audit.contains("25"))
@@ -221,6 +235,10 @@ class KioskOpenWifiTest {
             host.networkStatus.performClick()
             assertFalse(host.adminSheet.openShowing())
         }
+    }
+
+    private fun wifiEntries(): Int = AuditLog.codes(context).count {
+        it.code() == AuditEvent.WIFI_NETWORK_CHANGED.code() || it.code() == AuditEvent.WIFI_NETWORK_UNVERIFIED.code()
     }
 
     private fun openEntries(): Int =
