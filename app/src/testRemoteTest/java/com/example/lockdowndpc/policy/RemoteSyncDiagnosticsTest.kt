@@ -105,6 +105,31 @@ class RemoteSyncDiagnosticsTest {
         assertFalse(ran.get())
     }
 
+    @Test fun everyPolicyThreadCallTheJobMakesIsBounded() {
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val saved = RemotePolicyRuntime.syncPolicyWaitMs
+        RemotePolicyRuntime.syncPolicyWaitMs = 100L
+        PolicyReconciliationCoordinator.runOnPolicyThread { started.countDown(); release.await() }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            // Before every sync, and in the sync's own finally/error paths.
+            for (call in listOf<() -> Unit>(
+                { RemotePolicyRuntime.keySetServers(context) },
+                { RemotePolicyRuntime.recordSyncError(context, "x") },
+                { RemotePolicyRuntime.prepareSync(context) },
+            )) {
+                val error = runCatching(call).exceptionOrNull()
+                assertTrue(error is PolicyReconciliationCoordinator.PolicyThreadTimeoutException)
+                assertEquals("policy-thread-timeout", RemoteClientCycle.failureCode(error as Exception))
+            }
+        } finally {
+            release.countDown()
+            RemotePolicyRuntime.syncPolicyWaitMs = saved
+            PolicyReconciliationCoordinator.callOnPolicyThread { Unit }
+        }
+    }
+
     @Test fun anIdlePolicyThreadAnswersWithinTheBound() {
         assertEquals(7, PolicyReconciliationCoordinator.callOnPolicyThread({ 7 }, 5_000L))
     }

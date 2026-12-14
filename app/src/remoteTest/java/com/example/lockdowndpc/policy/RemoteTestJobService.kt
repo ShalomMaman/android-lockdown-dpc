@@ -33,8 +33,9 @@ class RemoteTestJobService : JobService() {
             RemoteSyncDiagnostics.attempt(this, "not-eligible-$it")
             return false
         }
-        // Report only: a run blocked this long is waiting on the shared policy thread, which
-        // a second executor would wait on too. The sync path bounds that wait itself.
+        // Report only: a run blocked this long is waiting on the shared policy thread, which a
+        // second executor would wait on too. Every policy-thread call a job makes is bounded
+        // (RemotePolicyRuntime.syncPolicyWaitMs), so a run ends with policy-thread-timeout.
         RemoteJobWatchdog.check(SystemClock.elapsedRealtime())?.let { RemoteSyncDiagnostics.attempt(this, it) }
         val cancelled = AtomicBoolean(false)
         cancellations.put(params.jobId, cancelled)?.set(true)
@@ -136,18 +137,25 @@ internal object RemoteTestScheduler {
 
     fun schedule(context: Context) = schedule(context, includeImmediate = true)
 
-    fun refreshPeriodic(context: Context) = schedule(context, includeImmediate = false)
+    /** From the job: bounded, and a busy policy thread only skips this refresh (the next job retries). */
+    fun refreshPeriodic(context: Context) {
+        try {
+            schedule(context, includeImmediate = false, timeoutMillis = RemotePolicyRuntime.syncPolicyWaitMs)
+        } catch (_: PolicyReconciliationCoordinator.PolicyThreadTimeoutException) {
+            RemoteSyncDiagnostics.attempt(context, "policy-thread-timeout")
+        }
+    }
 
-    private fun schedule(context: Context, includeImmediate: Boolean) {
+    private fun schedule(context: Context, includeImmediate: Boolean, timeoutMillis: Long = 0L) {
         if (!eligible(context)) return
-        PolicyReconciliationCoordinator.callOnPolicyThread {
+        PolicyReconciliationCoordinator.callOnPolicyThread({
             if (!eligible(context)) return@callOnPolicyThread
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return@callOnPolicyThread
             updatePeriodic(context, scheduler, RemotePolicyRuntime.committedPullMinutes(context))
             if (includeImmediate && scheduler.getPendingJob(IMMEDIATE) == null) {
                 submit(scheduler, job(context, periodic = false))
             }
-        }
+        }, timeoutMillis)
     }
 
     internal fun updatePeriodic(context: Context, scheduler: JobScheduler, pullMinutes: Long?) {

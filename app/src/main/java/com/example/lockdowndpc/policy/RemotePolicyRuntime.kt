@@ -121,7 +121,8 @@ internal object RemotePolicyRuntime {
     }
 
     /** The verified key set's ordered server list, primary first; empty before enrolment. */
-    fun keySetServers(context: Context): List<String> = onRemoteThread(context, emptyList(), revoke = false) {
+    fun keySetServers(context: Context): List<String> =
+        onRemoteThread(context, emptyList(), revoke = false, timeoutMillis = syncPolicyWaitMs) {
         if (engine.failure != null) emptyList() else engine.state.trust?.servers().orEmpty()
     }
 
@@ -194,10 +195,10 @@ internal object RemotePolicyRuntime {
 
     /**
      * [blocked] receives a fixed code for every way out without a request (#233). A policy
-     * thread that stays busy past [SYNC_POLICY_WAIT_MS] throws PolicyThreadTimeoutException.
+     * thread that stays busy past [syncPolicyWaitMs] throws PolicyThreadTimeoutException.
      */
     fun prepareSync(context: Context, blocked: (String) -> Unit = {}): SyncRequest? =
-        onRemoteThread(context, null, timeoutMillis = SYNC_POLICY_WAIT_MS, blockedBy = blocked) {
+        onRemoteThread(context, null, timeoutMillis = syncPolicyWaitMs, blockedBy = blocked) {
             val generation = engine.state.generation()
             if (!engine.needsAdminRelock(now(context)) &&
                 (generation == null || engine.state.verified != generation)
@@ -220,18 +221,22 @@ internal object RemotePolicyRuntime {
             SyncRequest(exchange, RemoteClientWire.syncBody(exchange, engine.state, report))
         }
 
-    /** How long a sync waits for the shared policy thread before giving up with a code. */
-    const val SYNC_POLICY_WAIT_MS = 3 * 60_000L
+    /**
+     * How long each policy-thread call on the sync path waits before giving up with
+     * policy-thread-timeout. Every call the job makes is bounded, so a wedged policy thread
+     * cannot hold the job executor (#233). Tests shorten it.
+     */
+    @Volatile internal var syncPolicyWaitMs = 3 * 60_000L
 
     fun discardExchange(context: Context, exchange: RemoteSync.Exchange) {
-        onRemoteThread(context, Unit, revoke = false) { sync?.discard(exchange) }
+        onRemoteThread(context, Unit, revoke = false, timeoutMillis = syncPolicyWaitMs) { sync?.discard(exchange) }
     }
 
     fun committedPullMinutes(context: Context): Long? =
         onRemoteThread(context, null, resumeMode = false, revoke = false) { engine.committedPullMinutes() }
 
     fun recordSyncError(context: Context, code: String) {
-        onRemoteThread(context, Unit, resumeMode = false, revoke = false) {
+        onRemoteThread(context, Unit, resumeMode = false, revoke = false, timeoutMillis = syncPolicyWaitMs) {
             syncErrors = (syncErrors + code).distinct()
         }
     }
@@ -239,7 +244,7 @@ internal object RemotePolicyRuntime {
     /** Apply an arrived response through the live exchange and its journal, even if the job stopped. */
     fun receiveAndApply(
         context: Context, exchange: RemoteSync.Exchange, reply: RemoteClientWire.SyncReply,
-    ): SyncResult = onRemoteThread(context, SyncResult(retry = true), timeoutMillis = SYNC_POLICY_WAIT_MS) {
+    ): SyncResult = onRemoteThread(context, SyncResult(retry = true), timeoutMillis = syncPolicyWaitMs) {
         val previous = engine.state
         val response = receive(context, exchange, reply.nonce, reply.documents)
         syncErrors = listOfNotNull(response.failure?.code) +

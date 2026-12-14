@@ -64,8 +64,10 @@ internal fun RemoteConsole(onSecureScreen: (Boolean) -> Unit, openRecoveryEntry:
         refreshing = true
         scope.launch {
             try {
-                val latest = withContext(Dispatchers.IO) { RemotePolicyRuntime.reanchorStatus(context) }
+                // Diagnostics first: they are plain prefs, and they matter most when the policy
+                // thread is stuck and the status call below waits on it.
                 diagnostics = withContext(Dispatchers.IO) { RemoteSyncDiagnostics.read(context) }
+                val latest = withContext(Dispatchers.IO) { RemotePolicyRuntime.reanchorStatus(context) }
                 if (!busy) {
                     if (latest.reason != status.reason) showingRecovery = RemoteReanchor.supports(latest.reason)
                     status = latest
