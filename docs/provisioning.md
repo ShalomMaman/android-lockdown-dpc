@@ -46,11 +46,24 @@ the old ID cannot be updated to the new one and must be re-enrolled (see
 | --- | --- | --- | --- |
 | Pilot / development | `./gradlew assembleRelease`, `-I gradle/pilot-update.init.gradle.kts`, or the `publish-pilot-release` workflow | `il.co.shalommaman.deviceguard` | `il.co.shalommaman.deviceguard/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
 | Production (not published yet) | only with `-I gradle/production.init.gradle.kts` | `il.co.shalommaman.deviceguard` | same |
+| Remote-test lab build | `./gradlew assembleRemoteTest` (lab signer; update channel only with the `deviceGuardRemoteTest*` settings) | `il.co.shalommaman.deviceguard.remotetest` | `il.co.shalommaman.deviceguard.remotetest/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
 | Retired (0.6.0 and earlier) | — | `com.example.lockdowndpc` | `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
 
 Pilot and production differ by signing certificate and by
 `BuildConfig.PRODUCTION_PROFILE`, not by ID. Check what is installed with
 `adb shell pm list packages | grep -E 'lockdowndpc|deviceguard'` if unsure.
+The remote-test build is a separate app with its own signer. It can never
+update to or from the others.
+
+**Remote-test tablets that must be updatable.** A remote-test tablet takes
+over-the-air updates only if the APK in its QR was built with the remote-test
+update channel, and with the durable keystore and signer pin that every later
+update will use. See
+[secure-updates.md, Remote-test channel](secure-updates.md#remote-test-channel).
+Otherwise every fix needs a factory reset. Remote enrolment cannot choose an
+update ring: the QR refuses `--update-ring` and `--update-delay-hours` with
+remote enrolment, so these tablets stay in the `general` ring. They install a
+version 24 hours after its manifest was signed.
 
 The source namespace stays `com.example.lockdowndpc` while the application ID
 differs, so the receiver class lives in a **different package name from the

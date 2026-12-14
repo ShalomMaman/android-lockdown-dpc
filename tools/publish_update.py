@@ -77,6 +77,27 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--apksigner", type=Path, help="Explicit apksigner binary")
     parser.add_argument("--dexdump", type=Path, help="Explicit dexdump binary")
     parser.add_argument("--force", action="store_true", help="Atomically replace an existing output")
+    parser.add_argument(
+        "--remote-test",
+        action="store_true",
+        help=(
+            "Publish a remote-test (lab) APK: require the .remotetest package and an embedded "
+            "channel bound to the approved metadata key, instead of the release hardening check"
+        ),
+    )
+    parser.add_argument(
+        "--previous-manifest",
+        type=Path,
+        help=(
+            "The manifest devices read now. The APK versionCode must be above its versionCode. "
+            "Required with --remote-test unless --first-release"
+        ),
+    )
+    parser.add_argument(
+        "--first-release",
+        action="store_true",
+        help="With --remote-test: nothing has been published on this channel yet",
+    )
     return parser.parse_args(argv)
 
 
@@ -210,6 +231,134 @@ def verify_release_hardening(apk: Path, aapt2: Path, dexdump: Path) -> None:
         zlib.error,
     ) as exc:
         raise PublishError(f"release APK verification failed: {exc}") from exc
+
+
+REMOTE_TEST_SUFFIX = ".remotetest"
+
+
+def verify_remote_test_build(
+    apk: Path,
+    aapt2: Path,
+    dexdump: Path,
+    package_name: str,
+    expected_metadata_key_sha256: str,
+) -> None:
+    """Check a remote-test APK in place of the release hardening, which refuses it by design.
+
+    The release gate (verify_release_apk.py) stays unchanged and still rejects every
+    .remotetest package. This path accepts only that package, and only when the
+    candidate keeps a working update channel bound to the approved metadata key:
+    otherwise a tablet that installs it could never be updated again.
+    """
+    import verify_pilot_apk
+    import verify_release_apk
+
+    if not package_name.endswith(REMOTE_TEST_SUFFIX):
+        raise PublishError(f"--remote-test requires a {REMOTE_TEST_SUFFIX} package, found {package_name}")
+    try:
+        xmltree = subprocess.check_output(
+            [str(aapt2), "dump", "xmltree", str(apk), "--file", "AndroidManifest.xml"], text=True,
+        )
+        application = [
+            attributes
+            for _, tag, attributes in verify_release_apk.manifest_elements(xmltree)
+            if tag == "application"
+        ]
+        fields = verify_pilot_apk.read_compiled_build_config(apk, dexdump)
+    except (
+        verify_pilot_apk.VerificationError,
+        subprocess.SubprocessError,
+        OSError,
+        ValueError,
+    ) as exc:
+        raise PublishError(f"remote-test APK verification failed: {exc}") from exc
+    if len(application) != 1:
+        raise PublishError("remote-test APK manifest must have exactly one application")
+    for attribute in ("debuggable", "testOnly"):
+        value = application[0].get(attribute)
+        if value is not None and not verify_release_apk.is_false(value):
+            raise PublishError(f"remote-test APK enables {attribute}")
+    if fields.get("REMOTE_ENROLMENT_ENABLED") != "true":
+        raise PublishError("APK is not a remote-test build (compiled REMOTE_ENROLMENT_ENABLED is not true)")
+    manifest_url = fields.get("UPDATE_MANIFEST_URL", "")
+    public_key = fields.get("UPDATE_PUBLIC_KEY", "")
+    if not manifest_url or not public_key:
+        raise PublishError(
+            "remote-test APK has no update channel: a tablet that installs it could never update again"
+        )
+    try:
+        validate_https_url(manifest_url)
+    except PublishError as exc:
+        raise PublishError("remote-test APK embeds an unclean update manifest URL") from exc
+    try:
+        public_key_der = base64.b64decode(public_key, validate=True)
+    except ValueError as exc:
+        raise PublishError("remote-test APK embeds an invalid update public key") from exc
+    if hashlib.sha256(public_key_der).hexdigest() != expected_metadata_key_sha256:
+        raise PublishError(
+            "remote-test APK embeds a different update public key than the approved metadata key: "
+            "tablets that install it would refuse every later manifest"
+        )
+
+
+def previous_payload(manifest: Path) -> dict[str, object]:
+    """Payload of an already published envelope (the operator's own file).
+
+    Only versionCode and the APK binding are read; the signature was checked
+    when that envelope was published.
+    """
+    try:
+        envelope = json.loads(manifest.read_text(encoding="utf-8"))
+        encoded = envelope["payload"]
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        version_code = payload["versionCode"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise PublishError(f"cannot read versionCode from the previous manifest: {manifest}") from exc
+    if not isinstance(version_code, int) or isinstance(version_code, bool) or version_code <= 0:
+        raise PublishError(f"previous manifest has an invalid versionCode: {manifest}")
+    return payload
+
+
+def require_version_above_previous(
+    args: argparse.Namespace,
+    version_code: int,
+    apk_sha256: str,
+    apk_size: int,
+    apk_url: str,
+) -> None:
+    """Refuse an envelope devices would ignore, but allow renewing the current one.
+
+    A higher versionCode is a new release. The same versionCode is accepted only
+    as a renewal of exactly the published APK (same hash, size and URL), so an
+    expiring manifest can be re-signed without a rebuild. Anything else is refused.
+    """
+    previous = getattr(args, "previous_manifest", None)
+    first = getattr(args, "first_release", False)
+    if previous is not None and first:
+        raise PublishError("--previous-manifest and --first-release are mutually exclusive")
+    if previous is None:
+        if getattr(args, "remote_test", False) and not first:
+            raise PublishError(
+                "--remote-test needs --previous-manifest (the manifest devices read now) "
+                "or --first-release"
+            )
+        return
+    payload = previous_payload(previous.expanduser().resolve())
+    published = payload["versionCode"]
+    if version_code > published:
+        return
+    renewal = (
+        version_code == published
+        and payload.get("apkSha256") == apk_sha256
+        and payload.get("apkSize") == apk_size
+        and payload.get("apkUrl") == apk_url
+    )
+    if not renewal:
+        raise PublishError(
+            f"APK versionCode {version_code} is not above the published versionCode {published}, "
+            "and it is not a renewal of exactly the published APK (same hash, size and URL): "
+            "devices would ignore it. Raise the versionCode and rebuild"
+        )
 
 
 def sha256_and_size(path: Path) -> tuple[str, int]:
@@ -393,11 +542,11 @@ def publish(args: argparse.Namespace, now_epoch_seconds: int | None = None) -> d
         find_android_build_tool("apksigner", args.apksigner),
         expected_signer_sha256,
     )
-    verify_release_hardening(
-        apk,
-        aapt2,
-        find_android_build_tool("dexdump", getattr(args, "dexdump", None)),
-    )
+    dexdump = find_android_build_tool("dexdump", getattr(args, "dexdump", None))
+    if getattr(args, "remote_test", False):
+        verify_remote_test_build(apk, aapt2, dexdump, package_name, expected_metadata_key_sha256)
+    else:
+        verify_release_hardening(apk, aapt2, dexdump)
     actual_metadata_key_sha256 = metadata_public_key_sha256(
         private_key,
         args.key_passphrase_env,
@@ -405,6 +554,7 @@ def publish(args: argparse.Namespace, now_epoch_seconds: int | None = None) -> d
     if actual_metadata_key_sha256 != expected_metadata_key_sha256:
         raise PublishError("metadata private key does not match the approved public-key SHA-256")
     apk_sha256, apk_size = sha256_and_size(apk)
+    require_version_above_previous(args, version_code, apk_sha256, apk_size, apk_url)
     now = int(time.time()) if now_epoch_seconds is None else now_epoch_seconds
     payload = canonical_payload(
         package_name,

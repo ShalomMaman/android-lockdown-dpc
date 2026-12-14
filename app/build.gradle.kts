@@ -1,3 +1,14 @@
+import java.net.URI
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import java.util.Locale
 import javax.inject.Inject
 
 plugins {
@@ -8,15 +19,49 @@ plugins {
 fun String.asBuildConfigString(): String =
     "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
+// Remote-test update channel (docs/secure-updates.md#remote-test-channel). Only the
+// remoteTest build type reads these settings, as Gradle properties or environment
+// variables (a property wins); blank counts as unset. Debug and release never read
+// them, so they stay channel-disabled whatever the environment holds.
+fun remoteTestSetting(property: String, environment: String): String =
+    providers.gradleProperty(property).orElse(providers.environmentVariable(environment))
+        .orNull?.trim().orEmpty()
+
+val remoteTestUpdateManifestUrl = remoteTestSetting(
+    "deviceGuardRemoteTestUpdateManifestUrl", "DEVICE_GUARD_REMOTE_TEST_UPDATE_MANIFEST_URL")
+val remoteTestUpdatePublicKey = remoteTestSetting(
+    "deviceGuardRemoteTestUpdatePublicKey", "DEVICE_GUARD_REMOTE_TEST_UPDATE_PUBLIC_KEY")
+// SHA-256 of the remote-test APK signing certificate. Required with the channel:
+// an update installs in place only under the signer of the enrolled APK.
+val remoteTestApkSignerSha256 = remoteTestSetting(
+    "deviceGuardRemoteTestApkSignerSha256", "DEVICE_GUARD_REMOTE_TEST_APK_SIGNER_SHA256")
+    .replace(":", "").lowercase(Locale.ROOT)
+// Raises only the remoteTest versionCode above defaultConfig, so a remote-test
+// update can ship without a pilot version bump.
+val remoteTestVersionCode = remoteTestSetting(
+    "deviceGuardRemoteTestVersionCode", "DEVICE_GUARD_REMOTE_TEST_VERSION_CODE")
+// A durable keystore outside the checkout. The default below is per clone.
+val remoteTestKeystorePath = remoteTestSetting(
+    "deviceGuardRemoteTestKeystore", "DEVICE_GUARD_REMOTE_TEST_KEYSTORE")
+
 // Keep the bench identity stable across clean builds. This throwaway signer
 // is independent of both debug and the externally configured pilot signer.
-val remoteTestKeystore = rootProject.file(".gradle/device-guard-remote-test.p12")
+// With the update channel on, the keystore is fleet-critical: every later update
+// must be signed by it (docs/secure-updates.md#remote-test-channel).
+val remoteTestKeystore = if (remoteTestKeystorePath.isEmpty()) {
+    rootProject.file(".gradle/device-guard-remote-test.p12")
+} else {
+    file(remoteTestKeystorePath)
+}
 val generateRemoteTestSigner by tasks.registering(Exec::class) {
     // A local copy keeps these closures free of the script object, which the
     // configuration cache cannot serialize.
     val keystore = remoteTestKeystore
+    // Never mint a key at an explicit path: a missing durable keystore is an error
+    // (verifyRemoteTestUpdateChannel), not a reason to start a new signer.
+    val generate = remoteTestKeystorePath.isEmpty()
     outputs.file(keystore)
-    onlyIf { !keystore.exists() }
+    onlyIf { generate && !keystore.exists() }
     doFirst { keystore.parentFile.mkdirs() }
     commandLine(
         File(System.getProperty("java.home"), "bin/keytool"), "-genkeypair",
@@ -95,7 +140,8 @@ android {
         // now share. Only gradle/production-identity.gradle turns it on.
         buildConfigField("boolean", "PRODUCTION_PROFILE", "false")
         // Update channels are an explicit build choice. Ordinary builds never
-        // consume ambient properties or environment variables.
+        // consume ambient properties or environment variables; only the remoteTest
+        // build type reads its own deviceGuardRemoteTest* settings (see below).
         buildConfigField("String", "UPDATE_MANIFEST_URL", "".asBuildConfigString())
         buildConfigField("String", "UPDATE_PUBLIC_KEY", "".asBuildConfigString())
     }
@@ -139,8 +185,13 @@ android {
             isDebuggable = false
             signingConfig = signingConfigs.getByName("remoteTest")
             buildConfigField("boolean", "REMOTE_ENROLMENT_ENABLED", "true")
-            buildConfigField("String", "UPDATE_MANIFEST_URL", "".asBuildConfigString())
-            buildConfigField("String", "UPDATE_PUBLIC_KEY", "".asBuildConfigString())
+            // Empty unless both channel settings are given; verifyRemoteTestUpdateChannel
+            // refuses half a channel or a malformed one before any remoteTest build.
+            val channelOn = remoteTestUpdateManifestUrl.isNotEmpty() && remoteTestUpdatePublicKey.isNotEmpty()
+            buildConfigField("String", "UPDATE_MANIFEST_URL",
+                (if (channelOn) remoteTestUpdateManifestUrl else "").asBuildConfigString())
+            buildConfigField("String", "UPDATE_PUBLIC_KEY",
+                (if (channelOn) remoteTestUpdatePublicKey else "").asBuildConfigString())
         }
     }
 
@@ -222,6 +273,113 @@ androidComponents {
             }
         }
         tasks.matching { it.name == "pre${capitalized}Build" }.configureEach { dependsOn(gateCheck) }
+    }
+}
+
+// Problems with the remote-test channel settings, found at configuration time but
+// reported only when a remoteTest build runs, so debug and release are unaffected.
+fun remoteTestUpdateChannelProblems(): List<String> {
+    val problems = mutableListOf<String>()
+    val url = remoteTestUpdateManifestUrl
+    val key = remoteTestUpdatePublicKey
+    if (url.isEmpty() != key.isEmpty()) {
+        problems += "The remote-test update channel needs both deviceGuardRemoteTestUpdateManifestUrl " +
+            "(DEVICE_GUARD_REMOTE_TEST_UPDATE_MANIFEST_URL) and deviceGuardRemoteTestUpdatePublicKey " +
+            "(DEVICE_GUARD_REMOTE_TEST_UPDATE_PUBLIC_KEY), or neither. Only " +
+            (if (url.isEmpty()) "the public key" else "the manifest URL") + " is set."
+    }
+    if (url.isNotEmpty()) {
+        val clean = try {
+            val uri = URI(url)
+            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() &&
+                uri.userInfo == null && uri.fragment == null && uri.rawQuery == null
+        } catch (_: Exception) {
+            false
+        }
+        if (!clean) problems += "Remote-test update manifest URL must be a clean HTTPS URL (no credentials, query or fragment)."
+    }
+    if (key.isNotEmpty()) {
+        val p256 = try {
+            val parsed = KeyFactory.getInstance("EC").generatePublic(
+                X509EncodedKeySpec(Base64.getDecoder().decode(key)))
+            val expected = AlgorithmParameters.getInstance("EC").apply {
+                init(ECGenParameterSpec("secp256r1"))
+            }.getParameterSpec(ECParameterSpec::class.java)
+            parsed is ECPublicKey && parsed.params.curve == expected.curve &&
+                parsed.params.generator == expected.generator && parsed.params.order == expected.order &&
+                parsed.params.cofactor == expected.cofactor
+        } catch (_: Exception) {
+            false
+        }
+        if (!p256) problems += "Remote-test update public key must be a Base64 DER (X.509) EC P-256 public key."
+    }
+    if (url.isNotEmpty() && key.isNotEmpty() && remoteTestApkSignerSha256.isEmpty()) {
+        problems += "The remote-test update channel needs deviceGuardRemoteTestApkSignerSha256 " +
+            "(DEVICE_GUARD_REMOTE_TEST_APK_SIGNER_SHA256): the SHA-256 of the enrolled APK's signing certificate."
+    }
+    // The default keystore lives in this checkout and dies with it; tablets enrolled
+    // under it could then never take a fix without a factory reset.
+    if (url.isNotEmpty() && key.isNotEmpty() && remoteTestKeystorePath.isEmpty()) {
+        problems += "The remote-test update channel needs deviceGuardRemoteTestKeystore " +
+            "(DEVICE_GUARD_REMOTE_TEST_KEYSTORE): a durable, backed-up keystore outside the checkout."
+    }
+    // Without an explicit, raised versionCode a channel build silently reuses the source
+    // versionCode and enrolled tablets see no update.
+    if (url.isNotEmpty() && key.isNotEmpty() && remoteTestVersionCode.isEmpty()) {
+        problems += "The remote-test update channel needs deviceGuardRemoteTestVersionCode " +
+            "(DEVICE_GUARD_REMOTE_TEST_VERSION_CODE), above every versionCode already published or enrolled."
+    }
+    if (remoteTestApkSignerSha256.isNotEmpty() && !Regex("[0-9a-f]{64}").matches(remoteTestApkSignerSha256)) {
+        problems += "deviceGuardRemoteTestApkSignerSha256 must be 64 hexadecimal digits (colons allowed)."
+    }
+    if (remoteTestVersionCode.isNotEmpty()) {
+        val code = remoteTestVersionCode.toLongOrNull()
+        if (!Regex("[1-9][0-9]{0,9}").matches(remoteTestVersionCode) || code == null ||
+            code > 2_100_000_000L || code <= android.defaultConfig.versionCode!!.toLong()
+        ) {
+            problems += "deviceGuardRemoteTestVersionCode must be above the source versionCode " +
+                "(${android.defaultConfig.versionCode}) and at most 2100000000."
+        }
+    }
+    if (remoteTestKeystorePath.isNotEmpty() && !remoteTestKeystore.isFile) {
+        problems += "Remote-test keystore not found: $remoteTestKeystore. An explicit keystore is never generated."
+    }
+    return problems
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("remoteTest")) { variant ->
+        remoteTestVersionCode.toIntOrNull()
+            ?.takeIf { it > android.defaultConfig.versionCode!! }
+            ?.let { code -> variant.outputs.forEach { it.versionCode.set(code) } }
+        // Plain values only: the configuration cache cannot serialize the script object.
+        val problems = remoteTestUpdateChannelProblems()
+        val keystore = remoteTestKeystore
+        val expectedSigner = remoteTestApkSignerSha256
+        val channelOn = remoteTestUpdateManifestUrl.isNotEmpty() && remoteTestUpdatePublicKey.isNotEmpty()
+        val gate = tasks.register("verifyRemoteTestUpdateChannel") {
+            group = "verification"
+            description = "Refuses a half, malformed or wrongly signed remote-test update channel."
+            dependsOn(generateRemoteTestSigner)
+            doLast {
+                if (problems.isNotEmpty()) throw GradleException(problems.joinToString("\n"))
+                if (expectedSigner.isEmpty()) return@doLast
+                val store = KeyStore.getInstance("PKCS12")
+                keystore.inputStream().use { store.load(it, "android".toCharArray()) }
+                val certificate = store.getCertificate("remote-test")
+                    ?: throw GradleException("Remote-test keystore $keystore has no remote-test key.")
+                val observed = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+                    .joinToString("") { "%02x".format(it) }
+                if (observed != expectedSigner) {
+                    throw GradleException(
+                        "Remote-test keystore $keystore signs with certificate SHA-256 $observed, not the " +
+                            "expected $expectedSigner. Tablets enrolled with the expected signer cannot " +
+                            "install this APK as an update. Use the keystore of the enrolled APK.")
+                }
+                if (channelOn) logger.lifecycle("Remote-test update channel ON, APK signer $observed")
+            }
+        }
+        tasks.matching { it.name == "preRemoteTestBuild" }.configureEach { dependsOn(gate) }
     }
 }
 

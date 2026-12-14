@@ -12,6 +12,13 @@ release names and workflow outputs. It never reads private key material.
 
 `publish_update.py` creates the compact, signed JSON envelope consumed by the Maakeh updater. It reads package and version metadata from the APK with `aapt2`, calculates SHA-256 and size by streaming the file, and asks OpenSSL to sign only the canonical payload with `SHA256withECDSA`.
 
+For the remote-test lab build, pass `--remote-test`. It replaces the release
+hardening check, which refuses lab APKs. Instead it requires the `.remotetest`
+package, a non-debuggable APK, and an embedded update channel bound to the
+approved metadata key. `remote_test_channel_check.py` exercises the remote-test
+build switch and this path end to end with throwaway keys. See
+[`docs/secure-updates.md`](../docs/secure-updates.md#remote-test-channel).
+
 The tool requires Python 3, OpenSSL, Android SDK Build Tools (`aapt2` and `apksigner`), and a working Java runtime for `apksigner`. Set `JAVA_HOME` when Java is not available system-wide.
 
 The EC private key must live outside the repository. The tool never copies it into the envelope, prints it, or passes its contents on the command line. Do not generate or store production keys in this directory.

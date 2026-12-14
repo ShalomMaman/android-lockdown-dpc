@@ -1368,7 +1368,9 @@ Hardware validation is pending. Use a factory-reset lab device and a
 setup wizard covered by Group Q. Build `assembleRemoteTest` and run
 `verifyRemoteTestIsolation` in Android CI. The artifact has package
 `il.co.shalommaman.deviceguard.remotetest` and a separately generated test signer.
-Use the same test signer throughout the drill.
+Use the same test signer throughout the drill. To update lab tablets without a reset, build it with the
+[remote-test update channel](secure-updates.md#remote-test-channel), which pins
+that signer.
 
 1. Configure the reference test server for that package and the APK signer
    fingerprint. Prepare its Android attestation roots, fresh revocation data,
