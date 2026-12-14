@@ -85,6 +85,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             "channel bound to the approved metadata key, instead of the release hardening check"
         ),
     )
+    parser.add_argument(
+        "--previous-manifest",
+        type=Path,
+        help=(
+            "The manifest devices read now. The APK versionCode must be above its versionCode. "
+            "Required with --remote-test unless --first-release"
+        ),
+    )
+    parser.add_argument(
+        "--first-release",
+        action="store_true",
+        help="With --remote-test: nothing has been published on this channel yet",
+    )
     return parser.parse_args(argv)
 
 
@@ -288,6 +301,40 @@ def verify_remote_test_build(
         )
 
 
+def previous_version_code(manifest: Path) -> int:
+    """versionCode of an already published envelope (the operator's own file)."""
+    try:
+        envelope = json.loads(manifest.read_text(encoding="utf-8"))
+        encoded = envelope["payload"]
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        version_code = payload["versionCode"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise PublishError(f"cannot read versionCode from the previous manifest: {manifest}") from exc
+    if not isinstance(version_code, int) or isinstance(version_code, bool) or version_code <= 0:
+        raise PublishError(f"previous manifest has an invalid versionCode: {manifest}")
+    return version_code
+
+
+def require_version_above_previous(args: argparse.Namespace, version_code: int) -> None:
+    previous = getattr(args, "previous_manifest", None)
+    first = getattr(args, "first_release", False)
+    if previous is not None and first:
+        raise PublishError("--previous-manifest and --first-release are mutually exclusive")
+    if previous is None:
+        if getattr(args, "remote_test", False) and not first:
+            raise PublishError(
+                "--remote-test needs --previous-manifest (the manifest devices read now) "
+                "or --first-release"
+            )
+        return
+    published = previous_version_code(previous.expanduser().resolve())
+    if version_code <= published:
+        raise PublishError(
+            f"APK versionCode {version_code} is not above the published versionCode {published}: "
+            "devices would ignore it. Raise the versionCode and rebuild"
+        )
+
+
 def sha256_and_size(path: Path) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
@@ -464,6 +511,7 @@ def publish(args: argparse.Namespace, now_epoch_seconds: int | None = None) -> d
         )
     if version_code <= 0:
         raise PublishError("APK versionCode must be positive")
+    require_version_above_previous(args, version_code)
     verify_apk_signer(
         apk,
         find_android_build_tool("apksigner", args.apksigner),

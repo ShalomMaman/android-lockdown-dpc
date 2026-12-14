@@ -6,7 +6,8 @@ key (openssl) and a remote-test keystore (keytool). Never use either for a
 real channel. The check proves that:
 
 * a remoteTest build with half a channel, a malformed key, no signer pin, a
-  wrong signer pin or a missing explicit keystore fails before building;
+  wrong signer pin, the clone-local keystore, no versionCode or a missing
+  explicit keystore fails before building;
 * a debug build ignores the remote-test settings;
 * a complete channel compiles the exact URL and key into the remoteTest APK,
   with the pinned signer and the raised versionCode;
@@ -137,6 +138,15 @@ def main() -> int:
         )
         expect_failure("no signer pin", without("deviceGuardRemoteTestApkSignerSha256"), "SIGNER_SHA256")
         expect_failure(
+            "channel on the clone-local keystore",
+            without("deviceGuardRemoteTestKeystore"),
+            "DEVICE_GUARD_REMOTE_TEST_KEYSTORE",
+        )
+        expect_failure(
+            "channel without a versionCode", without("deviceGuardRemoteTestVersionCode"),
+            "DEVICE_GUARD_REMOTE_TEST_VERSION_CODE",
+        )
+        expect_failure(
             "wrong signer pin", without(deviceGuardRemoteTestApkSignerSha256="00" * 32), "cannot install",
         )
         expect_failure(
@@ -178,13 +188,24 @@ def main() -> int:
             sys.executable, str(ROOT / "tools/publish_update.py"), "--remote-test",
             "--apk", str(APK), "--apk-url", APK_URL, "--expected-package", PACKAGE,
             "--expected-signer-sha256", signer_sha256, "--private-key", str(private_key),
-            "--expected-metadata-key-sha256", key_sha256, "--output", str(manifest),
+            "--expected-metadata-key-sha256", key_sha256, "--output", str(manifest), "--first-release",
         ])
         if result.returncode != 0:
             raise SystemExit(f"FAIL publish_update.py --remote-test\n{result.stderr}")
         if verify_pilot_apk.main(common + ["--manifest", str(manifest), "--expected-apk-url", APK_URL]) != 0:
             raise SystemExit("FAIL signed manifest does not bind the APK")
         print("ok   publish_update.py --remote-test signed a manifest that binds the APK")
+
+        result = run([
+            sys.executable, str(ROOT / "tools/publish_update.py"), "--remote-test",
+            "--apk", str(APK), "--apk-url", APK_URL, "--expected-package", PACKAGE,
+            "--expected-signer-sha256", signer_sha256, "--private-key", str(private_key),
+            "--expected-metadata-key-sha256", key_sha256, "--output", str(work / "same.json"),
+            "--previous-manifest", str(manifest),
+        ])
+        if result.returncode == 0 or "not above the published versionCode" not in result.stderr:
+            raise SystemExit(f"FAIL republishing the same versionCode was accepted\n{result.stderr}")
+        print("ok   publish_update.py refuses a versionCode that is not above the published one")
 
         result = run([
             sys.executable, str(ROOT / "tools/publish_update.py"),

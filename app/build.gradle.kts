@@ -317,6 +317,18 @@ fun remoteTestUpdateChannelProblems(): List<String> {
         problems += "The remote-test update channel needs deviceGuardRemoteTestApkSignerSha256 " +
             "(DEVICE_GUARD_REMOTE_TEST_APK_SIGNER_SHA256): the SHA-256 of the enrolled APK's signing certificate."
     }
+    // The default keystore lives in this checkout and dies with it; tablets enrolled
+    // under it could then never take a fix without a factory reset.
+    if (url.isNotEmpty() && key.isNotEmpty() && remoteTestKeystorePath.isEmpty()) {
+        problems += "The remote-test update channel needs deviceGuardRemoteTestKeystore " +
+            "(DEVICE_GUARD_REMOTE_TEST_KEYSTORE): a durable, backed-up keystore outside the checkout."
+    }
+    // Without an explicit, raised versionCode a channel build silently reuses the source
+    // versionCode and enrolled tablets see no update.
+    if (url.isNotEmpty() && key.isNotEmpty() && remoteTestVersionCode.isEmpty()) {
+        problems += "The remote-test update channel needs deviceGuardRemoteTestVersionCode " +
+            "(DEVICE_GUARD_REMOTE_TEST_VERSION_CODE), above every versionCode already published or enrolled."
+    }
     if (remoteTestApkSignerSha256.isNotEmpty() && !Regex("[0-9a-f]{64}").matches(remoteTestApkSignerSha256)) {
         problems += "deviceGuardRemoteTestApkSignerSha256 must be 64 hexadecimal digits (colons allowed)."
     }

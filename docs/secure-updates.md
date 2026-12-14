@@ -184,8 +184,8 @@ unset. Debug and release builds never read them.
 | `deviceGuardRemoteTestUpdateManifestUrl` | `DEVICE_GUARD_REMOTE_TEST_UPDATE_MANIFEST_URL` | Clean HTTPS URL of the signed manifest. No credentials, query or fragment. |
 | `deviceGuardRemoteTestUpdatePublicKey` | `DEVICE_GUARD_REMOTE_TEST_UPDATE_PUBLIC_KEY` | Channel metadata public key: EC **P-256**, DER SubjectPublicKeyInfo, Base64 on one line. |
 | `deviceGuardRemoteTestApkSignerSha256` | `DEVICE_GUARD_REMOTE_TEST_APK_SIGNER_SHA256` | SHA-256 of the remote-test APK signing certificate. Required when the channel is on. |
-| `deviceGuardRemoteTestKeystore` | `DEVICE_GUARD_REMOTE_TEST_KEYSTORE` | Path of a durable remote-test keystore. Optional, but strongly recommended with the channel. |
-| `deviceGuardRemoteTestVersionCode` | `DEVICE_GUARD_REMOTE_TEST_VERSION_CODE` | Optional. Raises only the remote-test `versionCode` above `defaultConfig`. |
+| `deviceGuardRemoteTestKeystore` | `DEVICE_GUARD_REMOTE_TEST_KEYSTORE` | Path of a durable, backed-up remote-test keystore outside the checkout. Required when the channel is on. |
+| `deviceGuardRemoteTestVersionCode` | `DEVICE_GUARD_REMOTE_TEST_VERSION_CODE` | The remote-test `versionCode`, above `defaultConfig` and above every version already enrolled or published. Required when the channel is on. |
 
 `verifyRemoteTestUpdateChannel` runs before every remoteTest build, including
 its tests and lint. It fails the build loudly in these cases:
@@ -193,7 +193,7 @@ its tests and lint. It fails the build loudly in these cases:
 - only one of the URL and the key is set;
 - the URL is not clean HTTPS;
 - the key is not P-256;
-- the channel is on without a signer pin;
+- the channel is on without a signer pin, an explicit keystore or a versionCode;
 - the keystore's certificate differs from the pin;
 - an explicit keystore is missing (it is never generated);
 - the versionCode override does not rise above the source `versionCode`.
@@ -258,7 +258,7 @@ export DEVICE_GUARD_REMOTE_TEST_UPDATE_MANIFEST_URL=https://DEVICE_HOST/updates/
 export DEVICE_GUARD_REMOTE_TEST_UPDATE_PUBLIC_KEY="$(cat /secure/lab/remotetest-update.pub.b64)"
 export DEVICE_GUARD_REMOTE_TEST_APK_SIGNER_SHA256=<64 hex digits>
 export DEVICE_GUARD_REMOTE_TEST_KEYSTORE=/secure/lab/device-guard-remote-test.p12
-# Updates only: above the versionCode every tablet runs now.
+# Above the source versionCode and every remote-test version already enrolled or published.
 export DEVICE_GUARD_REMOTE_TEST_VERSION_CODE=28
 ./gradlew --no-daemon clean assembleRemoteTest
 ```
@@ -332,8 +332,14 @@ the server repository, `device-guard-test-server`, for the tunnel and units):
      --private-key /secure/offline/remotetest-update-ec.pem \
      --expected-metadata-key-sha256 <metadata key sha256> \
      --key-passphrase-env DEVICE_GUARD_REMOTE_TEST_UPDATE_KEY_PASSWORD \
+     --previous-manifest /secure/releases/remotetest-manifest-current.json \
      --output /secure/releases/remotetest-manifest.json
    ```
+
+   `--previous-manifest` is the `manifest.json` devices read now. The publisher
+   refuses an APK whose versionCode is not above it, because devices would
+   ignore that APK. Pass `--first-release` instead only for the first manifest
+   of the channel.
 
 4. Bind APK, channel and manifest: rerun the `verify_pilot_apk.py` command above
    with `--manifest /secure/releases/remotetest-manifest.json --expected-apk-url

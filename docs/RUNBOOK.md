@@ -641,7 +641,9 @@ procedure, settings and hosting are in
 2. **Upload the APK** under a new name in `updates/remotetest/apk/` on the
    device host. Never overwrite an APK that is already published.
 3. **Sign the manifest** with `tools/publish_update.py --remote-test` and the
-   channel key. Bind it with `verify_pilot_apk.py --manifest`.
+   channel key. Pass the current `manifest.json` as `--previous-manifest`: it
+   refuses a versionCode that is not higher. Bind it with
+   `verify_pilot_apk.py --manifest`.
 4. **Replace `manifest.json`** atomically (temporary name, then `mv`), and read
    it back through the public URL.
 5. **Pull it onto a tablet now** with the console (*Check for a secure update*)
@@ -670,7 +672,9 @@ the enrolled APK. A new signer means re-enrolling every tablet.
 2. **מעלים את ה-APK** בשם חדש לתיקייה `updates/remotetest/apk/` בשרת המכשירים.
    אף פעם לא דורסים APK שכבר פורסם.
 3. **חותמים את ה-manifest** עם `tools/publish_update.py --remote-test` ומפתח
-   הערוץ. קושרים אותו ל-APK עם `verify_pilot_apk.py --manifest`.
+   הערוץ. מעבירים את `manifest.json` הנוכחי ב-`--previous-manifest`: הכלי מסרב
+   ל-versionCode שאינו גבוה ממנו. קושרים אותו ל-APK עם
+   `verify_pilot_apk.py --manifest`.
 4. **מחליפים את `manifest.json`** באופן אטומי (שם זמני ואז `mv`). קוראים אותו
    בחזרה מהכתובת הציבורית.
 5. **מושכים לטאבלט עכשיו** מהקונסולה (*בדיקת עדכון מאובטח*) או בפקודת adb
