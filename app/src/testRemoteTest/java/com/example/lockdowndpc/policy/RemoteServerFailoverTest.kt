@@ -76,6 +76,13 @@ class RemoteServerFailoverTest {
         assertEquals(listOf(a, b), RemoteServerFailover.confirmed(b, listOf(a, b), confirmed))
     }
 
+    @Test fun aReplyWithAForgedDocumentDoesNotCountAsAnAnswer() {
+        assertEquals(true, RemotePolicyRuntime.authentic(emptyList()))
+        assertEquals(true, RemotePolicyRuntime.authentic(listOf(null, "doc-version-rollback", "doc-device-not-listed")))
+        assertEquals(false, RemotePolicyRuntime.authentic(listOf(null, "doc-signature-invalid")))
+        assertEquals(false, RemotePolicyRuntime.authentic(listOf("doc-key-unknown")))
+    }
+
     @Test fun aCancelledJobTriesNothing() {
         var tried = 0
         val result = RemoteServerFailover.run(listOf(a, b), { true }, {}, { _, _ -> tried++; false }, idle = true)

@@ -227,7 +227,9 @@ internal object RemotePolicyRuntime {
         syncErrors = listOfNotNull(response.failure?.code) +
             response.decisions.mapNotNull { it.failure?.code }.distinct()
         if (response.failure != null) return@onRemoteThread SyncResult(retry = true)
-        // From here the reply passed the nonce and every document check: the server answered for real.
+        // The reply matched the exchange. It counts as a real answer for failover unless it carried
+        // a document that failed authentication: then another listed server gets its turn.
+        val authentic = authentic(response.decisions.map { it.failure?.code })
         val accepted = engine.state
         (accepted.commands.keys - previous.commands.keys).sorted().forEach { dispatch(context, it) }
         val changed = accepted.generation() != previous.generation()
@@ -239,14 +241,19 @@ internal object RemotePolicyRuntime {
         }
         val verified = pass.verified
         if (verified && engine.state.reanchored && !ManagementModeStore.commitRemote(context)) {
-            return@onRemoteThread SyncResult(retry = true, accepted = true)
+            return@onRemoteThread SyncResult(retry = true, accepted = authentic)
         }
-        SyncResult(retry = !pass.applied || WRITE_FAILED.code in syncErrors, accepted = true,
+        SyncResult(retry = !pass.applied || WRITE_FAILED.code in syncErrors, accepted = authentic,
             followUp = changed || accepted.trust != previous.trust || accepted.recoveryVersion != previous.recoveryVersion ||
                 accepted.commandFloor != previous.commandFloor)
     }
 
-    /** [accepted]: the reply matched the exchange and passed verification, so the server counts as reachable. */
+    private val FORGED = setOf("doc-signature-invalid", "doc-key-unknown")
+
+    /** No document in the reply failed its signature or key check (other refusals are ordinary). */
+    internal fun authentic(decisionCodes: List<String?>): Boolean = decisionCodes.none { it in FORGED }
+
+    /** [accepted]: the reply matched the exchange and no document in it failed authentication. */
     data class SyncResult(val retry: Boolean, val followUp: Boolean = false, val accepted: Boolean = false)
 
     private fun report(context: Context, current: Open): JsonObject {
