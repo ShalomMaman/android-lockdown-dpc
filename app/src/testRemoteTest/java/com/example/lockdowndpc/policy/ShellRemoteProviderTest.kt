@@ -25,13 +25,17 @@ class ShellRemoteProviderTest {
     private class Fake(
         var build: Boolean = true, var owner: Boolean = true, var unlocked: Boolean = true,
         var mode: ManagementMode = ManagementMode.UNDECIDED, var accept: Boolean = true,
+        var scheduled: Boolean = true, var pin: Boolean? = false,
     ) : ShellRemoteProvider.Backend {
         var enrolled: PersistableBundle? = null
+        var scheduleCalls = 0
         override fun remoteBuild() = build
         override fun deviceOwner() = owner
         override fun unlocked() = unlocked
         override fun mode() = mode
-        override fun enrol(extras: PersistableBundle): Boolean { enrolled = extras; return accept }
+        override fun hasLocalPin() = pin ?: throw IllegalStateException("unreadable")
+        override fun store(extras: PersistableBundle): Boolean { enrolled = extras; return accept }
+        override fun schedule(): Boolean { scheduleCalls++; return scheduled }
         override fun diagnostics() = RemoteSyncDiagnostics.Snapshot(5L, 4L, "tls")
     }
 
@@ -61,9 +65,11 @@ class ShellRemoteProviderTest {
             Fake(owner = false) to "not-device-owner",
             Fake(unlocked = false) to "locked",
             Fake(mode = ManagementMode.LOCAL_PIN) to "local-mode",
-            Fake(mode = ManagementMode.ENROLLING) to "already-remote",
             Fake(mode = ManagementMode.REMOTE) to "already-remote",
-            Fake(accept = false) to "enrol-refused",
+            // UNDECIDED but a PIN exists, or the PIN store cannot be read: refuse.
+            Fake(pin = true) to "local-mode",
+            Fake(pin = null) to "pin-store-unreadable",
+            Fake(accept = false) to "store-failed",
         )
         for ((backend, code) in cases) {
             val result = call(backend)
@@ -71,6 +77,42 @@ class ShellRemoteProviderTest {
             assertEquals(code, result.code)
         }
         assertNull(cases.first().first.enrolled)
+    }
+
+    @Test fun startedOnlyOnceASyncJobIsPending() {
+        val unscheduled = Fake(scheduled = false)
+        assertEquals("schedule-failed", call(unscheduled).code)
+        assertEquals(1, unscheduled.scheduleCalls)
+        // A failed store never schedules.
+        val refused = Fake(accept = false)
+        call(refused)
+        assertEquals(0, refused.scheduleCalls)
+    }
+
+    @Test fun aDeviceLeftEnrollingResumesWithTheSameFieldsOnly() {
+        val resumed = Fake(mode = ManagementMode.ENROLLING)
+        val result = call(resumed)
+        assertEquals("ok", result.status)
+        assertEquals("enrolment-resumed", result.code)
+        assertEquals(1, resumed.scheduleCalls)
+        // The stored config refuses other fields (RemoteClientStore.initialise): no re-pointing.
+        val other = Fake(mode = ManagementMode.ENROLLING, accept = false)
+        assertEquals("enrolment-mismatch", call(other).code)
+        assertEquals(0, other.scheduleCalls)
+    }
+
+    @Test fun anOldPendingPeriodicJobIsReplaced() {
+        val context = RuntimeEnvironment.getApplication()
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)!!
+        val current = RemoteTestScheduler.job(context, periodic = true)
+        val old = JobInfo.Builder(current.id, current.service)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
+            .setPeriodic(current.intervalMillis).build()
+        scheduler.schedule(old)
+        assertTrue(RemoteTestScheduler.demandsValidation(scheduler.getPendingJob(current.id)!!))
+        RemoteTestScheduler.updatePeriodic(context, scheduler, null)
+        assertFalse(RemoteTestScheduler.demandsValidation(scheduler.getPendingJob(current.id)!!))
+        assertTrue(RemoteTestScheduler.hasPendingJob(context))
     }
 
     @Test fun fieldsGoThroughTheQrParser() {

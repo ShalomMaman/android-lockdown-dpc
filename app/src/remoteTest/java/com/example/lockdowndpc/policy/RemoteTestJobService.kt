@@ -188,6 +188,12 @@ internal object RemoteTestScheduler {
         .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         .build()
 
+    /** Whether a sync job (periodic or immediate) is pending. */
+    fun hasPendingJob(context: Context): Boolean {
+        val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
+        return scheduler.getPendingJob(PERIODIC) != null || scheduler.getPendingJob(IMMEDIATE) != null
+    }
+
     internal fun demandsValidation(job: JobInfo): Boolean =
         job.requiredNetwork?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
