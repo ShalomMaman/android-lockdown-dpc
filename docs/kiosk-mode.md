@@ -32,7 +32,8 @@ Specifically in scope:
   allowlist, so a vendor launcher that won the preference race cannot be reached
   either. What Home buys is the contained kiosk home surface, and with it the
   administrator gesture. It grants nothing — see "Administrator entry" below.
-- A student cannot navigate the single-site WebView off the configured origin,
+- A student cannot navigate the single-site WebView off the configured origin
+  (unless the administrator set [open navigation](#open-navigation-kiosknavigation-open)),
   open a popup, follow an `intent://` link into another app, download a file, or
   proceed through a TLS error.
 - A reboot returns to the configured kiosk target rather than to a launcher.
@@ -555,6 +556,36 @@ auth server behind קידום קריאה). Email-and-password sign-in inside a s
 nothing more. Google sign-in additionally needs `https://accounts.google.com`, but
 Google refuses OAuth inside embedded WebViews (`disallowed_useragent`), so plan on
 email/password accounts for students.
+
+### Open navigation (`kiosk.navigation: "open"`)
+
+Some sites navigate to origins that come from their own data, so nobody can
+list them in `allowedOrigins` (at most eight exact origins). For those, a site
+kiosk (`SINGLE_SITE` or `MULTI_SITE`) can set `"navigation": "open"` (0.7.6).
+The default, `"sites"`, is the containment described above.
+
+With `"open"`, `KioskNavigationGuard` allows any `https://` address with a
+host, in the main frame and in subframes. It is deliberately looser than the
+rule for configured targets: long sign-in URLs, ports and IP hosts pass. What
+stays exactly as with `"sites"`:
+
+- every other scheme is refused: `http`, `file`, `content`, `intent`,
+  `android-app`, `javascript`, `data`, `blob`, `about`, `market`, `tel`,
+  `mailto` and the rest of the escape list;
+- lock task, the HOME takeover and the hidden escape surfaces;
+- no downloads, no file or content access, no popups or new windows, no
+  external intents, no TLS-error bypass;
+- the tiles, the "All websites" button and the home behaviour; a tile icon is
+  still fetched only from the sites and extra allowed origins.
+
+Containment then comes from lock task alone: a student can browse the open web
+through links the sites lead to, but cannot leave the kiosk app. The console's
+kiosk status card, `dg.py status` (`navigation: open`) and `get-policy` show it,
+and the audit log records a separate "Kiosk navigation open" line whenever such a
+profile is saved. Changing the sites in the console or with `set-multi-site`
+keeps the navigation; a policy document without the field sets `"sites"`. A
+device older than 0.7.6, or a fleet server with an older schema copy, refuses a
+document carrying the field.
 
 ### Configuring it remotely
 

@@ -460,8 +460,8 @@ def cmd_status(device: Device, args: argparse.Namespace) -> int:
     # Collect the report before printing in case a later adb call fails.
     lines = [
         f"device: {device.model} ({device.package})",
-        summarize(status, ("mode", "state", "locked", "lock-task", "protection", "readback", "fault",
-                           "policy-error")),
+        summarize(status, ("mode", "state", "locked", "navigation", "lock-task", "protection", "readback",
+                           "fault", "policy-error")),
     ]
     for index in range(1, MAX_SITES + 1):
         if f"site{index}-url" in status:

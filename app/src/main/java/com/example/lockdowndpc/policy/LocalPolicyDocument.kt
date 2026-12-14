@@ -13,6 +13,7 @@ import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskConfigValidator
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskMode
+import com.example.lockdowndpc.kiosk.KioskNavigation
 import com.example.lockdowndpc.kiosk.KioskPresentation
 import com.example.lockdowndpc.kiosk.KioskSite
 import com.example.lockdowndpc.remote.Refused
@@ -224,7 +225,7 @@ object LocalPolicyDocument {
                     KioskApp(it["label"] as String?, it["package"] as String)
                 })
             else -> KioskConfig.OFF
-        }
+        }.withNavigation(KioskNavigation.fromWire(kiosk["navigation"] as String?))
         // App tiles are checked against this device, like a single-app target.
         val validation = if (checkDevice) KioskController.validate(context, raw)
             else KioskConfigValidator.validate(raw, null)
@@ -234,8 +235,8 @@ object LocalPolicyDocument {
         }
         // Stored exactly as the console stores it, so an unchanged document is a no-op.
         val config = when (raw.mode()) {
-            KioskMode.SINGLE_SITE -> KioskConfig.singleSite(validation.normalizedSiteUrl())
-            KioskMode.MULTI_SITE -> validation.sites().toConfig()
+            KioskMode.SINGLE_SITE -> KioskConfig.singleSite(validation.normalizedSiteUrl()).withNavigation(raw.navigation())
+            KioskMode.MULTI_SITE -> validation.sites().toConfig(raw.navigation())
             else -> raw
         }
         val presentation = KioskPresentation(
@@ -452,6 +453,7 @@ object LocalPolicyDocument {
             kiosk["homeButtonCorner"] = presentation.homeButtonCorner().wire
             if (presentation.title().isNotEmpty()) kiosk["title"] = presentation.title()
             kiosk["rememberLastSite"] = presentation.rememberLastSite()
+            kiosk["navigation"] = config.navigation().wire
         }
         kiosk["locked"] = KioskConfigStore.isContainmentState(settings.state())
         return kiosk

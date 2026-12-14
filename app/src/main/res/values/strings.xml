@@ -287,6 +287,9 @@
     <string name="kiosk_status_label_target">Locked app</string>
     <string name="kiosk_status_label_origin">Allowed origin</string>
     <string name="kiosk_status_label_origins">Allowed origins</string>
+    <string name="kiosk_status_label_navigation">Navigation</string>
+    <string name="kiosk_navigation_sites">Only the sites and allowed origins</string>
+    <string name="kiosk_navigation_open">Open: any HTTPS address</string>
     <string name="kiosk_status_none">None</string>
     <string name="kiosk_status_detail">Reason: %1$s</string>
     <string name="kiosk_action_choose_app">Choose the locked app</string>
@@ -491,6 +494,7 @@
     <string name="audit_kiosk_configured_site">Kiosk profile saved: single-site kiosk, allowed origin %1$s</string>
     <string name="audit_kiosk_configured_sites">Kiosk profile saved: multi-site kiosk, allowed origins %1$s</string>
     <string name="audit_kiosk_configured_sites_apps">Kiosk profile saved: multi-site kiosk, allowed origins %1$s, app tiles %2$s</string>
+    <string name="audit_kiosk_navigation_open">Kiosk navigation open: the kiosk browser may reach any HTTPS address</string>
     <string name="audit_kiosk_presentation">Kiosk appearance saved: status bar %1$s, power menu %2$s, site header %3$s</string>
     <string name="audit_value_on">on</string>
     <string name="audit_value_off">off</string>

@@ -130,7 +130,7 @@ public final class KioskController {
         }
         // A multi-site kiosk is stored normalized, exactly like a single-site URL:
         // what the device later reads back is what the validator accepted.
-        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig();
+        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig(config.navigation());
         if (!AuthorizedPolicyWriter.commitKioskChange(app, authority,
                 () -> KioskConfigStore.writeConfig(app, stored, validation.normalizedSiteUrl(), outcome.state()))) {
             return settle(Result.denied(from, "kiosk-save-failed"), onPolicyReconciled);
@@ -170,7 +170,7 @@ public final class KioskController {
         if (!outcome.allowed()) {
             return settle(new Result(false, from, outcome.reason(), validation.errors()), onPolicyReconciled);
         }
-        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig();
+        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig(config.navigation());
         List<String> problems = presentationProblems(app, stored, presentation);
         if (!problems.isEmpty()) {
             return settle(new Result(false, from, "invalid-presentation", problems), onPolicyReconciled);
@@ -252,6 +252,10 @@ public final class KioskController {
                                     String.join(", ", validation.sites().toConfig().pinnedPackages())));
             default -> AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED,
                     app.getString(R.string.audit_kiosk_configured_off));
+        }
+        if (config.navigation() == KioskNavigation.OPEN) {
+            // Open navigation widens what the WebView may reach: it is audited on its own line.
+            AuditLog.append(app, AuditEvent.KIOSK_CONFIGURED, app.getString(R.string.audit_kiosk_navigation_open));
         }
     }
 

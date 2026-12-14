@@ -10,6 +10,9 @@ import android.content.SharedPreferences;
 
 import com.example.lockdowndpc.kiosk.KioskConfig;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
+import com.example.lockdowndpc.kiosk.KioskConfigStoreAccess;
+import com.example.lockdowndpc.kiosk.KioskNavigation;
+import com.example.lockdowndpc.kiosk.KioskStateMachine;
 import com.example.lockdowndpc.kiosk.KioskPresentation;
 import com.example.lockdowndpc.kiosk.KioskSite;
 
@@ -203,6 +206,62 @@ public class LocalPolicyDocumentTest {
                 new KioskPresentation.Controls(null, 0, null));
         assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context, fixed));
         assertEquals(fixed, KioskConfigStore.readPresentation(context));
+    }
+
+    /** kiosk.navigation: "open" lets the kiosk WebView reach any HTTPS address. */
+    @Test
+    public void kioskNavigationValidatesStoresAndRoundTrips() {
+        String multi = "{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + "\"sites\":[{\"label\":\"מעקב למידה\",\"url\":\"https://maakav-lemida.com\"},"
+                + "{\"label\":\"קידום קריאה\",\"url\":\"https://kidumlemida.com\"}],"
+                + "\"allowedOrigins\":[\"https://kvofzfquirmrvuvmyceu.supabase.co\"]%s,\"locked\":true}}";
+        // Absent is "sites", the 0.7.5 behaviour.
+        LocalPolicyDocument.Checked absent = check(String.format(multi, ""));
+        assertTrue(absent.errors.toString(), absent.getValid());
+        assertEquals(KioskNavigation.SITES, absent.plan.kiosk.config.navigation());
+
+        LocalPolicyDocument.Checked open = check(String.format(multi, ",\"navigation\":\"open\""));
+        assertTrue(open.errors.toString(), open.getValid());
+        KioskConfig config = open.plan.kiosk.config;
+        assertEquals(KioskNavigation.OPEN, config.navigation());
+        // The sites are still normalized as before; only the navigation differs.
+        assertEquals(absent.plan.kiosk.config.withNavigation(KioskNavigation.OPEN), config);
+
+        LocalPolicyDocument.Checked sites = check(String.format(multi, ",\"navigation\":\"sites\""));
+        assertEquals(absent.plan.kiosk.config, sites.plan.kiosk.config);
+
+        LocalPolicyDocument.Checked single = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_SITE\","
+                + "\"siteUrl\":\"https://kidumlemida.com\",\"navigation\":\"open\"}}");
+        assertTrue(single.errors.toString(), single.getValid());
+        assertEquals(KioskConfig.singleSite("https://kidumlemida.com/").withNavigation(KioskNavigation.OPEN),
+                single.plan.kiosk.config);
+
+        // Only "sites" and "open", and only on a WebView kiosk.
+        assertEquals(List.of("doc-field-invalid:/kiosk/navigation"),
+                check(String.format(multi, ",\"navigation\":\"anywhere\"")).errors);
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"SINGLE_APP\","
+                + "\"targetPackage\":\"org.example.reader\",\"navigation\":\"open\"}}").getValid());
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\",\"navigation\":\"open\"}}").getValid());
+
+        // The store keeps it, and the export carries it back as the same plan.
+        assertTrue(KioskConfigStoreAccess.write(context, config, "", KioskStateMachine.KioskState.ACTIVE));
+        assertEquals(config, KioskConfigStore.readConfig(context));
+        String exported = LocalPolicyDocument.export(context);
+        assertTrue(exported, exported.contains("\"navigation\":\"open\""));
+        LocalPolicyDocument.Checked again = check(exported);
+        assertTrue(exported + " " + again.errors, again.getValid());
+        assertEquals(config, again.plan.kiosk.config);
+
+        // A store written before 0.7.6, or a damaged value, reads as "sites", never as open.
+        context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
+                .remove("kiosk_navigation").commit();
+        assertEquals(KioskNavigation.SITES, KioskConfigStore.readConfig(context).navigation());
+        context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
+                .putString("kiosk_navigation", "OPEN").commit();
+        assertEquals(KioskNavigation.SITES, KioskConfigStore.readConfig(context).navigation());
+        assertTrue(KioskConfigStoreAccess.clear(context));
+        assertEquals(KioskConfig.OFF, KioskConfigStore.readConfig(context));
+        assertFalse(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).contains("kiosk_navigation"));
     }
 
     @Test

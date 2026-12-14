@@ -18,6 +18,8 @@ import java.util.List;
  * @param apps         installed-app tiles of a multi-site kiosk, shown after the
  *                     site tiles and allowlisted for lock task while the kiosk is
  *                     active; ignored by every other mode
+ * @param navigation   where the kiosk WebView may navigate; always
+ *                     {@link KioskNavigation#SITES} outside the site modes
  */
 public record KioskConfig(
         KioskMode mode,
@@ -25,7 +27,8 @@ public record KioskConfig(
         String siteUrl,
         List<KioskSite> sites,
         List<String> extraOrigins,
-        List<KioskApp> apps
+        List<KioskApp> apps,
+        KioskNavigation navigation
 ) {
 
     public static final KioskConfig OFF = new KioskConfig(KioskMode.OFF, "", "");
@@ -37,6 +40,27 @@ public record KioskConfig(
         sites = withoutNulls(sites);
         extraOrigins = withoutNulls(extraOrigins);
         apps = withoutNulls(apps);
+        // Only a WebView kiosk navigates; every other profile is "sites" so that
+        // equality, the store and the export never carry a meaningless value.
+        navigation = navigation == null || !(mode == KioskMode.SINGLE_SITE || mode == KioskMode.MULTI_SITE)
+                ? KioskNavigation.SITES : navigation;
+    }
+
+    /** The 0.7.5 shape: sites-only navigation. */
+    public KioskConfig(
+            KioskMode mode,
+            String targetPackage,
+            String siteUrl,
+            List<KioskSite> sites,
+            List<String> extraOrigins,
+            List<KioskApp> apps
+    ) {
+        this(mode, targetPackage, siteUrl, sites, extraOrigins, apps, KioskNavigation.SITES);
+    }
+
+    /** This profile with {@code next} as its navigation. */
+    public KioskConfig withNavigation(KioskNavigation next) {
+        return new KioskConfig(mode, targetPackage, siteUrl, sites, extraOrigins, apps, next);
     }
 
     /** The 0.6.0 shape: a multi-site kiosk without app tiles. */

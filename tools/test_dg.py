@@ -64,7 +64,7 @@ class FakeAdb:
             out = bundle(status="ok", code="applied", steps="kiosk:reconfigured", verified="true")
         elif "--method status" in command:
             out = bundle(status="ok", code="status", mode="MULTI_SITE", state="ACTIVE", locked="true",
-                         protection="enabled", readback="ok", **{
+                         navigation="open", protection="enabled", readback="ok", **{
                              "site1-label": "x", "site1-label-b64": b64("מעקב"),
                              "site1-url": "https://maakav-lemida.com/", "extra-origins": "a,b"})
         elif "frp-status" in command:
@@ -560,6 +560,51 @@ class DocumentTest(unittest.TestCase):
         with self.assertRaisesRegex(dg.DgError, "remote-light-unsupported"), \
                 contextlib.redirect_stderr(io.StringIO()):
             dg.fleet_body(dict(document, profile="light"))
+
+    # kiosk.navigation ("sites" or "open") travels with the kiosk section untouched.
+
+    def test_status_shows_the_kiosk_navigation(self):
+        out = capture(lambda: dg.cmd_status(device(FakeAdb()), None))
+        self.assertIn("navigation: open", out.splitlines())
+
+    def test_get_writes_the_navigation_the_device_exports(self):
+        fake = FakeAdb(dict(POLICY, kiosk=dict(POLICY["kiosk"], navigation="open")))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "class.json"
+            capture(lambda: dg.cmd_get(device(fake), namespace(out=str(path))))
+            self.assertEqual("open", json.loads(path.read_text(encoding="utf-8"))["kiosk"]["navigation"])
+
+    def test_apply_sends_the_navigation_as_written(self):
+        fake = FakeAdb()
+        kiosk = dict(POLICY["kiosk"], navigation="open")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "class.json"
+            path.write_text(json.dumps({"kiosk": kiosk}, ensure_ascii=False), encoding="utf-8")
+            capture(lambda: dg.cmd_apply(device(fake), namespace(file=str(path))))
+        self.assertEqual({"schemaVersion": 1, "kiosk": kiosk}, fake.applied[-1])
+
+    def test_site_edits_keep_the_navigation(self):
+        policy = dict(POLICY, kiosk=dict(POLICY["kiosk"], navigation="open"))
+        self.assertEqual("open", dg.add_site(policy, "x", "https://x.org")["kiosk"]["navigation"])
+        self.assertEqual("open", dg.remove_site(policy, "Reading")["kiosk"]["navigation"])
+        fake = FakeAdb(policy)
+        capture(lambda: dg.cmd_add_site(device(fake), namespace(label="ספרייה", url="https://lib.example.org")))
+        self.assertEqual("open", fake.applied[-1]["kiosk"]["navigation"])
+
+    def test_fleet_body_carries_the_navigation_and_the_schema_accepts_it(self):
+        from remote_contract import SCHEMA, schema_error
+
+        document = dict(POLICY, kiosk=dict(POLICY["kiosk"], navigation="open"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            body = dg.fleet_body(document)
+        self.assertEqual("open", body["kiosk"]["navigation"])
+        self.assertIsNone(schema_error(SCHEMA["$defs"]["policy"], body))
+        self.assertIsNone(schema_error(SCHEMA["$defs"]["localPolicy"], document))
+        bad = dict(document, kiosk=dict(document["kiosk"], navigation="anywhere"))
+        self.assertIsNotNone(schema_error(SCHEMA["$defs"]["localPolicy"], bad))
+        app = {"schemaVersion": 1, "kiosk": {"mode": "SINGLE_APP", "targetPackage": "org.example.reader",
+                                             "navigation": "open"}}
+        self.assertIsNotNone(schema_error(SCHEMA["$defs"]["localPolicy"], app))
 
 
 if __name__ == "__main__":

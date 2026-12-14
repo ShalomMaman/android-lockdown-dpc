@@ -82,9 +82,14 @@ public final class KioskSites {
             this(sites, siteOrigins, extraOrigins, allowedOrigins, List.of());
         }
 
-        /** The normalized form as a stored configuration. */
+        /** The normalized form as a stored configuration, with sites-only navigation. */
         public KioskConfig toConfig() {
             return KioskConfig.multiSite(sites, extraOriginValues(), apps);
+        }
+
+        /** The normalized form as a stored configuration with {@code navigation}. */
+        public KioskConfig toConfig(KioskNavigation navigation) {
+            return toConfig().withNavigation(navigation);
         }
 
         /** Every tile of the launcher: sites first, then apps. */

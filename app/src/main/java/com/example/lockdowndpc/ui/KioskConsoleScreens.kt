@@ -64,6 +64,7 @@ import com.example.lockdowndpc.kiosk.KioskConfigStore
 import com.example.lockdowndpc.kiosk.KioskController
 import com.example.lockdowndpc.kiosk.KioskLabels
 import com.example.lockdowndpc.kiosk.KioskMode
+import com.example.lockdowndpc.kiosk.KioskNavigation
 import com.example.lockdowndpc.kiosk.KioskSites
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
 import com.example.lockdowndpc.policy.BuiltInExemptionsController
@@ -103,6 +104,8 @@ internal data class KioskSnapshot(
     val allowedOrigins: List<String> = emptyList(),
     /** Stored app tiles of a multi-site kiosk, in order. */
     val apps: List<KioskAppTileDraft> = emptyList(),
+    /** `kiosk.navigation` of a site kiosk; a console edit of the sites keeps it. */
+    val navigation: KioskNavigation = KioskNavigation.SITES,
 ) {
     val configValid: Boolean get() = problems.isEmpty()
 
@@ -186,6 +189,7 @@ internal fun readKioskSnapshot(context: Context): KioskSnapshot {
         apps = settings.config().apps().map {
             KioskAppTileDraft(it.packageName(), it.label(), applicationLabel(context, it.packageName()))
         },
+        navigation = settings.config().navigation(),
     )
 }
 
@@ -391,12 +395,22 @@ private fun KioskStatusCard(snapshot: KioskSnapshot) {
 
         else -> null
     }
+    // Only a WebView kiosk navigates; "open" is spelled out because it widens containment.
+    val navigation: Pair<String, String>? = when (snapshot.mode) {
+        KioskMode.SINGLE_SITE, KioskMode.MULTI_SITE -> stringResource(R.string.kiosk_status_label_navigation) to
+            stringResource(
+                if (snapshot.navigation == KioskNavigation.OPEN) R.string.kiosk_navigation_open
+                else R.string.kiosk_navigation_sites
+            )
+        else -> null
+    }
     val facts = listOfNotNull(
         stringResource(R.string.kiosk_status_label_profile) to
             stringResource(KioskLabels.profile(snapshot.mode)),
         stringResource(R.string.kiosk_status_label_state) to
             stringResource(KioskLabels.state(snapshot.state)),
         target,
+        navigation,
     )
     // The stored fault reason is a machine code list from the validator, so it is
     // isolated before it is embedded in a localized sentence.
