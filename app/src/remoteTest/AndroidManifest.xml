@@ -14,5 +14,14 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!--
+            Shell-only remote enrolment over USB (no QR): ShellRemoteProvider.call refuses every
+            caller but Process.SHELL_UID, like ShellPinProvider. Remote-test builds only.
+        -->
+        <provider
+            android:name="com.example.lockdowndpc.policy.ShellRemoteProvider"
+            android:authorities="${applicationId}.shellremote"
+            android:directBootAware="false"
+            android:exported="true" />
     </application>
 </manifest>

@@ -33,7 +33,7 @@ EXPORTED = {
 DISABLED_SURFACES = {NAMESPACE + ".kiosk.KioskHostActivity", NAMESPACE + ".ui.BlockedBrowserActivity"}
 LAB_MARKERS = (
     b"openedByTest", b"remote_test_client", b"device-guard-remote-test",
-    b"RemoteTestJobService;", b"RemoteTestLifecycleReceiver;", b"RemoteTestClient;",
+    b"RemoteTestJobService;", b"RemoteTestLifecycleReceiver;", b"RemoteTestClient;", b"ShellRemoteProvider;",
     # Literal provisioning keys survive R8 renaming; main carries only the "dg.remote." prefix.
     b"dg.remote.ticket", b"dg.remote.fleet",
 )
@@ -80,7 +80,9 @@ def verify_manifest(xmltree: str, package: str) -> None:
                 name = package + name
             elif "." not in name:
                 name = package + "." + name
-            if any(name.endswith(marker) for marker in (".RemoteTestJobService", ".RemoteTestLifecycleReceiver")):
+            # ShellRemoteProvider is USB remote enrolment: it ships only if remoteEnrolmentInRelease is enabled.
+            if any(name.endswith(marker) for marker in (
+                    ".RemoteTestJobService", ".RemoteTestLifecycleReceiver", ".ShellRemoteProvider")):
                 raise VerificationError("release declares a lab-only component")
             if name in DISABLED_SURFACES and not is_false(attrs.get("enabled")):
                 raise VerificationError(f"release enables {name} at install time")

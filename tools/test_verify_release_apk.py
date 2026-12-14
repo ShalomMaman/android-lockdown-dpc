@@ -70,6 +70,17 @@ class VerifyReleaseApkTest(unittest.TestCase):
         with self.assertRaisesRegex(VerificationError, "lab-only component"):
             verify_manifest(manifest, self.package)
 
+    def test_rejects_the_usb_remote_enrolment_provider(self):
+        manifest = MANIFEST + """
+          E: provider (line=5)
+            A: android:name(0x01010003)="com.example.lockdowndpc.policy.ShellRemoteProvider"
+            A: android:exported(0x01010010)=true
+"""
+        with self.assertRaisesRegex(VerificationError, "lab-only component"):
+            verify_manifest(manifest, self.package)
+        with self.assertRaisesRegex(VerificationError, "lab-only code"):
+            self.verify(secondary_dex=b"ShellRemoteProvider;")
+
     def test_rejects_debug_test_cleartext_and_network_config(self):
         for field in ("debuggable", "testOnly", "usesCleartextTraffic", "networkSecurityConfig"):
             manifest = MANIFEST.replace(
