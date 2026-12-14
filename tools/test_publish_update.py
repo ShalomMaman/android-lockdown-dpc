@@ -544,9 +544,13 @@ class PublishRemoteTestTest(unittest.TestCase):
         release_verifier.assert_called_once()
         lab_verifier.assert_not_called()
 
-    @staticmethod
-    def write_manifest(path: Path, version_code: int) -> Path:
-        payload = json.dumps({"versionCode": version_code}).encode()
+    APK_URL = "https://updates.example.test/updates/remotetest/apk/lab-28.apk"
+
+    @classmethod
+    def write_manifest(cls, path: Path, version_code: int, sha: str = "aa" * 32, size: int = 100) -> Path:
+        payload = json.dumps({
+            "versionCode": version_code, "apkSha256": sha, "apkSize": size, "apkUrl": cls.APK_URL,
+        }).encode()
         path.write_text(json.dumps({
             "payload": base64.urlsafe_b64encode(payload).decode().rstrip("="),
             "signature": "c2ln",
@@ -558,39 +562,54 @@ class PublishRemoteTestTest(unittest.TestCase):
         defaults.update(values)
         return argparse.Namespace(**defaults)
 
+    def require(self, args, version_code, sha="aa" * 32, size=100, url=APK_URL) -> None:
+        publish_update.require_version_above_previous(args, version_code, sha, size, url)
+
     def test_remote_test_needs_the_previous_manifest_or_first_release(self) -> None:
         with self.assertRaisesRegex(publish_update.PublishError, "--previous-manifest"):
-            publish_update.require_version_above_previous(self.version_args(), 28)
-        publish_update.require_version_above_previous(self.version_args(first_release=True), 28)
+            self.require(self.version_args(), 28)
+        self.require(self.version_args(first_release=True), 28)
 
     def test_refuses_a_version_code_not_above_the_published_one(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             previous = self.write_manifest(Path(directory) / "manifest.json", 28)
-            for version_code in (27, 28):
-                with self.subTest(version_code=version_code):
-                    with self.assertRaisesRegex(publish_update.PublishError, "not above the published versionCode 28"):
-                        publish_update.require_version_above_previous(
-                            self.version_args(previous_manifest=previous), version_code,
-                        )
-            publish_update.require_version_above_previous(self.version_args(previous_manifest=previous), 29)
+            args = self.version_args(previous_manifest=previous)
+            with self.assertRaisesRegex(publish_update.PublishError, "not above the published versionCode 28"):
+                self.require(args, 27)
+            self.require(args, 29, sha="bb" * 32)
+
+    def test_renews_exactly_the_published_apk(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            previous = self.write_manifest(Path(directory) / "manifest.json", 28)
+            self.require(self.version_args(previous_manifest=previous), 28)
+
+    def test_same_version_code_with_another_apk_is_not_a_renewal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.version_args(previous_manifest=self.write_manifest(Path(directory) / "m.json", 28))
+            for label, changes in (
+                ("hash", {"sha": "bb" * 32}),
+                ("size", {"size": 101}),
+                ("url", {"url": self.APK_URL.replace("lab-28", "lab-28b")}),
+            ):
+                with self.subTest(label):
+                    with self.assertRaisesRegex(publish_update.PublishError, "not a renewal"):
+                        self.require(args, 28, **changes)
 
     def test_previous_manifest_and_first_release_exclude_each_other(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             previous = self.write_manifest(Path(directory) / "manifest.json", 28)
             with self.assertRaisesRegex(publish_update.PublishError, "mutually exclusive"):
-                publish_update.require_version_above_previous(
-                    self.version_args(previous_manifest=previous, first_release=True), 29,
-                )
+                self.require(self.version_args(previous_manifest=previous, first_release=True), 29)
 
     def test_rejects_an_unreadable_previous_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             broken = Path(directory) / "manifest.json"
             broken.write_text("not json")
             with self.assertRaisesRegex(publish_update.PublishError, "cannot read versionCode"):
-                publish_update.require_version_above_previous(self.version_args(previous_manifest=broken), 29)
+                self.require(self.version_args(previous_manifest=broken), 29)
 
     def test_release_path_without_previous_manifest_is_unchanged(self) -> None:
-        publish_update.require_version_above_previous(self.version_args(remote_test=False), 9)
+        self.require(self.version_args(remote_test=False), 9)
 
     def test_parse_args_remote_test_flag_defaults_off(self) -> None:
         argv = [

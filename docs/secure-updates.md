@@ -338,7 +338,8 @@ the server repository, `device-guard-test-server`, for the tunnel and units):
 
    `--previous-manifest` is the `manifest.json` devices read now. The publisher
    refuses an APK whose versionCode is not above it, because devices would
-   ignore that APK. Pass `--first-release` instead only for the first manifest
+   ignore that APK. The one exception is a renewal of exactly the same APK (see
+   Expiry). Pass `--first-release` instead only for the first manifest
    of the channel.
 
 4. Bind APK, channel and manifest: rerun the `verify_pilot_apk.py` command above
@@ -346,17 +347,36 @@ the server repository, `device-guard-test-server`, for the tunnel and units):
    <the APK URL>`.
 5. Replace `manifest.json` atomically: upload to a temporary name in the same
    directory, then `mv` it over the old one. Read it back through the public URL.
-6. Tablets check once a day. For an immediate check, use the console (*Check for
-   a secure update*) or adb (procedure 8 in the [runbook](RUNBOOK.md)).
+6. Tablets check once a day. For an immediate check, use adb (procedure 8 in
+   the [runbook](RUNBOOK.md)). Remote-managed tablets show the remote status
+   screen, not the local console.
 
-**Rings.** `general` (the default ring) installs a version only 24 hours after the
-manifest's `issuedAt`. Enrol lab tablets that should take fixes at once with
-`--update-ring pilot` (or `--update-delay-hours 0`) in the QR. Otherwise move them
-in Classroom settings.
+**Rings.** Remote-enrolled tablets are always in the `general` ring. The QR
+refuses `--update-ring` and `--update-delay-hours` with remote enrolment, and the
+fleet policy has no ring setting (`classroom.updateRing` exists only in the local
+policy document). So a remote-test version installs no earlier than 24 hours after
+the manifest's `issuedAt`. A forced check before then reports it as `DEFERRED`. Plan
+for that day. A re-signed (renewed) manifest keeps the earliest `issuedAt` the
+tablet saw, so renewing does not restart the wait.
+
+**Scheduling.** Remote-managed tablets schedule the daily check themselves: at
+remote provisioning, at every boot, after a package replacement and with every
+remote sync. They do not depend on the console being opened. A build without a
+channel cancels these jobs instead.
+
+**Install restriction.** The fleet-policy control `app_stores_and_installers`
+(`DISALLOW_INSTALL_APPS`) also stops the device owner from installing, so it
+blocks every self-update. It is opt-in and off by default. If a fleet policy turns
+it on, update with the three-step path in
+[remote-management.md, section 10](remote-management.md): sign a policy that turns
+it off, let the update install, then sign the next policy that turns it back on.
 
 **Expiry.** A manifest is valid for 30 days by default and at most 91. Re-sign
 the current one before it expires (`tools/check_metadata_expiry.py --manifest
-<file>`). An expired manifest installs nothing, but it does no harm.
+<file>`). Run the same command with the same APK and `--apk-url`, and pass the
+current manifest as `--previous-manifest`. The publisher accepts an equal
+versionCode only as a renewal of exactly the published APK: same hash, size and
+URL. An expired manifest installs nothing, but it does no harm.
 
 ### Roll back
 

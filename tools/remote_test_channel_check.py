@@ -32,6 +32,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
+import publish_update  # noqa: E402
 import verify_pilot_apk  # noqa: E402
 
 MANIFEST_URL = "https://updates.example.test/updates/remotetest/manifest.json"
@@ -181,6 +182,12 @@ def main() -> int:
         ]
         if verify_pilot_apk.main(common) != 0:
             raise SystemExit("FAIL compiled remote-test channel does not match")
+        # The health report shows BuildConfig.VERSION_CODE, so it must follow the override too.
+        compiled = verify_pilot_apk.read_compiled_build_config(
+            APK, publish_update.find_android_build_tool("dexdump", None))
+        if compiled.get("VERSION_CODE") != str(version_code):
+            raise SystemExit(
+                f"FAIL compiled BuildConfig.VERSION_CODE is {compiled.get('VERSION_CODE')}, not {version_code}")
         print("ok   remoteTest APK embeds the channel, signer and versionCode")
 
         manifest = work / "manifest.json"
@@ -196,16 +203,23 @@ def main() -> int:
             raise SystemExit("FAIL signed manifest does not bind the APK")
         print("ok   publish_update.py --remote-test signed a manifest that binds the APK")
 
-        result = run([
-            sys.executable, str(ROOT / "tools/publish_update.py"), "--remote-test",
-            "--apk", str(APK), "--apk-url", APK_URL, "--expected-package", PACKAGE,
-            "--expected-signer-sha256", signer_sha256, "--private-key", str(private_key),
-            "--expected-metadata-key-sha256", key_sha256, "--output", str(work / "same.json"),
-            "--previous-manifest", str(manifest),
-        ])
+        def republish(apk_url: str, output: str) -> subprocess.CompletedProcess[str]:
+            return run([
+                sys.executable, str(ROOT / "tools/publish_update.py"), "--remote-test",
+                "--apk", str(APK), "--apk-url", apk_url, "--expected-package", PACKAGE,
+                "--expected-signer-sha256", signer_sha256, "--private-key", str(private_key),
+                "--expected-metadata-key-sha256", key_sha256, "--output", str(work / output),
+                "--previous-manifest", str(manifest),
+            ])
+
+        result = republish(APK_URL, "renewed.json")
+        if result.returncode != 0:
+            raise SystemExit(f"FAIL renewing the published APK was refused\n{result.stderr}")
+        print("ok   publish_update.py renews the manifest of exactly the published APK")
+        result = republish(APK_URL.replace("-check.apk", "-other.apk"), "same.json")
         if result.returncode == 0 or "not above the published versionCode" not in result.stderr:
-            raise SystemExit(f"FAIL republishing the same versionCode was accepted\n{result.stderr}")
-        print("ok   publish_update.py refuses a versionCode that is not above the published one")
+            raise SystemExit(f"FAIL the same versionCode under another URL was accepted\n{result.stderr}")
+        print("ok   publish_update.py refuses a same-versionCode APK that is not a renewal")
 
         result = run([
             sys.executable, str(ROOT / "tools/publish_update.py"),

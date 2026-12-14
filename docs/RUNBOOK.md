@@ -646,9 +646,12 @@ procedure, settings and hosting are in
    `verify_pilot_apk.py --manifest`.
 4. **Replace `manifest.json`** atomically (temporary name, then `mv`), and read
    it back through the public URL.
-5. **Pull it onto a tablet now** with the console (*Check for a secure update*)
-   or the adb command below. Otherwise the daily check picks it up. In the
-   `general` ring it installs 24 hours after signing.
+5. **Pull it onto a tablet** with the adb command below, or wait for the daily
+   check. Remote-enrolled tablets are always in the `general` ring: they install
+   no earlier than 24 hours after signing. Before then a check reports
+   `DEFERRED`. If a fleet policy turned `app_stores_and_installers` on, no update
+   can install. Turn it off for the update and back on afterwards
+   ([remote-management.md, section 10](remote-management.md)).
 6. **Bad release:** put the previous `manifest.json` back, then roll forward
    with a higher versionCode. A downgrade is impossible (procedure 4).
 
@@ -677,9 +680,12 @@ the enrolled APK. A new signer means re-enrolling every tablet.
    `verify_pilot_apk.py --manifest`.
 4. **מחליפים את `manifest.json`** באופן אטומי (שם זמני ואז `mv`). קוראים אותו
    בחזרה מהכתובת הציבורית.
-5. **מושכים לטאבלט עכשיו** מהקונסולה (*בדיקת עדכון מאובטח*) או בפקודת adb
-   למטה. אחרת הבדיקה היומית תמצא אותו. בטבעת `general` ההתקנה מתחילה 24 שעות
-   אחרי החתימה.
+5. **מושכים לטאבלט** בפקודת adb למטה, או מחכים לבדיקה היומית. טאבלטים
+   שנרשמו מרחוק נמצאים תמיד בטבעת `general`: ההתקנה מתחילה רק 24 שעות אחרי
+   החתימה. לפני כן הבדיקה מדווחת `DEFERRED`. אם מדיניות צי הפעילה את
+   `app_stores_and_installers`, שום עדכון לא יותקן. מכבים אותה לזמן העדכון
+   ומדליקים אחריו
+   ([remote-management.md, סעיף 10](remote-management.md)).
 6. **גרסה פגומה:** מחזירים את `manifest.json` הקודם, ואז מתקדמים עם versionCode
    גבוה יותר. אי אפשר להוריד גרסה (נוהל 4).
 

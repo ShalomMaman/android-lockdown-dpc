@@ -118,6 +118,45 @@ class RemoteTestJobTest {
         assertEquals(name, ClassroomStore.readDeviceName(context))
     }
 
+    @Test fun remoteManagedDeviceSchedulesTheSignedUpdateCheck() {
+        val context = RuntimeEnvironment.getApplication()
+        val scheduled = mutableListOf<Context>()
+        val original = RemoteTestScheduler.updateScheduling
+        RemoteTestScheduler.updateScheduling = { scheduled += it }
+        try {
+            // Not yet a remote-managed device owner: no update check either.
+            RemoteTestScheduler.schedule(context)
+            assertTrue(scheduled.isEmpty())
+
+            shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
+            val dpm = context.getSystemService(DevicePolicyManager::class.java)
+            assertTrue(shadowOf(dpm).setDeviceOwner(LockdownAdminReceiver.componentName(context)))
+            val appInfo = context.applicationInfo
+            appInfo.flags = appInfo.flags and (ApplicationInfo.FLAG_TEST_ONLY or ApplicationInfo.FLAG_DEBUGGABLE).inv()
+            assertTrue(context.getSharedPreferences("provisioning", Context.MODE_PRIVATE)
+                .edit().putBoolean("compliance_done", true).commit())
+            val extras = PersistableBundle().apply {
+                putString("dg.remote.v", "1")
+                putString("dg.remote.server", "https://enrolment.example.test")
+                putString("dg.remote.root", RemoteCrypto.encode(ByteArray(32)))
+                putString("dg.remote.ticket", RemoteCrypto.encode(ByteArray(24)))
+            }
+            LockdownAdminReceiver().onProfileProvisioningComplete(context,
+                Intent(DeviceAdminReceiver.ACTION_PROFILE_PROVISIONING_COMPLETE)
+                    .putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, extras))
+            assertTrue(RemoteTestScheduler.eligible(context))
+
+            // Provisioning, boot and package replacement all reach this scheduler.
+            scheduled.clear()
+            RemoteTestScheduler.schedule(context)
+            assertEquals(1, scheduled.size)
+            RemoteTestScheduler.refreshPeriodic(context)
+            assertEquals(2, scheduled.size)
+        } finally {
+            RemoteTestScheduler.updateScheduling = original
+        }
+    }
+
     @Test fun staleClockIsCorrectedOnceWithAFreshExchangeAndReasonInTheNextReport() {
         val server = 1_800_000_000_000L
         var wall = server + 30_000L

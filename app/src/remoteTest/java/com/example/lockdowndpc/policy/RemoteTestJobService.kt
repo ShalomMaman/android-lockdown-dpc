@@ -18,6 +18,8 @@ import com.example.lockdowndpc.remote.RemoteClockSample
 import com.example.lockdowndpc.remote.RemoteHttpRefusal
 import com.example.lockdowndpc.remote.RemoteHttps
 import com.example.lockdowndpc.remote.WireJson
+import com.example.lockdowndpc.updates.SecureUpdateManager
+import com.example.lockdowndpc.updates.UpdateScheduler
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -100,7 +102,15 @@ class RemoteTestLifecycleReceiver : BroadcastReceiver() {
             val pending = goAsync()
             PolicyReconciliationCoordinator.runOnPolicyThread {
                 try {
-                    RemoteTestScheduler.schedule(context.applicationContext)
+                    val appContext = context.applicationContext
+                    RemoteTestScheduler.schedule(appContext)
+                    // PolicyRefreshReceiver finishes a self-update only in local mode;
+                    // remote mode records it here (docs/secure-updates.md#remote-test-channel).
+                    if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED &&
+                        RemoteTestScheduler.eligible(appContext)
+                    ) {
+                        SecureUpdateManager.onPackageReplaced(appContext)
+                    }
                 } finally {
                     pending?.finish()
                 }
@@ -135,6 +145,15 @@ internal object RemoteTestScheduler {
     fun deviceOwner(context: Context): Boolean =
         context.getSystemService(DevicePolicyManager::class.java)?.isDeviceOwnerApp(context.packageName) == true
 
+    /**
+     * Schedules the signed self-update check for a remote-managed device. The main
+     * source schedules it only in local mode, so without this a kiosk tablet whose
+     * console is never opened would never check. A build without an update channel
+     * makes UpdateScheduler cancel its jobs instead. Replaceable in tests only.
+     */
+    @Volatile
+    internal var updateScheduling: (Context) -> Unit = { UpdateScheduler.schedule(it) }
+
     fun schedule(context: Context) = schedule(context, includeImmediate = true)
 
     /** From the job: bounded, and a busy policy thread only skips this refresh (the next job retries). */
@@ -155,6 +174,7 @@ internal object RemoteTestScheduler {
             if (includeImmediate && scheduler.getPendingJob(IMMEDIATE) == null) {
                 submit(scheduler, job(context, periodic = false))
             }
+            updateScheduling(context)
         }, timeoutMillis)
     }
 

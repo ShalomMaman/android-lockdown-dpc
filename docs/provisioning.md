@@ -50,18 +50,20 @@ the old ID cannot be updated to the new one and must be re-enrolled (see
 | Retired (0.6.0 and earlier) | — | `com.example.lockdowndpc` | `com.example.lockdowndpc/com.example.lockdowndpc.admin.LockdownAdminReceiver` |
 
 Pilot and production differ by signing certificate and by
-`BuildConfig.PRODUCTION_PROFILE`, not by ID. The remote-test build is a separate app with its own
-signer. It can never update to or from the others.
+`BuildConfig.PRODUCTION_PROFILE`, not by ID. Check what is installed with
+`adb shell pm list packages | grep -E 'lockdowndpc|deviceguard'` if unsure.
+The remote-test build is a separate app with its own signer. It can never
+update to or from the others.
 
 **Remote-test tablets that must be updatable.** A remote-test tablet takes
 over-the-air updates only if the APK in its QR was built with the remote-test
 update channel, and with the durable keystore and signer pin that every later
 update will use. See
 [secure-updates.md, Remote-test channel](secure-updates.md#remote-test-channel).
-Otherwise every fix needs a factory reset. Add `--update-ring pilot` (or
-`--update-delay-hours 0`) when lab tablets should install a fix as soon as it is
-published, rather than 24 hours later. Check what is installed with
-`adb shell pm list packages | grep -E 'lockdowndpc|deviceguard'` if unsure.
+Otherwise every fix needs a factory reset. Remote enrolment cannot choose an
+update ring: the QR refuses `--update-ring` and `--update-delay-hours` with
+remote enrolment, so these tablets stay in the `general` ring. They install a
+version 24 hours after its manifest was signed.
 
 The source namespace stays `com.example.lockdowndpc` while the application ID
 differs, so the receiver class lives in a **different package name from the

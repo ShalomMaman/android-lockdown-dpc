@@ -301,8 +301,12 @@ def verify_remote_test_build(
         )
 
 
-def previous_version_code(manifest: Path) -> int:
-    """versionCode of an already published envelope (the operator's own file)."""
+def previous_payload(manifest: Path) -> dict[str, object]:
+    """Payload of an already published envelope (the operator's own file).
+
+    Only versionCode and the APK binding are read; the signature was checked
+    when that envelope was published.
+    """
     try:
         envelope = json.loads(manifest.read_text(encoding="utf-8"))
         encoded = envelope["payload"]
@@ -312,10 +316,22 @@ def previous_version_code(manifest: Path) -> int:
         raise PublishError(f"cannot read versionCode from the previous manifest: {manifest}") from exc
     if not isinstance(version_code, int) or isinstance(version_code, bool) or version_code <= 0:
         raise PublishError(f"previous manifest has an invalid versionCode: {manifest}")
-    return version_code
+    return payload
 
 
-def require_version_above_previous(args: argparse.Namespace, version_code: int) -> None:
+def require_version_above_previous(
+    args: argparse.Namespace,
+    version_code: int,
+    apk_sha256: str,
+    apk_size: int,
+    apk_url: str,
+) -> None:
+    """Refuse an envelope devices would ignore, but allow renewing the current one.
+
+    A higher versionCode is a new release. The same versionCode is accepted only
+    as a renewal of exactly the published APK (same hash, size and URL), so an
+    expiring manifest can be re-signed without a rebuild. Anything else is refused.
+    """
     previous = getattr(args, "previous_manifest", None)
     first = getattr(args, "first_release", False)
     if previous is not None and first:
@@ -327,10 +343,20 @@ def require_version_above_previous(args: argparse.Namespace, version_code: int) 
                 "or --first-release"
             )
         return
-    published = previous_version_code(previous.expanduser().resolve())
-    if version_code <= published:
+    payload = previous_payload(previous.expanduser().resolve())
+    published = payload["versionCode"]
+    if version_code > published:
+        return
+    renewal = (
+        version_code == published
+        and payload.get("apkSha256") == apk_sha256
+        and payload.get("apkSize") == apk_size
+        and payload.get("apkUrl") == apk_url
+    )
+    if not renewal:
         raise PublishError(
-            f"APK versionCode {version_code} is not above the published versionCode {published}: "
+            f"APK versionCode {version_code} is not above the published versionCode {published}, "
+            "and it is not a renewal of exactly the published APK (same hash, size and URL): "
             "devices would ignore it. Raise the versionCode and rebuild"
         )
 
@@ -511,7 +537,6 @@ def publish(args: argparse.Namespace, now_epoch_seconds: int | None = None) -> d
         )
     if version_code <= 0:
         raise PublishError("APK versionCode must be positive")
-    require_version_above_previous(args, version_code)
     verify_apk_signer(
         apk,
         find_android_build_tool("apksigner", args.apksigner),
@@ -529,6 +554,7 @@ def publish(args: argparse.Namespace, now_epoch_seconds: int | None = None) -> d
     if actual_metadata_key_sha256 != expected_metadata_key_sha256:
         raise PublishError("metadata private key does not match the approved public-key SHA-256")
     apk_sha256, apk_size = sha256_and_size(apk)
+    require_version_above_previous(args, version_code, apk_sha256, apk_size, apk_url)
     now = int(time.time()) if now_epoch_seconds is None else now_epoch_seconds
     payload = canonical_payload(
         package_name,
