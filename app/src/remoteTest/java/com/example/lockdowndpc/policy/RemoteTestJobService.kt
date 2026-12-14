@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
@@ -195,13 +196,18 @@ internal object RemoteTestScheduler {
     }
 
     internal fun demandsValidation(job: JobInfo): Boolean =
-        job.requiredNetwork?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            job.requiredNetwork?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 
     private fun intervalMillis(pullMinutes: Long?) = (pullMinutes ?: DEFAULT_PULL_MINUTES) * 60_000L
 
     internal fun job(context: Context, periodic: Boolean, pullMinutes: Long? = null): JobInfo =
         JobInfo.Builder(if (periodic) PERIODIC else IMMEDIATE, ComponentName(context, RemoteTestJobService::class.java))
-            .setRequiredNetwork(network())
+            .apply {
+                // Remote enrolment needs SDK 29+ (RemoteEngine.MIN_SDK), so jobs exist only there.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) setRequiredNetwork(network())
+                else setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            }
             .setPersisted(true)
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             .apply { if (periodic) setPeriodic(intervalMillis(pullMinutes)) }
