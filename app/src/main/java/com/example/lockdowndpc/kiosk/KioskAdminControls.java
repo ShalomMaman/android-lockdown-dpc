@@ -164,6 +164,65 @@ public final class KioskAdminControls {
         return outcome;
     }
 
+    /** The outcome code when the open Wi-Fi picker is no longer offered. */
+    public static final String OPEN_WIFI_CLOSED = OpenWifi.NOT_OFFERED;
+
+    /**
+     * Whether the kiosk offers its Wi-Fi picker to anyone, without a PIN:
+     * {@code kiosk.wifiAccess: "open"}, the kiosk configured to hold the device and
+     * lock task active now ({@link OpenWifi#offered}). Online or offline, under the
+     * local PIN or remote management, whatever {@code kiosk.adminControls} says.
+     */
+    public static boolean openWifiAvailable(Context context, KioskPresentation presentation) {
+        return OpenWifi.offered(presentation.wifiAccess(), KioskConfigStore.requiresContainment(context),
+                lockTaskActive(context));
+    }
+
+    /**
+     * Joins or adds a Wi-Fi network for anyone at the kiosk, without a PIN or an
+     * administrator session, through the same Device Owner save as the PIN sheet
+     * ({@link KioskWifi#add}). {@link #openWifiAvailable} is re-checked under the
+     * Wi-Fi store's lock immediately before the save; when it no longer holds
+     * nothing is saved and {@link #OPEN_WIFI_CLOSED} is returned. A network a policy
+     * document or the QR code manages is never saved over
+     * ({@link KioskWifi#MANAGED_NETWORK}): it is already saved and joins on its own.
+     *
+     * <p>Every attempt is counted in the PIN-less buffer with its result code and
+     * security type; the day's first {@link OpenWifi#DAILY_LOG_CAP} also go to the
+     * security log with the network name. The passphrase is never stored, logged or
+     * audited.
+     */
+    public static KioskWifi.Outcome addOpenWifi(Context context, KioskWifi.Network network, String passphrase) {
+        return addWhileOpen(context, network, passphrase,
+                () -> openWifiAvailable(context, KioskConfigStore.readPresentation(context)));
+    }
+
+    /** {@link #addOpenWifi} with {@code eligible} as the full eligibility check (tests replace it). */
+    static KioskWifi.Outcome addWhileOpen(Context context, KioskWifi.Network network, String passphrase,
+                                          java.util.function.BooleanSupplier eligible) {
+        KioskWifi.Outcome outcome;
+        synchronized (WifiNetworkStore.class) {
+            if (!OfflineWifi.stillEligible(eligible)) {
+                outcome = new KioskWifi.Outcome(false, OPEN_WIFI_CLOSED);
+            } else if (KioskWifi.managedByAdministrator(context, network)) {
+                // An approved network keeps its administrator's password: without a PIN
+                // nobody can break the school network by typing a wrong one.
+                outcome = new KioskWifi.Outcome(false, KioskWifi.MANAGED_NETWORK);
+            } else {
+                outcome = KioskWifi.add(context, network, passphrase);
+            }
+        }
+        KioskWifi.Security security = network == null ? null : network.security();
+        String ssid = network == null || network.ssid() == null ? "" : BidiText.bidiIsolated(network.ssid());
+        String kind = security == null ? "" : security.name();
+        String text = outcome.added()
+                ? context.getString(R.string.audit_kiosk_wifi_open_added, ssid, kind)
+                : context.getString(R.string.audit_kiosk_wifi_open_failed, ssid, kind, outcome.code());
+        AuditLog.recordPinlessLogged(context, AuditEvent.KIOSK_WIFI_OPEN,
+                OpenWifi.counterOutcome(outcome.code(), security), text, OpenWifi.DAILY_LOG_CAP);
+        return outcome;
+    }
+
     /** The outcome code when the offline Wi-Fi button is no longer offered (the network is back). */
     public static final String OFFLINE_WIFI_CLOSED = OfflineWifi.NOT_ELIGIBLE;
 

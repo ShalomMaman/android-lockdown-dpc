@@ -55,6 +55,8 @@ public final class KioskConfigStore {
     private static final String KEY_BRIGHTNESS = "kiosk_brightness";
     /** "" leaves the device alone, or a percent 0-100. */
     private static final String KEY_VOLUME = "kiosk_volume";
+    /** {@link KioskPresentation.WifiAccess}: "" or "approved" for the default, or "open". */
+    private static final String KEY_WIFI_ACCESS = "kiosk_wifi_access";
     /** Runtime, not policy: the brightness and volume last applied to the device. */
     private static final String KEY_CONTROLS_APPLIED = "kiosk_controls_applied";
 
@@ -92,7 +94,9 @@ public final class KioskConfigStore {
                 new KioskPresentation.Controls(
                         tristate(prefs.getString(KEY_ADMIN_CONTROLS, "")),
                         brightness(prefs.getString(KEY_BRIGHTNESS, "")),
-                        level(prefs.getString(KEY_VOLUME, ""), KioskPresentation.Controls.MAX_VOLUME)));
+                        level(prefs.getString(KEY_VOLUME, ""), KioskPresentation.Controls.MAX_VOLUME)),
+                // A damaged or unknown value reads as the default: never open by accident.
+                KioskPresentation.WifiAccess.fromWire(prefs.getString(KEY_WIFI_ACCESS, "")));
     }
 
     private static Integer brightness(String stored) {
@@ -145,13 +149,14 @@ public final class KioskConfigStore {
                         ? "" : presentation.controls().adminControls().toString())
                 .putString(KEY_BRIGHTNESS, encodeBrightness(presentation.controls().brightness()))
                 .putString(KEY_VOLUME, presentation.controls().volume() == null
-                        ? "" : presentation.controls().volume().toString());
+                        ? "" : presentation.controls().volume().toString())
+                .putString(KEY_WIFI_ACCESS, presentation.wifiAccess().wire);
         if (!presentation.rememberLastSite()) {
             editor.remove(KEY_LAST_SITE);
         }
         return DurablePreferences.commit(prefs, editor, KEY_STATUS_BAR, KEY_POWER_MENU, KEY_SITE_HEADER,
                 KEY_HOME_CORNER, KEY_TITLE, KEY_REMEMBER_LAST_SITE, KEY_TILES, KEY_LAST_SITE,
-                KEY_TILE_LABELS, KEY_LOCALE, KEY_ADMIN_CONTROLS, KEY_BRIGHTNESS, KEY_VOLUME);
+                KEY_TILE_LABELS, KEY_LOCALE, KEY_ADMIN_CONTROLS, KEY_BRIGHTNESS, KEY_VOLUME, KEY_WIFI_ACCESS);
     }
 
     /** What {@link KioskDeviceControls} last applied, or "" when nothing is recorded. */

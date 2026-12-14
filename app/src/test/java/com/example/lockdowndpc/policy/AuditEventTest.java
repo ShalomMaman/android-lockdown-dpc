@@ -81,6 +81,7 @@ public final class AuditEventTest {
             entry(AuditEvent.KIOSK_WIFI_ADDED, "kiosk.wifi.added"),
             entry(AuditEvent.KIOSK_WIFI_FAILED, "kiosk.wifi.failed"),
             entry(AuditEvent.KIOSK_WIFI_RECONNECT, "kiosk.wifi.reconnect"),
+            entry(AuditEvent.KIOSK_WIFI_OPEN, "kiosk.wifi.open"),
             entry(AuditEvent.CLASSROOM_NAME_CHANGED, "policy.classroom.name.changed"),
             entry(AuditEvent.CLASSROOM_PROVISIONING_INVALID, "policy.classroom.provisioning.invalid"),
             entry(AuditEvent.CLASSROOM_SESSION_RESET_CHANGED, "policy.classroom.reset.changed"),

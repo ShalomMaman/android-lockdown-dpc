@@ -56,6 +56,40 @@ public final class AuditLog {
         recordPinless(preferences(context), event, outcome, System.currentTimeMillis()).apply();
     }
 
+    /**
+     * Counts one attempt at a PIN-less action, as {@link #recordPinless}, and also
+     * writes {@code text} to the security log while that action has been tried at
+     * most {@code dailyLogCap} times this UTC day. The first attempts of a day are
+     * readable in full; repeating the action past the cap only raises its counter,
+     * so it can never push every other entry out of the security log.
+     * {@code text} must never hold a secret.
+     *
+     * @return whether {@code text} was written to the security log
+     */
+    public static synchronized boolean recordPinlessLogged(Context context, AuditEvent event, String outcome,
+                                                           String text, int dailyLogCap) {
+        SharedPreferences prefs = preferences(context);
+        long now = System.currentTimeMillis();
+        SharedPreferences.Editor update = recordPinless(prefs, event, outcome, now);
+        update.apply();
+        if (pinlessCountToday(prefs, event, now) > dailyLogCap) {
+            return false;
+        }
+        edit(prefs, event, text).apply();
+        return true;
+    }
+
+    /** How often {@code event} was counted in the PIN-less buffer on {@code now}'s UTC day. */
+    static int pinlessCountToday(SharedPreferences prefs, AuditEvent event, long now) {
+        long day = Math.floorDiv(now, PinlessAttempts.DAY_MILLIS);
+        for (PinlessAttempts.Row row : pinlessRows(prefs)) {
+            if (row.day() == day && row.code().equals(event.code())) {
+                return row.count();
+            }
+        }
+        return 0;
+    }
+
     static SharedPreferences.Editor recordPinless(SharedPreferences prefs, AuditEvent event, String outcome,
                                                   long now) {
         return prefs.edit().putString(KEY_PINLESS,
@@ -164,6 +198,8 @@ public final class AuditLog {
             PinlessAttempts.Row row = pinless.get(index);
             String text = AuditEvent.KIOSK_WIFI_RECONNECT.code().equals(row.code())
                     ? context.getString(R.string.audit_kiosk_wifi_reconnect_offline, row.count(), row.outcome())
+                    : AuditEvent.KIOSK_WIFI_OPEN.code().equals(row.code())
+                    ? context.getString(R.string.audit_kiosk_wifi_open_count, row.count(), row.outcome())
                     : row.code() + " ×" + row.count() + " (" + row.outcome() + ")";
             counters.append(formatter.format(new Date(row.lastMillis()))).append(" — ").append(text).append('\n');
         }

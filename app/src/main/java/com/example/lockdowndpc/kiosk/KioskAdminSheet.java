@@ -36,6 +36,10 @@ import java.util.function.Consumer;
  * volume, all inside the kiosk host. Every rule lives in
  * {@link KioskAdminControls}; this class only draws and forwards.
  *
+ * <p>Two PIN-less variants share it: the reconnect-only offline sheet, and the
+ * open Wi-Fi picker ({@code kiosk.wifiAccess: "open"}), which is the Wi-Fi part of
+ * the administrator sheet without brightness, volume or an administrator session.
+ *
  * <p>Every visible string comes from {@code strings} (the kiosk language), and
  * the dialogs take the host's layout direction, so Hebrew is right-to-left
  * regardless of the device language. Both dialogs are {@code FLAG_SECURE}.
@@ -57,6 +61,8 @@ final class KioskAdminSheet {
     private TextView sheetMessage;
     /** The sheet was opened by the offline Wi-Fi button: reconnect only, no PIN, no session. */
     private boolean offline;
+    /** The sheet was opened as the open Wi-Fi picker: any network, no PIN, no session, Wi-Fi only. */
+    private boolean open;
 
     KioskAdminSheet(Activity activity, Context strings, int direction, Consumer<String> notice,
                     Runnable openConsole) {
@@ -91,11 +97,12 @@ final class KioskAdminSheet {
         pinDialog = null;
         if (sheet != null) {
             sheet = null;
-            if (!offline) {
+            if (!offline && !open) {
                 KioskAdminControls.close();
             }
         }
         offline = false;
+        open = false;
         resetWindowBrightness();
     }
 
@@ -129,9 +136,44 @@ final class KioskAdminSheet {
         return KioskAdminControls.offlineWifiAvailable(activity, KioskConfigStore.readPresentation(activity));
     }
 
-    /** Whether what opened the sheet still holds: the administrator session, or the offline offer. */
+    // ------------------------------------------------------------ open Wi-Fi
+
+    /**
+     * Opens the Wi-Fi picker without a PIN, where
+     * {@link KioskAdminControls#openWifiAvailable} offers it ({@code kiosk.wifiAccess:
+     * "open"}, the kiosk holding the device in lock task): visible networks and
+     * "Add a network", saved through the Device Owner. No brightness, no volume, no
+     * administrator session, and never the Settings app.
+     */
+    void openOpenWifi() {
+        if (showing() || !openOffered()) {
+            return;
+        }
+        open = true;
+        showSheet();
+    }
+
+    boolean openShowing() {
+        return open && sheet != null && sheet.isShowing();
+    }
+
+    /** Closes the open Wi-Fi picker once it is no longer offered (open access withdrawn, kiosk left). */
+    void closeOpen() {
+        if (openShowing()) {
+            dismiss();
+        }
+    }
+
+    private boolean openOffered() {
+        return KioskAdminControls.openWifiAvailable(activity, KioskConfigStore.readPresentation(activity));
+    }
+
+    /**
+     * Whether what opened the sheet still holds: the administrator session, the
+     * offline offer, or open Wi-Fi access.
+     */
     private boolean live() {
-        return offline ? offlineOffered() : KioskAdminControls.sessionLive(activity);
+        return offline ? offlineOffered() : open ? openOffered() : KioskAdminControls.sessionLive(activity);
     }
 
     // ------------------------------------------------------------------ PIN
@@ -231,8 +273,23 @@ final class KioskAdminSheet {
         add.setOnClickListener(view -> guarded(() -> askNetwork(null)));
         wifiButtons.addView(add);
         content.addView(wifiButtons, matchWrap());
+        if (open && offlineOffered()) {
+            // A remote kiosk with no network: the approved saved profiles can come back too.
+            Button tryNow = new Button(activity);
+            tryNow.setText(str(R.string.kiosk_open_wifi_reconnect));
+            tryNow.setAllCaps(false);
+            tryNow.setOnClickListener(view -> guarded(() -> {
+                tryNow.setEnabled(false);
+                tryNow.postDelayed(() -> tryNow.setEnabled(true), TRY_AGAIN_MILLIS);
+                reconnectOffline();
+            }));
+            content.addView(tryNow, matchWrap());
+        }
 
-        addLevels(content);
+        if (!open) {
+            // Brightness and volume stay behind the administrator PIN.
+            addLevels(content);
+        }
 
         sheetMessage = body("");
         sheetMessage.setVisibility(View.GONE);
@@ -242,7 +299,7 @@ final class KioskAdminSheet {
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(content);
         sheet = new AlertDialog.Builder(activity)
-                .setTitle(str(R.string.kiosk_admin_title))
+                .setTitle(str(open ? R.string.kiosk_open_wifi_title : R.string.kiosk_admin_title))
                 .setView(scroll)
                 .setNegativeButton(str(R.string.kiosk_admin_close), (dialog, which) -> dismiss())
                 .setOnCancelListener(dialog -> dismiss())
@@ -308,7 +365,7 @@ final class KioskAdminSheet {
 
     /** The offline sheet's only action; re-checked by {@link KioskAdminControls#reconnectOffline}. */
     private void reconnectOffline() {
-        if (!offline) {
+        if (!offline && !open) {
             return;
         }
         message(str(R.string.kiosk_offline_wifi_trying));
@@ -318,7 +375,11 @@ final class KioskAdminSheet {
             activity.runOnUiThread(() -> {
                 if (KioskAdminControls.OFFLINE_WIFI_CLOSED.equals(outcome.code())) {
                     // Online again, or no longer a locked remote kiosk: close quietly.
+                    // The open picker stays: only its reconnect button no longer applies.
                     closeOffline();
+                    if (open && sheet != null) {
+                        message(str(R.string.kiosk_offline_wifi_not_requested, outcome.code()));
+                    }
                     return;
                 }
                 if (sheet != null) {
@@ -329,7 +390,7 @@ final class KioskAdminSheet {
         }).start();
     }
 
-    /** Brightness and media volume: only behind the administrator PIN. */
+    /** Brightness and media volume: only behind the administrator PIN, never in the open picker. */
     private void addLevels(LinearLayout content) {
         content.addView(heading(str(R.string.kiosk_admin_brightness)));
         int brightness = KioskDeviceControls.currentBrightness(activity);
@@ -412,10 +473,10 @@ final class KioskAdminSheet {
     }
 
     private void endSession() {
-        boolean wasOffline = offline;
+        boolean pinless = offline || open;
         dismiss();
-        if (!wasOffline) {
-            // The offline sheet closes quietly: it is no longer offered.
+        if (!pinless) {
+            // The PIN-less sheets close quietly: they are no longer offered.
             notice.accept(str(R.string.kiosk_admin_session_ended));
         }
     }
@@ -479,8 +540,9 @@ final class KioskAdminSheet {
 
     /**
      * Reads the Wi-Fi state off the main thread. With the radio off the sheet
-     * turns it on first: the administrator has entered the PIN, and with the
-     * radio off nothing can be listed or joined. A new scan finishes seconds
+     * turns it on first: the administrator has entered the PIN (or open Wi-Fi
+     * access lets anyone choose a network), and with the radio off nothing can be
+     * listed or joined. A new scan finishes seconds
      * later; {@link #scanResults} redraws the list then, and one delayed re-read
      * covers a platform that does not announce it.
      */
@@ -581,7 +643,8 @@ final class KioskAdminSheet {
      */
     private void askNetwork(KioskWifi.Visible visible) {
         if (offline) {
-            // Never without the PIN: a new network or password is an administrator decision.
+            // Never from the reconnect-only sheet: a new network or password needs the
+            // PIN, or open Wi-Fi access (the open picker).
             return;
         }
         LinearLayout content = column();
@@ -652,14 +715,19 @@ final class KioskAdminSheet {
         }
         message(str(R.string.kiosk_admin_wifi_joining, BidiText.bidiIsolated(network.ssid())));
         Context app = activity.getApplicationContext();
+        boolean pinless = open;
         new Thread(() -> {
-            KioskWifi.Outcome outcome = KioskAdminControls.addWifi(app, network, passphrase);
+            // The open picker saves without a session; its own offer is re-checked before the save.
+            KioskWifi.Outcome outcome = pinless ? KioskAdminControls.addOpenWifi(app, network, passphrase)
+                    : KioskAdminControls.addWifi(app, network, passphrase);
             activity.runOnUiThread(() -> {
-                if (KioskAdminControls.SESSION_REQUIRED.equals(outcome.code())) {
+                if (KioskAdminControls.SESSION_REQUIRED.equals(outcome.code())
+                        || KioskAdminControls.OPEN_WIFI_CLOSED.equals(outcome.code())) {
                     endSession();
                     return;
                 }
-                int notice = joinNotice(outcome);
+                int notice = pinless && KioskWifi.MANAGED_NETWORK.equals(outcome.code())
+                        ? R.string.kiosk_open_wifi_managed : joinNotice(outcome);
                 if (notice != 0) {
                     message(str(notice, outcome.code()));
                 }

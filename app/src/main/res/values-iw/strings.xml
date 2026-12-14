@@ -484,6 +484,10 @@
     <string name="kiosk_offline_wifi_trying">מתחבר מחדש…</string>
     <string name="kiosk_offline_wifi_requested">מתחבר מחדש לרשתות המאושרות. זה יכול לקחת עד דקה.</string>
     <string name="kiosk_offline_wifi_not_requested">לא ניתן להתחבר מחדש כרגע (%1$s). אפשר לנסות שוב בעוד רגע, או לפנות למנהל.</string>
+    <string name="kiosk_open_wifi_title">רשת Wi-Fi</string>
+    <string name="kiosk_open_wifi_entry_online">Wi-Fi (מחובר)</string>
+    <string name="kiosk_open_wifi_reconnect">חיבור מחדש לרשתות המאושרות</string>
+    <string name="kiosk_open_wifi_managed">את הרשת הזו הגדיר בית הספר. היא מתחברת לבד, ורק מנהל יכול לשנות את הסיסמה שלה.</string>
 
     <!-- Management connectivity -->
     <string name="management_dialog_title">קישוריות ניהול</string>
@@ -531,6 +535,9 @@
     <string name="audit_offline_admin_ended">הבעלים סיים מוקדם את חלון הניהול ללא רשת (%1$s)</string>
     <string name="audit_kiosk_wifi_failed">הוספת רשת ה-Wi-Fi %1$s (%2$s) מהגדרות הקיוסק נכשלה: %3$s</string>
     <string name="audit_kiosk_wifi_reconnect_offline">„התחברות ל-Wi-Fi” ללא קוד מנהל ביקשה חיבור מחדש לרשתות המאושרות (ניסיונות באותו יום: %1$d; תוצאה אחרונה: %2$s)</string>
+    <string name="audit_kiosk_wifi_open_added">רשת ה-Wi-Fi %1$s (%2$s) נוספה מהקיוסק ללא קוד מנהל (גישת Wi-Fi פתוחה)</string>
+    <string name="audit_kiosk_wifi_open_failed">הוספת רשת ה-Wi-Fi %1$s (%2$s) מהקיוסק ללא קוד מנהל נכשלה: %3$s</string>
+    <string name="audit_kiosk_wifi_open_count">שינויי Wi-Fi מהקיוסק ללא קוד מנהל (ניסיונות באותו יום: %1$d; תוצאה אחרונה: %2$s)</string>
     <string name="audit_pin_set">קוד המנהל הוגדר</string>
     <string name="audit_pin_replaced">קוד המנהל הוחלף</string>
     <string name="audit_pin_set_shell">קוד המנהל הוגדר ממחשב (⁦ADB⁩)</string>

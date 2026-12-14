@@ -139,6 +139,7 @@ internal class RemotePolicyProjection(
                 AuthorizedPolicyWriter.projectManagementPins(context, authority, plan.pins) &&
                 KioskController.projectRemote(context, authority, plan.kiosk.config,
                     // Local-only kiosk controls keep what the tablet has; the fleet policy never carries them.
+                    // kiosk.wifiAccess is not one of them: it stays as the fleet policy's presentation set it.
                     plan.kiosk.presentation.withControls(KioskConfigStore.readPresentation(context).controls()),
                     plan.kiosk.locked != false) &&
                 projectLocale(authority, plan.locale)
@@ -218,6 +219,10 @@ internal class RemotePolicyProjection(
         LOCAL_ONLY_KIOSK_FIELDS.firstOrNull { section.containsKey(it) }?.let {
             refuse("doc-field-unknown", "/policy/kiosk/$it")
         }
+        // The schema allows only "approved" and "open"; anything else is refused here too, never read as the default.
+        if (section.containsKey("wifiAccess") && LocalPolicyDocument.wifiAccess(section) == null) {
+            refuse("doc-field-invalid", "/policy/kiosk/wifiAccess")
+        }
         val errors = mutableListOf<String>()
         val plan = LocalPolicyDocument.kioskPlan(context, section, errors)
         if (plan != null && errors.isEmpty()) return plan
@@ -234,7 +239,7 @@ internal class RemotePolicyProjection(
             return LocalPolicyDocument.KioskPlan(KioskConfig.singleApp(section["targetPackage"] as String),
                 KioskPresentation(section["statusBar"] as Boolean?, section["powerMenu"] as Boolean?, null, null,
                     null, false, emptyList(), section["locale"] as String?,
-                    LocalPolicyDocument.controls(section)),
+                    LocalPolicyDocument.controls(section), LocalPolicyDocument.wifiAccess(section)),
                 section["locked"] as Boolean?)
         }
         refuse("doc-field-invalid", "/policy/kiosk")

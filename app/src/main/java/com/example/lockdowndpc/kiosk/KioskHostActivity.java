@@ -153,8 +153,9 @@ public final class KioskHostActivity extends AppCompatActivity {
     private TextView battery;
     /**
      * Network status next to the battery. Read-only, except where
-     * {@link KioskAdminControls#offlineWifiAvailable} turns it into the
-     * "Connect to Wi-Fi" button.
+     * {@link KioskAdminControls#openWifiAvailable} turns it into the Wi-Fi button
+     * (at all times) or {@link KioskAdminControls#offlineWifiAvailable} into the
+     * "Connect to Wi-Fi" button (offline only).
      */
     TextView networkStatus;
     /** The same button on the offline screen; hidden unless it is offered. */
@@ -1196,7 +1197,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         for (TextView icon : adminIcons) {
             icon.setVisibility(visibility);
         }
-        if (visibility == View.GONE && !adminSheet.offlineShowing()) {
+        if (visibility == View.GONE && !adminSheet.offlineShowing() && !adminSheet.openShowing()) {
             adminSheet.dismiss();
         }
         showNetworkStatus();
@@ -1209,9 +1210,17 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
     }
 
-    /** Opens the reconnect-only Wi-Fi sheet without a PIN, only where the offline button is offered. */
+    /**
+     * The Wi-Fi button: the open picker where {@code kiosk.wifiAccess: "open"} offers
+     * it, else the reconnect-only sheet where the offline button is offered. Neither
+     * asks for a PIN; each checks its own offer again.
+     */
     void openOfflineWifi() {
-        adminSheet.openOfflineWifi();
+        if (KioskAdminControls.openWifiAvailable(this, presentation)) {
+            adminSheet.openOpenWifi();
+        } else {
+            adminSheet.openOfflineWifi();
+        }
     }
 
     private GradientDrawable outline(int color) {
@@ -1330,11 +1339,15 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         // The launcher status and the banner over the page can both offer the same
-        // reconnect action as the full-screen offline message.
-        boolean offered = KioskAdminControls.offlineWifiAvailable(this, presentation);
+        // reconnect action as the full-screen offline message. With open Wi-Fi access
+        // the launcher status is a Wi-Fi button at all times, online or offline.
+        boolean openWifi = KioskAdminControls.openWifiAvailable(this, presentation);
+        boolean reconnect = KioskAdminControls.offlineWifiAvailable(this, presentation);
+        boolean offered = openWifi || reconnect;
         boolean online = hasNetwork();
         networkStatus.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
-                str(offered ? R.string.kiosk_offline_wifi_open
+                str(openWifi ? (online ? R.string.kiosk_open_wifi_entry_online : R.string.kiosk_offline_wifi_open)
+                        : offered ? R.string.kiosk_offline_wifi_open
                         : online ? R.string.kiosk_network_online : R.string.kiosk_network_offline)));
         networkStatus.setClickable(offered);
         networkStatus.setBackground(offered ? outline(mutedColor()) : null);
@@ -1347,8 +1360,11 @@ public final class KioskHostActivity extends AppCompatActivity {
         offlineBanner.setClickable(offered);
         offlineBanner.setMinHeight(offered ? dp(48) : 0);
         showOfflineIndicators(online);
-        if (!offered) {
+        if (!reconnect) {
             adminSheet.closeOffline();
+        }
+        if (!openWifi) {
+            adminSheet.closeOpen();
         }
     }
 
