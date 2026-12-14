@@ -164,7 +164,9 @@ setup wizard's connectivity check), a remote-test device can be enrolled over US
 factory reset, finish the setup wizard, then `adb install` the remote-test APK and
 run `adb shell dpm set-device-owner
 il.co.shalommaman.deviceguard.remotetest/com.example.lockdowndpc.admin.LockdownAdminReceiver`.
-Then:
+On a filtered network, run `adb shell settings put global captive_portal_mode 0` *before*
+joining Wi-Fi. A network that has already gone partial is marked
+`NO_INTERNET_PERMANENT`, and only a reboot clears that. Then:
 
 ```powershell
 py tools\dg.py -s SERIAL enrol-remote --extras C:\private\tablet-extras.json
