@@ -159,7 +159,7 @@ public final class KioskProvisioningSeed {
         if (!validation.valid()) {
             return false;
         }
-        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig();
+        KioskConfig stored = validation.sites() == null ? config : validation.sites().toConfig(config.navigation());
         if (presentation != null && !KioskConfigStore.writePresentation(app, presentation)) {
             return false;
         }

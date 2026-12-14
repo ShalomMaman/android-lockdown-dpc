@@ -12,6 +12,7 @@ import com.example.lockdowndpc.kiosk.KioskConfig;
 import com.example.lockdowndpc.kiosk.KioskConfigStore;
 import com.example.lockdowndpc.kiosk.KioskConfigValidator;
 import com.example.lockdowndpc.kiosk.KioskController;
+import com.example.lockdowndpc.kiosk.KioskNavigation;
 import com.example.lockdowndpc.kiosk.KioskPresentation;
 import com.example.lockdowndpc.kiosk.KioskSite;
 import com.example.lockdowndpc.kiosk.KioskStateMachine;
@@ -477,6 +478,62 @@ public class ShellKioskProviderTest {
     }
 
     @Test
+    public void openNavigationIsAppliedReportedAndKeptBySetMultiSite() {
+        FakeBackend backend = new FakeBackend();
+        String openSchool = schoolDocument(true).replace("\"rememberLastSite\":true,",
+                "\"rememberLastSite\":true,\"navigation\":\"open\",");
+        Map<String, String> args = pin();
+        args.put("policy", openSchool);
+        ShellKioskProvider.Result result = call("apply-policy", args, backend);
+
+        assertEquals("ok", result.status());
+        assertEquals("kiosk:configured,kiosk:locked", result.get("steps"));
+        assertEquals(schoolConfig().withNavigation(KioskNavigation.OPEN), backend.configured);
+        assertEquals("open", result.get("navigation"));
+        assertEquals("open", call("status", Map.of(), backend).get("navigation"));
+        // The same document again changes nothing.
+        assertEquals("unchanged", call("apply-policy", args, backend).code());
+
+        // The legacy set-multi-site call changes the sites and keeps the navigation.
+        Map<String, String> sites = schoolSites();
+        sites.put("site1-label", "מעקב");
+        ShellKioskProvider.Result changed = call("set-multi-site", sites, backend);
+        assertEquals("ok", changed.status());
+        assertEquals(KioskNavigation.OPEN, backend.settings.config().navigation());
+        assertEquals(KioskState.ACTIVE, backend.settings.state());
+
+        // A document without it goes back to sites, in place on the locked kiosk.
+        Map<String, String> closed = pin();
+        closed.put("policy", schoolDocument(true));
+        int before = backend.states.size();
+        ShellKioskProvider.Result back = call("apply-policy", closed, backend);
+        assertEquals("kiosk:reconfigured", back.get("steps"));
+        assertEquals(KioskNavigation.SITES, backend.settings.config().navigation());
+        assertEquals("sites", back.get("navigation"));
+        assertFalse("never unlocked",
+                backend.states.subList(before, backend.states.size()).contains(KioskState.ARMED));
+
+        // Only "sites" and "open"; refused before the PIN.
+        int charges = backend.charges;
+        Map<String, String> bad = pin();
+        bad.put("policy", openSchool.replace("\"open\"", "\"everywhere\""));
+        ShellKioskProvider.Result refused = call("apply-policy", bad, backend);
+        assertEquals("invalid-policy", refused.code());
+        assertEquals("doc-field-invalid:/kiosk/navigation", refused.get("errors"));
+        assertEquals(charges, backend.charges);
+    }
+
+    @Test
+    public void statusNamesTheNavigationOfSiteKiosksOnly() {
+        FakeBackend backend = new FakeBackend();
+        assertNull(call("status", Map.of(), backend).get("navigation"));
+        backend.setState(KioskState.ARMED, schoolConfig());
+        assertEquals("sites", call("status", Map.of(), backend).get("navigation"));
+        backend.setState(KioskState.ARMED, KioskConfig.singleApp("org.example.reader"));
+        assertNull(call("status", Map.of(), backend).get("navigation"));
+    }
+
+    @Test
     public void applyPolicyCanUnlockAndSaveTheAppSelection() {
         FakeBackend backend = new FakeBackend();
         Map<String, String> args = pin();
@@ -908,7 +965,7 @@ public class ShellKioskProviderTest {
                 return new KioskController.Result(false, settings.state(), "invalid-presentation", problems);
             }
             presentation = next;
-            configured = validation.sites().toConfig();
+            configured = validation.sites().toConfig(config.navigation());
             setState(outcome.state(), configured);
             if (failAfterConfigure != null) {
                 // A failure after the profile was stored and the kiosk re-armed.

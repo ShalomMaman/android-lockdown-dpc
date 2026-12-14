@@ -305,6 +305,9 @@
     <string name="kiosk_status_label_target">האפליקציה הנעולה</string>
     <string name="kiosk_status_label_origin">המקור המותר</string>
     <string name="kiosk_status_label_origins">המקורות המותרים</string>
+    <string name="kiosk_status_label_navigation">ניווט</string>
+    <string name="kiosk_navigation_sites">רק האתרים והמקורות המותרים</string>
+    <string name="kiosk_navigation_open">פתוח: כל כתובת HTTPS</string>
     <string name="kiosk_status_none">אין</string>
     <string name="kiosk_status_detail">סיבה: %1$s</string>
     <string name="kiosk_action_choose_app">בחירת האפליקציה הנעולה</string>
@@ -504,6 +507,7 @@
     <string name="audit_kiosk_configured_site">תצורת קיוסק נשמרה: קיוסק אתר יחיד, המקור המותר %1$s</string>
     <string name="audit_kiosk_configured_sites">תצורת קיוסק נשמרה: קיוסק של כמה אתרים, המקורות המותרים %1$s</string>
     <string name="audit_kiosk_configured_sites_apps">תצורת קיוסק נשמרה: קיוסק של כמה אתרים, המקורות המותרים %1$s, אריחי אפליקציות %2$s</string>
+    <string name="audit_kiosk_navigation_open">ניווט הקיוסק פתוח: דפדפן הקיוסק יכול להגיע לכל כתובת HTTPS</string>
     <string name="audit_kiosk_presentation">מראה הקיוסק נשמר: שורת מצב %1$s, תפריט כיבוי %2$s, כותרת אתר %3$s</string>
     <string name="audit_value_on">פעיל</string>
     <string name="audit_value_off">כבוי</string>

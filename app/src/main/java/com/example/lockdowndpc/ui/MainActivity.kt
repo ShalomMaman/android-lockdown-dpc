@@ -1105,7 +1105,7 @@ private fun AdminConsole(
             onSave = { url ->
                 runKioskAction(R.string.kiosk_saved) { appContext, authority, done ->
                     KioskController.requestConfigure(
-                        appContext, KioskConfig.singleSite(url), authority, done
+                        appContext, KioskConfig.singleSite(url).withNavigation(kiosk.navigation), authority, done
                     )
                 }
             },
@@ -1128,7 +1128,7 @@ private fun AdminConsole(
                             sites.map { KioskSite(it.label, it.url) },
                             extraOrigins,
                             apps.map { it.toKioskApp() },
-                        ),
+                        ).withNavigation(kiosk.navigation),
                         authority,
                         done,
                     )

@@ -1556,6 +1556,93 @@
       }
     },
     {
+      "id": "kiosk-multi-site-open-navigation",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          },
+          {
+            "label": "קידום קריאה",
+            "url": "https://kidumlemida.com/"
+          }
+        ],
+        "allowedOrigins": [
+          "https://kvofzfquirmrvuvmyceu.supabase.co"
+        ],
+        "navigation": "open"
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-single-site-open-navigation",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_SITE",
+        "siteUrl": "https://kidumlemida.com/",
+        "navigation": "open"
+      },
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "kiosk-navigation-unknown-value",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "MULTI_SITE",
+        "sites": [
+          {
+            "label": "מעקב למידה",
+            "url": "https://maakav-lemida.com/"
+          },
+          {
+            "label": "קידום קריאה",
+            "url": "https://kidumlemida.com/"
+          }
+        ],
+        "navigation": "anywhere"
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk/navigation"
+      }
+    },
+    {
+      "id": "kiosk-single-app-navigation",
+      "section": "6",
+      "document": "policy-5",
+      "op": "set",
+      "path": "/policy/kiosk",
+      "value": {
+        "mode": "SINGLE_APP",
+        "targetPackage": "org.example.reader",
+        "navigation": "open"
+      },
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/policy/kiosk"
+      }
+    },
+    {
       "id": "kiosk-multi-site-locked",
       "section": "6",
       "document": "policy-5",

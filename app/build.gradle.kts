@@ -84,8 +84,8 @@ android {
         targetSdk = 36
         // Every published pilot increments this identity so Android and the
         // signed update channel can perform an in-place, replay-safe update.
-        versionCode = 27
-        versionName = "0.7.5"
+        versionCode = 28
+        versionName = "0.7.6"
         // Device-matrix smoke suite (src/androidTest). CI runs it on emulators with
         // this app provisioned as device owner; see .github/workflows/device-matrix.yml.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -314,6 +314,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    // Document-start scripts in the kiosk WebView (KioskWebCompat polyfills).
+    implementation("androidx.webkit:webkit:1.14.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")

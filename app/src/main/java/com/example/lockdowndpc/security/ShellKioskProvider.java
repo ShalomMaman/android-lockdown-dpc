@@ -156,6 +156,7 @@ public final class ShellKioskProvider extends ContentProvider {
     static final String KEY_VERIFIED = "verified";
     static final String KEY_EXTRA_ORIGINS = "extra-origins";
     static final String KEY_SITE_URL = "site-url";
+    static final String KEY_NAVIGATION = "navigation";
     static final String KEY_TARGET = "target-package";
     static final String KEY_FAULT = "fault";
     static final String KEY_PROTECTION = "protection";
@@ -496,6 +497,9 @@ public final class ShellKioskProvider extends ContentProvider {
         if (config.mode() == KioskMode.SINGLE_SITE) {
             result.put(KEY_SITE_URL, config.siteUrl());
         }
+        if (config.mode() == KioskMode.SINGLE_SITE || config.mode() == KioskMode.MULTI_SITE) {
+            result.put(KEY_NAVIGATION, config.navigation().wire);
+        }
         if (config.mode() == KioskMode.MULTI_SITE) {
             int index = 1;
             for (KioskSite site : config.sites()) {
@@ -755,8 +759,11 @@ public final class ShellKioskProvider extends ContentProvider {
         }
         Boolean lock = lockValue == null ? null : Boolean.valueOf(lockValue);
         List<String> problems = new ArrayList<>();
+        // The sites change; where the WebView may navigate stays as it is.
+        KioskConfig current = backend.readKiosk().config();
         KioskConfig config = LocalPolicyApplier.normalize(
-                KioskConfig.multiSite(parsed.sites, parsed.extraOrigins, parsed.apps), problems);
+                KioskConfig.multiSite(parsed.sites, parsed.extraOrigins, parsed.apps)
+                        .withNavigation(current.navigation()), problems);
         if (config == null) {
             Result invalid = Result.error("invalid-configuration");
             return invalid.put(KEY_ERRORS, String.join(",", problems));

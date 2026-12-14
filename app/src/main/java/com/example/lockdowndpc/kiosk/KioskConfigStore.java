@@ -30,6 +30,11 @@ public final class KioskConfigStore {
      * {@link KioskSites#encodeSites}. Absent in stores written before app tiles, which reads as none.
      */
     private static final String KEY_APPS = "kiosk_apps";
+    /**
+     * {@link KioskNavigation} of a site kiosk, by its wire value. Absent in stores
+     * written before 0.7.6, and damaged values, read as "sites".
+     */
+    private static final String KEY_NAVIGATION = "kiosk_navigation";
     private static final String KEY_HOME_REGISTERED = "kiosk_home_registered";
     private static final String KEY_FAULT_REASON = "kiosk_fault_reason";
     private static final String KEY_ESCAPE_SURFACES_HIDDEN = "kiosk_escape_surfaces_hidden";
@@ -200,7 +205,8 @@ public final class KioskConfigStore {
                 prefs.getString(KEY_SITE_URL, ""),
                 KioskSites.decodeSites(prefs.getString(KEY_SITES, "")),
                 KioskSites.decodeValues(prefs.getString(KEY_EXTRA_ORIGINS, "")),
-                decodeApps(prefs.getString(KEY_APPS, ""))
+                decodeApps(prefs.getString(KEY_APPS, "")),
+                KioskNavigation.fromStored(prefs.getString(KEY_NAVIGATION, ""))
         );
         return new Settings(state, config, prefs.getString(KEY_FAULT_REASON, ""));
     }
@@ -242,11 +248,12 @@ public final class KioskConfigStore {
                 .putString(KEY_SITES, KioskSites.encodeSites(config.sites()))
                 .putString(KEY_EXTRA_ORIGINS, KioskSites.encodeValues(config.extraOrigins()))
                 .putString(KEY_APPS, encodeApps(config.apps()))
+                .putString(KEY_NAVIGATION, config.navigation().wire)
                 .putString(KEY_STATE, state.name())
                 .putString(KEY_FAULT_REASON, "");
         return DurablePreferences.commit(prefs, editor,
                 KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS, KEY_APPS,
-                KEY_STATE, KEY_FAULT_REASON);
+                KEY_NAVIGATION, KEY_STATE, KEY_FAULT_REASON);
     }
 
     /** App tiles as (label, package) pairs in the site encoding. */
@@ -296,10 +303,11 @@ public final class KioskConfigStore {
                 .remove(KEY_SITES)
                 .remove(KEY_EXTRA_ORIGINS)
                 .remove(KEY_APPS)
+                .remove(KEY_NAVIGATION)
                 .remove(KEY_FAULT_REASON);
         return DurablePreferences.commit(prefs, editor,
                 KEY_MODE, KEY_TARGET_PACKAGE, KEY_SITE_URL, KEY_SITES, KEY_EXTRA_ORIGINS, KEY_APPS,
-                KEY_STATE, KEY_FAULT_REASON);
+                KEY_NAVIGATION, KEY_STATE, KEY_FAULT_REASON);
     }
 
     /**

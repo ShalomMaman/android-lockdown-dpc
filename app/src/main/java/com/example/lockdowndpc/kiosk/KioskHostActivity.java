@@ -312,6 +312,10 @@ public final class KioskHostActivity extends AppCompatActivity {
 
     /** Where the WebView may navigate: one origin, or the multi-site containment set. */
     private List<KioskOrigin> allowedOrigins = List.of();
+    /** {@code kiosk.navigation}: "open" lets the WebView reach any HTTPS address. */
+    private KioskNavigation navigation = KioskNavigation.SITES;
+    /** Whether {@link KioskWebCompat} runs at document start in this WebView, else on each page start. */
+    private boolean webCompatAtDocumentStart;
     private String siteUrl = "";
     /** Set when a load replaced the site; its history is dropped once the page lands. */
     private boolean clearHistoryOnLoad;
@@ -513,6 +517,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             sessionTiles = true;
         }
         KioskConfigStore.Settings settings = KioskConfigStore.read(this);
+        navigation = settings.config().navigation();
         presentation = KioskConfigStore.readPresentation(this);
         updateAdminIcons();
         if (!presentation.locale().equals(stringsLocale)) {
@@ -1896,7 +1901,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         String current = webView.getUrl();
         if (!target.equals(siteUrl)
                 || current == null
-                || !KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
+                || !guard(current).allowed()) {
             siteUrl = target;
             handle(offlineState.start(hasNetwork()));
         } else if (offlineState.offline()) {
@@ -1918,13 +1923,18 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
     }
 
+    /** The one navigation decision of this WebView: its containment set and its navigation. */
+    private KioskNavigationGuard.Verdict guard(String url) {
+        return KioskNavigationGuard.evaluate(navigation, allowedOrigins, url);
+    }
+
     /** Back may only select the immediately preceding history item on an allowed origin. */
     private void goBackWithinOrigin() {
         WebBackForwardList history = webView.copyBackForwardList();
         int previousIndex = history == null ? -1 : history.getCurrentIndex() - 1;
         WebHistoryItem previous = previousIndex < 0 ? null : history.getItemAtIndex(previousIndex);
         String previousUrl = previous == null ? null : previous.getUrl();
-        if (KioskNavigationGuard.evaluateAny(allowedOrigins, previousUrl).allowed()) {
+        if (guard(previousUrl).allowed()) {
             webView.goBack();
             return;
         }
@@ -2038,7 +2048,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         String current = webView.getUrl();
         // Only a page this tile loaded is reloaded; after a tile switch while
         // offline the WebView may still hold the previous tile.
-        if (current != null && siteUrl.equals(loadedSite) && KioskNavigationGuard.evaluateAny(allowedOrigins, current).allowed()) {
+        if (current != null && siteUrl.equals(loadedSite) && guard(current).allowed()) {
             webView.reload();
         } else {
             resetToConfiguredSite(webView, false);
@@ -2084,6 +2094,8 @@ public final class KioskHostActivity extends AppCompatActivity {
                 showNotice(str(R.string.kiosk_host_download_blocked)));
         view.setLongClickable(false);
         view.setOnLongClickListener(v -> true);
+        // Polyfills for an old System WebView (AbortSignal.timeout before 103).
+        webCompatAtDocumentStart = KioskWebCompat.install(KioskWebCompat.of(view));
         return view;
     }
 
@@ -2199,6 +2211,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             enforcePostNavigation(view, url);
             if (view == webView) {
+                KioskWebCompat.onPageStarted(KioskWebCompat.of(view), webCompatAtDocumentStart);
                 handle(offlineState.pageStarted());
             }
         }
@@ -2227,7 +2240,7 @@ public final class KioskHostActivity extends AppCompatActivity {
             progress.setVisibility(View.GONE);
             handle(offlineState.pageFinished());
             if (clearHistoryOnLoad
-                    && KioskNavigationGuard.evaluateAny(allowedOrigins, url).allowed()) {
+                    && guard(url).allowed()) {
                 clearHistoryOnLoad = false;
                 view.clearHistory();
             }
@@ -2278,7 +2291,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
 
         private boolean blockIfOutsideOrigin(String url) {
-            KioskNavigationGuard.Verdict verdict = KioskNavigationGuard.evaluateAny(allowedOrigins, url);
+            KioskNavigationGuard.Verdict verdict = guard(url);
             if (verdict.allowed()) {
                 return false;
             }
@@ -2293,7 +2306,7 @@ public final class KioskHostActivity extends AppCompatActivity {
          * redirects, script assignment, or every history mutation.
          */
         private void enforcePostNavigation(WebView view, String url) {
-            KioskNavigationGuard.Verdict verdict = KioskNavigationGuard.evaluateAny(allowedOrigins, url);
+            KioskNavigationGuard.Verdict verdict = guard(url);
             if (verdict.allowed()) {
                 return;
             }

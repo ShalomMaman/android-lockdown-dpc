@@ -514,6 +514,12 @@
         "rememberLastSite": {
           "type": "boolean"
         },
+        "navigation": {
+          "enum": [
+            "sites",
+            "open"
+          ]
+        },
         "locale": {
           "enum": [
             "he",
@@ -593,6 +599,7 @@
             "homeButtonCorner": {},
             "title": {},
             "rememberLastSite": {},
+            "navigation": {},
             "locale": {},
             "locked": {},
             "adminControls": {},
@@ -619,6 +626,7 @@
             "homeButtonCorner": {},
             "title": {},
             "rememberLastSite": {},
+            "navigation": {},
             "locale": {},
             "locked": {},
             "adminControls": {},
@@ -753,6 +761,12 @@
         "rememberLastSite": {
           "type": "boolean"
         },
+        "navigation": {
+          "enum": [
+            "sites",
+            "open"
+          ]
+        },
         "locale": {
           "enum": [
             "he",
@@ -809,6 +823,7 @@
             "homeButtonCorner": {},
             "title": {},
             "rememberLastSite": {},
+            "navigation": {},
             "locale": {},
             "locked": {}
           },
@@ -832,6 +847,7 @@
             "homeButtonCorner": {},
             "title": {},
             "rememberLastSite": {},
+            "navigation": {},
             "locale": {},
             "locked": {}
           },
