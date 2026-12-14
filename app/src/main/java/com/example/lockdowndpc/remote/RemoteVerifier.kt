@@ -15,8 +15,13 @@ internal data class RemoteTrust(
     val server: String? = null,
     val serverUrl: String? = null,
     val offlineAdminKey: String? = null,
+    /** The optional ordered server list; when present, its first entry equals [serverUrl]. */
+    val serverUrls: List<String> = emptyList(),
 ) {
     fun roots() = listOfNotNull(root, successor)
+
+    /** Where to sync, primary first. Routing only: trust stays with the signatures. */
+    fun servers(): List<String> = serverUrls.ifEmpty { listOfNotNull(serverUrl) }
 
     fun signers(type: DocumentType): List<String> = when (type) {
         DocumentType.KEY_SET -> roots()
@@ -47,6 +52,7 @@ internal class RemoteVerifier(private val schema: RemoteSchema, private val allo
             version = keySetVersion, policyKeys = body.items("fleetPolicyKeys").map { it as String },
             server = body.text("serverKey"), serverUrl = body.text("serverUrl"),
             offlineAdminKey = body["offlineAdminKey"] as String?,
+            serverUrls = (body["serverUrls"] as List<*>?)?.map { it as String }.orEmpty(),
         )
 
         companion object {
@@ -175,6 +181,9 @@ internal class RemoteVerifier(private val schema: RemoteSchema, private val allo
         if (policies.any { it in roots }) refuse("doc-field-invalid", "/fleetPolicyKeys")
         if (admin != null && (admin in roots || admin in policies || admin == servers)) {
             refuse("doc-field-invalid", "/offlineAdminKey")
+        }
+        (doc["serverUrls"] as List<*>?)?.let {
+            if (it.first() != doc.text("serverUrl")) refuse("doc-field-invalid", "/serverUrls/0")
         }
     }
 

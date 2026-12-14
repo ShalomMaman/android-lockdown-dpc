@@ -1192,6 +1192,15 @@
         "serverUrl": {
           "$ref": "#/$defs/serverUrl"
         },
+        "serverUrls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/serverUrl"
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 3
+        },
         "successorRoot": {
           "$ref": "#/$defs/p256Spki"
         }

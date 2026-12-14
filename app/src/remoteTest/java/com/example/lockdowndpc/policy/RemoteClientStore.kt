@@ -56,7 +56,18 @@ internal class RemoteClientStore(context: Context) {
             return current.server == config.server && current.root == config.root && current.pins == config.pins &&
                 (current.ticket == null || current.ticket == config.ticket)
         }
-        writeConfig(config)
+        // A new QR starts a new server history.
+        val update = prefs.edit().putString(CONFIG, encode(configFields(config))).remove(SERVERS)
+        DurablePreferences.commit(prefs, update, CONFIG, SERVERS)
+    }
+
+    /** The last server list a verified sync confirmed; before any, the QR's server. */
+    fun servers(config: RemoteClientConfig): List<String> =
+        read(SERVERS)?.items("servers")?.map { it as String }?.takeIf { it.isNotEmpty() } ?: listOf(config.server)
+
+    fun confirmServers(servers: List<String>): Boolean = synchronized(WRITE_LOCK) {
+        require(servers.isNotEmpty())
+        write(SERVERS, mapOf("servers" to servers))
     }
 
     fun config(): RemoteClientConfig? = read(CONFIG)?.let {
@@ -82,7 +93,6 @@ internal class RemoteClientStore(context: Context) {
 
     fun identity(): String? = prefs.getString(IDENTITY, null)
 
-    private fun writeConfig(config: RemoteClientConfig) = write(CONFIG, configFields(config))
     private fun configFields(config: RemoteClientConfig): JsonObject =
         mapOf("server" to config.server, "root" to config.root, "pins" to config.pins, "ticket" to config.ticket)
 
@@ -98,6 +108,7 @@ internal class RemoteClientStore(context: Context) {
         const val CONFIG = "config"
         const val PENDING = "pending"
         const val IDENTITY = "identity"
+        const val SERVERS = "servers"
         val WRITE_LOCK = Any()
     }
 }

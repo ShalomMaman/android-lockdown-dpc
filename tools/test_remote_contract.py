@@ -161,6 +161,8 @@ def keyset_role_error(document, trusted_roots):
         return FIELD_INVALID
     if admin_key is not None and admin_key in roots | policy_keys | {server_key}:
         return FIELD_INVALID
+    if "serverUrls" in document and document["serverUrls"][0] != document["serverUrl"]:
+        return FIELD_INVALID
     return None
 
 

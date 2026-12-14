@@ -51,7 +51,10 @@ when a vector file or section is added without a Kotlin test that replays it.
   and `fleetPolicyVersion` alongside it. The optional `auditNote`
   carries the section 4.6 exception note. A keyset has implicit fleet-wide
   binding and carries at least one `fleetPolicyKeys` entry, a `serverKey`,
-  a `serverUrl`, and optional `successorRoot` and `offlineAdminKey` fields. Recovery uses `deviceId`,
+  a `serverUrl`, and optional `successorRoot`, `offlineAdminKey` and
+  `serverUrls` fields. `serverUrls` is an ordered list of one to three unique
+  server base URLs whose first entry equals `serverUrl` (otherwise
+  `doc-field-invalid` at `/serverUrls/0`). Recovery uses `deviceId`,
   `recoveryVersion`, `salt` and `verifier`. Commands use `deviceId`, `sequence`, `nonce`
   and `kind`. The reserved Later names beyond the design's explicit
   examples are representative spellings grouped by section 14. The closed

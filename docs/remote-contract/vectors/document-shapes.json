@@ -1047,6 +1047,100 @@
       }
     },
     {
+      "id": "server-urls-ordered",
+      "section": "5.1",
+      "document": "keyset-1",
+      "op": "set",
+      "path": "/serverUrls",
+      "value": [
+        "https://management.example.org",
+        "https://relay.example.net"
+      ],
+      "expected": {
+        "outcome": "valid",
+        "failureCode": null
+      }
+    },
+    {
+      "id": "server-urls-empty",
+      "section": "5.1",
+      "document": "keyset-1",
+      "op": "set",
+      "path": "/serverUrls",
+      "value": [],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/serverUrls"
+      }
+    },
+    {
+      "id": "server-urls-too-many",
+      "section": "5.1",
+      "document": "keyset-1",
+      "op": "set",
+      "path": "/serverUrls",
+      "value": [
+        "https://management.example.org",
+        "https://a.example.net",
+        "https://b.example.net",
+        "https://c.example.net"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/serverUrls"
+      }
+    },
+    {
+      "id": "server-urls-duplicate",
+      "section": "5.1",
+      "document": "keyset-1",
+      "op": "set",
+      "path": "/serverUrls",
+      "value": [
+        "https://management.example.org",
+        "https://management.example.org"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/serverUrls"
+      }
+    },
+    {
+      "id": "server-urls-http",
+      "section": "5.1",
+      "document": "keyset-1",
+      "op": "set",
+      "path": "/serverUrls",
+      "value": [
+        "https://management.example.org",
+        "http://relay.example.net"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/serverUrls/1"
+      }
+    },
+    {
+      "id": "server-urls-query",
+      "section": "5.1",
+      "document": "keyset-1",
+      "op": "set",
+      "path": "/serverUrls",
+      "value": [
+        "https://management.example.org",
+        "https://relay.example.net/?x=y"
+      ],
+      "expected": {
+        "outcome": "refused",
+        "failureCode": "doc-field-invalid",
+        "path": "/serverUrls/1"
+      }
+    },
+    {
       "id": "kiosk-dot-segment",
       "section": "5.1",
       "document": "policy-5",

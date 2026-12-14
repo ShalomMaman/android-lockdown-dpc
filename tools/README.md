@@ -312,6 +312,10 @@ records, credentials and signed outputs outside the checkout.
   root public PEM for use with `policy` and `recovery`.
   Add `--offline-admin-public-key` to authorize a dedicated offline administrator
   key. To revoke it, omit it in the next higher-version keyset.
+  Repeat `--server-url` (at most 3) for an ordered server list: the first is
+  `serverUrl` and the primary, and the whole list goes into `serverUrls`. Only
+  apps with the server list accept `serverUrls`: update every tablet's app
+  before you sign a key set with more than one URL. One URL keeps the old shape.
 - `tickets` and `bench-code` accept `--devices`, a JSON array of objects with
   `identityType` (`serial` or `enrollmentSpecificId`), `identity` and
   `firmwareFamily`. Supply one device for `bench-code`. The tool writes
