@@ -157,6 +157,32 @@ py tools\dg.py -s SERIAL set-pin
 - `--package` overrides the application ID (the default is
   `il.co.shalommaman.deviceguard`, and the pilot ID when that is not installed).
 
+### Remote enrolment over USB, with no QR code (remote-test build)
+
+Where QR provisioning cannot work (for example, a school filter that breaks the
+setup wizard's connectivity check), a remote-test device can be enrolled over USB:
+factory reset, finish the setup wizard, then `adb install` the remote-test APK and
+run `adb shell dpm set-device-owner
+il.co.shalommaman.deviceguard.remotetest/com.example.lockdowndpc.admin.LockdownAdminReceiver`.
+Then:
+
+```powershell
+py tools\dg.py -s SERIAL enrol-remote --extras C:\private\tablet-extras.json
+py tools\dg.py -s SERIAL remote-status
+```
+
+- `--extras` is a JSON object with the same `dg.remote.*` admin extras a QR code carries:
+  `dg.remote.v`, `server`, `root`, `ticket`, and optionally `tls` and `fleet`. It holds the
+  one-use ticket, so keep it out of the repository. `dg.py` sends it over stdin and never
+  prints it.
+- The device runs the same checks as QR provisioning. It must be the remote-test build and
+  the device owner, unlocked, and must not have chosen a mode yet: a device with a local
+  PIN refuses `local-mode`. Do not run `set-pin` first.
+- In remote mode, on-device administration is the offline admin code and the recovery
+  code. `dg.py status` and `remote-status` keep working over USB. PIN commands refuse.
+- `remote-status` shows the last successful sync, the last attempt and its code
+  (see `RemoteSyncDiagnostics`).
+
 The remote path is a signed fleet policy, built offline: `dg.py fleet-body
 class.json` prints the part of a local document a v1 fleet policy carries, for
 `fleet_admin.py policy --body`. The server only relays the signed envelope

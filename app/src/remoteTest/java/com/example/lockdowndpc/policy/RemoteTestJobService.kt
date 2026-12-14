@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
@@ -152,7 +154,8 @@ internal object RemoteTestScheduler {
             if (!eligible(context)) return@callOnPolicyThread
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return@callOnPolicyThread
             updatePeriodic(context, scheduler, RemotePolicyRuntime.committedPullMinutes(context))
-            if (includeImmediate && scheduler.getPendingJob(IMMEDIATE) == null) {
+            val immediate = scheduler.getPendingJob(IMMEDIATE)
+            if (includeImmediate && (immediate == null || demandsValidation(immediate))) {
                 submit(scheduler, job(context, periodic = false))
             }
         }, timeoutMillis)
@@ -160,7 +163,9 @@ internal object RemoteTestScheduler {
 
     internal fun updatePeriodic(context: Context, scheduler: JobScheduler, pullMinutes: Long?) {
         val interval = intervalMillis(pullMinutes)
-        if (scheduler.getPendingJob(PERIODIC)?.intervalMillis != interval) {
+        val pending = scheduler.getPendingJob(PERIODIC)
+        // Also replaces a job persisted by an older build that still demands a validated network.
+        if (pending?.intervalMillis != interval || demandsValidation(pending)) {
             submit(scheduler, job(context, periodic = true, pullMinutes = pullMinutes))
         }
     }
@@ -171,11 +176,26 @@ internal object RemoteTestScheduler {
         }
     }
 
+    /**
+     * Any network with internet, validated or not. NETWORK_TYPE_ANY also requires
+     * NET_CAPABILITY_VALIDATED, and a school filter that intercepts the platform's connectivity
+     * probe leaves the network unvalidated forever: JobScheduler then never starts the job and
+     * the device goes silent without a trace (#233). The pinned HTTPS call proves reachability.
+     */
+    internal fun network(): NetworkRequest = NetworkRequest.Builder()
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        .build()
+
+    internal fun demandsValidation(job: JobInfo): Boolean =
+        job.requiredNetwork?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+
     private fun intervalMillis(pullMinutes: Long?) = (pullMinutes ?: DEFAULT_PULL_MINUTES) * 60_000L
 
     internal fun job(context: Context, periodic: Boolean, pullMinutes: Long? = null): JobInfo =
         JobInfo.Builder(if (periodic) PERIODIC else IMMEDIATE, ComponentName(context, RemoteTestJobService::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setRequiredNetwork(network())
             .setPersisted(true)
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             .apply { if (periodic) setPeriodic(intervalMillis(pullMinutes)) }

@@ -62,6 +62,7 @@ import wifi_networks
 
 DEFAULT_PACKAGE = "il.co.shalommaman.deviceguard"
 PILOT_PACKAGE = "com.example.lockdowndpc"
+REMOTE_TEST_PACKAGE = "il.co.shalommaman.deviceguard.remotetest"
 CREDENTIAL_TEMPLATE = "DeviceGuard/{model}/admin-pin"
 MAX_SITES = 4
 # Installed-app tiles (KioskSites.MAX_APPS) count toward this, next to the site tiles.
@@ -303,7 +304,7 @@ class Device:
         self.pin_reader = pin_reader
 
     def _detect_package(self) -> str:
-        for candidate in (DEFAULT_PACKAGE, PILOT_PACKAGE):
+        for candidate in (DEFAULT_PACKAGE, PILOT_PACKAGE, REMOTE_TEST_PACKAGE):
             if self.adb.installed(candidate):
                 return candidate
         raise DgError("Device Guard is not installed on this device (or adb is not authorized)")
@@ -474,6 +475,45 @@ def cmd_status(device: Device, args: argparse.Namespace) -> int:
     frp = device.kiosk("frp-status")
     if frp.get("status") == "ok":
         lines.append(summarize(frp, ("frp-outcome", "frp-confirmed")))
+    print("\n".join(lines))
+    return 0
+
+
+def read_remote_extras(path: str) -> dict[str, str]:
+    """The QR's ``dg.remote.*`` admin extras as a JSON object. Never printed: it holds the ticket."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise DgError(f"cannot read the remote extras file: {type(error).__name__}") from None
+    if not isinstance(data, dict) or not data:
+        raise DgError("the remote extras file must be a JSON object of dg.remote.* strings")
+    for key, value in data.items():
+        if not (isinstance(key, str) and key.startswith("dg.remote.") and isinstance(value, str)):
+            raise DgError("the remote extras file must be a JSON object of dg.remote.* strings")
+        if any(ch.isspace() for ch in value) or any(ch.isspace() for ch in key):
+            raise DgError("the remote extras file has whitespace where none is allowed")
+    return data
+
+
+def cmd_enrol_remote(device: Device, args: argparse.Namespace) -> int:
+    """Remote enrolment over USB, no QR: remote-test build, device owner, no PIN set yet."""
+    extras = read_remote_extras(args.extras)
+    # private: the ticket goes through stdin, so it is on no host or adb command line.
+    answer = device.call("shellremote", "enrol-remote", extras, private=True)
+    print(summarize(answer, ("status", "code")))
+    return 0 if answer.get("status") == "ok" else 1
+
+
+def cmd_remote_status(device: Device, args: argparse.Namespace) -> int:
+    answer = device.call("shellremote", "remote-status")
+    require_ok(answer)
+    lines = [f"device: {device.model} ({device.package})", f"mode: {answer.get('mode', 'unknown')}"]
+    for key in ("last-success", "last-attempt"):
+        millis = int(answer.get(key, "0") or 0)
+        when = "never" if millis <= 0 else datetime.datetime.fromtimestamp(millis / 1000).strftime("%Y-%m-%d %H:%M:%S")
+        lines.append(f"{key}: {when}")
+    if answer.get("last-code"):
+        lines.append(f"last-code: {plain(answer['last-code'])}")
     print("\n".join(lines))
     return 0
 
@@ -1433,6 +1473,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     commands.add_parser("unlock").set_defaults(run=cmd_unlock, batch_allowed=True)
     commands.add_parser("set-pin", help=f"first PIN from the credential {CREDENTIAL_TEMPLATE}").set_defaults(
         run=cmd_set_pin)
+    enrol = commands.add_parser("enrol-remote", help="remote-test build: enrol on the server over USB, no QR")
+    enrol.add_argument("--extras", required=True,
+                       help="JSON file of the QR's dg.remote.* admin extras (holds the ticket; never printed)")
+    enrol.set_defaults(run=cmd_enrol_remote)
+    commands.add_parser("remote-status", help="remote-test build: mode and last sync").set_defaults(
+        run=cmd_remote_status, batch_allowed=True)
     body = commands.add_parser("fleet-body", help="print the fleet policy body for fleet_admin.py policy --body")
     body.add_argument("file")
     body.set_defaults(run=cmd_fleet_body, offline=True)
