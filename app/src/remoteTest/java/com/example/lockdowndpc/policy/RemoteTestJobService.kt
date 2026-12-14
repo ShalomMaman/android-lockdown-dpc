@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import com.example.lockdowndpc.BuildConfig
@@ -19,28 +20,46 @@ import com.example.lockdowndpc.remote.RemoteHttps
 import com.example.lockdowndpc.remote.WireJson
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class RemoteTestJobService : JobService() {
     private val cancellations = ConcurrentHashMap<Int, AtomicBoolean>()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        if (!RemoteTestScheduler.eligible(this)) return false
+        RemoteTestScheduler.ineligibleReason(this)?.let {
+            RemoteSyncDiagnostics.attempt(this, "not-eligible-$it")
+            return false
+        }
+        RemoteJobWatchdog.check(SystemClock.elapsedRealtime())?.let {
+            // A run blocked this long would hold every later job behind it until the
+            // process dies, which a kiosk host rarely does. Leave it and start afresh.
+            RemoteSyncDiagnostics.attempt(this, it)
+            executor = newExecutor()
+            client = null
+        }
         val cancelled = AtomicBoolean(false)
         cancellations.put(params.jobId, cancelled)?.set(true)
         executor.execute {
-            val retry = RemoteClientCycle.run(
-                ready = { !cancelled.get() && RemoteTestScheduler.eligible(applicationContext) },
-                attempt = {
-                    val active = client ?: RemoteTestClient(applicationContext).also { client = it }
-                    active.run(cancelled::get)
-                },
-            )
-            if (cancellations.remove(params.jobId, cancelled) && !cancelled.get()) {
-                jobFinished(params, retry)
+            val run = RemoteJobWatchdog.start(SystemClock.elapsedRealtime())
+            try {
+                val retry = RemoteClientCycle.run(
+                    ready = { !cancelled.get() && RemoteTestScheduler.eligible(applicationContext) },
+                    attempt = {
+                        val active = client ?: RemoteTestClient(applicationContext).also { client = it }
+                        active.run(cancelled::get)
+                    },
+                    failed = { RemoteSyncDiagnostics.attempt(applicationContext, RemoteClientCycle.failureCode(it)) },
+                )
+                if (cancellations.remove(params.jobId, cancelled) && !cancelled.get()) {
+                    jobFinished(params, retry)
+                }
+                RemoteTestScheduler.refreshPeriodic(applicationContext)
+            } finally {
+                RemoteJobWatchdog.finish(run)
             }
-            RemoteTestScheduler.refreshPeriodic(applicationContext)
         }
         return true
     }
@@ -52,10 +71,31 @@ class RemoteTestJobService : JobService() {
 
     private companion object {
         // Only the single job executor accesses the client and its clock offset.
-        var client: RemoteTestClient? = null
-        val executor = Executors.newSingleThreadExecutor { task ->
+        @Volatile var client: RemoteTestClient? = null
+        @Volatile var executor = newExecutor()
+
+        fun newExecutor(): ExecutorService = Executors.newSingleThreadExecutor { task ->
             Thread(task, "device-guard-remote-test").apply { isDaemon = true }
         }
+    }
+}
+
+/** Notices a job run that never returned (#233). One run at a time; times are elapsed realtime. */
+internal object RemoteJobWatchdog {
+    const val STUCK_AFTER_MS = 20 * 60_000L
+    private val running = AtomicLong(0L)
+
+    fun start(now: Long): Long = now.coerceAtLeast(1L).also { running.set(it) }
+
+    fun finish(run: Long) {
+        running.compareAndSet(run, 0L)
+    }
+
+    /** "job-stuck" once a run has been going for longer than [STUCK_AFTER_MS]; the stuck run is forgotten. */
+    fun check(now: Long): String? {
+        val since = running.get()
+        if (since == 0L || now - since <= STUCK_AFTER_MS) return null
+        return if (running.compareAndSet(since, 0L)) "job-stuck" else null
     }
 }
 
@@ -79,10 +119,17 @@ internal object RemoteTestScheduler {
     private const val IMMEDIATE = 0x44475202
     private const val DEFAULT_PULL_MINUTES = 15L
 
-    fun eligible(context: Context): Boolean =
-        BuildConfig.REMOTE_ENROLMENT_ENABLED && RemoteTransport.supportsArtifact(context) &&
-            unlocked(context) && deviceOwner(context) &&
-            ManagementModeStore.hasCommittedRemoteIntent(context)
+    fun eligible(context: Context): Boolean = ineligibleReason(context) == null
+
+    /** The first reason a job may not run, as a fixed code for the console, or null. */
+    fun ineligibleReason(context: Context): String? = when {
+        !BuildConfig.REMOTE_ENROLMENT_ENABLED -> "build"
+        !RemoteTransport.supportsArtifact(context) -> "artifact"
+        !unlocked(context) -> "locked"
+        !deviceOwner(context) -> "not-device-owner"
+        !ManagementModeStore.hasCommittedRemoteIntent(context) -> "no-remote-intent"
+        else -> null
+    }
 
     fun unlocked(context: Context): Boolean =
         context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
@@ -134,18 +181,30 @@ internal object RemoteTestScheduler {
 internal object RemoteClientCycle {
     private const val STALE = "sync-response-stale"
 
-    fun run(ready: () -> Boolean, attempt: () -> Boolean): Boolean {
+    fun run(ready: () -> Boolean, failed: (Exception) -> Unit = {}, attempt: () -> Boolean): Boolean {
         if (!ready()) return false
         return try {
             attempt()
         } catch (error: RemoteHttpRefusal) {
+            failed(error)
             // The caller explicitly restarts an expired challenge. Other permanent
             // refusals can be inspected on the server and retried on a later period.
             error.status == 408 || error.status == 429 || error.status >= 500
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            failed(error)
             true
         }
     }
+
+    /** A fixed code for the console: the HTTP status, a network failure, or the exception's class. */
+    fun failureCode(error: Exception): String = when (error) {
+        is RemoteHttpRefusal -> "http-${error.status}" + (error.code?.let { "-$it" } ?: "")
+        is java.net.UnknownHostException -> "dns"
+        is javax.net.ssl.SSLException, is java.security.cert.CertificateException -> "tls"
+        is java.net.SocketTimeoutException -> "timeout"
+        is java.io.IOException -> "network"
+        else -> RemoteSyncDiagnostics.errorCode("sync", error)
+    }.let(RemoteSyncDiagnostics::normalise)
 
     fun sync(
         clock: RemoteSyncClock,
@@ -247,6 +306,8 @@ private class RemoteTestClient(private val context: Context) {
     private val store = RemoteClientStore(context)
     private val identity = AndroidRemoteIdentity(context)
     private val clock = RemoteSyncClock()
+    // Only the job executor runs this client.
+    private var firstPrepare = true
 
     fun run(cancelled: () -> Boolean): Boolean {
         val config = store.config() ?: return false
@@ -254,9 +315,12 @@ private class RemoteTestClient(private val context: Context) {
         if (config.ticket != null && !enrol(RemoteHttps(config.server, config.pins), config, config.ticket, cancelled)) {
             return true
         }
-        val key = store.identity() ?: return true
+        val key = store.identity() ?: return true.also {
+            RemoteSyncDiagnostics.attempt(context, "not-enrolled")
+        }
         val listed = RemotePolicyRuntime.keySetServers(context)
         val confirmed = store.servers(config)
+        firstPrepare = true
 
         return RemoteServerFailover.run(
             RemoteServerFailover.candidates(listed, confirmed), cancelled,
@@ -272,7 +336,15 @@ private class RemoteTestClient(private val context: Context) {
     private fun sync(api: RemoteHttps, key: String, cancelled: () -> Boolean, state: RemoteServerFailover.Attempt) =
         RemoteClientCycle.sync(
             clock, cancelled,
-            prepare = { RemotePolicyRuntime.prepareSync(context) },
+            prepare = {
+                RemotePolicyRuntime.prepareSync(context).also {
+                    // A job always has something to send; nothing on its first request is a blocker (#233).
+                    if (it == null && firstPrepare) {
+                        RemoteSyncDiagnostics.attempt(context, RemoteSyncDiagnostics.prepareBlocker ?: "prepare-blocked")
+                    }
+                    firstPrepare = false
+                }
+            },
             send = { request, timestamp ->
                 val signature = identity.sign(key, RemoteClientWire.syncTranscript(timestamp, request.body))
                 if (cancelled()) null else api.request(RemoteClientWire.SYNC, request.body, mapOf(
@@ -282,8 +354,14 @@ private class RemoteTestClient(private val context: Context) {
             },
             apply = { request, bytes ->
                 state.replied = true
-                RemotePolicyRuntime.receiveAndApply(context, request.exchange, RemoteClientWire.syncReply(bytes))
-                    .also { if (it.accepted) state.accepted = true }
+                RemotePolicyRuntime.receiveAndApply(context, request.exchange, RemoteClientWire.syncReply(bytes)).also {
+                    if (it.accepted) {
+                        state.accepted = true
+                        RemoteSyncDiagnostics.success(context)
+                    } else {
+                        RemoteSyncDiagnostics.attempt(context, "reply-refused")
+                    }
+                }
             },
             discard = { RemotePolicyRuntime.discardExchange(context, it.exchange) },
             reportError = { RemotePolicyRuntime.recordSyncError(context, it) },

@@ -68,6 +68,9 @@
     <string name="remote_recovery_policy_unavailable">השחזור יהיה זמין אחרי שהמכשיר יקבל את מדיניות הצי שלו.</string>
     <string name="remote_recovery_unavailable">השחזור לא זמין כרגע. יש לפתוח מחדש את המסוף ולנסות שוב.</string>
     <string name="remote_admin_entry">קוד מנהל ללא רשת</string>
+    <string name="remote_sync_last_success">סנכרון מוצלח אחרון: %1$s</string>
+    <string name="remote_sync_last_attempt">ניסיון אחרון: %1$s (%2$s)</string>
+    <string name="remote_sync_never">אף פעם</string>
     <string name="remote_admin_title">קוד מנהל ללא רשת</string>
     <string name="remote_admin_instructions">מיועד לבעלים, בלי רשת. במחשב הנייד מריצים את הפקודה שבשורה הבאה, עם מזהה הטאבלט והאתגר שלמטה, ומקלידים כאן את הקוד שהיא מדפיסה. הקוד תקף פעם אחת, לאתגר הזה בלבד.\nfleet_admin.py admin-code</string>
     <string name="remote_admin_challenge_label">אתגר (להקליד במחשב הנייד)</string>

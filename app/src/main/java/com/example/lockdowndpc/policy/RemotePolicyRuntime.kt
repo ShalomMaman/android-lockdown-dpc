@@ -192,17 +192,38 @@ internal object RemotePolicyRuntime {
 
     data class SyncRequest(val exchange: RemoteSync.Exchange, val body: ByteArray)
 
-    fun prepareSync(context: Context): SyncRequest? = onRemoteThread(context, null) {
-        val generation = engine.state.generation()
-        if (!engine.needsAdminRelock(now(context)) && (generation == null || engine.state.verified != generation)) {
-            finishAdminPass(context, engine, engine.reconcile())
+    fun prepareSync(context: Context): SyncRequest? {
+        // Every way out without a request leaves a code for the console (#233).
+        RemoteSyncDiagnostics.prepareBlocker = "remote-unavailable"
+        return onRemoteThread(context, null) {
+            try {
+                val generation = engine.state.generation()
+                if (!engine.needsAdminRelock(now(context)) &&
+                    (generation == null || engine.state.verified != generation)
+                ) {
+                    finishAdminPass(context, engine, engine.reconcile())
+                }
+                engine.failure?.let {
+                    RemoteSyncDiagnostics.prepareBlocker = "engine-${it.code}"
+                    return@onRemoteThread null
+                }
+                if (engine.state.generation() == null && !engine.state.awaitingReplacementPolicy) {
+                    RemoteSyncDiagnostics.prepareBlocker = "no-policy"
+                    return@onRemoteThread null
+                }
+                val report = report(context, this)
+                val exchange = beginExchange(context) ?: run {
+                    RemoteSyncDiagnostics.prepareBlocker = "exchange-unavailable"
+                    return@onRemoteThread null
+                }
+                SyncRequest(exchange, RemoteClientWire.syncBody(exchange, engine.state, report)).also {
+                    RemoteSyncDiagnostics.prepareBlocker = null
+                }
+            } catch (error: Exception) {
+                RemoteSyncDiagnostics.prepareBlocker = RemoteSyncDiagnostics.errorCode("prepare", error)
+                throw error
+            }
         }
-        if (engine.failure != null ||
-            (engine.state.generation() == null && !engine.state.awaitingReplacementPolicy)
-        ) return@onRemoteThread null
-        val report = report(context, this)
-        val exchange = beginExchange(context) ?: return@onRemoteThread null
-        SyncRequest(exchange, RemoteClientWire.syncBody(exchange, engine.state, report))
     }
 
     fun discardExchange(context: Context, exchange: RemoteSync.Exchange) {
