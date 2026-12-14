@@ -557,6 +557,18 @@ nothing more. Google sign-in additionally needs `https://accounts.google.com`, b
 Google refuses OAuth inside embedded WebViews (`disallowed_useragent`), so plan on
 email/password accounts for students.
 
+### Old System WebView compatibility
+
+Classroom tablets may keep an old Android System WebView (the Tab 7 WiFi on
+Android 12L ships WebView 102). Since 0.7.6 `KioskWebCompat` adds small,
+feature-detected polyfills to every page of the kiosk WebView. The first one is
+`AbortSignal.timeout` (Chrome 103): without it a site that calls it throws a
+`TypeError` and its data never loads (seen on קידום קריאה). The script is
+registered at document start for every origin
+(`WebViewCompat.addDocumentStartJavaScript`, androidx.webkit) where the WebView
+supports it, and otherwise run from `onPageStarted`. On a WebView that has the
+API it does nothing. It adds no JavaScript bridge and widens nothing.
+
 ### Open navigation (`kiosk.navigation: "open"`)
 
 Some sites navigate to origins that come from their own data, so nobody can

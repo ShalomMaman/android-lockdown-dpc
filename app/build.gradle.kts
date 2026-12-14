@@ -314,6 +314,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    // Document-start scripts in the kiosk WebView (KioskWebCompat polyfills).
+    implementation("androidx.webkit:webkit:1.14.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")

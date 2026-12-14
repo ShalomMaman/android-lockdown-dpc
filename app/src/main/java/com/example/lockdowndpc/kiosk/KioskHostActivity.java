@@ -314,6 +314,8 @@ public final class KioskHostActivity extends AppCompatActivity {
     private List<KioskOrigin> allowedOrigins = List.of();
     /** {@code kiosk.navigation}: "open" lets the WebView reach any HTTPS address. */
     private KioskNavigation navigation = KioskNavigation.SITES;
+    /** Whether {@link KioskWebCompat} runs at document start in this WebView, else on each page start. */
+    private boolean webCompatAtDocumentStart;
     private String siteUrl = "";
     /** Set when a load replaced the site; its history is dropped once the page lands. */
     private boolean clearHistoryOnLoad;
@@ -2092,6 +2094,8 @@ public final class KioskHostActivity extends AppCompatActivity {
                 showNotice(str(R.string.kiosk_host_download_blocked)));
         view.setLongClickable(false);
         view.setOnLongClickListener(v -> true);
+        // Polyfills for an old System WebView (AbortSignal.timeout before 103).
+        webCompatAtDocumentStart = KioskWebCompat.install(KioskWebCompat.of(view));
         return view;
     }
 
@@ -2207,6 +2211,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             enforcePostNavigation(view, url);
             if (view == webView) {
+                KioskWebCompat.onPageStarted(KioskWebCompat.of(view), webCompatAtDocumentStart);
                 handle(offlineState.pageStarted());
             }
         }
