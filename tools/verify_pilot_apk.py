@@ -211,7 +211,12 @@ def verify_signed_manifest(
     minimum_version_code: int,
 ) -> None:
     expected_apk_url = validate_clean_https_url(expected_apk_url)
-    if "/releases/download/" not in expected_apk_url:
+    if expected_package.endswith(".remotetest"):
+        # The remote-test channel is self-hosted (docs/secure-updates.md#remote-test-channel):
+        # immutable, versioned .apk names on the fleet's device host, not GitHub releases.
+        if not urlsplit(expected_apk_url).path.endswith(".apk"):
+            raise VerificationError("remote-test APK URL must name an immutable .apk file")
+    elif "/releases/download/" not in expected_apk_url:
         raise VerificationError("pilot APK URL must be an immutable GitHub release asset URL")
     authorized = read_signed_manifest(manifest, public_key_file)
     digest = hashlib.sha256()

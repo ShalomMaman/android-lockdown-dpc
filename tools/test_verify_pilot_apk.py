@@ -201,6 +201,50 @@ class VerifyPilotApkTest(unittest.TestCase):
                     manifest, apk, key, "com.example.lockdowndpc", 10, "0.5.1", apk_url, 9,
                 )
 
+    def _verify_bound_manifest(self, package: str, apk_url: str) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = root / "app.apk"
+            apk.write_bytes(b"exact-apk")
+            key = root / "public.pem"
+            key.write_text("public")
+            payload = {
+                "schemaVersion": 1, "packageName": package, "versionCode": 28,
+                "versionName": "0.7.5", "apkUrl": apk_url,
+                "apkSha256": hashlib.sha256(b"exact-apk").hexdigest(), "apkSize": len(b"exact-apk"),
+                "issuedAt": 1_800_000_000, "expiresAt": 1_800_003_600,
+            }
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({
+                "payload": base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("="),
+                "signature": base64.urlsafe_b64encode(b"signature").decode().rstrip("="),
+            }))
+            openssl_ok = mock.Mock(returncode=0, stdout="Verified OK\n", stderr="")
+            with (
+                mock.patch.object(verify_pilot_apk.subprocess, "run", return_value=openssl_ok),
+                mock.patch.object(verify_pilot_apk.time, "time", return_value=1_800_000_100),
+            ):
+                verify_pilot_apk.verify_signed_manifest(manifest, apk, key, package, 28, "0.7.5", apk_url, 27)
+
+    def test_remote_test_manifest_may_bind_a_self_hosted_apk(self) -> None:
+        self._verify_bound_manifest(
+            "il.co.shalommaman.deviceguard.remotetest",
+            "https://updates.example.test/updates/remotetest/apk/device-guard-remotetest-0.7.5-28.apk",
+        )
+
+    def test_remote_test_manifest_must_name_an_apk_file(self) -> None:
+        with self.assertRaisesRegex(verify_pilot_apk.VerificationError, "immutable .apk"):
+            self._verify_bound_manifest(
+                "il.co.shalommaman.deviceguard.remotetest", "https://updates.example.test/updates/latest",
+            )
+
+    def test_pilot_manifest_still_requires_a_github_release_asset(self) -> None:
+        with self.assertRaisesRegex(verify_pilot_apk.VerificationError, "GitHub release asset"):
+            self._verify_bound_manifest(
+                "il.co.shalommaman.deviceguard",
+                "https://updates.example.test/updates/remotetest/apk/device-guard-remotetest-0.7.5-28.apk",
+            )
+
     @staticmethod
     def _args(apk: Path, key: Path, fingerprint: str) -> argparse.Namespace:
         return argparse.Namespace(
