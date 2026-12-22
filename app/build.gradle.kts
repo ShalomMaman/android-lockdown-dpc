@@ -129,8 +129,8 @@ android {
         targetSdk = 36
         // Every published pilot increments this identity so Android and the
         // signed update channel can perform an in-place, replay-safe update.
-        versionCode = 28
-        versionName = "0.7.6"
+        versionCode = 29
+        versionName = "0.7.7"
         // Device-matrix smoke suite (src/androidTest). CI runs it on emulators with
         // this app provisioned as device owner; see .github/workflows/device-matrix.yml.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
