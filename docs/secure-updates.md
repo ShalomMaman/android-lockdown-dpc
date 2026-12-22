@@ -152,7 +152,7 @@ the `pilot` ring.
 
 ## Bootstrap and rollback
 
-A device running a version without the updater needs one bootstrap installation through ADB. Routine updates no longer need a computer after that, provided the device has network access and can reach the HTTPS channel.
+A device running a version without the updater needs one bootstrap installation through ADB. Routine updates no longer need a computer after that, provided the device has network access and can reach the HTTPS channel. On Android 9 and newer the update jobs run on any network with internet, whether or not Android has validated it, so a network filter that intercepts the connectivity probe does not stop the check.
 
 Android does not allow a normal update to replace an application ID or unrelated APK signer. The pilot channel now publishes `il.co.shalommaman.deviceguard` with its existing pilot signer; devices still on the retired `com.example.lockdowndpc` cannot take that update and must be re-enrolled ([app-id-migration](app-id-migration.md)). New customer devices must be provisioned with the production identity and key. Ship a corrective release or rollback as a new, higher `versionCode`, never as a downgrade.
 

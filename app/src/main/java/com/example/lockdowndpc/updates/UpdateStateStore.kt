@@ -150,6 +150,10 @@ object UpdateStateStore {
         return publishedAt
     }
 
+    /** The publication time of the last [recordRolloutSighting], or 0 when there was none. */
+    fun rolloutPublishedAt(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_ROLLOUT_PUBLISHED_AT, 0L)
+
     fun highestAuthorizedVersion(context: Context): Long =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getLong(KEY_HIGHEST_AUTHORIZED_VERSION, -1L)

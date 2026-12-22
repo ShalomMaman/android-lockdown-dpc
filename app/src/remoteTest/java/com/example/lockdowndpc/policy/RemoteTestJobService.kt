@@ -9,9 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Build
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
@@ -21,6 +19,7 @@ import com.example.lockdowndpc.remote.RemoteClockSample
 import com.example.lockdowndpc.remote.RemoteHttpRefusal
 import com.example.lockdowndpc.remote.RemoteHttps
 import com.example.lockdowndpc.remote.WireJson
+import com.example.lockdowndpc.updates.JobNetwork
 import com.example.lockdowndpc.updates.SecureUpdateManager
 import com.example.lockdowndpc.updates.UpdateScheduler
 import java.net.URLEncoder
@@ -197,17 +196,8 @@ internal object RemoteTestScheduler {
         }
     }
 
-    /**
-     * Any network with internet, validated or not. NETWORK_TYPE_ANY also requires
-     * NET_CAPABILITY_VALIDATED, and a school filter that intercepts the platform's connectivity
-     * probe leaves the network unvalidated forever: JobScheduler then never starts the job and
-     * the device goes silent without a trace (#233). The pinned HTTPS call proves reachability.
-     */
-    internal fun network(): NetworkRequest = NetworkRequest.Builder()
-        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        .removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-        .build()
+    /** Any network with internet, validated or not; see [JobNetwork]. */
+    internal fun network(): NetworkRequest = JobNetwork.anyInternet()
 
     /** Whether a sync job (periodic or immediate) is pending. */
     fun hasPendingJob(context: Context): Boolean {
@@ -215,19 +205,13 @@ internal object RemoteTestScheduler {
         return scheduler.getPendingJob(PERIODIC) != null || scheduler.getPendingJob(IMMEDIATE) != null
     }
 
-    internal fun demandsValidation(job: JobInfo): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            job.requiredNetwork?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    internal fun demandsValidation(job: JobInfo): Boolean = JobNetwork.demandsValidation(job)
 
     private fun intervalMillis(pullMinutes: Long?) = (pullMinutes ?: DEFAULT_PULL_MINUTES) * 60_000L
 
     internal fun job(context: Context, periodic: Boolean, pullMinutes: Long? = null): JobInfo =
         JobInfo.Builder(if (periodic) PERIODIC else IMMEDIATE, ComponentName(context, RemoteTestJobService::class.java))
-            .apply {
-                // Remote enrolment needs SDK 29+ (RemoteEngine.MIN_SDK), so jobs exist only there.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) setRequiredNetwork(network())
-                else setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-            }
+            .apply { JobNetwork.require(this) }
             .setPersisted(true)
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             .apply { if (periodic) setPeriodic(intervalMillis(pullMinutes)) }
