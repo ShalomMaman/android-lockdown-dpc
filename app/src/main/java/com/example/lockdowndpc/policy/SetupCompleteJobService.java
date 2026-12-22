@@ -10,8 +10,14 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
+import android.util.SparseArray;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Runs one policy pass as soon as Android reports setup complete.
@@ -47,6 +53,9 @@ public final class SetupCompleteJobService extends JobService {
     static final long CAP_JOB_SLACK_MILLIS = SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS;
     private static final String TAG = "SetupCompleteJob";
     private static final String USER_SETUP_COMPLETE = "user_setup_complete";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    // The main thread owns the running jobs. The policy thread only reads the stop flag.
+    private final SparseArray<AtomicBoolean> running = new SparseArray<>();
 
     /** Arms the job unless it is already armed. Safe to call from every pass. */
     static void schedule(Context context) {
@@ -154,49 +163,104 @@ public final class SetupCompleteJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        Context context = getApplicationContext();
-        if (params.getJobId() == CAP_JOB_ID) {
-            // A checkpoint: count the deferral. While it still holds, the check has
-            // armed the next checkpoint and nothing else changes. Once it has ended
-            // (the cap, or setup complete), a pass applies the hides.
-            if (LockdownPolicyController.checkpointSetupDeferral(context)) {
-                // This job is still the armed one while it runs: replace it. If the
-                // next checkpoint cannot be armed and the cap alarm cannot be set
-                // either, end the deferral and run the pass.
-                SetupPolicyStore.Deferral deferral = SetupPolicyStore.readDeferral(context);
-                long remaining = deferral == null ? 0L : deferral.remainingMillis();
-                boolean job = scheduleCap(context, Math.min(remaining, SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), true);
-                if (job || scheduleCapAlarm(context, android.os.SystemClock.elapsedRealtime() + remaining)) {
-                    return false;
+        AtomicBoolean stopped = new AtomicBoolean();
+        running.put(params.getJobId(), stopped);
+        try {
+            PolicyReconciliationCoordinator.runOnPolicyThread(() -> {
+                if (!stopped.get()) {
+                    runJob(params, stopped);
                 }
-                SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_NOT_SCHEDULED);
-            }
-            return runPass(context, params, "setup-deferral-cap");
+            });
+        } catch (RuntimeException notQueued) {
+            Log.w(TAG, "setup-job-not-queued:" + notQueued.getClass().getSimpleName());
+            finish(params, stopped, true);
         }
-        if (!LockdownPolicyController.isUserSetupComplete(context)) {
-            // A content trigger fires once; wait for the next change.
-            schedule(context);
-            return false;
-        }
-        return runPass(context, params, "user-setup-complete");
+        return true;
     }
 
-    private boolean runPass(Context context, JobParameters params, String trigger) {
-        runPass(context, trigger, () -> jobFinished(params, false));
-        return true;
+    private void runJob(JobParameters params, AtomicBoolean stopped) {
+        boolean passQueued = false;
+        boolean retry = true;
+        try {
+            Context context = getApplicationContext();
+            AtomicBoolean passCrashed = new AtomicBoolean();
+            Runnable done = () -> finish(params, stopped, passCrashed.get());
+            Runnable onCrash = () -> passCrashed.set(true);
+            if (params.getJobId() == CAP_JOB_ID) {
+                if (!LockdownPolicyController.checkpointSetupDeferral(context) || !rearmCheckpoint(context)) {
+                    runPass(context, "setup-deferral-cap", done, onCrash);
+                    passQueued = true;
+                }
+            } else if (LockdownPolicyController.isUserSetupComplete(context)) {
+                runPass(context, "user-setup-complete", done, onCrash);
+                passQueued = true;
+            } else {
+                // A content trigger fires once; wait for the next change.
+                schedule(context);
+            }
+            retry = false;
+        } catch (RuntimeException failed) {
+            Log.w(TAG, "setup-job-failed:" + failed.getClass().getSimpleName());
+        } finally {
+            if (!passQueued) {
+                finish(params, stopped, retry);
+            }
+        }
+    }
+
+    private static boolean rearmCheckpoint(Context context) {
+        // Replace the running checkpoint. Measure from the saved cap time so time
+        // spent in the checkpoint does not move the cap alarm later.
+        SetupPolicyStore.Deferral deferral = SetupPolicyStore.readDeferral(context);
+        if (deferral != null && deferral.holds()) {
+            long capAt = deferral.markRealtime() + deferral.remainingMillis();
+            long remaining = capAt - SystemClock.elapsedRealtime();
+            if (remaining <= 0L) {
+                SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_CAP);
+                return false;
+            }
+            if (scheduleCap(context, Math.min(remaining, SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS), true)
+                    || scheduleCapAlarm(context, capAt)) {
+                return true;
+            }
+        }
+        SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_NOT_SCHEDULED);
+        return false;
+    }
+
+    private void finish(JobParameters params, AtomicBoolean stopped, boolean retry) {
+        main.post(() -> {
+            int jobId = params.getJobId();
+            if (running.get(jobId) == stopped) {
+                running.remove(jobId);
+                jobFinished(params, retry);
+            }
+        });
     }
 
     /** Queues the pass that applies what the deferral held back; {@code done} runs when it ends. */
     static void runPass(Context context, String trigger, Runnable done) {
+        runPass(context, trigger, done, null);
+    }
+
+    private static void runPass(Context context, String trigger, Runnable done, Runnable onCrash) {
         if (!ManagementModeStore.read(context).usesLocalPolicy() || AllowedAppsStore.isProtectionEnabled(context)) {
-            PolicyReconciliationCoordinator.reconcileAsync(context, trigger, done);
+            PolicyReconciliationCoordinator.reconcileAsyncVerified(context, trigger, verified -> done.run(), onCrash);
         } else {
-            PolicyReconciliationCoordinator.pauseAsync(context, trigger, done);
+            PolicyReconciliationCoordinator.pauseAsync(context, trigger, done, onCrash);
         }
     }
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        return false;
+        int jobId = params.getJobId();
+        AtomicBoolean stopped = running.get(jobId);
+        if (stopped == null) {
+            return false;
+        }
+        // Skip a checkpoint that has not started. An active policy operation can finish.
+        stopped.set(true);
+        running.remove(jobId);
+        return true;
     }
 }
