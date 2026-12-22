@@ -3,16 +3,20 @@ package com.example.lockdowndpc.policy;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.AlarmManager;
+import android.app.Application;
 import android.app.job.JobInfo;
+import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.provider.Settings;
 
 import com.example.lockdowndpc.health.DeviceHealthCollector;
@@ -20,14 +24,26 @@ import com.example.lockdowndpc.health.DeviceHealthCollector;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAlarmManager;
+import org.robolectric.shadows.ShadowJobService;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowSystemClock;
+import org.robolectric.util.ReflectionHelpers;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.LongSupplier;
 
 /**
  * Issue #177 item 1: the setup.deferHides deferral is capped on the monotonic clock,
@@ -304,6 +320,194 @@ public class SetupDeferralCapTest {
         PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
         assertNull(capAlarm());
         assertTrue(SetupPolicyStore.deferralCapReached(context));
+    }
+
+    @Test
+    public void aCheckpointCountsOnThePolicyThreadAndKeepsTheOriginalCapTime() {
+        setupValue("0");
+        long started = SystemClock.elapsedRealtime();
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        Shadows.shadowOf(scheduler).failOnJob(SetupCompleteJobService.CAP_JOB_ID);
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        ShadowJobService job = Shadow.extract(service);
+
+        LongSupplier clock = LockdownPolicyController.elapsedRealtime;
+        LockdownPolicyController.elapsedRealtime = () -> {
+            long sampled = SystemClock.elapsedRealtime();
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1));
+            return sampled;
+        };
+        try {
+            synchronized (LockdownPolicyController.class) {
+                assertTrue(service.onStartJob(checkpointParams()));
+                ShadowSystemClock.advanceBy(Duration.ofMillis(MINUTE));
+                assertFalse(job.getIsJobFinished());
+                assertEquals(0L, SetupPolicyStore.readDeferral(context).countedMillis());
+            }
+            PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+            ShadowLooper.idleMainLooper();
+        } finally {
+            LockdownPolicyController.elapsedRealtime = clock;
+        }
+
+        assertEquals(MINUTE, SetupPolicyStore.readDeferral(context).countedMillis());
+        assertEquals(started + CAP, capAlarm().getTriggerAtMs());
+        assertTrue(job.getIsJobFinished());
+        assertFalse(job.getIsRescheduleNeeded());
+    }
+
+    @Test
+    public void aHoldingCheckpointReplacesThePendingJobWithTheRemainingDelay() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        JobInfo previous = scheduler.getPendingJob(SetupCompleteJobService.CAP_JOB_ID);
+        assertNotNull(previous);
+        assertEquals(SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS, previous.getMinLatencyMillis());
+
+        long remaining = SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS / 2;
+        ShadowSystemClock.advanceBy(Duration.ofMillis(CAP - remaining));
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        assertTrue(service.onStartJob(checkpointParams()));
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        ShadowLooper.idleMainLooper();
+
+        JobInfo next = scheduler.getPendingJob(SetupCompleteJobService.CAP_JOB_ID);
+        assertNotNull(next);
+        assertNotSame(previous, next);
+        assertEquals(remaining, next.getMinLatencyMillis());
+        assertTrue(SetupPolicyStore.readDeferral(context).holds());
+    }
+
+    @Test
+    public void rearmingPersistsTheEndReasonOfADamagedRecord() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        SharedPreferences prefs = context.getSharedPreferences("setup_policy", Context.MODE_PRIVATE);
+        assertTrue(prefs.edit().remove("deferral_counted_millis").commit());
+
+        boolean rearmed = ReflectionHelpers.callStaticMethod(SetupCompleteJobService.class, "rearmCheckpoint",
+                ReflectionHelpers.ClassParameter.from(Context.class, context));
+
+        assertFalse(rearmed);
+        assertTrue(prefs.getBoolean("deferral_cap_reached", false));
+        assertEquals(SetupPolicyStore.END_STATE_LOST, SetupPolicyStore.readDeferralEndReason(context));
+    }
+
+    @Test
+    public void aCheckpointThatRunsAtTheCapEndsTheDeferral() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        ShadowJobService job = Shadow.extract(service);
+
+        synchronized (LockdownPolicyController.class) {
+            assertTrue(service.onStartJob(checkpointParams()));
+            ShadowSystemClock.advanceBy(Duration.ofMillis(CAP));
+        }
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        ShadowLooper.idleMainLooper();
+
+        assertEquals(SetupPolicyStore.END_CAP, SetupPolicyStore.readDeferralEndReason(context));
+        assertNull(capAlarm());
+        assertTrue(job.getIsJobFinished());
+        assertFalse(job.getIsRescheduleNeeded());
+    }
+
+    @Test
+    public void aFailedCheckpointRequestsRetryAndLeavesTheAlarmArmed() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        long capAt = capAlarm().getTriggerAtMs();
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        ShadowJobService job = Shadow.extract(service);
+        LongSupplier clock = LockdownPolicyController.elapsedRealtime;
+        LockdownPolicyController.elapsedRealtime = () -> { throw new IllegalStateException("clock unavailable"); };
+        try {
+            assertTrue(service.onStartJob(checkpointParams()));
+            PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+            ShadowLooper.idleMainLooper();
+            assertTrue(job.getIsJobFinished());
+            assertTrue(job.getIsRescheduleNeeded());
+            assertEquals(capAt, capAlarm().getTriggerAtMs());
+        } finally {
+            LockdownPolicyController.elapsedRealtime = clock;
+        }
+    }
+
+    @Test
+    @Config(application = UnavailablePolicyService.class)
+    public void aFailedFollowUpPassRequestsRetry() {
+        assertTrue(ManagementModeStore.selectLocal(context));
+        setupValue("1");
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        ShadowJobService job = Shadow.extract(service);
+
+        ((UnavailablePolicyService) context).unavailable = true;
+        assertTrue(service.onStartJob(checkpointParams()));
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(job.getIsJobFinished());
+        assertTrue(job.getIsRescheduleNeeded());
+    }
+
+    public static class UnavailablePolicyService extends Application {
+        boolean unavailable;
+
+        @Override
+        public Object getSystemService(String name) {
+            if (unavailable && Context.DEVICE_POLICY_SERVICE.equals(name)) {
+                throw new IllegalStateException("policy service unavailable");
+            }
+            return super.getSystemService(name);
+        }
+    }
+
+    @Test
+    @Config(application = Application.class, shadows = RejectPolicySubmission.class)
+    public void aRejectedCheckpointRequestsRetry() {
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        ShadowJobService job = Shadow.extract(service);
+
+        assertTrue(service.onStartJob(checkpointParams()));
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(job.getIsJobFinished());
+        assertTrue(job.getIsRescheduleNeeded());
+    }
+
+    @Implements(PolicyReconciliationCoordinator.class)
+    public static class RejectPolicySubmission {
+        @Implementation
+        protected static void runOnPolicyThread(Runnable work) {
+            throw new RejectedExecutionException();
+        }
+    }
+
+    @Test
+    @LooperMode(LooperMode.Mode.PAUSED)
+    public void stoppingACheckpointRequestsRetryWithoutFinishingTheStoppedJob() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        ShadowJobService job = Shadow.extract(service);
+
+        assertTrue(service.onStartJob(checkpointParams()));
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        assertTrue(service.onStopJob(checkpointParams()));
+        ShadowLooper.idleMainLooper();
+
+        assertFalse(job.getIsJobFinished());
+    }
+
+    private static JobParameters checkpointParams() {
+        JobParameters params = Shadow.newInstanceOf(JobParameters.class);
+        ReflectionHelpers.setField(params, "jobId", SetupCompleteJobService.CAP_JOB_ID);
+        return params;
     }
 
     /**

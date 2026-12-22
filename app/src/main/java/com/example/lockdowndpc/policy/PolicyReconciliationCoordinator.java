@@ -138,6 +138,12 @@ public final class PolicyReconciliationCoordinator {
             String reason,
             Consumer<Boolean> completion
     ) {
+        reconcileAsyncVerified(context, reason, completion, null);
+    }
+
+    static void reconcileAsyncVerified(
+            Context context, String reason, Consumer<Boolean> completion, Runnable onCrash
+    ) {
         Context appContext = context.getApplicationContext();
         submit(() -> runGuardedVerified(
                 () -> true,
@@ -165,7 +171,12 @@ public final class PolicyReconciliationCoordinator {
                     // recordResult stores (DEFERRED), from the same pass result.
                     return applyAndRecord(appContext, reason).verified();
                 },
-                exception -> recordCrash(appContext, reason, exception),
+                exception -> {
+                    if (onCrash != null) {
+                        onCrash.run();
+                    }
+                    recordCrash(appContext, reason, exception);
+                },
                 completion
         ));
     }
@@ -355,6 +366,10 @@ public final class PolicyReconciliationCoordinator {
             String reason,
             Runnable completion
     ) {
+        pauseAsync(context, reason, completion, null);
+    }
+
+    static void pauseAsync(Context context, String reason, Runnable completion, Runnable onCrash) {
         Context appContext = context.getApplicationContext();
         submit(() -> runGuarded(
                 () -> {
@@ -379,6 +394,9 @@ public final class PolicyReconciliationCoordinator {
                     }
                 },
                 exception -> {
+                    if (onCrash != null) {
+                        onCrash.run();
+                    }
                     String message = "Pause reconciliation crashed (" + reason + "): "
                             + exception.getClass().getSimpleName();
                     if (ManagementModeStore.read(appContext).usesLocalPolicy()) {
