@@ -139,7 +139,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     /** The site surface: the WebView, its progress line, offline page and header. */
     private FrameLayout siteView;
     FrameLayout webContainer;
-    private ProgressBar progress;
+    ProgressBar progress;
     LinearLayout offlineView;
     private Button offlineHome;
     LinearLayout siteBar;
@@ -335,6 +335,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     private TextView offlineStatus;
     /** A page is up but the network went away: a small, persistent indicator over it. */
     TextView offlineBanner;
+    private FrameLayout singleSiteWifiStrip;
     TextView singleSiteWifiButton;
     /** The configured site the WebView last loaded. */
     private String loadedSite = "";
@@ -802,14 +803,23 @@ public final class KioskHostActivity extends AppCompatActivity {
         siteView.addView(webContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // The corner includes its last coordinate on both axes.
+        int cornerInset = dp(AdminEntryCorner.SIZE_DP) + 1;
+        singleSiteWifiStrip = new FrameLayout(this);
+        singleSiteWifiStrip.setBackgroundColor(BAR_COLOR);
+        singleSiteWifiStrip.setVisibility(View.GONE);
+        siteView.addView(singleSiteWifiStrip, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, cornerInset, Gravity.TOP));
+
         singleSiteWifiButton = text(str(R.string.kiosk_open_wifi_entry_online), 16f, Color.WHITE, true);
         singleSiteWifiButton.setGravity(Gravity.CENTER);
-        singleSiteWifiButton.setBackgroundColor(BAR_COLOR);
-        singleSiteWifiButton.setVisibility(View.GONE);
         singleSiteWifiButton.setEnabled(false);
         singleSiteWifiButton.setOnClickListener(view -> openOfflineWifi());
-        siteView.addView(singleSiteWifiButton, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48), Gravity.TOP));
+        FrameLayout.LayoutParams wifiButton = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.TOP | Gravity.START);
+        wifiButton.setMarginStart(cornerInset);
+        singleSiteWifiStrip.addView(singleSiteWifiButton, wifiButton);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -2057,14 +2067,19 @@ public final class KioskHostActivity extends AppCompatActivity {
 
         // A site without a launcher needs its own Wi-Fi entry. Reserve space above the page.
         boolean showWifi = showPage && !siteHasHome && online && singleSiteWifiButton.isEnabled();
-        singleSiteWifiButton.setVisibility(showWifi ? View.VISIBLE : View.GONE);
+        singleSiteWifiStrip.setVisibility(showWifi ? View.VISIBLE : View.GONE);
+        int topMargin = showWifi ? singleSiteWifiStrip.getLayoutParams().height : 0;
         if (!siteHasHome) {
             FrameLayout.LayoutParams web = (FrameLayout.LayoutParams) webContainer.getLayoutParams();
-            int topMargin = showWifi ? singleSiteWifiButton.getLayoutParams().height : 0;
             if (web.topMargin != topMargin) {
                 web.topMargin = topMargin;
                 webContainer.setLayoutParams(web);
             }
+        }
+        FrameLayout.LayoutParams line = (FrameLayout.LayoutParams) progress.getLayoutParams();
+        if (line.topMargin != topMargin) {
+            line.topMargin = topMargin;
+            progress.setLayoutParams(line);
         }
     }
 

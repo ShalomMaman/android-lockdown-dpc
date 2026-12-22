@@ -9,8 +9,12 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkInfo
+import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -29,6 +33,7 @@ import com.example.lockdowndpc.wifi.WifiProvisioningExtras
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -40,6 +45,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
+import java.time.Duration
+import kotlin.math.roundToInt
 
 /**
  * `kiosk.wifiAccess: "open"`: anyone at a kiosk in lock task may join any Wi-Fi
@@ -243,16 +250,110 @@ class KioskOpenWifiTest {
 
     @Test
     fun aSiteWithoutALauncherOffersWifiAboveTheOnlinePage() =
-        withOpenWifiHost(KioskConfig.singleSite(site.url())) { host ->
-            shadowOf(host.webView).webViewClient.onPageCommitVisible(host.webView, site.url())
+        withOpenSingleSite { host ->
             assertEquals(View.GONE, host.offlineBanner.visibility)
-            assertTrue(host.singleSiteWifiButton.isShown)
-            val page = host.webView.parent as View
-            assertEquals(host.singleSiteWifiButton.layoutParams.height,
-                (page.layoutParams as FrameLayout.LayoutParams).topMargin)
+            requireNotNull(host.webView.webChromeClient).onProgressChanged(host.webView, 50)
+            layOutWindow(host)
+            assertTrue(host.progress.isShown)
+            assertEquals(host.webContainer.top, host.progress.top)
             host.singleSiteWifiButton.performClick()
             assertTrue(host.adminSheet.openShowing())
         }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun cornerTapsOpenTheConsoleInLeftToRightLayout() = cornerTapsOpenTheConsole(rightToLeft = false)
+
+    @Test
+    @Config(qualifiers = "iw")
+    fun cornerTapsOpenTheConsoleInRightToLeftLayout() = cornerTapsOpenTheConsole(rightToLeft = true)
+
+    private fun cornerTapsOpenTheConsole(rightToLeft: Boolean) = withOpenSingleSite { host ->
+        layOutWindow(host)
+        val root = host.root
+        assertEquals(if (rightToLeft) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR,
+            root.layoutDirection)
+        val cornerSize = (AdminEntryCorner.SIZE_DP * root.resources.displayMetrics.density).roundToInt()
+        val origin = IntArray(2).also { root.getLocationInWindow(it) }
+        val button = host.singleSiteWifiButton
+        val buttonOrigin = IntArray(2).also { button.getLocationInWindow(it) }
+        if (rightToLeft) {
+            assertTrue(buttonOrigin[0] + button.width <= origin[0] + root.width - cornerSize)
+        } else {
+            assertTrue(buttonOrigin[0] >= origin[0] + cornerSize)
+        }
+        assertTrue(host.webContainer.top > cornerSize)
+
+        val activity = shadowOf(host)
+        val main = shadowOf(Looper.getMainLooper())
+        repeat(7) { tap ->
+            val inset = if (tap < 6) 1 else cornerSize
+            val x = origin[0] + if (rightToLeft) root.width - inset else inset
+            val y = origin[1] + inset
+            val downAt = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    host.dispatchTouchEvent(event)
+                } finally {
+                    event.recycle()
+                }
+                main.idleFor(Duration.ofMillis(30))
+            }
+            assertFalse(host.adminSheet.openShowing())
+            if (tap < 6) assertNull(activity.nextStartedActivity)
+        }
+        val started = activity.nextStartedActivity
+        val expected = KioskAdminEntry.consoleIntent(host, KioskAdminEntry.SOURCE_KIOSK_GESTURE)
+        assertEquals(expected.component, started?.component)
+        assertEquals(expected.action, started?.action)
+        assertEquals(KioskAdminEntry.SOURCE_KIOSK_GESTURE, started?.getStringExtra(KioskAdminEntry.EXTRA_SOURCE))
+    }
+
+    @Test
+    fun theSingleSiteWifiStripDisappearsWhenTheNetworkGoesOffline() = withOpenSingleSite { host ->
+        network(false)
+        host.onNetworkChanged()
+        assertSingleSiteWifiStripHidden(host)
+    }
+
+    @Test
+    fun theSingleSiteWifiStripDisappearsWhenWifiAccessChangesToApproved() = withOpenSingleSite { host ->
+        assertTrue(KioskConfigStore.writePresentation(context, KioskPresentation.DEFAULT))
+        host.onNewIntent(Intent())
+        assertSingleSiteWifiStripHidden(host)
+    }
+
+    @Test
+    fun theSingleSiteWifiStripDisappearsWhenLockTaskEnds() = withOpenSingleSite { host ->
+        lockTask(ActivityManager.LOCK_TASK_MODE_NONE)
+        host.onNetworkChanged()
+        assertSingleSiteWifiStripHidden(host)
+    }
+
+    private fun assertSingleSiteWifiStripHidden(host: KioskHostActivity) {
+        assertEquals(View.GONE, (host.singleSiteWifiButton.parent as View).visibility)
+        assertEquals(0, (host.webContainer.layoutParams as FrameLayout.LayoutParams).topMargin)
+        assertEquals(0, (host.progress.layoutParams as FrameLayout.LayoutParams).topMargin)
+    }
+
+    private fun withOpenSingleSite(check: (KioskHostActivity) -> Unit) =
+        withOpenWifiHost(KioskConfig.singleSite(site.url())) { host ->
+            shadowOf(host.webView).webViewClient.onPageCommitVisible(host.webView, site.url())
+            assertTrue(host.singleSiteWifiButton.isShown)
+            val strip = host.singleSiteWifiButton.parent as View
+            assertEquals(strip.layoutParams.height, (host.webContainer.layoutParams as FrameLayout.LayoutParams).topMargin)
+            check(host)
+        }
+
+    private fun layOutWindow(host: KioskHostActivity) {
+        val decor = host.window.decorView
+        val display = host.resources.displayMetrics
+        decor.measure(View.MeasureSpec.makeMeasureSpec(display.widthPixels, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(display.heightPixels, View.MeasureSpec.EXACTLY))
+        decor.layout(0, 0, display.widthPixels, display.heightPixels)
+    }
 
     private fun twoSites() = KioskConfig.multiSite(
         listOf(site, KioskSite("Library", "https://library.example.org/")), emptyList())
