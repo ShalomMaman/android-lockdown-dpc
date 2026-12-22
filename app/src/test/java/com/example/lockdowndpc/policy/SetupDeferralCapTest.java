@@ -3,6 +3,7 @@ package com.example.lockdowndpc.policy;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -354,6 +355,44 @@ public class SetupDeferralCapTest {
         assertEquals(started + CAP, capAlarm().getTriggerAtMs());
         assertTrue(job.getIsJobFinished());
         assertFalse(job.getIsRescheduleNeeded());
+    }
+
+    @Test
+    public void aHoldingCheckpointReplacesThePendingJobWithTheRemainingDelay() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        JobScheduler scheduler = context.getSystemService(JobScheduler.class);
+        JobInfo previous = scheduler.getPendingJob(SetupCompleteJobService.CAP_JOB_ID);
+        assertNotNull(previous);
+        assertEquals(SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS, previous.getMinLatencyMillis());
+
+        long remaining = SetupPolicyStore.DEFERRAL_CHECKPOINT_MILLIS / 2;
+        ShadowSystemClock.advanceBy(Duration.ofMillis(CAP - remaining));
+        SetupCompleteJobService service = Robolectric.buildService(SetupCompleteJobService.class).create().get();
+        assertTrue(service.onStartJob(checkpointParams()));
+        PolicyReconciliationCoordinator.callOnPolicyThread(() -> null);
+        ShadowLooper.idleMainLooper();
+
+        JobInfo next = scheduler.getPendingJob(SetupCompleteJobService.CAP_JOB_ID);
+        assertNotNull(next);
+        assertNotSame(previous, next);
+        assertEquals(remaining, next.getMinLatencyMillis());
+        assertTrue(SetupPolicyStore.readDeferral(context).holds());
+    }
+
+    @Test
+    public void rearmingPersistsTheEndReasonOfADamagedRecord() {
+        setupValue("0");
+        assertTrue(LockdownPolicyController.deferringHides(context));
+        SharedPreferences prefs = context.getSharedPreferences("setup_policy", Context.MODE_PRIVATE);
+        assertTrue(prefs.edit().remove("deferral_counted_millis").commit());
+
+        boolean rearmed = ReflectionHelpers.callStaticMethod(SetupCompleteJobService.class, "rearmCheckpoint",
+                ReflectionHelpers.ClassParameter.from(Context.class, context));
+
+        assertFalse(rearmed);
+        assertTrue(prefs.getBoolean("deferral_cap_reached", false));
+        assertEquals(SetupPolicyStore.END_STATE_LOST, SetupPolicyStore.readDeferralEndReason(context));
     }
 
     @Test

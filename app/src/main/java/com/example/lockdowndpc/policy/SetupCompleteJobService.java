@@ -184,6 +184,7 @@ public final class SetupCompleteJobService extends JobService {
         try {
             Context context = getApplicationContext();
             AtomicBoolean passCrashed = new AtomicBoolean();
+            // A crashing pass is retried with the system backoff.
             Runnable done = () -> finish(params, stopped, passCrashed.get());
             Runnable onCrash = () -> passCrashed.set(true);
             if (params.getJobId() == CAP_JOB_ID) {
@@ -224,7 +225,8 @@ public final class SetupCompleteJobService extends JobService {
                 return true;
             }
         }
-        SetupPolicyStore.markCapReached(context, SetupPolicyStore.END_NOT_SCHEDULED);
+        String reason = deferral == null ? "" : deferral.endReason();
+        SetupPolicyStore.markCapReached(context, reason.isEmpty() ? SetupPolicyStore.END_NOT_SCHEDULED : reason);
         return false;
     }
 
