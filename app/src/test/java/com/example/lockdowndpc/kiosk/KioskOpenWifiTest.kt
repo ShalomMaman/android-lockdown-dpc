@@ -11,6 +11,9 @@ import android.net.NetworkCapabilities
 import android.net.NetworkInfo
 import android.os.PersistableBundle
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import com.example.lockdowndpc.admin.LockdownAdminReceiver
 import com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState
 import com.example.lockdowndpc.policy.AuditEvent
@@ -197,22 +200,8 @@ class KioskOpenWifiTest {
     }
 
     @Test
-    fun theLauncherShowsAWifiButtonAtAllTimesThatOpensThePickerWithoutAPin() {
-        mode(remote = true)
-        context.packageManager.setComponentEnabledSetting(ComponentName(context, KioskHostActivity::class.java),
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-        RemotePolicyRuntime.setKioskRecoveryForTests { true }
-        network(true)
-        val twoSites = KioskConfig.multiSite(listOf(site, KioskSite("Library", "https://library.example.org/")),
-            emptyList())
-        Robolectric.buildActivity(KioskHostActivity::class.java).create().use { controller ->
-            assertTrue(KioskConfigStore.writeConfig(context, twoSites, twoSites.siteUrl(), KioskState.ACTIVE))
-            assertTrue(KioskConfigStore.writePresentation(context,
-                KioskPresentation.DEFAULT.withWifiAccess(KioskPresentation.WifiAccess.OPEN)))
-            lockTask(ActivityManager.LOCK_TASK_MODE_LOCKED)
-            controller.start().postCreate(null).resume().visible().topActivityResumed(true)
-            val host = controller.get()
-
+    fun theLauncherShowsAWifiButtonAtAllTimesThatOpensThePickerWithoutAPin() =
+        withOpenWifiHost(twoSites()) { host ->
             // Online: the status next to the battery is a button.
             host.onNetworkChanged()
             assertTrue(host.networkStatus.isClickable)
@@ -234,6 +223,53 @@ class KioskOpenWifiTest {
             assertTrue(KioskConfigStore.writePresentation(context, KioskPresentation.DEFAULT))
             host.networkStatus.performClick()
             assertFalse(host.adminSheet.openShowing())
+        }
+
+    @Test
+    fun thePageBannerFollowsConnectivityWithOpenWifi() = withOpenWifiHost(twoSites()) { host ->
+        (host.tileGrid.getChildAt(0) as ViewGroup).getChildAt(0).performClick()
+        shadowOf(host.webView).webViewClient.onPageCommitVisible(host.webView, site.url())
+
+        assertEquals(KioskOfflineState.Phase.VISIBLE, host.offlineState.phase())
+        assertEquals(View.GONE, host.offlineBanner.visibility)
+        network(false)
+        host.onNetworkChanged()
+        assertEquals(View.VISIBLE, host.offlineBanner.visibility)
+        assertTrue(host.offlineBanner.isClickable)
+        network(true)
+        host.onNetworkChanged()
+        assertEquals(View.GONE, host.offlineBanner.visibility)
+    }
+
+    @Test
+    fun aSiteWithoutALauncherOffersWifiAboveTheOnlinePage() =
+        withOpenWifiHost(KioskConfig.singleSite(site.url())) { host ->
+            shadowOf(host.webView).webViewClient.onPageCommitVisible(host.webView, site.url())
+            assertEquals(View.GONE, host.offlineBanner.visibility)
+            assertTrue(host.singleSiteWifiButton.isShown)
+            val page = host.webView.parent as View
+            assertEquals(host.singleSiteWifiButton.layoutParams.height,
+                (page.layoutParams as FrameLayout.LayoutParams).topMargin)
+            host.singleSiteWifiButton.performClick()
+            assertTrue(host.adminSheet.openShowing())
+        }
+
+    private fun twoSites() = KioskConfig.multiSite(
+        listOf(site, KioskSite("Library", "https://library.example.org/")), emptyList())
+
+    private fun withOpenWifiHost(config: KioskConfig, check: (KioskHostActivity) -> Unit) {
+        mode(remote = true)
+        context.packageManager.setComponentEnabledSetting(ComponentName(context, KioskHostActivity::class.java),
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        RemotePolicyRuntime.setKioskRecoveryForTests { true }
+        network(true)
+        Robolectric.buildActivity(KioskHostActivity::class.java).create().use { controller ->
+            assertTrue(KioskConfigStore.writeConfig(context, config, config.siteUrl(), KioskState.ACTIVE))
+            assertTrue(KioskConfigStore.writePresentation(context,
+                KioskPresentation.DEFAULT.withWifiAccess(KioskPresentation.WifiAccess.OPEN)))
+            lockTask(ActivityManager.LOCK_TASK_MODE_LOCKED)
+            controller.start().postCreate(null).resume().visible().topActivityResumed(true)
+            check(controller.get())
         }
     }
 

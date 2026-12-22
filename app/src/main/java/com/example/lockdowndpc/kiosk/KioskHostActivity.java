@@ -335,6 +335,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     private TextView offlineStatus;
     /** A page is up but the network went away: a small, persistent indicator over it. */
     TextView offlineBanner;
+    TextView singleSiteWifiButton;
     /** The configured site the WebView last loaded. */
     private String loadedSite = "";
     private float edgeSwipeStartY = -1f;
@@ -800,6 +801,15 @@ public final class KioskHostActivity extends AppCompatActivity {
         webContainer = new FrameLayout(this);
         siteView.addView(webContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        singleSiteWifiButton = text(str(R.string.kiosk_open_wifi_entry_online), 16f, Color.WHITE, true);
+        singleSiteWifiButton.setGravity(Gravity.CENTER);
+        singleSiteWifiButton.setBackgroundColor(BAR_COLOR);
+        singleSiteWifiButton.setVisibility(View.GONE);
+        singleSiteWifiButton.setEnabled(false);
+        singleSiteWifiButton.setOnClickListener(view -> openOfflineWifi());
+        siteView.addView(singleSiteWifiButton, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48), Gravity.TOP));
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -1354,6 +1364,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         int inset = offered ? dp(16) : 0;
         networkStatus.setPaddingRelative(inset, offered ? dp(8) : 0, inset, offered ? dp(8) : 0);
         networkStatus.setMinHeight(offered ? dp(48) : 0);
+        singleSiteWifiButton.setEnabled(openWifi);
         offlineWifiButton.setVisibility(offered ? View.VISIBLE : View.GONE);
         offlineBanner.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
                 str(offered ? R.string.kiosk_offline_wifi_open : R.string.kiosk_offline_banner)));
@@ -2039,10 +2050,22 @@ public final class KioskHostActivity extends AppCompatActivity {
     private void showOfflineIndicators(boolean online) {
         offlineStatus.setText(str(online ? R.string.kiosk_offline_status_retrying
                 : R.string.kiosk_offline_status_waiting));
-        boolean showBanner = offlineBanner.isClickable()
+        boolean showBanner = (offlineBanner.isClickable() && (!presentation.openWifi() || !online))
                 || (!online && offlineState.phase() == KioskOfflineState.Phase.VISIBLE);
-        offlineBanner.setVisibility(siteView.getVisibility() == View.VISIBLE
-                && offlineView.getVisibility() != View.VISIBLE && showBanner ? View.VISIBLE : View.GONE);
+        boolean showPage = siteView.getVisibility() == View.VISIBLE && offlineView.getVisibility() != View.VISIBLE;
+        offlineBanner.setVisibility(showPage && showBanner ? View.VISIBLE : View.GONE);
+
+        // A site without a launcher needs its own Wi-Fi entry. Reserve space above the page.
+        boolean showWifi = showPage && !siteHasHome && online && singleSiteWifiButton.isEnabled();
+        singleSiteWifiButton.setVisibility(showWifi ? View.VISIBLE : View.GONE);
+        if (!siteHasHome) {
+            FrameLayout.LayoutParams web = (FrameLayout.LayoutParams) webContainer.getLayoutParams();
+            int topMargin = showWifi ? singleSiteWifiButton.getLayoutParams().height : 0;
+            if (web.topMargin != topMargin) {
+                web.topMargin = topMargin;
+                webContainer.setLayoutParams(web);
+            }
+        }
     }
 
     private void reloadSite() {

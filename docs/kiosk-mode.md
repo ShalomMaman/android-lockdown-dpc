@@ -276,8 +276,10 @@ With `"open"`:
   active: online or offline, under `LOCAL_PIN` or `REMOTE`, whatever
   `kiosk.adminControls` says (a fleet policy cannot set that local field). The
   network status next to the battery becomes a Wi-Fi button ("Wi-Fi (connected)"
-  online, "Connect to Wi-Fi" offline), and the offline screen and the "no
-  internet" banner over a page offer the same button.
+  online, "Connect to Wi-Fi" offline). A site without a launcher shows the
+  connected Wi-Fi button above the page. When the kiosk is offline, the offline
+  screen and the banner over a loaded page offer the same button. The banner
+  disappears when the connection returns.
 - **The picker** is the Wi-Fi part of the PIN sheet: the visible networks and "Add
   a network" (name, open / WPA2 / WPA3 personal, password typed on the device).
   Enterprise (EAP) and WEP are not offered. There is no brightness, no volume and
