@@ -75,6 +75,11 @@ public enum AuditEvent {
     KIOSK_WIFI_FAILED("kiosk.wifi.failed"),
     /** "Connect to Wi-Fi" without a PIN asked for the approved saved networks; counted in the PIN-less buffer. */
     KIOSK_WIFI_RECONNECT("kiosk.wifi.reconnect"),
+    /**
+     * Anyone at the kiosk joined or added a network without a PIN ({@code kiosk.wifiAccess: "open"}):
+     * counted in the PIN-less buffer, and the day's first attempts also in the security log.
+     */
+    KIOSK_WIFI_OPEN("kiosk.wifi.open"),
     CLASSROOM_NAME_CHANGED("policy.classroom.name.changed"),
     CLASSROOM_PROVISIONING_INVALID("policy.classroom.provisioning.invalid"),
     CLASSROOM_SESSION_RESET_CHANGED("policy.classroom.reset.changed"),

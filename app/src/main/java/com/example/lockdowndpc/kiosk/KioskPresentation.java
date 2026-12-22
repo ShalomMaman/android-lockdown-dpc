@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
  * @param locale           "" to follow the device, or one of {@link #LOCALES}
  * @param controls         the PIN-guarded administrator sheet and the device
  *                         settings the kiosk keeps (brightness, media volume)
+ * @param wifiAccess       who may change Wi-Fi from inside the kiosk; null for
+ *                         {@link WifiAccess#APPROVED}
  */
 public record KioskPresentation(
         Boolean statusBar,
@@ -36,7 +38,8 @@ public record KioskPresentation(
         boolean rememberLastSite,
         List<Tile> tiles,
         String locale,
-        Controls controls
+        Controls controls,
+        WifiAccess wifiAccess
 ) {
     /**
      * Languages the kiosk screens ship in. Arabic and Russian are not listed:
@@ -61,6 +64,16 @@ public record KioskPresentation(
         tiles = tiles == null ? List.of() : List.copyOf(tiles);
         locale = locale == null ? "" : locale.trim();
         controls = controls == null ? Controls.DEFAULT : controls;
+        // Absent and "approved" are one value, so an export re-imports unchanged.
+        wifiAccess = wifiAccess == null ? WifiAccess.APPROVED : wifiAccess;
+    }
+
+    /** With the default Wi-Fi access ({@link WifiAccess#APPROVED}). */
+    public KioskPresentation(Boolean statusBar, Boolean powerMenu, SiteHeader siteHeader, Corner homeButtonCorner,
+                             String title, boolean rememberLastSite, List<Tile> tiles, String locale,
+                             Controls controls) {
+        this(statusBar, powerMenu, siteHeader, homeButtonCorner, title, rememberLastSite, tiles, locale, controls,
+                null);
     }
 
     /** With the default controls. */
@@ -79,7 +92,51 @@ public record KioskPresentation(
     /** This presentation with {@code next} as its controls. */
     public KioskPresentation withControls(Controls next) {
         return new KioskPresentation(statusBar, powerMenu, siteHeader, homeButtonCorner, title, rememberLastSite,
-                tiles, locale, next);
+                tiles, locale, next, wifiAccess);
+    }
+
+    /** This presentation with {@code next} as its Wi-Fi access. */
+    public KioskPresentation withWifiAccess(WifiAccess next) {
+        return new KioskPresentation(statusBar, powerMenu, siteHeader, homeButtonCorner, title, rememberLastSite,
+                tiles, locale, controls, next);
+    }
+
+    /** Whether anyone at the kiosk may join any Wi-Fi network without a PIN ({@code kiosk.wifiAccess: "open"}). */
+    public boolean openWifi() {
+        return wifiAccess == WifiAccess.OPEN;
+    }
+
+    /**
+     * Who may change Wi-Fi from inside the kiosk ({@code kiosk.wifiAccess}).
+     *
+     * <p>{@link #APPROVED}, the default: only the administrator sheet behind the
+     * local PIN adds a network; without a PIN a remotely managed kiosk with no
+     * network may only re-enable the profiles a policy or the QR code approved.
+     *
+     * <p>{@link #OPEN}: anyone at the kiosk may join any network, with a name and
+     * password typed on the device, through the Device Owner. Lock task, the site
+     * allowlist and {@code DISALLOW_CONFIG_WIFI} stay as they are; the Settings app
+     * is never opened. Unlike the sheet's other fields, a signed fleet policy may
+     * set this one.
+     */
+    public enum WifiAccess {
+        APPROVED("approved"), OPEN("open");
+
+        public final String wire;
+
+        WifiAccess(String wire) {
+            this.wire = wire;
+        }
+
+        /** The value for {@code wire}, or null when absent or unknown. */
+        public static WifiAccess fromWire(String value) {
+            for (WifiAccess access : values()) {
+                if (access.wire.equals(value)) {
+                    return access;
+                }
+            }
+            return null;
+        }
     }
 
     /**

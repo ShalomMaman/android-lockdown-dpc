@@ -139,7 +139,7 @@ public final class KioskHostActivity extends AppCompatActivity {
     /** The site surface: the WebView, its progress line, offline page and header. */
     private FrameLayout siteView;
     FrameLayout webContainer;
-    private ProgressBar progress;
+    ProgressBar progress;
     LinearLayout offlineView;
     private Button offlineHome;
     LinearLayout siteBar;
@@ -153,8 +153,9 @@ public final class KioskHostActivity extends AppCompatActivity {
     private TextView battery;
     /**
      * Network status next to the battery. Read-only, except where
-     * {@link KioskAdminControls#offlineWifiAvailable} turns it into the
-     * "Connect to Wi-Fi" button.
+     * {@link KioskAdminControls#openWifiAvailable} turns it into the Wi-Fi button
+     * (at all times) or {@link KioskAdminControls#offlineWifiAvailable} into the
+     * "Connect to Wi-Fi" button (offline only).
      */
     TextView networkStatus;
     /** The same button on the offline screen; hidden unless it is offered. */
@@ -338,6 +339,8 @@ public final class KioskHostActivity extends AppCompatActivity {
     private TextView offlineStatus;
     /** A page is up but the network went away: a small, persistent indicator over it. */
     TextView offlineBanner;
+    private FrameLayout singleSiteWifiStrip;
+    TextView singleSiteWifiButton;
     /** The configured site the WebView last loaded. */
     private String loadedSite = "";
     private float edgeSwipeStartY = -1f;
@@ -805,6 +808,24 @@ public final class KioskHostActivity extends AppCompatActivity {
         siteView.addView(webContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // The corner includes its last coordinate on both axes.
+        int cornerInset = dp(AdminEntryCorner.SIZE_DP) + 1;
+        singleSiteWifiStrip = new FrameLayout(this);
+        singleSiteWifiStrip.setBackgroundColor(BAR_COLOR);
+        singleSiteWifiStrip.setVisibility(View.GONE);
+        siteView.addView(singleSiteWifiStrip, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, cornerInset, Gravity.TOP));
+
+        singleSiteWifiButton = text(str(R.string.kiosk_open_wifi_entry_online), 16f, Color.WHITE, true);
+        singleSiteWifiButton.setGravity(Gravity.CENTER);
+        singleSiteWifiButton.setEnabled(false);
+        singleSiteWifiButton.setOnClickListener(view -> openOfflineWifi());
+        FrameLayout.LayoutParams wifiButton = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.TOP | Gravity.START);
+        wifiButton.setMarginStart(cornerInset);
+        singleSiteWifiStrip.addView(singleSiteWifiButton, wifiButton);
+
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         progress.setIndeterminate(false);
@@ -1201,7 +1222,7 @@ public final class KioskHostActivity extends AppCompatActivity {
         for (TextView icon : adminIcons) {
             icon.setVisibility(visibility);
         }
-        if (visibility == View.GONE && !adminSheet.offlineShowing()) {
+        if (visibility == View.GONE && !adminSheet.offlineShowing() && !adminSheet.openShowing()) {
             adminSheet.dismiss();
         }
         showNetworkStatus();
@@ -1214,9 +1235,17 @@ public final class KioskHostActivity extends AppCompatActivity {
         }
     }
 
-    /** Opens the reconnect-only Wi-Fi sheet without a PIN, only where the offline button is offered. */
+    /**
+     * The Wi-Fi button: the open picker where {@code kiosk.wifiAccess: "open"} offers
+     * it, else the reconnect-only sheet where the offline button is offered. Neither
+     * asks for a PIN; each checks its own offer again.
+     */
     void openOfflineWifi() {
-        adminSheet.openOfflineWifi();
+        if (KioskAdminControls.openWifiAvailable(this, presentation)) {
+            adminSheet.openOpenWifi();
+        } else {
+            adminSheet.openOfflineWifi();
+        }
     }
 
     private GradientDrawable outline(int color) {
@@ -1335,25 +1364,33 @@ public final class KioskHostActivity extends AppCompatActivity {
             return;
         }
         // The launcher status and the banner over the page can both offer the same
-        // reconnect action as the full-screen offline message.
-        boolean offered = KioskAdminControls.offlineWifiAvailable(this, presentation);
+        // reconnect action as the full-screen offline message. With open Wi-Fi access
+        // the launcher status is a Wi-Fi button at all times, online or offline.
+        boolean openWifi = KioskAdminControls.openWifiAvailable(this, presentation);
+        boolean reconnect = KioskAdminControls.offlineWifiAvailable(this, presentation);
+        boolean offered = openWifi || reconnect;
         boolean online = hasNetwork();
         networkStatus.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
-                str(offered ? R.string.kiosk_offline_wifi_open
+                str(openWifi ? (online ? R.string.kiosk_open_wifi_entry_online : R.string.kiosk_offline_wifi_open)
+                        : offered ? R.string.kiosk_offline_wifi_open
                         : online ? R.string.kiosk_network_online : R.string.kiosk_network_offline)));
         networkStatus.setClickable(offered);
         networkStatus.setBackground(offered ? outline(mutedColor()) : null);
         int inset = offered ? dp(16) : 0;
         networkStatus.setPaddingRelative(inset, offered ? dp(8) : 0, inset, offered ? dp(8) : 0);
         networkStatus.setMinHeight(offered ? dp(48) : 0);
+        singleSiteWifiButton.setEnabled(openWifi);
         offlineWifiButton.setVisibility(offered ? View.VISIBLE : View.GONE);
         offlineBanner.setText(str(R.string.kiosk_battery_line, str(R.string.kiosk_glyph_offline),
                 str(offered ? R.string.kiosk_offline_wifi_open : R.string.kiosk_offline_banner)));
         offlineBanner.setClickable(offered);
         offlineBanner.setMinHeight(offered ? dp(48) : 0);
         showOfflineIndicators(online);
-        if (!offered) {
+        if (!reconnect) {
             adminSheet.closeOffline();
+        }
+        if (!openWifi) {
+            adminSheet.closeOpen();
         }
     }
 
@@ -2033,10 +2070,27 @@ public final class KioskHostActivity extends AppCompatActivity {
     private void showOfflineIndicators(boolean online) {
         offlineStatus.setText(str(online ? R.string.kiosk_offline_status_retrying
                 : R.string.kiosk_offline_status_waiting));
-        boolean showBanner = offlineBanner.isClickable()
+        boolean showBanner = (offlineBanner.isClickable() && (!presentation.openWifi() || !online))
                 || (!online && offlineState.phase() == KioskOfflineState.Phase.VISIBLE);
-        offlineBanner.setVisibility(siteView.getVisibility() == View.VISIBLE
-                && offlineView.getVisibility() != View.VISIBLE && showBanner ? View.VISIBLE : View.GONE);
+        boolean showPage = siteView.getVisibility() == View.VISIBLE && offlineView.getVisibility() != View.VISIBLE;
+        offlineBanner.setVisibility(showPage && showBanner ? View.VISIBLE : View.GONE);
+
+        // A site without a launcher needs its own Wi-Fi entry. Reserve space above the page.
+        boolean showWifi = showPage && !siteHasHome && online && singleSiteWifiButton.isEnabled();
+        singleSiteWifiStrip.setVisibility(showWifi ? View.VISIBLE : View.GONE);
+        int topMargin = showWifi ? singleSiteWifiStrip.getLayoutParams().height : 0;
+        if (!siteHasHome) {
+            FrameLayout.LayoutParams web = (FrameLayout.LayoutParams) webContainer.getLayoutParams();
+            if (web.topMargin != topMargin) {
+                web.topMargin = topMargin;
+                webContainer.setLayoutParams(web);
+            }
+        }
+        FrameLayout.LayoutParams line = (FrameLayout.LayoutParams) progress.getLayoutParams();
+        if (line.topMargin != topMargin) {
+            line.topMargin = topMargin;
+            progress.setLayoutParams(line);
+        }
     }
 
     private void reloadSite() {

@@ -52,6 +52,21 @@ import java.util.regex.Pattern;
  */
 public final class KioskWifi {
 
+    /**
+     * Whether a policy document or the QR code manages {@code network}'s SSID
+     * (a tracked entry whose source is not {@link WifiNetworkStore.Source#DEVICE}).
+     * The PIN-less open picker never saves over such a network: it is already
+     * saved and joins on its own, and only an administrator may change its password.
+     * Read under the caller's Wi-Fi store lock.
+     */
+    public static boolean managedByAdministrator(Context context, Network network) {
+        if (network == null || network.ssid() == null) {
+            return false;
+        }
+        WifiNetworkStore.Entry entry = WifiNetworks.tracked(WifiNetworkStore.read(context), network.ssid());
+        return entry != null && entry.source() != WifiNetworkStore.Source.DEVICE;
+    }
+
     /** The security types the sheet offers. Enterprise (EAP) and WEP are not offered. */
     public enum Security { OPEN, WPA2, WPA3 }
 

@@ -548,6 +548,12 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100
+        },
+        "wifiAccess": {
+          "enum": [
+            "approved",
+            "open"
+          ]
         }
       },
       "required": [
@@ -579,7 +585,8 @@
             "locked": {},
             "adminControls": {},
             "brightness": {},
-            "volume": {}
+            "volume": {},
+            "wifiAccess": {}
           },
           "required": [
             "targetPackage"
@@ -604,7 +611,8 @@
             "locked": {},
             "adminControls": {},
             "brightness": {},
-            "volume": {}
+            "volume": {},
+            "wifiAccess": {}
           },
           "required": [
             "siteUrl"
@@ -631,7 +639,8 @@
             "locked": {},
             "adminControls": {},
             "brightness": {},
-            "volume": {}
+            "volume": {},
+            "wifiAccess": {}
           },
           "required": [
             "sites"
@@ -775,6 +784,12 @@
         },
         "locked": {
           "type": "boolean"
+        },
+        "wifiAccess": {
+          "enum": [
+            "approved",
+            "open"
+          ]
         }
       },
       "required": [
@@ -803,7 +818,8 @@
             "locale": {},
             "statusBar": {},
             "powerMenu": {},
-            "locked": {}
+            "locked": {},
+            "wifiAccess": {}
           },
           "required": [
             "targetPackage"
@@ -825,7 +841,8 @@
             "rememberLastSite": {},
             "navigation": {},
             "locale": {},
-            "locked": {}
+            "locked": {},
+            "wifiAccess": {}
           },
           "required": [
             "siteUrl"
@@ -849,7 +866,8 @@
             "rememberLastSite": {},
             "navigation": {},
             "locale": {},
-            "locked": {}
+            "locked": {},
+            "wifiAccess": {}
           },
           "required": [
             "sites"

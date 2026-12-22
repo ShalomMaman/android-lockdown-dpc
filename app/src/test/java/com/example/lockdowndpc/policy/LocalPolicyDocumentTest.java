@@ -197,6 +197,56 @@ public class LocalPolicyDocumentTest {
     }
 
     @Test
+    public void kioskWifiAccessValidatesRoundTripsAndSurvivesTheStore() {
+        String sites = "\"sites\":[{\"label\":\"a\",\"url\":\"https://maakav-lemida.com\"}]";
+        LocalPolicyDocument.Checked open = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + sites + ",\"wifiAccess\":\"open\"}}");
+        assertTrue(open.errors.toString(), open.getValid());
+        assertEquals(KioskPresentation.WifiAccess.OPEN, open.plan.kiosk.presentation.wifiAccess());
+        assertTrue(open.plan.kiosk.presentation.openWifi());
+
+        // "approved" and absent are the same default, so an export re-imports unchanged.
+        LocalPolicyDocument.Checked approved = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + sites + ",\"wifiAccess\":\"approved\"}}");
+        LocalPolicyDocument.Checked absent = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                + sites + "}}");
+        assertTrue(approved.errors.toString(), approved.getValid());
+        assertEquals(KioskPresentation.WifiAccess.APPROVED, approved.plan.kiosk.presentation.wifiAccess());
+        assertEquals(absent.plan.kiosk.presentation, approved.plan.kiosk.presentation);
+        assertFalse(absent.plan.kiosk.presentation.openWifi());
+
+        for (String bad : List.of("\"wifiAccess\":\"any\"", "\"wifiAccess\":true", "\"wifiAccess\":\"OPEN\"")) {
+            LocalPolicyDocument.Checked refused = check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"MULTI_SITE\","
+                    + sites + "," + bad + "}}");
+            assertFalse(bad, refused.getValid());
+            assertTrue(bad + " " + refused.errors, refused.errors.get(0).startsWith("doc-field-invalid:/kiosk"));
+        }
+        assertFalse(check("{\"schemaVersion\":1,\"kiosk\":{\"mode\":\"OFF\",\"wifiAccess\":\"open\"}}")
+                .getValid());
+
+        java.util.Map<String, ?> exported = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        open.plan.kiosk.config, ""),
+                open.plan.kiosk.presentation);
+        assertEquals("open", exported.get("wifiAccess"));
+        java.util.Map<String, ?> exportedDefault = LocalPolicyDocument.exportKiosk(
+                new KioskConfigStore.Settings(com.example.lockdowndpc.kiosk.KioskStateMachine.KioskState.ARMED,
+                        approved.plan.kiosk.config, ""),
+                approved.plan.kiosk.presentation);
+        assertFalse(exportedDefault.containsKey("wifiAccess"));
+
+        // The store keeps it apart from the local controls, and never reads a damaged value as open.
+        KioskPresentation look = KioskPresentation.DEFAULT
+                .withControls(new KioskPresentation.Controls(false, 30, 20))
+                .withWifiAccess(KioskPresentation.WifiAccess.OPEN);
+        assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context, look));
+        assertEquals(look, KioskConfigStore.readPresentation(context));
+        assertTrue(context.getSharedPreferences("kiosk_policy", Context.MODE_PRIVATE).edit()
+                .putString("kiosk_wifi_access", "OPEN").commit());
+        assertFalse(KioskConfigStore.readPresentation(context).openWifi());
+    }
+
+    @Test
     public void kioskControlsSurviveTheStore() {
         KioskPresentation look = KioskPresentation.DEFAULT.withControls(
                 new KioskPresentation.Controls(true, KioskPresentation.Controls.BRIGHTNESS_AUTO, 70));

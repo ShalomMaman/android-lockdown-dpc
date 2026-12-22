@@ -251,6 +251,7 @@ object LocalPolicyDocument {
             }.dropLastWhile { it == KioskPresentation.Tile.NONE },
             kiosk["locale"] as String?,
             controls(kiosk),
+            wifiAccess(kiosk),
         )
         val problems = KioskController.presentationProblems(context, config, presentation)
         if (problems.isNotEmpty()) {
@@ -278,6 +279,14 @@ object LocalPolicyDocument {
         },
         (kiosk["volume"] as Number?)?.toInt(),
     )
+
+    /**
+     * `kiosk.wifiAccess`: `"approved"` (the default, also when absent) or `"open"`.
+     * Unlike the controls above, a signed fleet policy carries it too. The schema
+     * allows only those two values.
+     */
+    internal fun wifiAccess(kiosk: Map<String, Any?>): KioskPresentation.WifiAccess? =
+        KioskPresentation.WifiAccess.fromWire(kiosk["wifiAccess"] as? String)
 
     private fun appsPlan(context: Context, apps: Map<String, Any?>, errors: MutableList<String>): AppsPlan? {
         val mode = when (apps["mode"]) {
@@ -448,6 +457,8 @@ object LocalPolicyDocument {
             kiosk["brightness"] = if (it == KioskPresentation.Controls.BRIGHTNESS_AUTO) "auto" else it.toLong()
         }
         controls.volume()?.let { kiosk["volume"] = it.toLong() }
+        // Exported only when open: absent is the default, so an export re-imports unchanged.
+        if (presentation.openWifi()) kiosk["wifiAccess"] = presentation.wifiAccess().wire
         if (mode != KioskMode.SINGLE_APP) {
             kiosk["siteHeader"] = presentation.siteHeader().wire
             kiosk["homeButtonCorner"] = presentation.homeButtonCorner().wire

@@ -226,6 +226,36 @@ class RemoteProjectionRulesTest : RemotePassFixture() {
         assertEquals(local, KioskConfigStore.readPresentation(context).controls())
     }
 
+    /** kiosk.wifiAccess is not local-only: a fleet policy carries it, and only its two values. */
+    @Test fun fleetPolicyMayCarryWifiAccess() {
+        val schema = com.example.lockdowndpc.remote.RemoteSchema(File("src/main/assets/v1.schema.json").readBytes())
+        for (value in listOf("approved", "open")) {
+            val carrying = policy(extra = mapOf("kiosk" to school + ("wifiAccess" to value)))
+            schema.requireValid("policy", carrying)
+            projection.validate(carrying)
+        }
+        val unknown = policy(extra = mapOf("kiosk" to school + ("wifiAccess" to "any")))
+        assertEquals(RemoteFailure("doc-field-invalid", "/policy/kiosk/wifiAccess"), try {
+            projection.validate(unknown)
+            null
+        } catch (refused: Refused) {
+            refused.failure
+        })
+        assertFalse("wifiAccess" in RemotePolicyProjection.LOCAL_ONLY_KIOSK_FIELDS)
+    }
+
+    @Test fun remotePassStoresTheFleetWifiAccessAndKeepsTheLocalControls() {
+        hostResolvesHome()
+        val local = com.example.lockdowndpc.kiosk.KioskPresentation.Controls(false, 40, 25)
+        assertTrue(com.example.lockdowndpc.kiosk.KioskConfigStoreAccess.write(context,
+            KioskConfigStore.readPresentation(context).withControls(local)))
+        commit(policy(extra = mapOf("kiosk" to school + ("wifiAccess" to "open"))))
+        assertVerified()
+        val stored = KioskConfigStore.readPresentation(context)
+        assertTrue(stored.openWifi())
+        assertEquals(local, stored.controls())
+    }
+
     /** P1-1: kiosk-off needs a verifier, so a kiosk policy is refused before commit while none is held. */
     @Test fun kioskPolicyNeedsARecoveryVerifier() {
         val kioskPolicy = policy(extra = mapOf("kiosk" to school))

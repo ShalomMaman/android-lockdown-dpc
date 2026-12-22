@@ -257,9 +257,62 @@ school **already approved**, and nothing else:
   rows), never in the shared security log, so no number of attempts can push a
   security event out of that log.
 
-Without the button, a remote kiosk that loses its network can be reached again
-only by spending an emergency recovery code. A fleet-policy switch for the button
-and a dedicated "rescue network" are not part of this change.
+Without the button (and without open Wi-Fi access, below), a remote kiosk that
+loses its network can be reached again only by spending an emergency recovery code.
+
+#### Open Wi-Fi access (`kiosk.wifiAccess: "open"`)
+
+`kiosk.wifiAccess` decides who may change Wi-Fi from inside the kiosk:
+
+- `"approved"` (the default, also when absent): everything above. The PIN sheet
+  adds networks; without a PIN a remote kiosk with no network only re-enables the
+  approved profiles.
+- `"open"`: **anyone at the tablet** may join any network, with no PIN, no admin
+  code and no server. The school accepted that students may join another network:
+  the kiosk still limits browsing to its allowlisted sites.
+
+With `"open"`:
+
+- **Offered** whenever the kiosk is configured to hold the device and lock task is
+  active: online or offline, under `LOCAL_PIN` or `REMOTE`, whatever
+  `kiosk.adminControls` says (a fleet policy cannot set that local field). The
+  network status next to the battery becomes a Wi-Fi button ("Wi-Fi (connected)"
+  online, "Connect to Wi-Fi" offline). A site without a launcher shows the
+  connected Wi-Fi button above the page. When the kiosk is offline, the offline
+  screen and the banner over a loaded page offer the same button. The banner
+  disappears when the connection returns.
+- **The picker** is the Wi-Fi part of the PIN sheet: the visible networks and "Add
+  a network" (name, open / WPA2 / WPA3 personal, password typed on the device).
+  Enterprise (EAP) and WEP are not offered. There is no brightness, no volume and
+  no administrator session. On a remote kiosk with no network the picker also
+  shows "Reconnect to the approved networks" while the offline button would be
+  offered.
+- **On Android 12L and earlier** (API 26–32, including the Galaxy Tab A7 Lite) the
+  platform lists no nearby networks to this DPC (no location permission is
+  declared), so the list stays empty and the network is added by name with "Add a
+  network". Android 13+ lists them.
+- **The save** goes through the same Device Owner path as the PIN sheet
+  (`KioskWifi.add`, then `WifiNetworks.save`): owned by the DPC, auto-joining,
+  recorded as a `DEVICE` network outside the document's managed set. A network a
+  policy or the QR code manages is never saved over (`wifi-managed-network`): it is
+  already saved and joins on its own, and a wrong password typed at the tablet must
+  not break the school network. Only the PIN sheet or a policy changes it. Lock
+  task stays on, `DISALLOW_CONFIG_WIFI` stays on, and the Settings
+  app is never opened.
+- **Re-checked at the moment of use**: each save takes the Wi-Fi store's lock and,
+  immediately before saving, re-reads `kiosk.wifiAccess`, the kiosk state and lock
+  task. When access was withdrawn (or the kiosk left) nothing is saved and the
+  picker closes; it also closes on its own within seconds.
+- **Audited** without the password. Every attempt is counted as `kiosk.wifi.open`
+  in the PIN-less counter buffer (result code and security type). The first 10
+  attempts of each UTC day also go to the security log with the network name and
+  security type, so the log shows who-joined-what without letting repeated taps
+  push other events out of it.
+- **A signed fleet policy may set it**, unlike `adminControls`, `brightness` and
+  `volume`. A remote pass stores the fleet policy's value and keeps the tablet's
+  local controls. Tablets and the server must run a build whose contract knows the
+  field before a policy carries it: an older build refuses the whole policy
+  (`doc-field-unknown`).
 
 Brightness and volume are stored as `kiosk.brightness` and `kiosk.volume`, the
 same fields a policy document sets, so `get-policy` shows what the sheet chose.
