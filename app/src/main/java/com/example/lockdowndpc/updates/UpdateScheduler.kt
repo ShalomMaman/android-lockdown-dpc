@@ -57,7 +57,7 @@ object UpdateScheduler {
             // The planned time, worked out again from what it came from: the stored
             // sighting and this tablet's ring. The check itself still enforces the ring.
             val eligibleAt = ClassroomStore.readUpdateRollout(context)
-                .eligibleAtSeconds(UpdateStateStore.rolloutPublishedAt(context))
+                .eligibleAtSeconds(UpdateStateStore.readRolloutPublishedAt(context))
             scheduleAt(context, eligibleAt * 1_000L)
         }
     }
